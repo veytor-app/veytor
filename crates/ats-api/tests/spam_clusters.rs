@@ -92,19 +92,22 @@ impl World {
             )
             .await;
         assert_eq!(candidate.status, 201, "{}", candidate.text);
+        let id = candidate.json()["id"].as_str().unwrap().parse().unwrap();
+        self.apply_for(job, CandidateId::from_uuid(id)).await
+    }
+
+    async fn apply_for(&self, job: usize, candidate: CandidateId) -> Seen {
         let response = self
             .call(
                 "POST",
                 &format!("/jobs/{}/applications", self.jobs[job]),
-                Some(json!({"candidate_id": candidate.json()["id"]})),
+                Some(json!({"candidate_id": candidate.to_string()})),
             )
             .await;
         assert_eq!(response.status, 201, "{}", response.text);
         let body = response.json();
         Seen {
-            candidate: CandidateId::from_uuid(
-                candidate.json()["id"].as_str().unwrap().parse().unwrap(),
-            ),
+            candidate,
             id: body["id"].as_str().unwrap().parse().unwrap(),
             stage: body["stage_id"].as_str().unwrap().to_owned(),
             revision: body["revision"].as_i64().unwrap(),
@@ -413,6 +416,45 @@ async fn a_confirmation_rejects_the_selection_across_jobs_and_keeps_the_rest() {
 }
 
 #[tokio::test]
+async fn shared_candidate_retains_activity_and_retention_from_the_latest_move() {
+    let world = World::new().await;
+    let lower = usize::from(world.jobs[0] > world.jobs[1]);
+    let first = world.apply(lower, 1).await;
+    let second = world.apply_for(1 - lower, first.candidate).await;
+    let first = world
+        .move_to(&first, &world.stage(lower, "screening").await)
+        .await;
+    let cluster = world.cluster(&[&first, &second]).await;
+    let candidate = first.candidate.as_uuid();
+    let before = world
+        .rows(
+            "SELECT extract(epoch FROM retention_until - last_activity_at) AS seconds
+         FROM candidates WHERE id = $1",
+            candidate,
+        )
+        .await;
+    let response = world.review(cluster, 1, &[&first, &second]).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    // The clock stands still. The lower job's second move follows its first by one microsecond.
+    let history = world
+        .rows(
+            "SELECT application_id, max(moved_at) AS moved_at FROM stage_transitions
+         WHERE application_id IN (SELECT id FROM applications WHERE candidate_id = $1)
+         GROUP BY job_id, application_id ORDER BY job_id, application_id",
+            candidate,
+        )
+        .await;
+    assert_eq!(history[0]["application_id"], first.id.to_string());
+    assert!(history[0]["moved_at"].as_str() > history[1]["moved_at"].as_str());
+    let after = world.rows(
+        "SELECT last_activity_at, extract(epoch FROM retention_until - last_activity_at) AS seconds
+         FROM candidates WHERE id = $1", candidate,
+    ).await;
+    assert_eq!(after[0]["last_activity_at"], history[0]["moved_at"]);
+    assert_eq!(after[0]["seconds"], before[0]["seconds"]);
+}
+
+#[tokio::test]
 async fn one_member_a_colleague_moved_refuses_the_whole_review() {
     let world = World::new().await;
     world.email_on_rejection().await;
@@ -447,6 +489,93 @@ async fn one_member_a_colleague_moved_refuses_the_whole_review() {
     assert_eq!(
         world.status(cluster).await,
         json!({"status": "open", "revision": 1})
+    );
+}
+
+#[tokio::test]
+async fn a_member_joining_after_the_read_invalidates_the_review() {
+    use ats_core::spam::detect::{self, DetectInput};
+
+    async fn detect_copy(world: &World, number: usize, text: &str) {
+        let member = world.apply(0, number).await;
+        let document = Uuid::new_v4();
+        let (org, unit, candidate, application) =
+            (world.org, world.unit, member.candidate, member.id);
+        testing::system_execute(&world.app.pool, &format!(
+            "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
+                 candidate_id, kind, object_key, content_kind, size_bytes, sha256, created_at, channel)
+             VALUES ('{document}', '{org}', '{unit}', '{candidate}', 'resume',
+                 'orgs/{org}/resumes/{document}', 'pdf', 10, repeat('a', 64), now(), 'staff_upload')"
+        )).await;
+        testing::system_execute(&world.app.pool, &format!(
+            "UPDATE applications SET resume_document_id = '{document}'
+             WHERE organization_id = '{org}' AND id = '{application}'"
+        )).await;
+        testing::system_execute(&world.app.pool, &format!(
+            "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
+                 document_id, status, extractor, parser_version, source_text,
+                 source_text_sha256, parsed_profile_json, consent_grant_id, received_on, created_at)
+             VALUES (gen_random_uuid(), '{org}', '{unit}', '{candidate}', '{document}',
+                 'succeeded', 'pdf_text', 'rp1', '{text}',
+                 sha256(convert_to('{text}', 'UTF8')), '{{}}', gen_random_uuid(), '2026-11-30', now())"
+        )).await;
+        detect::run(
+            &world.app.pool,
+            &testing::digest_keys(),
+            DetectInput {
+                organization_id: org.as_uuid(),
+                business_unit_id: unit.as_uuid(),
+                application_id: application,
+            },
+            common::start_time(),
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    }
+
+    let world = World::new().await;
+    let text = (0..80)
+        .map(|i| format!("skillx{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for number in 1..=3 {
+        detect_copy(&world, number, &text).await;
+    }
+    let list = world.call("GET", "/spam-clusters", None).await.json();
+    let cluster = list["items"][0]["id"].as_str().unwrap();
+    let detail = world
+        .call("GET", &format!("/spam-clusters/{cluster}"), None)
+        .await
+        .json();
+    assert_eq!(detail["cluster"]["member_count"], 3);
+    detect_copy(&world, 4, &text).await;
+    let member = &detail["members"][0];
+    let revision = detail["cluster"]["revision"].as_i64().unwrap();
+    let response = world
+        .call(
+            "POST",
+            &format!("/spam-clusters/{cluster}/review"),
+            Some(json!({"decision": "confirm_spam", "revision": revision,
+            "reject": [{"application_id": member["application_id"],
+                "from_stage_id": member["current_stage"]["id"],
+                "expected_revision": member["revision"]}]})),
+        )
+        .await;
+    assert_eq!(
+        assert_problem(&response, 409, "spam-cluster-changed")["revision"],
+        revision + 1
+    );
+    let updated = world
+        .call("GET", &format!("/spam-clusters/{cluster}"), None)
+        .await
+        .json();
+    assert_eq!(updated["cluster"]["member_count"], 4);
+    assert_eq!(updated["cluster"]["status"], "open");
+    assert_eq!(updated["members"][0]["revision"], member["revision"]);
+    assert_eq!(
+        updated["members"][0]["current_stage"],
+        member["current_stage"]
     );
 }
 
@@ -699,104 +828,127 @@ async fn erasure_and_review_serialize_in_both_commit_orders() {
     use ats_core::spam::review::{self, Review, Selection};
 
     for erase_first in [true, false] {
-        let world = World::new().await;
-        let pool = &world.app.pool;
-        let erased = world.apply(0, 1).await;
-        let survivor = world.apply(1, 2).await;
-        let members = [&erased, &survivor];
-        let cluster = world.cluster(&members).await;
-        let reference = CandidateRef {
-            business_unit_id: world.unit,
-            candidate_id: erased.candidate,
-            // The US unit has a one-year hold after the last activity.
-            at: common::start_time() + jiff::SignedDuration::from_hours(24 * 366),
-        };
-        let erasure = Erasure::new(pool.clone(), testing::digest_keys());
-        let queue = testing::pipeline::stage_entry_queue(pool).await;
-        let input = Review {
-            cluster: SpamClusterId::from_uuid(cluster),
-            decision: ReviewDecision::ConfirmSpam,
-            revision: 1,
-            reject: members
-                .iter()
-                .map(|member| Selection {
-                    application: ApplicationId::from_uuid(member.id),
-                    from_stage: PipelineStageId::from_uuid(member.stage.parse().unwrap()),
-                    expected_revision: member.revision,
-                })
-                .collect(),
-            reviewed_by: world.owner,
-            trace_id: None,
-            at: common::start_time(),
-        };
-        let mut first = testing::tenant_tx(pool, world.org).await;
-        let pid = testing::backend_pid(&mut first).await;
-        if erase_first {
-            erasure
-                .erase(&mut first, &reference, Requester::Staff(world.owner), None)
-                .await
-                .unwrap();
-            let reviewing = world.review(cluster, 1, &members);
-            tokio::pin!(reviewing);
-            tokio::select! {
-                response = &mut reviewing => panic!("review answered before erasure committed: {}", response.text),
-                () = testing::until_someone_waits_on(pool, pid) => {}
-            }
-            first.commit().await.unwrap();
-            let refused = reviewing.await;
-            assert_problem(&refused, 409, "spam-cluster-changed");
-            assert_eq!(world.stage_of(&survivor).await, survivor.stage);
-        } else {
-            let reviewed = review::review(&mut first, world.unit, input, &queue)
-                .await
-                .unwrap();
-            assert_eq!(reviewed.bulk_move_ids.len(), 2);
-            let mut second = testing::tenant_tx(pool, world.org).await;
-            {
-                let erasing =
-                    erasure.erase(&mut second, &reference, Requester::Staff(world.owner), None);
-                tokio::pin!(erasing);
+        for selected_count in 0..=2 {
+            let world = World::new().await;
+            let pool = &world.app.pool;
+            let erased = world.apply(0, 1).await;
+            let survivor = world.apply(1, 2).await;
+            let members = [&survivor, &erased];
+            let selected = &members[..selected_count];
+            let cluster = world.cluster(&members).await;
+            let reference = CandidateRef {
+                business_unit_id: world.unit,
+                candidate_id: erased.candidate,
+                // The US unit has a one-year hold after the last activity.
+                at: common::start_time() + jiff::SignedDuration::from_hours(24 * 366),
+            };
+            let erasure = Erasure::new(pool.clone(), testing::digest_keys());
+            let queue = testing::pipeline::stage_entry_queue(pool).await;
+            let input = Review {
+                cluster: SpamClusterId::from_uuid(cluster),
+                decision: if selected.is_empty() {
+                    ReviewDecision::Dismiss
+                } else {
+                    ReviewDecision::ConfirmSpam
+                },
+                revision: 1,
+                reject: selected
+                    .iter()
+                    .map(|member| Selection {
+                        application: ApplicationId::from_uuid(member.id),
+                        from_stage: PipelineStageId::from_uuid(member.stage.parse().unwrap()),
+                        expected_revision: member.revision,
+                    })
+                    .collect(),
+                reviewed_by: world.owner,
+                trace_id: None,
+                at: common::start_time(),
+            };
+            let mut first = testing::tenant_tx(pool, world.org).await;
+            let pid = testing::backend_pid(&mut first).await;
+            if erase_first {
+                erasure
+                    .erase(&mut first, &reference, Requester::Staff(world.owner), None)
+                    .await
+                    .unwrap();
+                let reviewing = world.review(cluster, 1, selected);
+                tokio::pin!(reviewing);
                 tokio::select! {
-                    result = &mut erasing => panic!("erasure answered before review committed: {}", result.is_ok()),
+                    response = &mut reviewing => panic!("review answered before erasure committed: {}", response.text),
                     () = testing::until_someone_waits_on(pool, pid) => {}
                 }
                 first.commit().await.unwrap();
-                erasing.await.unwrap();
+                let refused = reviewing.await;
+                assert_problem(&refused, 409, "spam-cluster-changed");
+                assert_eq!(world.stage_of(&survivor).await, survivor.stage);
+            } else {
+                let reviewed = review::review(&mut first, world.unit, input, &queue)
+                    .await
+                    .unwrap();
+                assert_eq!(reviewed.bulk_move_ids.len(), selected_count);
+                let mut second = testing::tenant_tx(pool, world.org).await;
+                {
+                    let erasing =
+                        erasure.erase(&mut second, &reference, Requester::Staff(world.owner), None);
+                    tokio::pin!(erasing);
+                    tokio::select! {
+                        result = &mut erasing => panic!("erasure answered before review committed: {}", result.is_ok()),
+                        () = testing::until_someone_waits_on(pool, pid) => {}
+                    }
+                    first.commit().await.unwrap();
+                    erasing.await.unwrap();
+                }
+                second.commit().await.unwrap();
+                assert_eq!(
+                    world.stage_of(&survivor).await,
+                    if selected.is_empty() {
+                        survivor.stage.clone()
+                    } else {
+                        world.stage(1, "rejected").await
+                    }
+                );
             }
-            second.commit().await.unwrap();
-            assert_eq!(
-                world.stage_of(&survivor).await,
-                world.stage(1, "rejected").await
-            );
-        }
-        let totals = world.rows(
+            let totals = world.rows(
             "SELECT status, revision, member_count, candidate_count, job_count FROM spam_clusters WHERE id = $1",
             cluster,
         ).await;
-        let status = if erase_first {
-            "open"
-        } else {
-            "confirmed_spam"
-        };
-        let revision = if erase_first { 2 } else { 3 };
-        assert_eq!(
-            totals,
-            [json!({"status": status, "revision": revision,
+            let status = if erase_first {
+                "open"
+            } else if selected.is_empty() {
+                "dismissed"
+            } else {
+                "confirmed_spam"
+            };
+            let revision = if erase_first { 2 } else { 3 };
+            assert_eq!(
+                totals,
+                [json!({"status": status, "revision": revision,
             "member_count": 1, "candidate_count": 1, "job_count": 1})]
-        );
-        let remaining = world
+            );
+            let remaining = world
             .rows(
-                "SELECT application_id FROM spam_cluster_members WHERE cluster_id = $1",
+                "SELECT application_id, outcome FROM spam_cluster_members WHERE cluster_id = $1",
                 cluster,
             )
             .await;
-        assert_eq!(remaining, [json!({"application_id": survivor.id})]);
-        let reviews = world
-            .rows(
-                "SELECT decision FROM spam_cluster_reviews WHERE cluster_id = $1",
-                cluster,
-            )
-            .await;
-        assert_eq!(reviews.len(), usize::from(!erase_first));
+            let outcome = if erase_first {
+                None
+            } else if selected.is_empty() {
+                Some("kept")
+            } else {
+                Some("rejected")
+            };
+            assert_eq!(
+                remaining,
+                [json!({"application_id": survivor.id, "outcome": outcome})]
+            );
+            let reviews = world
+                .rows(
+                    "SELECT decision FROM spam_cluster_reviews WHERE cluster_id = $1",
+                    cluster,
+                )
+                .await;
+            assert_eq!(reviews.len(), usize::from(!erase_first));
+        }
     }
 }

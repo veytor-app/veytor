@@ -327,6 +327,7 @@ pub(super) async fn apply(
     let actor = movement.moved_by.actor();
     let principal = actor.to_json();
     let mut bulk_move_ids = Vec::new();
+    let mut activity = BTreeMap::new();
     for Group { job, to, rows } in groups.into_values() {
         // Derive one timestamp under the application locks so each transition follows its
         // predecessor at PostgreSQL's microsecond precision, even when the clock stands still.
@@ -376,12 +377,10 @@ pub(super) async fn apply(
         {
             repo::stage_automation_runs::skip_shared(tx, unit, &released, at).await?;
         }
-        let candidates: Vec<_> = rows
-            .iter()
-            .map(|row| &locked.candidates[&row.candidate_id])
-            .collect();
         if let Some(at) = activity_time(effects.activity, at) {
-            record_activities(tx, unit, &candidates, at).await?;
+            for row in &rows {
+                record_latest(&mut activity, row.candidate_id, at);
+            }
         }
         let entries: Vec<_> = rows
             .iter()
@@ -412,5 +411,44 @@ pub(super) async fn apply(
         )
         .await?;
     }
+    // One candidate can appear in several jobs. Persist its latest activity once, regardless
+    // of job order. record_activities also respects the candidate's locked last activity.
+    if !activity.is_empty() {
+        let updates = activity
+            .into_iter()
+            .map(|(id, at)| (&locked.candidates[&id], at));
+        record_activities(tx, unit, updates).await?;
+    }
     Ok(bulk_move_ids)
+}
+
+fn record_latest(activity: &mut BTreeMap<Uuid, Timestamp>, candidate: Uuid, at: Timestamp) {
+    activity
+        .entry(candidate)
+        .and_modify(|last| *last = (*last).max(at))
+        .or_insert(at);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn each_candidate_keeps_the_latest_activity_in_any_job_order(
+            moves in prop::collection::vec((0u8..5, -10_000_000i64..10_000_000), 1..=100),
+        ) {
+            let mut activity = BTreeMap::new();
+            for &(id, at) in &moves {
+                record_latest(&mut activity, Uuid::from_u128(id.into()), Timestamp::from_microsecond(at).unwrap());
+            }
+            for id in 0u8..5 {
+                let latest = moves.iter().filter(|(key, _)| *key == id)
+                    .map(|(_, time)| *time).max();
+                let saved = activity.get(&Uuid::from_u128(id.into())).map(|at| at.as_microsecond());
+                prop_assert_eq!(saved, latest);
+            }
+        }
+    }
 }

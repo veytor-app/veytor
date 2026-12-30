@@ -335,6 +335,11 @@ fn review_error(error: ReviewError, lock_timeout: std::time::Duration) -> ApiErr
         }
         ReviewError::Reviewed => ApiError::SpamClusterReviewed,
         ReviewError::Changed { revision } => ApiError::SpamClusterChanged { revision },
+        ReviewError::Move(ats_core::pipeline::bulk::BulkMoveRefusal::Items(items))
+            if items.anonymized.is_empty() && !items.stale.is_empty() =>
+        {
+            crate::routes::pipeline::bulk_stage_conflict(items.stale, items.offer_live)
+        }
         ReviewError::Move(refusal) => {
             crate::routes::pipeline::bulk_move_error(refusal.into(), lock_timeout)
         }
@@ -356,7 +361,7 @@ fn review_error(error: ReviewError, lock_timeout: std::time::Duration) -> ApiErr
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden, and every API key.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 409, description = "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with each stale member, or offer-live with each held one.", body = SpamClusterReviewConflict, content_type = "application/problem+json"),
+        (status = 409, description = "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with all stale members in items and any live offer holds in offers, or offer-live with all holds when no member is stale.", body = SpamClusterReviewConflict, content_type = "application/problem+json"),
         (status = 410, description = "Candidate anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "A selection that does not fit the decision, or an application that is not a member.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Retryable lock timeout.", body = ProblemDetails, content_type = "application/problem+json"),
