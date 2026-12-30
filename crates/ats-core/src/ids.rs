@@ -137,6 +137,10 @@ typed_ids! {
     JobProspectId;
     /// A job's outreach sequence.
     OutreachSequenceId;
+    /// One prospect's run of an outreach sequence.
+    OutreachEnrollmentId;
+    /// A scheduled step or a received reply.
+    OutreachMessageId;
     /// A step within a sequence.
     OutreachStepId;
     /// One opening (an approved head) of a job.

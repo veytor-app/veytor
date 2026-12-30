@@ -386,6 +386,20 @@ pub enum ApiError {
     JobStateConflict { status: ats_core::jobs::JobStatus },
     #[error("outreach sequence state conflict")]
     OutreachSequenceState,
+    #[error("outreach-missing-fact")]
+    OutreachMissingFact {
+        missing_facts: Vec<ats_core::outreach::render::MissingFact>,
+    },
+    #[error("outreach-recipient-unavailable")]
+    OutreachRecipientUnavailable {
+        check: Box<crate::enrollment_contract::EnrollmentCheck>,
+    },
+    #[error("outreach-enrollment-active")]
+    OutreachEnrollmentActive {
+        enrollment_id: ats_core::ids::OutreachEnrollmentId,
+    },
+    #[error("outreach-sending-disabled")]
+    OutreachSendingDisabled,
     /// A confirmation for a job that takes no application while its status says it could: its
     /// unit is archived, which nothing public says.
     #[error("job state conflict")]
@@ -561,6 +575,10 @@ impl ApiError {
             Self::RecentSignInRequired => &RECENT_SIGN_IN_REQUIRED,
             Self::SubmissionCap => &SUBMISSION_CAP,
             Self::OutreachSequenceState => &OUTREACH_SEQUENCE_STATE,
+            Self::OutreachMissingFact { .. } => &OUTREACH_MISSING_FACT,
+            Self::OutreachRecipientUnavailable { .. } => &OUTREACH_RECIPIENT_UNAVAILABLE,
+            Self::OutreachEnrollmentActive { .. } => &OUTREACH_ENROLLMENT_ACTIVE,
+            Self::OutreachSendingDisabled => &OUTREACH_SENDING_DISABLED,
             Self::JobStateConflict { .. }
             | Self::JobNotAccepting
             | Self::JobTransitionConflict { .. }
@@ -976,6 +994,14 @@ kinds! {
         "A phone sign-in cannot export or erase data directly. File a request instead.";
     RECENT_SIGN_IN_REQUIRED: "recent-sign-in-required", FORBIDDEN, "Recent Sign-In Required",
         "Erasing your data needs a sign-in from the last 15 minutes. Request a new link and try again.";
+    OUTREACH_SENDING_DISABLED: "outreach-sending-disabled", CONFLICT, "Outreach Sending Disabled",
+        "Outreach sending is disabled.";
+    OUTREACH_ENROLLMENT_ACTIVE: "outreach-enrollment-active", CONFLICT, "Outreach Enrollment Active",
+        "The candidate already has an active enrollment in this unit.";
+    OUTREACH_RECIPIENT_UNAVAILABLE: "outreach-recipient-unavailable", CONFLICT, "Outreach Recipient Unavailable",
+        "The recipient is unavailable for this sequence.";
+    OUTREACH_MISSING_FACT: "outreach-missing-fact", UNPROCESSABLE_ENTITY, "Outreach Missing Fact",
+        "The sequence needs facts that are missing.";
     OUTREACH_SEQUENCE_STATE: "outreach-sequence-state", CONFLICT, "Outreach Sequence State",
         "The sequence status does not allow this operation.";
     JOB_STATE_CONFLICT: "job-state-conflict", CONFLICT, "Job State Conflict",
@@ -1218,6 +1244,24 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             serde_json::to_vec(&crate::scheduling_contract::SchedulingLinkCreateRefusal {
                 problem: body,
                 existing_link_id: Some(*link_id),
+            })
+        }
+        ApiError::OutreachEnrollmentActive { enrollment_id } => {
+            serde_json::to_vec(&crate::enrollment_contract::ActiveEnrollment {
+                problem: body,
+                enrollment_id: *enrollment_id,
+            })
+        }
+        ApiError::OutreachRecipientUnavailable { check } => {
+            serde_json::to_vec(&crate::enrollment_contract::RecipientUnavailable {
+                problem: body,
+                check: (**check).clone(),
+            })
+        }
+        ApiError::OutreachMissingFact { missing_facts } => {
+            serde_json::to_vec(&crate::enrollment_contract::EnrollmentMissingFacts {
+                problem: body,
+                missing_facts: Some(missing_facts.clone()),
             })
         }
         _ => serde_json::to_vec(&body),
@@ -1720,4 +1764,41 @@ mod tests {
         );
         assert_eq!(response.headers()[RETRY_AFTER], "2");
     }
+}
+
+#[test]
+fn outreach_enrollment_problem_details_keep_only_the_permitted_fields() {
+    use crate::enrollment_contract::{RecipientReason, fixture};
+    let (mut check, enrollment) = fixture();
+    check.recipient.available = false;
+    check.recipient.reason = Some(RecipientReason::Unavailable);
+    check.first_send_at = None;
+    let expected = serde_json::to_value(&check).unwrap();
+    let error = ApiError::OutreachRecipientUnavailable {
+        check: Box::new(check),
+    };
+    let body: serde_json::Value =
+        serde_json::from_slice(&problem_bytes(&error, None, None)).unwrap();
+    assert_eq!(body["status"], 409);
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(body.get(key), Some(value));
+    }
+    let error = ApiError::OutreachEnrollmentActive {
+        enrollment_id: enrollment.id,
+    };
+    let body: serde_json::Value =
+        serde_json::from_slice(&problem_bytes(&error, None, None)).unwrap();
+    assert_eq!(body["enrollment_id"], enrollment.id.to_string());
+    assert!(body.get("recipient").is_none());
+    let error = ApiError::OutreachMissingFact {
+        missing_facts: vec![ats_core::outreach::render::MissingFact {
+            step_id: Default::default(),
+            placeholder: "headline".into(),
+        }],
+    };
+    let body: serde_json::Value =
+        serde_json::from_slice(&problem_bytes(&error, None, None)).unwrap();
+    assert_eq!(body["status"], 422);
+    assert_eq!(body["missing_facts"][0]["placeholder"], "headline");
+    assert_eq!(body["missing_facts"][0].as_object().unwrap().len(), 2);
 }

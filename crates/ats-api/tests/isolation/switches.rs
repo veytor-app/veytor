@@ -164,6 +164,8 @@ pub const SWITCH_STEPS: [(&str, &str); 131] = [
     ("post", CREATE_SEQUENCE),
     ("patch", EDIT_SEQUENCE),
     ("post", PREVIEW_SEQUENCE),
+    ("post", ENROLL),
+    ("post", CANCEL_ENROLLMENT),
     ("post", ACTIVATE_SEQUENCE),
     ("post", ARCHIVE_SEQUENCE),
     ("post", DISMISS_PROSPECT),
@@ -1057,6 +1059,7 @@ impl Caller {
         let values = [
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
+            ("{enrollment_id}", &self.prospect, "prospect"),
             ("{prospect_id}", &self.prospect, "prospect"),
             ("{sequence_id}", &self.sequence, "sequence"),
             ("{job_id}", &self.job, "job"),
@@ -1270,7 +1273,7 @@ async fn run_switch_pass(
                 tenants[caller.index].id
             );
             assert_others_unchanged(&before, &after_digest, &tenants[caller.index], &what);
-            if path == PREVIEW_SEQUENCE {
+            if matches!(path, PREVIEW_SEQUENCE | ENROLL | CANCEL_ENROLLMENT) {
                 assert_eq!(after_digest, before, "preview changed a row: {what}");
             }
             assert_eq!(after, names, "stored names and slugs: {what}");
@@ -1292,6 +1295,9 @@ async fn run_switch_pass(
 const IMPORT_PROFILE: &str = "/v1/business-units/{business_unit_id}/crm/import-profile";
 const UPDATE_PROFILE: &str =
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile";
+const ENROLL: &str = "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments";
+const CANCEL_ENROLLMENT: &str =
+    "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel";
 const ADD_PROSPECT: &str = "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects";
 const CREATE_SEQUENCE: &str =
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences";
@@ -1373,6 +1379,12 @@ async fn switch(
             Some(json!({"name":"Updated introduction"})),
             200,
         ),
+        ("post", ENROLL) => (
+            Auth::Staff,
+            Some(json!({"sequence_id":Caller::id(&caller.sequence, "sequence")})),
+            409,
+        ),
+        ("post", CANCEL_ENROLLMENT) => (Auth::Staff, None, 404),
         ("post", PREVIEW_SEQUENCE) => (
             Auth::Staff,
             Some(json!({"prospect_id": Caller::id(&caller.prospect, "prospect")})),
@@ -2163,6 +2175,13 @@ async fn switch(
                 );
             }
             stored = Some(("outreach_sequences", "id", id));
+        }
+        ("post", ENROLL) => assert_eq!(
+            json["type"], "urn:talvoro:problem:outreach-sending-disabled",
+            "{what}"
+        ),
+        ("post", CANCEL_ENROLLMENT) => {
+            assert_eq!(json["type"], "urn:talvoro:problem:not-found", "{what}")
         }
         ("post", PREVIEW_SEQUENCE) => {
             assert_eq!(json["steps"][0]["footer_included"], true, "{what}");

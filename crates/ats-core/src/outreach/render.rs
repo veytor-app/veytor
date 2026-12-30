@@ -11,7 +11,7 @@ pub struct Facts<'a> {
     pub sender_name: &'a str,
 }
 
-#[derive(serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct FactUse {
     pub placeholder: String,
     pub fact: String,
@@ -22,6 +22,34 @@ pub struct Rendered {
     pub text: Option<String>,
     pub facts_used: Vec<FactUse>,
     pub missing_facts: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub struct MissingFact {
+    #[schema(value_type = String, format = "uuid")]
+    pub step_id: crate::ids::OutreachStepId,
+    pub placeholder: String,
+}
+
+/// Preserve step and parameter order. Invalid templates fail the whole check.
+pub fn missing_facts(steps: &[super::Step], facts: &Facts<'_>) -> Option<Vec<MissingFact>> {
+    let mut missing = Vec::new();
+    for step in steps {
+        let texts = step.subject.iter().chain(&step.body).chain(
+            step.whatsapp_template
+                .iter()
+                .flat_map(|template| &template.parameters),
+        );
+        for text in texts {
+            for placeholder in render(text, facts)?.missing_facts {
+                missing.push(MissingFact {
+                    step_id: step.id,
+                    placeholder,
+                });
+            }
+        }
+    }
+    Some(missing)
 }
 
 fn maximum(name: &str) -> Option<usize> {

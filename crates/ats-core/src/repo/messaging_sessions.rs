@@ -261,13 +261,56 @@ pub(crate) async fn lock_address(
     tx: &mut TenantTx,
     address_hash: &[u8; 32],
 ) -> Result<(), DbError> {
+    lock_key(tx, address_lock_key(address_hash)).await
+}
+
+fn address_lock_key(digest: &[u8; 32]) -> i64 {
     let mut first = [0u8; 8];
-    first.copy_from_slice(&address_hash[..8]);
+    first.copy_from_slice(&digest[..8]);
+    i64::from_be_bytes(first)
+}
+
+async fn lock_key(tx: &mut TenantTx, key: i64) -> Result<(), DbError> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(i64::from_be_bytes(first))
+        .bind(key)
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// Acquire all covered channel keys in signed PostgreSQL order, including both
+/// phone channels even when the sequence uses only one (ADR 0017 B5).
+pub(super) async fn lock_addresses(tx: &mut TenantTx, digests: &[[u8; 32]]) -> Result<(), DbError> {
+    for key in ordered_address_keys(digests) {
+        lock_key(tx, key).await?;
+    }
+    Ok(())
+}
+
+fn ordered_address_keys(digests: &[[u8; 32]]) -> Vec<i64> {
+    let mut keys: Vec<_> = digests.iter().map(address_lock_key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+#[cfg(test)]
+proptest::proptest! {
+    #[test]
+    fn outreach_address_locks_are_signed_sorted_and_deduplicated(
+        whatsapp in proptest::prelude::any::<i64>(),
+        sms in proptest::prelude::any::<i64>(),
+    ) {
+        let digest = |key: i64| {
+            let mut bytes = [0; 32];
+            bytes[..8].copy_from_slice(&key.to_be_bytes());
+            bytes
+        };
+        let keys = ordered_address_keys(&[digest(whatsapp), digest(sms), digest(whatsapp)]);
+        proptest::prop_assert_eq!(keys.first(), Some(&whatsapp.min(sms)));
+        proptest::prop_assert_eq!(keys.last(), Some(&whatsapp.max(sms)));
+        proptest::prop_assert_eq!(keys.len(), if whatsapp == sms { 1 } else { 2 });
+    }
 }
 
 /// A draw of the order sequence of phone proofs (ADR 0010 section 5).

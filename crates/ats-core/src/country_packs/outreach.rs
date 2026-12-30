@@ -6,12 +6,17 @@ pub struct Pack {
     pub citation: &'static str,
     pub email: [&'static str; 2],
     pub sms: [&'static str; 2],
+    contact: [&'static str; 2],
     sources: [&'static str; 2],
 }
 
 pub const PACKS: [Pack; 4] = [
     Pack {
         id: "br",
+        contact: [
+            include_str!("br/outreach/contact_attestation.en-US.txt"),
+            include_str!("br/outreach/contact_attestation.pt-BR.txt"),
+        ],
         sources: [
             include_str!("br/outreach/source_labels.en-US.tsv"),
             include_str!("br/outreach/source_labels.pt-BR.tsv"),
@@ -29,6 +34,10 @@ pub const PACKS: [Pack; 4] = [
     },
     Pack {
         id: "eu",
+        contact: [
+            include_str!("eu/outreach/contact_attestation.en-US.txt"),
+            include_str!("eu/outreach/contact_attestation.pt-BR.txt"),
+        ],
         sources: [
             include_str!("eu/outreach/source_labels.en-US.tsv"),
             include_str!("eu/outreach/source_labels.pt-BR.tsv"),
@@ -46,6 +55,10 @@ pub const PACKS: [Pack; 4] = [
     },
     Pack {
         id: "us",
+        contact: [
+            include_str!("us/outreach/contact_attestation.en-US.txt"),
+            include_str!("us/outreach/contact_attestation.pt-BR.txt"),
+        ],
         sources: [
             include_str!("us/outreach/source_labels.en-US.tsv"),
             include_str!("us/outreach/source_labels.pt-BR.tsv"),
@@ -63,6 +76,10 @@ pub const PACKS: [Pack; 4] = [
     },
     Pack {
         id: "generic",
+        contact: [
+            include_str!("generic/outreach/contact_attestation.en-US.txt"),
+            include_str!("generic/outreach/contact_attestation.pt-BR.txt"),
+        ],
         sources: [
             include_str!("generic/outreach/source_labels.en-US.tsv"),
             include_str!("generic/outreach/source_labels.pt-BR.tsv"),
@@ -114,6 +131,10 @@ impl Pack {
             }
         }
         fallback.expect("outreach source fallback")
+    }
+
+    pub fn contact_attestation(&self, locale: NoticeLocale) -> &'static str {
+        self.contact[usize::from(locale.as_str() == "pt-BR")].trim_end()
     }
 
     pub fn footer(&self, locale: NoticeLocale, sms: bool) -> &'static str {

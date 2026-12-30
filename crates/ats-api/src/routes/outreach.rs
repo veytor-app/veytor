@@ -1628,3 +1628,148 @@ pub async fn preview_sequence(
     }
     Ok(Json(SequencePreview { steps }))
 }
+
+use crate::enrollment_contract::{
+    EnrollRequest, EnrollmentCheck, EnrollmentConflict, EnrollmentMissingFacts, OutreachEnrollment,
+    OutreachEnrollmentList,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollmentQuery {
+    pub sequence_id: OutreachSequenceId,
+}
+
+fn require_enrollment_access(scope: &BusinessUnitScope) -> Result<(), ApiError> {
+    let unit = scope.business_unit.id;
+    scope.ctx.require_in(unit, UnitPermission::OutreachManage)?;
+    scope
+        .ctx
+        .require_in(unit, UnitPermission::CandidatesPiiRead)?;
+    Ok(())
+}
+
+/// Check enrollment availability. Requires outreach.manage and candidates.pii.read.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollment-check", tag = "outreach", operation_id = "enrollmentCheck",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("prospect_id" = String, Path, format = "uuid"), ("sequence_id" = String, Query, format = "uuid")),
+    responses(
+        (status = 200, description = "Check enrollment availability. Requires outreach.manage and candidates.pii.read.", body = EnrollmentCheck),
+        (status = 400, description = "Malformed query.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn enrollment_check(
+    scope: BusinessUnitScope,
+    Path((_, _id)): Path<(String, String)>,
+    Query(_query): Query<EnrollmentQuery>,
+) -> Result<Json<EnrollmentCheck>, ApiError> {
+    require_enrollment_access(&scope)?;
+    Err(ApiError::NotFound)
+}
+
+/// Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session.
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments", tag = "outreach", operation_id = "enrollProspect",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("prospect_id" = String, Path, format = "uuid")),
+    request_body = EnrollRequest,
+    responses(
+        (status = 201, description = "Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session.", body = OutreachEnrollment),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "outreach-recipient-unavailable, outreach-enrollment-active, outreach-sequence-state, job-state-conflict or outreach-sending-disabled.", body = EnrollmentConflict, content_type = "application/problem+json"),
+        (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "outreach-missing-fact or validation-failed.", body = EnrollmentMissingFacts, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn enroll(
+    scope: BusinessUnitScope,
+    Path((_, raw)): Path<(String, String)>,
+    ApiJson(_request): ApiJson<EnrollRequest>,
+) -> Result<(StatusCode, Json<OutreachEnrollment>), ApiError> {
+    require_enrollment_access(&scope)?;
+    scope.ctx.require_user_session()?;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    outreach::prospect(
+        &mut tx,
+        scope.business_unit.id,
+        JobProspectId::from_uuid(parse_id(&raw)?),
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Err(ApiError::OutreachSendingDisabled)
+}
+
+/// Cancel an active enrollment. Requires outreach.manage and a user session.
+#[utoipa::path(
+    post, path = "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel", tag = "outreach", operation_id = "cancelEnrollment",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("enrollment_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Cancel an active enrollment. Requires outreach.manage and a user session.", body = OutreachEnrollment),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 409, description = "The enrollment has already ended.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn cancel_enrollment(
+    scope: BusinessUnitScope,
+    Path((_, _id)): Path<(String, String)>,
+) -> Result<Json<OutreachEnrollment>, ApiError> {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::OutreachManage)?;
+    scope.ctx.require_user_session()?;
+    Err(ApiError::NotFound)
+}
+
+/// Read an enrollment and its timeline. Requires outreach.read.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}", tag = "outreach", operation_id = "getEnrollment",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("enrollment_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Read an enrollment and its timeline. Requires outreach.read.", body = OutreachEnrollment),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn get_enrollment(
+    scope: BusinessUnitScope,
+    Path((_, _id)): Path<(String, String)>,
+) -> Result<Json<OutreachEnrollment>, ApiError> {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
+    Err(ApiError::NotFound)
+}
+
+/// List the candidate's enrollments, newest first. Requires outreach.read.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/outreach-enrollments", tag = "outreach", operation_id = "listEnrollments",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("candidate_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "List the candidate's enrollments, newest first. Requires outreach.read.", body = OutreachEnrollmentList),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    )
+)]
+pub async fn list_enrollments(
+    scope: BusinessUnitScope,
+    Path((_, _id)): Path<(String, String)>,
+) -> Result<Json<OutreachEnrollmentList>, ApiError> {
+    scope
+        .ctx
+        .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
+    Err(ApiError::NotFound)
+}
