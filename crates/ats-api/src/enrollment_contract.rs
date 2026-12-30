@@ -166,13 +166,26 @@ pub struct ActiveEnrollment<'a> {
     pub enrollment_id: OutreachEnrollmentId,
 }
 
-/// The availability fields are present only on outreach-recipient-unavailable.
+/// The check fields accompany outreach-recipient-unavailable. Only
+/// outreach-enrollment-active carries the existing enrollment ID.
 #[derive(Serialize, ToSchema)]
-#[serde(untagged)]
-pub enum EnrollmentConflict<'a> {
-    Unavailable(RecipientUnavailable<'a>),
-    Active(ActiveEnrollment<'a>),
-    Other(ProblemDetails<'a>),
+pub struct EnrollmentConflict<'a> {
+    #[serde(flatten)]
+    pub problem: ProblemDetails<'a>,
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub enrollment_id: Option<OutreachEnrollmentId>,
+    #[schema(nullable = false)]
+    pub recipient: Option<RecipientAvailability>,
+    pub email: Option<ChannelAvailability>,
+    pub phone: Option<ChannelAvailability>,
+    #[schema(nullable = false)]
+    pub missing_facts: Option<Vec<MissingFact>>,
+    #[schema(nullable = false)]
+    pub recipient_timezone: Option<String>,
+    #[schema(nullable = false)]
+    pub recipient_country: Option<String>,
+    #[schema(format = "date-time")]
+    pub first_send_at: Option<String>,
 }
 
 /// A fixed, synthetic example for consumers. Never registered as a route.

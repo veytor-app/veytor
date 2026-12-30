@@ -3882,6 +3882,37 @@
         ],
         "type": "string"
       },
+      "ChannelAvailability": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChannelReason"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "ChannelReason": {
+        "enum": [
+          "no_address",
+          "suppressed",
+          "no_channel_account",
+          "enrolled_elsewhere"
+        ],
+        "type": "string"
+      },
       "Check": {
         "description": "One readiness check result. It never carries the failure's cause.",
         "properties": {
@@ -6103,6 +6134,20 @@
         ],
         "type": "string"
       },
+      "EndReason": {
+        "enum": [
+          "all_steps_sent",
+          "cancelled",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "opted_out_elsewhere",
+          "link_key_revoked",
+          "candidate_erased"
+        ],
+        "type": "string"
+      },
       "EnrollPhone": {
         "additionalProperties": false,
         "description": "The identity statement of a user who checked the person and their phone.",
@@ -6139,6 +6184,207 @@
           "phone_revision"
         ],
         "type": "object"
+      },
+      "EnrollRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "contact_attestation": {
+            "description": "Must be true when a step uses WhatsApp or SMS.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sequence_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sequence_id"
+        ],
+        "type": "object"
+      },
+      "EnrollmentCheck": {
+        "properties": {
+          "email": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChannelAvailability"
+              }
+            ]
+          },
+          "first_send_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing_facts": {
+            "items": {
+              "$ref": "#/components/schemas/MissingFact"
+            },
+            "type": "array"
+          },
+          "phone": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChannelAvailability"
+              }
+            ]
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/RecipientAvailability"
+          },
+          "recipient_country": {
+            "type": "string"
+          },
+          "recipient_timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient",
+          "email",
+          "phone",
+          "missing_facts",
+          "recipient_timezone",
+          "recipient_country",
+          "first_send_at"
+        ],
+        "type": "object"
+      },
+      "EnrollmentConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "email": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChannelAvailability"
+                  }
+                ]
+              },
+              "enrollment_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "first_send_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "missing_facts": {
+                "items": {
+                  "$ref": "#/components/schemas/MissingFact"
+                },
+                "type": "array"
+              },
+              "phone": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChannelAvailability"
+                  }
+                ]
+              },
+              "recipient": {
+                "$ref": "#/components/schemas/RecipientAvailability"
+              },
+              "recipient_country": {
+                "type": "string"
+              },
+              "recipient_timezone": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "The check fields accompany outreach-recipient-unavailable. Only\noutreach-enrollment-active carries the existing enrollment ID."
+      },
+      "EnrollmentMissingFacts": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "missing_facts": {
+                "items": {
+                  "$ref": "#/components/schemas/MissingFact"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "EnrollmentSender": {
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "EnrollmentSequence": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "EnrollmentStatus": {
+        "enum": [
+          "active",
+          "replied",
+          "bounced",
+          "unsubscribed",
+          "completed"
+        ],
+        "type": "string"
       },
       "EnterpriseModule": {
         "description": "An Enterprise module a license can enable.",
@@ -11776,6 +12022,35 @@
         ],
         "type": "object"
       },
+      "MessageChannel": {
+        "enum": [
+          "email",
+          "whatsapp",
+          "sms",
+          "application"
+        ],
+        "type": "string"
+      },
+      "MessageDirection": {
+        "enum": [
+          "outbound",
+          "inbound"
+        ],
+        "type": "string"
+      },
+      "MessageStatus": {
+        "enum": [
+          "scheduled",
+          "sending",
+          "sent",
+          "delivered",
+          "failed",
+          "skipped",
+          "cancelled",
+          "received"
+        ],
+        "type": "string"
+      },
       "MessagingAccount": {
         "description": "A channel account. Never a secret.",
         "properties": {
@@ -11945,6 +12220,22 @@
           }
         ],
         "description": "One value: a count is an integer; a rate or a duration is a string with two decimals, or `null` when its denominator is zero; `text` is a key such as a job's status."
+      },
+      "MissingFact": {
+        "properties": {
+          "placeholder": {
+            "type": "string"
+          },
+          "step_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_id",
+          "placeholder"
+        ],
+        "type": "object"
       },
       "MovePipelineApplication": {
         "additionalProperties": false,
@@ -13264,6 +13555,143 @@
         ],
         "type": "object"
       },
+      "OutcomeCode": {
+        "enum": [
+          "send_failed",
+          "hard_bounce",
+          "missing_fact",
+          "no_channel_account",
+          "suppressed",
+          "opted_out",
+          "opted_out_elsewhere",
+          "address_busy",
+          "replied",
+          "bounced",
+          "unsubscribed",
+          "cancelled_by_staff",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "guardrail_block",
+          "notice_not_given",
+          "template_unchecked",
+          "link_key_revoked",
+          "candidate_erased"
+        ],
+        "type": "string"
+      },
+      "OutreachEnrollment": {
+        "properties": {
+          "candidate_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "end_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EndReason"
+              }
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enrolled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "prospect_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recipient_country": {
+            "type": "string"
+          },
+          "recipient_timezone": {
+            "type": "string"
+          },
+          "replied_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_channel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageChannel"
+              }
+            ]
+          },
+          "sender": {
+            "$ref": "#/components/schemas/EnrollmentSender"
+          },
+          "sequence": {
+            "$ref": "#/components/schemas/EnrollmentSequence"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EnrollmentStatus"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/OutreachTimelineEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "prospect_id",
+          "candidate_id",
+          "job_id",
+          "sequence",
+          "status",
+          "end_reason",
+          "reply_channel",
+          "replied_at",
+          "recipient_timezone",
+          "recipient_country",
+          "sender",
+          "enrolled_at",
+          "ended_at",
+          "timeline"
+        ],
+        "type": "object"
+      },
+      "OutreachEnrollmentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OutreachEnrollment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "OutreachSequence": {
         "properties": {
           "created_at": {
@@ -13314,6 +13742,105 @@
           "findings",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "OutreachTimelineEntry": {
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "$ref": "#/components/schemas/MessageChannel"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/MessageDirection"
+          },
+          "earliest_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "facts_used": {
+            "items": {
+              "$ref": "#/components/schemas/FactUse"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutcomeCode"
+              }
+            ]
+          },
+          "received_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "send_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "step_index": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "step_index",
+          "channel",
+          "status",
+          "outcome_code",
+          "earliest_at",
+          "send_at",
+          "sent_at",
+          "received_at",
+          "subject",
+          "body",
+          "facts_used"
         ],
         "type": "object"
       },
@@ -16289,6 +16816,35 @@
           "sha256"
         ],
         "type": "object"
+      },
+      "RecipientAvailability": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecipientReason"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "RecipientReason": {
+        "enum": [
+          "opted_out",
+          "unavailable"
+        ],
+        "type": "string"
       },
       "RecordPrivacyNotice": {
         "additionalProperties": false,
@@ -27633,6 +28189,97 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/outreach-enrollments": {
+      "get": {
+        "operationId": "listEnrollments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachEnrollmentList"
+                }
+              }
+            },
+            "description": "List the candidate's enrollments, newest first. Requires outreach.read."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "List the candidate's enrollments, newest first. Requires outreach.read.",
+        "tags": [
+          "outreach"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment": {
       "post": {
         "description": "Requires `privacy.manage`. The user states that they checked the person's identity and that the\nperson holds the candidate's current phone, and names the `phone_revision` they saw: a revision\nthat is no longer current answers `409 candidate.phone_changed` and records nothing. Otherwise\nthe phone is enrolled, which lets a phone session opened after this point grant consent (a\nsession opened before never does). The statement is recorded in the audit trail by user and\n`received_via`, never as text and never with the number.",
@@ -38397,6 +39044,198 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}": {
+      "get": {
+        "operationId": "getEnrollment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachEnrollment"
+                }
+              }
+            },
+            "description": "Read an enrollment and its timeline. Requires outreach.read."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "Read an enrollment and its timeline. Requires outreach.read.",
+        "tags": [
+          "outreach"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel": {
+      "post": {
+        "operationId": "cancelEnrollment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachEnrollment"
+                }
+              }
+            },
+            "description": "Cancel an active enrollment. Requires outreach.manage and a user session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The enrollment has already ended."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "Cancel an active enrollment. Requires outreach.manage and a user session.",
+        "tags": [
+          "outreach"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}": {
       "get": {
         "operationId": "getOutreachSequence",
@@ -39414,6 +40253,247 @@
           }
         },
         "summary": "Dismiss a sourced prospect. Requires outreach.manage.",
+        "tags": [
+          "outreach"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollment-check": {
+      "get": {
+        "operationId": "enrollmentCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prospect_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sequence_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentCheck"
+                }
+              }
+            },
+            "description": "Check enrollment availability. Requires outreach.manage and candidates.pii.read."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "Check enrollment availability. Requires outreach.manage and candidates.pii.read.",
+        "tags": [
+          "outreach"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments": {
+      "post": {
+        "operationId": "enrollProspect",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prospect_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutreachEnrollment"
+                }
+              }
+            },
+            "description": "Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentConflict"
+                }
+              }
+            },
+            "description": "outreach-recipient-unavailable, outreach-enrollment-active, outreach-sequence-state, job-state-conflict or outreach-sending-disabled."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate-anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentMissingFacts"
+                }
+              }
+            },
+            "description": "outreach-missing-fact or validation-failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session.",
         "tags": [
           "outreach"
         ]

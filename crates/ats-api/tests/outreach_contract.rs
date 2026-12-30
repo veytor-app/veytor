@@ -1113,6 +1113,10 @@ fn outreach_enrollment_openapi_requires_nullable_fields_and_all_five_operations(
         );
     }
     let schemas = &doc["components"]["schemas"];
+    let conflict = &schemas["EnrollmentConflict"];
+    assert!(conflict["allOf"][1]["properties"]["enrollment_id"].is_object());
+    assert!(conflict["allOf"][1]["properties"]["recipient"].is_object());
+    assert!(conflict["allOf"][1].get("required").is_none());
     for (name, fields) in [
         ("EnrollmentCheck", &["email", "phone", "first_send_at"][..]),
         (
