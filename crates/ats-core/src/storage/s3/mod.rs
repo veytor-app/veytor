@@ -15,6 +15,7 @@
 //! - **Hard delete** lists every version and delete marker of the key and deletes each one by
 //!   version ID, then checks that none is left.
 
+mod multipart;
 mod sigv4;
 mod xml;
 
@@ -188,6 +189,25 @@ impl S3Client {
         headers: &[(&'static str, String)],
         body: Vec<u8>,
     ) -> Result<S3Response, StorageError> {
+        let response = self.request(method, key, query, headers, body).await?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response.bytes().await.map_err(unreachable)?.to_vec();
+        Ok(S3Response {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        key: Option<&str>,
+        query: &[(&str, &str)],
+        headers: &[(&'static str, String)],
+        body: Vec<u8>,
+    ) -> Result<reqwest::Response, StorageError> {
         let path = self.path(key);
         let query = sigv4::canonical_query(query);
         let url = self.url(&path, &query)?;
@@ -213,15 +233,7 @@ impl S3Client {
         for (name, value) in headers {
             request = request.header(HeaderName::from_static(name), value);
         }
-        let response = request.body(body).send().await.map_err(unreachable)?;
-        let status = response.status();
-        let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(unreachable)?.to_vec();
-        Ok(S3Response {
-            status,
-            headers,
-            body,
-        })
+        request.body(body).send().await.map_err(unreachable)
     }
 
     /// A presigned `GET` for `key`, valid for `ttl_secs` from `now`.
@@ -335,7 +347,7 @@ fn describe(key: &ObjectKey, headers: &HeaderMap) -> Result<StoredObject, Storag
 
 /// Objects in one S3 bucket.
 pub struct S3ObjectStore {
-    client: S3Client,
+    client: Arc<S3Client>,
     max_object_bytes: u64,
     clock: Arc<dyn Clock>,
 }
@@ -357,7 +369,7 @@ impl S3ObjectStore {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, StorageError> {
         Ok(Self {
-            client: S3Client::new(settings)?,
+            client: Arc::new(S3Client::new(settings)?),
             max_object_bytes,
             clock,
         })
@@ -442,6 +454,78 @@ impl ObjectStore for S3ObjectStore {
                     Err(unexpected(status))
                 }
             }
+        })
+    }
+
+    fn put_stream<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        kind: ContentKind,
+        limit: u64,
+        stream: super::ObjectStream<'a>,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        Box::pin(multipart::put(
+            self.client.clone(),
+            key,
+            kind,
+            limit,
+            stream,
+        ))
+    }
+
+    fn get_range<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        first: u64,
+        last: u64,
+    ) -> BoxFuture<'a, Result<Vec<u8>, crate::storage::RangeError>> {
+        Box::pin(async move {
+            let end = super::streaming::range_end(first, last)?;
+            let mut response = self
+                .client
+                .request(
+                    Method::GET,
+                    Some(key.as_str()),
+                    &[],
+                    &[("range", format!("bytes={first}-{end}"))],
+                    Vec::new(),
+                )
+                .await?;
+            match response.status() {
+                StatusCode::PARTIAL_CONTENT => {}
+                StatusCode::NOT_FOUND => return Err(StorageError::NotFound.into()),
+                StatusCode::RANGE_NOT_SATISFIABLE => {
+                    return Err(crate::storage::RangeError::Unsatisfiable);
+                }
+                status => return Err(unexpected(status).into()),
+            }
+            let range = response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("bytes "))
+                .ok_or_else(invalid_response)?;
+            let (interval, total) = range.split_once('/').ok_or_else(invalid_response)?;
+            let total = total.parse::<u64>().map_err(|_| invalid_response())?;
+            if first >= total {
+                return Err(invalid_response().into());
+            }
+            let last = end.min(total - 1);
+            if interval != format!("{first}-{last}") {
+                return Err(invalid_response().into());
+            }
+            let len = (last - first + 1) as usize;
+            let mut bytes = Vec::with_capacity(len);
+            while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+                if chunk.len() > len - bytes.len() {
+                    return Err(invalid_response().into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            if bytes.len() != len {
+                return Err(invalid_response().into());
+            }
+            Ok(bytes)
         })
     }
 

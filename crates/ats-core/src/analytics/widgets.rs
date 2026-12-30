@@ -124,6 +124,56 @@ pub enum Widget {
     },
 }
 
+pub(super) fn count_kpi(key: &str, value: i64) -> Widget {
+    Widget::Kpi {
+        key: key.to_owned(),
+        value: MetricValue::Count(value),
+        unit: MeasureUnit::Count,
+        numerator: None,
+        denominator: None,
+    }
+}
+
+/// A share in percent, with the two counts it is made of.
+pub(super) fn rate_kpi(
+    key: &str,
+    value: Option<Decimal2>,
+    numerator: i64,
+    denominator: i64,
+) -> Widget {
+    Widget::Kpi {
+        key: key.to_owned(),
+        value: MetricValue::Decimal(value),
+        unit: MeasureUnit::Percent,
+        numerator: Some(numerator),
+        denominator: Some(denominator),
+    }
+}
+
+pub(super) fn duration(
+    key: &str,
+    unit: MeasureUnit,
+    count: i64,
+    median: Option<Decimal2>,
+    mean: Option<Decimal2>,
+) -> Widget {
+    Widget::Duration {
+        key: key.to_owned(),
+        unit,
+        median,
+        mean,
+        count,
+    }
+}
+
+pub(super) fn breakdown(key: &str, rows: Vec<BreakdownRow>, drillable: bool) -> Widget {
+    Widget::Breakdown {
+        key: key.to_owned(),
+        rows,
+        drillable,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

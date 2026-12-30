@@ -9,13 +9,14 @@ mod privacy;
 use super::{Disclosure, disclosure_version};
 use std::sync::LazyLock;
 
+use super::business_calendar::NO_HOLIDAYS;
 use super::job_rules::{self, JobRuleFiles, PackJobRules, PayTransparencyRule, RuleFile};
 use super::messaging::{MessageFiles, MessageKind};
 use super::privacy::NoticeLocale;
 use super::privacy::PrivacyProfile;
 use super::{
-    ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan, TaxId, TaxIdError,
-    TaxIdKind, TaxIdSubject, dedicated_packs,
+    BusinessCalendar, ContractType, CountryCode, CountryPack, EmploymentType, PackId, PhonePlan,
+    TaxId, TaxIdError, TaxIdKind, TaxIdSubject, dedicated_packs,
 };
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
@@ -121,6 +122,15 @@ pub(super) fn baseline_job_rules() -> &'static PackJobRules {
 }
 
 /// The pack's national phone plans (ADR 0010 section 2).
+static CALENDARS: LazyLock<std::collections::BTreeMap<CountryCode, BusinessCalendar>> =
+    LazyLock::new(|| {
+        super::business_calendar::parse(
+            "generic/outreach/holidays.tsv",
+            include_str!("outreach/holidays.tsv"),
+            &COUNTRIES,
+        )
+    });
+
 static PHONE_PLANS: LazyLock<std::collections::BTreeMap<CountryCode, super::phone::PhonePlan>> =
     LazyLock::new(|| {
         super::phone::parse("generic/phone.tsv", include_str!("phone.tsv"), &COUNTRIES)
@@ -269,6 +279,10 @@ impl CountryPack for GenericPack {
             "offers/esign_disclosure.1.pt-BR.txt"
         );
         &TEXTS
+    }
+
+    fn business_calendar(&self, country: CountryCode) -> &'static BusinessCalendar {
+        CALENDARS.get(&country).unwrap_or(&NO_HOLIDAYS)
     }
 
     fn messaging_files(&self) -> &'static MessageFiles {

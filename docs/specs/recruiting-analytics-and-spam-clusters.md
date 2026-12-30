@@ -436,7 +436,7 @@ Depends on: ATS-004 S1, ATS-003 S3. Delivers the dashboard contract that S4 buil
 
 Depends on: S1, S4 (the pages it extends), ATS-004 S3, ATS-012 S3, ATS-015 S2, ATS-005 S3.
 
-1. The `interviews` dashboard of §7.6 with `feedback_sla_hours` (1 to 336, default 48), reading scorecards through the counts-and-statuses repository only (the pipeline spec's source test still passes unchanged).
+1. The `interviews` dashboard of §7.6 with `feedback_sla_hours` (1 to 336, default 48), reading scorecards through the counts-and-statuses repository only (the pipeline spec's source test still passes; its rules are unchanged, and the new status-only statements are added to its reviewed list).
 2. The `offers` dashboard of §7.7, with expiry derived at `as_of` (tests with the injectable clock: an offer just before and just after `expires_at`, a revived offer, a withdrawn one).
 3. `offer_acceptance_rate` on the Executive dashboard, and `job_boards` on the Sourcing dashboard (§7.5).
 4. The drill-down of §7.9 for the offer funnel and `job_boards`.

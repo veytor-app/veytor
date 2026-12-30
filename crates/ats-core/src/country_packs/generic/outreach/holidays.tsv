@@ -1,0 +1,8 @@
+# No holidays: the countries of this pack have weekends only.
+# Columns: country, rule, observance shift (`-` for none). One tab between columns.
+# Rules: `fixed MM-DD`; `nth <n> <weekday> <month>` (n = -1: the last); `easter <+-days>` (Western);
+# `orthodox_easter <+-days>`; `first_monday_or_friday_first <month>` (the 1st when it is a Friday,
+# else the first Monday); `once YYYY-MM-DD`; a rule may end in `except <year>`.
+# Shifts: `us_observed` (Saturday to Friday, Sunday to Monday); `next_workday` (a weekend holiday
+# also closes the first following day that is neither a weekend day nor a holiday).
+# Sources: see holiday_vectors.tsv.
