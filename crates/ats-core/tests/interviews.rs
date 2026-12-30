@@ -155,19 +155,23 @@ async fn room_turn_claims_are_tenant_scoped_and_allow_at_most_three_transcriptio
     testing::execute_plain(
         &mut tx,
         &format!(
-        "INSERT INTO interview_attempts (id, organization_id, business_unit_id, interview_id, mode,
+            "INSERT INTO interview_attempts (id, organization_id, business_unit_id, interview_id, mode,
             number, status, started_at, deadline_at)
          VALUES ('{attempt}', '{org}', '{unit}', '{room}', 'official', 1, 'in_progress',
                  now(), now() + interval '1 hour')"
-    ),
+        ),
     )
     .await;
-    testing::execute_plain(&mut tx, &format!(
-        "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id, seq, kind,
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id, seq, kind,
             question_id, client_turn_id, text, start_ms, end_ms, created_at, claim_expires_at, claim_count)
          VALUES (gen_random_uuid(), '{org}', '{unit}', '{attempt}', 1, 'answer', 'one',
                  gen_random_uuid(), '', 0, 1, now(), now() + interval '60 seconds', 1)"
-    )).await;
+        ),
+    )
+    .await;
     tx.commit().await.unwrap();
     let (other, _) = testing::create_organization(&pool, "other-room").await;
     let mut foreign = testing::tenant_tx(&pool, other).await;
