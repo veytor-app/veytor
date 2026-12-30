@@ -253,6 +253,7 @@ pub struct OutboundEmail {
     idempotency_key: IdempotencyKey,
     tags: Vec<EmailTag>,
     message_id: Option<String>,
+    frozen_date: Option<jiff::Timestamp>,
     log_delivery_ids: bool,
 }
 
@@ -282,6 +283,7 @@ impl OutboundEmail {
             idempotency_key,
             tags: Vec::new(),
             message_id: None,
+            frozen_date: None,
             log_delivery_ids: true,
         })
     }
@@ -303,6 +305,11 @@ impl OutboundEmail {
     /// Keeps the delivery identifiers out of send logs and debug output.
     pub(crate) fn without_delivery_id_logs(mut self) -> Self {
         self.log_delivery_ids = false;
+        self
+    }
+
+    pub(crate) fn with_frozen_date(mut self, date: jiff::Timestamp) -> Self {
+        self.frozen_date = Some(date);
         self
     }
 

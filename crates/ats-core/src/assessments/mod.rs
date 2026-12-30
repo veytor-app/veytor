@@ -3,6 +3,7 @@
 
 pub mod credential;
 pub mod deadline;
+pub mod delivery;
 pub mod disc;
 pub mod ideal;
 pub mod jobs;
