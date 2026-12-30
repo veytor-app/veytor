@@ -45,7 +45,9 @@ import { SpamReasons, SpamStatusBadge } from "./parts";
 /** The most applications one review rejects (spec §8.6). */
 const MAX_REJECT = 500;
 
-type Notice = { kind: "done"; rejected: number; kept: number } | { kind: "failed"; error: unknown; names: string[] };
+type Notice =
+  | { kind: "done"; rejected: number; kept: number }
+  | { kind: "failed"; error: unknown; stale: string[]; offers: string[] };
 
 export function SpamClusterPage({ cluster }: { cluster: string }) {
   const { unit } = useActiveBusinessUnit();
@@ -88,11 +90,16 @@ function Cluster({ unit, id }: { unit: string; id: string }) {
       setNotice({ kind: "done", rejected: result.rejected.length, kept: result.kept.length });
     },
     onError: (error) => {
-      const refused = new Set(isApiError(error) ? error.refusedApplications : undefined);
+      const reasons = isApiError(error) ? error.refusalReasons : undefined;
+      const namesFor = (ids?: string[]) => {
+        const refused = new Set(ids);
+        return members.filter((member) => refused.has(member.application_id)).map(nameOf);
+      };
       setNotice({
         kind: "failed",
         error,
-        names: members.filter((member) => refused.has(member.application_id)).map(nameOf),
+        stale: namesFor(reasons?.stale),
+        offers: namesFor(reasons?.offers),
       });
       // The members are read again, so the reviewer chooses from what is true now.
       setSelected(new Set());
@@ -409,14 +416,24 @@ function ReviewNotice({ notice }: { notice: Notice }) {
     );
   }
   return (
-    <p className="bg-warning-subtle mb-4 rounded-xl border p-4 text-sm" data-testid="spam-review-error">
-      {t(reviewError(notice.error))}
-      {notice.names.length > 0 ? (
-        <span className="font-semibold">
-          {" "}
-          <bdi {...USER_CONTENT}>{notice.names.join(", ")}</bdi>
-        </span>
-      ) : null}
-    </p>
+    <div className="bg-warning-subtle mb-4 rounded-xl border p-4 text-sm" data-testid="spam-review-error">
+      {notice.stale.length === 0 && notice.offers.length === 0 && t(reviewError(notice.error))}
+      {notice.stale.length > 0 && (
+        <p data-testid="spam-review-stale">
+          {t("spam.errors.stageConflict")}{" "}
+          <bdi className="font-semibold" {...USER_CONTENT}>
+            {notice.stale.join(", ")}
+          </bdi>
+        </p>
+      )}
+      {notice.offers.length > 0 && (
+        <p data-testid="spam-review-offers">
+          {t("spam.errors.offerLive")}{" "}
+          <bdi className="font-semibold" {...USER_CONTENT}>
+            {notice.offers.join(", ")}
+          </bdi>
+        </p>
+      )}
+    </div>
   );
 }

@@ -157,6 +157,26 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
       { type: "urn:talvoro:problem:offer-live", offers: [{ application_id: id(2) }] },
       "Bernardo Exemplo dos Santos",
     );
+    const stale = page.getByTestId("spam-review-stale");
+    const offers = page.getByTestId("spam-review-offers");
+    await expect(stale).toHaveCount(0);
+    await expect(offers).toContainText(app.t("spam.errors.offerLive"));
+    await refuse(
+      409,
+      {
+        type: "urn:talvoro:problem:stage-conflict",
+        items: [1, 2].map((index) => ({ application_id: id(index), current_stage_id: id(201), revision: 2 })),
+        offers: [{ application_id: id(2) }, { application_id: id(3) }],
+      },
+      app.t("spam.errors.stageConflict"),
+    );
+    await expect(stale).toContainText("Alexandra Example-Montgomery, Bernardo Exemplo dos Santos");
+    await expect(offers).toContainText(app.t("spam.errors.offerLive"));
+    await expect(offers).toContainText(`Bernardo Exemplo dos Santos, ${app.t("pipeline.maskedCandidate")}`);
+    await expect(stale).not.toContainText(app.t("pipeline.maskedCandidate"));
+    await expect(offers).not.toContainText("Alexandra Example-Montgomery");
+    await fits(page, "mixed-refusal", (file) => info.outputPath(file));
+    expect(await findContrastFailures(page)).toEqual([]);
     await refuse(410, { type: "urn:talvoro:problem:candidate-anonymized" }, app.t("spam.errors.anonymized"));
     expect(reviews[0]).toMatchObject({ decision: "confirm_spam", revision: 4 });
     expect(reviews[0]?.reject).toHaveLength(3);
@@ -168,7 +188,7 @@ test("the spam pages keep the reviewer's place through every refusal", async ({ 
     await dismiss.click();
     await confirm();
     await expect(page.getByTestId("spam-cluster-gone")).toContainText(app.t("spam.cluster.gone.title"));
-    expect(reviews).toHaveLength(5);
+    expect(reviews).toHaveLength(6);
     expect(reviews.at(-1)).toEqual({ decision: "dismiss", revision: 4, reject: [] });
   } finally {
     await owner.dispose();
