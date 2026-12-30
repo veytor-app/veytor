@@ -722,3 +722,31 @@ fn postgres_search_matches_the_linear_reference() {
         .unwrap();
     runtime.block_on(pool.close());
 }
+
+#[tokio::test]
+async fn synthesis_enqueue_is_transactional_and_role_correction_replaces_pending_work() {
+    use ats_core::interviews::synthesis::enqueue;
+    use ats_core::jobs::drafts::AttributeInput;
+    use ats_core::scorecards::templates;
+
+    let (_db, pool, org, _, access, upload, now, job) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    templates::put(&mut tx, access.unit, job, upload.stage, vec![AttributeInput {
+        id: None, name: "Design".into(), description: String::new(), criterion_id: None,
+    }], now).await.unwrap();
+    let id = transcripts::create(&mut tx, access, &upload, &|| now).await.unwrap();
+    let roles = [("Alex", SpeakerRole::Candidate), ("Lee", SpeakerRole::Interviewer)];
+    transcripts::set_roles(&mut tx, access, id, &roles, &|| now).await.unwrap();
+    let first = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
+    let repeated = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
+    assert_eq!(first, repeated);
+    let corrected = [("Alex", SpeakerRole::Interviewer), ("Lee", SpeakerRole::Candidate)];
+    transcripts::set_roles(&mut tx, access, id, &corrected, &|| now).await.unwrap();
+    let next = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
+    assert_ne!(first, next);
+    assert_eq!(testing::count_rows(&mut tx, "interview_syntheses").await, 1);
+    tx.rollback().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_eq!(testing::count_rows(&mut tx, "interview_syntheses").await, 0);
+    assert_eq!(testing::system_scalar(&pool, "SELECT count(*)::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize'").await, "0");
+}
