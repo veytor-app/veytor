@@ -45,6 +45,27 @@ const RECORD_RETRY_PAUSES: [Duration; 3] = [
     Duration::from_secs(2),
 ];
 
+/// Writes the record of a send. When `retry` is set, a write that fails is
+/// tried again after each of [`RECORD_RETRY_PAUSES`].
+pub(crate) async fn record_send<T, E, Fut>(
+    retry: bool,
+    mut write: impl FnMut() -> Fut,
+) -> Result<T, E>
+where
+    Fut: Future<Output = Result<T, E>> + Send,
+{
+    let mut pauses =
+        RECORD_RETRY_PAUSES
+            .into_iter()
+            .take(if retry { RECORD_RETRY_PAUSES.len() } else { 0 });
+    loop {
+        match (write().await, pauses.next()) {
+            (Err(_), Some(pause)) => tokio::time::sleep(pause).await,
+            (written, _) => return written,
+        }
+    }
+}
+
 /// What a delivery needs besides the database.
 pub struct Settings<'a> {
     pub session: Services<'a>,
@@ -123,29 +144,20 @@ pub async fn deliver(
         .unwrap_or(Err(SendFailure::Retryable));
 
     // A retryable failure sends again anyway, so only the other results are worth another try.
-    let mut pauses = RECORD_RETRY_PAUSES
-        .iter()
-        .filter(|_| !matches!(result, Err(SendFailure::Retryable)));
-    loop {
-        let written = async {
-            let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
-            let outcome = record(
-                &mut tx,
-                settings,
-                input.message_id,
-                &claimed,
-                result.as_ref(),
-            )
-            .await?;
-            tx.commit().await?;
-            Ok::<_, DbError>(outcome)
-        }
-        .await;
-        match (written, pauses.next()) {
-            (Err(_), Some(pause)) => tokio::time::sleep(*pause).await,
-            (written, _) => return written,
-        }
-    }
+    record_send(!matches!(result, Err(SendFailure::Retryable)), || async {
+        let mut tx = TenantTx::begin_guarded(pool, &scope, settings.lock_timeout).await?;
+        let outcome = record(
+            &mut tx,
+            settings,
+            input.message_id,
+            &claimed,
+            result.as_ref(),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(outcome)
+    })
+    .await
 }
 
 fn invalid(what: &'static str) -> DbError {
@@ -236,7 +248,7 @@ async fn claim(
         return done(Outcome::Retry);
     };
     let account = match account_id {
-        Some(id) => Some(account(tx, settings, id).await?),
+        Some(id) => Some(account(tx, settings.secret_keys, id).await?),
         None => None,
     };
     let address_hash = facts
@@ -301,9 +313,9 @@ async fn claim(
 }
 
 /// The account with its secrets decrypted.
-async fn account(
+pub(crate) async fn account(
     tx: &mut TenantTx,
-    settings: &Settings<'_>,
+    secret_keys: Option<&SecretKeys>,
     id: ChannelAccountId,
 ) -> Result<ChannelAccount, DbError> {
     let stored = repo::messaging_accounts::get(tx, id)
@@ -311,7 +323,7 @@ async fn account(
         .ok_or_else(|| invalid("account"))?;
     let organization = tx.organization_id();
     let open = |column, value: &[u8]| {
-        decrypt_secret(settings.secret_keys, organization, column, value)
+        decrypt_secret(secret_keys, organization, column, value)
             .map_err(|err: SecretError| DbError::Query(Box::new(err)))
     };
     Ok(ChannelAccount {

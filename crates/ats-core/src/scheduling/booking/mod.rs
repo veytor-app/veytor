@@ -12,6 +12,7 @@ pub mod jobs;
 pub mod link;
 pub mod links;
 pub mod messages;
+pub mod messaging;
 pub(crate) mod notices;
 pub mod offer;
 pub(crate) mod privacy;

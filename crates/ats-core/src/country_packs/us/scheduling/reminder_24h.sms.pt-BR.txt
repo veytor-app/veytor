@@ -1,0 +1,1 @@
+Sua entrevista para {job_title} é em 24 horas: {start_local}. Link do vídeo: {video_link}
