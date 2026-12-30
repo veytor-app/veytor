@@ -702,6 +702,58 @@ async fn check_foreign_staff(identities: Vec<(u128, u128)>) {
 }
 
 #[tokio::test]
+async fn changed_link_key_cannot_reuse_a_frozen_invitation() {
+    use ats_core::assessments::{
+        credential::AssessmentLinkKey,
+        delivery::{Delivery, Outcome, Route},
+    };
+    use ats_core::email::{EmailError, RecordingEmailSender};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let key = AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let replacement = AssessmentLinkKey::parse(&format!("{}A", "B".repeat(42))).unwrap();
+    let sender = std::sync::Arc::new(RecordingEmailSender::new());
+    let route = Route::for_test("test-account", "sender@example.test", sender.clone());
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let job = ats_core::queue::AssessmentInvitation {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: 1,
+    };
+    sender.fail_next(EmailError::Unavailable);
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Retry);
+    let changed = Delivery {
+        key: Some(&replacement),
+        ..delivery
+    };
+    assert_eq!(changed.deliver(job).await.unwrap(), Outcome::Failed);
+    assert!(sender.sent().is_empty());
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Stale);
+    let mut tx = fixture.transaction().await;
+    fixture.staff().resend(&mut tx, id, None).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        changed
+            .deliver(ats_core::queue::AssessmentInvitation {
+                link_version: 2,
+                ..job
+            })
+            .await
+            .unwrap(),
+        Outcome::Sent
+    );
+    assert_eq!(sender.sent().len(), 1);
+}
+
+#[tokio::test]
 async fn invitation_retry_freezes_the_request_and_resend_fences_the_old_version() {
     use ats_core::assessments::delivery::{Delivery, Outcome, Route};
     use ats_core::email::{EmailError, RecordingEmailSender};
