@@ -880,6 +880,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/outreach-enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the candidate's enrollments, newest first. Requires outreach.read. */
+        get: operations["listEnrollments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/phone-enrollment": {
         parameters: {
             query?: never;
@@ -2295,6 +2312,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an enrollment and its timeline. Requires outreach.read. */
+        get: operations["getEnrollment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel an active enrollment. Requires outreach.manage and a user session. */
+        post: operations["cancelEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}": {
         parameters: {
             query?: never;
@@ -2432,6 +2483,40 @@ export interface paths {
         put?: never;
         /** Dismiss a sourced prospect. Requires outreach.manage. */
         post: operations["dismissProspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollment-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check enrollment availability. Requires outreach.manage and candidates.pii.read. */
+        get: operations["enrollmentCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session. */
+        post: operations["enrollProspect"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5986,6 +6071,12 @@ export interface components {
         };
         /** @enum {string} */
         Channel: "email" | "sms" | "whatsapp";
+        ChannelAvailability: {
+            available: boolean;
+            reason: null | components["schemas"]["ChannelReason"];
+        };
+        /** @enum {string} */
+        ChannelReason: "no_address" | "suppressed" | "no_channel_account" | "enrolled_elsewhere";
         /** @description One readiness check result. It never carries the failure's cause. */
         Check: {
             /** @description The dependency checked: `database`, `migrations`, or `storage` (when configured). */
@@ -6819,6 +6910,59 @@ export interface components {
              */
             received_via: string;
         };
+        EnrollRequest: {
+            /** @description Must be true when a step uses WhatsApp or SMS. */
+            contact_attestation?: boolean | null;
+            /** Format: uuid */
+            sequence_id: string;
+            timezone?: string | null;
+        };
+        EnrollmentCheck: {
+            email: null | components["schemas"]["ChannelAvailability"];
+            /** Format: date-time */
+            first_send_at: string | null;
+            missing_facts: components["schemas"]["MissingFact"][];
+            phone: null | components["schemas"]["ChannelAvailability"];
+            recipient: components["schemas"]["RecipientAvailability"];
+            recipient_country: string;
+            recipient_timezone: string;
+        };
+        /**
+         * @description The check fields accompany outreach-recipient-unavailable. Only
+         *     outreach-enrollment-active carries the existing enrollment ID.
+         */
+        EnrollmentConflict: components["schemas"]["ProblemDetails"] & {
+            email?: null | components["schemas"]["ChannelAvailability"];
+            /** Format: uuid */
+            enrollment_id?: string;
+            /** Format: date-time */
+            first_send_at?: string | null;
+            missing_facts?: components["schemas"]["MissingFact"][];
+            phone?: null | components["schemas"]["ChannelAvailability"];
+            recipient?: components["schemas"]["RecipientAvailability"];
+            recipient_country?: string;
+            recipient_timezone?: string;
+        };
+        /**
+         * @description Staff response for an enrollment end reason. Unit readers see the generic reason for hidden stops.
+         * @enum {string}
+         */
+        EnrollmentEndReasonResponse: "all_steps_sent" | "cancelled" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "opted_out_elsewhere" | "link_key_revoked" | "candidate_erased" | "recipient_unavailable";
+        EnrollmentMissingFacts: components["schemas"]["ProblemDetails"] & {
+            missing_facts?: components["schemas"]["MissingFact"][];
+        };
+        EnrollmentSender: {
+            display_name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        EnrollmentSequence: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @enum {string} */
+        EnrollmentStatus: "active" | "replied" | "bounced" | "unsubscribed" | "completed";
         /**
          * @description An Enterprise module a license can enable.
          * @enum {string}
@@ -8511,6 +8655,17 @@ export interface components {
              */
             role: components["schemas"]["BusinessUnitRoleName"];
         };
+        /** @enum {string} */
+        MessageChannel: "email" | "whatsapp" | "sms" | "application";
+        /** @enum {string} */
+        MessageDirection: "outbound" | "inbound";
+        /**
+         * @description Staff response for a timeline outcome. Unit readers see the generic reason for hidden stops.
+         * @enum {string}
+         */
+        MessageOutcomeCodeResponse: "send_failed" | "hard_bounce" | "missing_fact" | "no_channel_account" | "suppressed" | "opted_out" | "opted_out_elsewhere" | "address_busy" | "replied" | "bounced" | "unsubscribed" | "cancelled_by_staff" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "guardrail_block" | "notice_not_given" | "template_unchecked" | "link_key_revoked" | "candidate_erased" | "recipient_unavailable";
+        /** @enum {string} */
+        MessageStatus: "scheduled" | "sending" | "sent" | "delivered" | "failed" | "skipped" | "cancelled" | "received";
         /** @description A channel account. Never a secret. */
         MessagingAccount: {
             /** @description `whatsapp_cloud` or `twilio`. */
@@ -8578,6 +8733,11 @@ export interface components {
         };
         /** @description One value: a count is an integer; a rate or a duration is a string with two decimals, or `null` when its denominator is zero; `text` is a key such as a job's status. */
         MetricValue: number | string | null;
+        MissingFact: {
+            placeholder: string;
+            /** Format: uuid */
+            step_id: string;
+        };
         MovePipelineApplication: {
             /**
              * Format: int64
@@ -8973,6 +9133,33 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
+        OutreachEnrollment: {
+            /** Format: uuid */
+            candidate_id: string;
+            end_reason: null | components["schemas"]["EnrollmentEndReasonResponse"];
+            /** Format: date-time */
+            ended_at: string | null;
+            /** Format: date-time */
+            enrolled_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            /** Format: uuid */
+            prospect_id: string;
+            recipient_country: string;
+            recipient_timezone: string;
+            /** Format: date-time */
+            replied_at: string | null;
+            reply_channel: null | components["schemas"]["MessageChannel"];
+            sender: components["schemas"]["EnrollmentSender"];
+            sequence: components["schemas"]["EnrollmentSequence"];
+            status: components["schemas"]["EnrollmentStatus"];
+            timeline: components["schemas"]["OutreachTimelineEntry"][];
+        };
+        OutreachEnrollmentList: {
+            items: components["schemas"]["OutreachEnrollment"][];
+        };
         OutreachSequence: {
             /** Format: date-time */
             created_at: string;
@@ -8987,6 +9174,29 @@ export interface components {
             steps: components["schemas"]["Step"][];
             /** Format: date-time */
             updated_at: string;
+        };
+        OutreachTimelineEntry: {
+            body: string | null;
+            channel: components["schemas"]["MessageChannel"];
+            direction: components["schemas"]["MessageDirection"];
+            /** Format: date-time */
+            earliest_at: string | null;
+            facts_used: components["schemas"]["FactUse"][] | null;
+            /** Format: uuid */
+            id: string;
+            outcome_code: null | components["schemas"]["MessageOutcomeCodeResponse"];
+            /** Format: date-time */
+            received_at: string | null;
+            /** Format: date-time */
+            send_at: string | null;
+            /** @description True only for an inbound email from a different address than the enrollment destination. */
+            sender_differs: boolean;
+            /** Format: date-time */
+            sent_at: string | null;
+            status: components["schemas"]["MessageStatus"];
+            /** Format: int32 */
+            step_index: number | null;
+            subject: string | null;
         };
         PanelInput: {
             user_ids: string[];
@@ -9977,6 +10187,12 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        RecipientAvailability: {
+            available: boolean;
+            reason: null | components["schemas"]["RecipientReason"];
+        };
+        /** @enum {string} */
+        RecipientReason: "opted_out" | "unavailable";
         /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
         RecordPrivacyNotice: {
             /** Format: date */
@@ -15716,6 +15932,74 @@ export interface operations {
                 };
             };
             /** @description Service Unavailable. For `service-unavailable` the candidate's record stayed locked by another change: nothing was done; retry the request. For `outcome-unknown` the connection was lost while saving: the export may be recorded. Do not repeat the request blindly; read the privacy request register first. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listEnrollments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List the candidate's enrollments, newest first. Requires outreach.read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachEnrollmentList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -23360,6 +23644,151 @@ export interface operations {
             };
         };
     };
+    getEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                enrollment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read an enrollment and its timeline. Requires outreach.read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachEnrollment"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                enrollment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancel an active enrollment. Requires outreach.manage and a user session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachEnrollment"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The enrollment has already ended. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getOutreachSequence: {
         parameters: {
             query?: never;
@@ -24110,6 +24539,211 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    enrollmentCheck: {
+        parameters: {
+            query: {
+                sequence_id: string;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                prospect_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Check enrollment availability. Requires outreach.manage and candidates.pii.read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrollmentCheck"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    enrollProspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                prospect_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrollRequest"];
+            };
+        };
+        responses: {
+            /** @description Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachEnrollment"];
+                };
+            };
+            /** @description Malformed JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description outreach-recipient-unavailable, outreach-enrollment-active, outreach-sequence-state, job-state-conflict or outreach-sending-disabled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["EnrollmentConflict"];
+                };
+            };
+            /** @description candidate-anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported media type. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description outreach-missing-fact or validation-failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["EnrollmentMissingFacts"];
                 };
             };
             /** @description Internal Error: the server could not complete the request. */

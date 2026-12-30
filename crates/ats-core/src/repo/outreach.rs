@@ -388,3 +388,24 @@ pub async fn import_retry_after(
         )
     }))
 }
+
+/// Lock the current addresses together after candidate locks and before enrollment locks.
+pub async fn lock_addresses(
+    tx: &mut TenantTx,
+    key: &crate::messaging::hash_key::HashKey,
+    email: Option<&str>,
+    phone: Option<&str>,
+) -> Result<(), DbError> {
+    use crate::messaging::ChannelKind;
+    let organization = tx.organization_id();
+    let mut digests = Vec::with_capacity(3);
+    if let Some(email) = email {
+        digests.push(key.address_digest(organization, ChannelKind::Email, email));
+    }
+    if let Some(phone) = phone {
+        for channel in [ChannelKind::Whatsapp, ChannelKind::Sms] {
+            digests.push(key.address_digest(organization, channel, phone));
+        }
+    }
+    super::messaging_sessions::lock_addresses(tx, &digests).await
+}

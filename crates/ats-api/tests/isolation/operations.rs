@@ -1623,6 +1623,53 @@ fn plans(
             "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
             None,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollment-check",
+        ) => outreach_foreign(
+            "GET",
+            &format!(
+                "/prospects/{}/enrollment-check?sequence_id={}",
+                target.pipeline.application_id, target.pipeline.transition_id
+            ),
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments") => {
+            outreach_foreign(
+                "POST",
+                &format!("/prospects/{}/enrollments", target.pipeline.application_id),
+                Some(json!({"sequence_id":target.pipeline.transition_id})),
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel",
+        ) => outreach_foreign(
+            "POST",
+            &format!(
+                "/outreach-enrollments/{}/cancel",
+                target.pipeline.candidate_id
+            ),
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}") => {
+            outreach_foreign(
+                "GET",
+                &format!("/outreach-enrollments/{}", target.pipeline.candidate_id),
+                None,
+            )
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/outreach-enrollments",
+        ) => outreach_foreign(
+            "GET",
+            &format!(
+                "/candidates/{}/outreach-enrollments",
+                target.pipeline.candidate_id
+            ),
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => outreach_foreign(
             "POST",
             "/crm/import-profile",
@@ -3212,6 +3259,7 @@ async fn run_case(
                                 .has_in(unit, UnitPermission::CandidatesPiiRead)
                     });
             let outreach = path.contains("/outreach-sequences")
+                || path.contains("/outreach-enrollments")
                 || path.ends_with("/sourcing-profile")
                 || path.contains("/prospects")
                 || path.ends_with("/crm/import-profile");
@@ -3224,7 +3272,9 @@ async fn run_case(
                         let permissions = Permissions::for_user(caller.role, &caller.memberships);
                         let permission = if path.ends_with("/sourcing-profile") && method == "get" {
                             UnitPermission::CandidatesRead
-                        } else if method == "get" || path.ends_with("/preview") {
+                        } else if method == "get" && !path.ends_with("/enrollment-check")
+                            || path.ends_with("/preview")
+                        {
                             UnitPermission::OutreachRead
                         } else {
                             UnitPermission::OutreachManage
@@ -3234,6 +3284,8 @@ async fn run_case(
                                 != Some(&BusinessUnitRole::ClientReviewer)
                             && (!permissions.has_in(unit, permission)
                                 || (path.ends_with("/preview")
+                                    || path.ends_with("/enrollment-check")
+                                    || path.ends_with("/enrollments")
                                     || path.ends_with("/sourcing-profile") && method == "get")
                                     && !permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
                     });
@@ -4071,6 +4123,8 @@ fn check(seed: u64, cases: u32) {
         "job_prospects",
         "outreach_sequences",
         "outreach_link_key_revocations",
+        "outreach_enrollments",
+        "outreach_messages",
         "ai_audit_chain_heads",
         "ai_audit_payloads",
         "ai_scoring_audit_logs",

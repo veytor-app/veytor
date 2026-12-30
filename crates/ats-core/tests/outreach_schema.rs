@@ -45,7 +45,7 @@ async fn outreach_tables_force_tenant_isolation() {
            AND c.relrowsecurity AND c.relforcerowsecurity
            AND p.polname = 'tenant_isolation'
            AND c.relname IN ('candidate_sourcing_profiles', 'job_prospects',
-                             'outreach_sequences', 'outreach_link_key_revocations')
+                             'outreach_sequences', 'outreach_link_key_revocations', 'outreach_enrollments', 'outreach_messages')
          ORDER BY c.relname",
     )
     .fetch_all(&pool)
@@ -56,8 +56,96 @@ async fn outreach_tables_force_tenant_isolation() {
         [
             "candidate_sourcing_profiles",
             "job_prospects",
+            "outreach_enrollments",
             "outreach_link_key_revocations",
+            "outreach_messages",
             "outreach_sequences",
         ]
     );
+}
+
+#[test]
+fn outreach_enrollment_uses_all_parameters_without_exposing_values() {
+    use ats_core::outreach::{Channel, Step, WhatsAppTemplate, render::Facts};
+    let step = Step {
+        id: Default::default(),
+        channel: Channel::Whatsapp,
+        wait_days: 0,
+        body: None,
+        subject: None,
+        whatsapp_template: Some(WhatsAppTemplate {
+            name: "intro".into(),
+            language: "en_US".into(),
+            parameters: vec![
+                "{first_name}".into(),
+                "{current_title}".into(),
+                "{skill}".into(),
+                "{headline|Hello}".into(),
+            ],
+        }),
+    };
+    let facts = Facts {
+        full_name: "Private Name",
+        ..Default::default()
+    };
+    let missing = ats_core::outreach::render::missing_facts(&[step], &facts).unwrap();
+    assert_eq!(missing.len(), 2);
+    assert_eq!(missing[0].placeholder, "current_title");
+    assert_eq!(missing[1].placeholder, "skill");
+    assert_eq!(missing[0].step_id, missing[1].step_id);
+}
+
+#[test]
+fn outreach_attestation_is_localized_for_every_pack() {
+    use ats_core::country_packs::{NoticeLocale, outreach::PACKS};
+    for pack in PACKS {
+        let english = pack.contact_attestation(NoticeLocale::parse("en-US").unwrap());
+        let portuguese = pack.contact_attestation(NoticeLocale::parse("pt-BR").unwrap());
+        assert!(english.contains("agreed") && portuguese.contains("concordou"));
+        assert!(!english.contains(['{', '}']) && !portuguese.contains(['{', '}']));
+    }
+}
+
+#[tokio::test]
+async fn outreach_enrollment_indexes_cover_active_owners_and_provider_digests() {
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname='public'
+          AND tablename IN ('outreach_enrollments','outreach_messages')
+          AND indexdef LIKE 'CREATE UNIQUE INDEX% WHERE %' ORDER BY indexname",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(indexes.len(), 4);
+    for (index, columns, predicate) in [
+        (
+            &indexes[0],
+            "organization_id, business_unit_id, candidate_id",
+            "active",
+        ),
+        (
+            &indexes[1],
+            "organization_id, email_hash",
+            "email_hash IS NOT NULL",
+        ),
+        (
+            &indexes[2],
+            "organization_id, phone_hash",
+            "phone_hash IS NOT NULL",
+        ),
+        (
+            &indexes[3],
+            "organization_id, channel, direction, provider_message_hash",
+            "provider_message_hash IS NOT NULL",
+        ),
+    ] {
+        assert!(
+            index.contains(columns) && index.contains(predicate),
+            "{index}"
+        );
+    }
+    assert!(indexes[..3].iter().all(|index| index.contains("active")));
 }

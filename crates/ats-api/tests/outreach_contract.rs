@@ -106,6 +106,21 @@ async fn outreach_never_crosses_tenants_with_a_valid_local_job_or_sequence() {
     for (method, path, body) in [
         (
             "POST",
+            format!("{root}/prospects/{prospect}/enrollments"),
+            Some(json!({"sequence_id":sequence})),
+        ),
+        (
+            "GET",
+            format!("{root}/prospects/{prospect}/enrollment-check?sequence_id={sequence}"),
+            None,
+        ),
+        (
+            "GET",
+            format!("{root}/candidates/{candidate}/outreach-enrollments"),
+            None,
+        ),
+        (
+            "POST",
             format!("{root}/jobs/{}/prospects", own.job),
             Some(json!({"candidate_id":candidate})),
         ),
@@ -842,5 +857,344 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
             audit.iter().all(|row| !row.contains(text)),
             "audit exposed template text"
         );
+    }
+}
+
+#[test]
+fn outreach_enrollment_fixture_round_trips_the_documented_wire_contract() {
+    use ats_api::enrollment_contract::{EnrollRequest, EnrollmentCheck, OutreachEnrollment};
+    let (check, enrollment) = ats_api::enrollment_contract::fixture();
+    let check = serde_json::to_value(check).unwrap();
+    assert_eq!(check["recipient"], json!({"available":true,"reason":null}));
+    assert_eq!(check["email"], check["recipient"]);
+    assert_eq!(check["phone"], Value::Null);
+    assert_eq!(check["missing_facts"], json!([]));
+    assert_eq!(check["first_send_at"], "2027-01-04T14:00:00Z");
+    let decoded: EnrollmentCheck = serde_json::from_value(check.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), check);
+    let enrollment = serde_json::to_value(enrollment).unwrap();
+    assert_eq!(enrollment["status"], "active");
+    assert_eq!(enrollment["timeline"][0]["status"], "scheduled");
+    assert_eq!(enrollment["timeline"][0]["sender_differs"], false);
+    let reply = json!({
+        "id": "00000000-0000-0000-0000-000000000008",
+        "direction": "inbound", "step_index": null, "channel": "email", "status": "received",
+        "sender_differs": true, "outcome_code": null, "earliest_at": null, "send_at": null,
+        "sent_at": null, "received_at": "2027-01-04T15:00:00Z", "subject": null,
+        "body": "Thank you", "facts_used": null
+    });
+    let decoded: ats_api::enrollment_contract::OutreachTimelineEntry =
+        serde_json::from_value(reply.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), reply);
+    assert!(!enrollment.to_string().contains("reply_sender_hash"));
+    assert_eq!(enrollment["timeline"][0]["send_at"], check["first_send_at"]);
+    assert_eq!(
+        enrollment["timeline"][0]["facts_used"],
+        json!([{"placeholder":"first_name","fact":"full_name"}])
+    );
+    for field in ["reply_channel", "replied_at", "end_reason", "ended_at"] {
+        assert!(enrollment.get(field).unwrap().is_null());
+    }
+    let decoded: OutreachEnrollment = serde_json::from_value(enrollment.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), enrollment);
+    let mut hidden = enrollment.clone();
+    hidden["status"] = json!("completed");
+    hidden["ended_at"] = json!("2027-01-04T13:00:00Z");
+    hidden["end_reason"] = json!("recipient_unavailable");
+    hidden["timeline"][0]["status"] = json!("cancelled");
+    hidden["timeline"][0]["outcome_code"] = json!("recipient_unavailable");
+    let decoded: OutreachEnrollment = serde_json::from_value(hidden.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), hidden);
+    assert!(
+        serde_json::from_value::<ats_core::outreach::EndReason>(hidden["end_reason"].clone())
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ats_core::outreach::OutcomeCode>(
+            hidden["timeline"][0]["outcome_code"].clone()
+        )
+        .is_err()
+    );
+    let request = json!({"sequence_id":enrollment["sequence"]["id"],"contact_attestation":true,"timezone":"America/New_York"});
+    let decoded: EnrollRequest = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), request);
+    assert!(serde_json::from_value::<EnrollRequest>(json!({"sequence_id":enrollment["sequence"]["id"],"sender_user_id":enrollment["sender"]["user_id"]})).is_err());
+}
+
+#[tokio::test]
+async fn outreach_enrollment_operations_fail_closed_without_writes() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "disabled-enrollment").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let profile = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com"})),
+    )
+    .await;
+    assert_eq!(profile.status, 201, "{}", profile.text);
+    let prospect = profile.json()["prospect"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let id = uuid::Uuid::new_v4();
+    let key = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &opened.owner,
+        Some(json!({"name":"Enrollment reader","grant":{"role":"admin"}})),
+    )
+    .await;
+    assert_eq!(key.status, 201, "{}", key.text);
+    let key = key.json()["key"].as_str().unwrap().to_owned();
+    for (method, path, body, status) in [
+        (
+            "GET",
+            format!("/prospects/{prospect}/enrollment-check?sequence_id={id}"),
+            None,
+            404,
+        ),
+        (
+            "POST",
+            format!("/prospects/{prospect}/enrollments"),
+            Some(json!({"sequence_id":id})),
+            409,
+        ),
+        (
+            "POST",
+            format!("/outreach-enrollments/{id}/cancel"),
+            None,
+            404,
+        ),
+        ("GET", format!("/outreach-enrollments/{id}"), None, 404),
+        (
+            "GET",
+            format!("/candidates/{id}/outreach-enrollments"),
+            None,
+            404,
+        ),
+    ] {
+        let path = format!("{root}{path}");
+        let response = call(&app.router, method, &path, &opened.owner, body.clone()).await;
+        assert_eq!(response.status, status, "{}", response.text);
+        if status == 409 {
+            assert!(
+                response.json()["type"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(":outreach-sending-disabled")
+            );
+        }
+        let mut request = common::session_request(method, &path, None, body.as_ref());
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {key}").parse().unwrap());
+        let response = common::send(&app.router, request).await;
+        assert_eq!(
+            response.status,
+            if method == "POST" { 403 } else { 404 },
+            "{}",
+            response.text
+        );
+    }
+    for table in ["outreach_enrollments", "outreach_messages"] {
+        assert!(
+            ats_core::testing::snapshot(&app.pool, table)
+                .await
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn outreach_enrollment_constraints_and_tenant_visibility() {
+    use ats_core::testing;
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "enrollment-schema").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let imported = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada Example","email":"ada@example.com"})),
+    )
+    .await;
+    assert_eq!(imported.status, 201, "{}", imported.text);
+    let created = call(&app.router, "POST", &format!("{root}/jobs/{}/outreach-sequences",opened.job), &opened.owner,
+        Some(json!({"name":"Intro","locale":"en-US","steps":[{"channel":"email","wait_days":0,"subject":"Hello","body":"Hello"}]}))).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let prospect = imported.json()["prospect"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sequence = created.json()["id"].as_str().unwrap().to_owned();
+    let enrollment = uuid::Uuid::new_v4();
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO outreach_enrollments
+            (id, organization_id, business_unit_id, job_id, candidate_id, prospect_id, sequence_id,
+             status, steps_snapshot, locale, lawful_basis, email_address, email_hash,
+             recipient_country, recipient_timezone, sender_user_id, enrolled_at)
+         SELECT '{enrollment}', p.organization_id, p.business_unit_id, p.job_id, p.candidate_id,
+             p.id, s.id, 'active', s.steps, s.locale, '{{}}', 'ada@example.com', decode(repeat('aa',32),'hex'),
+             'US','America/New_York', u.id, now()
+         FROM job_prospects p
+         JOIN outreach_sequences s ON s.organization_id = p.organization_id AND s.id = '{sequence}'
+         JOIN users u ON u.organization_id = p.organization_id
+         WHERE p.organization_id = '{}' AND p.id = '{prospect}'",opened.organization)).await;
+    testing::execute_plain(&mut tx,&format!(
+        "INSERT INTO outreach_messages
+             (id,organization_id,business_unit_id,candidate_id,enrollment_id,direction,channel,status,
+              step_id,step_index,provider_message_hash,created_at,updated_at)
+         SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,id,'outbound','email',
+             'sent',gen_random_uuid(),0,decode(repeat('bb',32),'hex'),now(),now()
+         FROM outreach_enrollments WHERE organization_id = '{}' AND id = '{enrollment}'",opened.organization)).await;
+    for table in ["outreach_enrollments", "outreach_messages"] {
+        assert_eq!(testing::count_rows(&mut tx, table).await, 1);
+    }
+    tx.commit().await.unwrap();
+    let (foreign, _) = testing::create_organization(&app.pool, "foreign-enrollment").await;
+    let mut other = testing::tenant_tx(&app.pool, foreign).await;
+    for table in ["outreach_enrollments", "outreach_messages"] {
+        assert_eq!(testing::count_rows(&mut other, table).await, 0);
+    }
+    other.rollback().await.unwrap();
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    for (table, change) in [
+        ("outreach_enrollments", "status='unknown'"),
+        ("outreach_enrollments", "end_reason='cancelled'"),
+        ("outreach_enrollments", "reply_channel='application'"),
+        ("outreach_enrollments", "contact_permission='{}'"),
+        ("outreach_enrollments", "stop_email_hash=email_hash"),
+        ("outreach_messages", "channel='application'"),
+        ("outreach_messages", "status='received'"),
+        ("outreach_messages", "outcome_code='raw_provider_detail'"),
+        (
+            "outreach_messages",
+            "provider_message_hash=decode('ab','hex')",
+        ),
+    ] {
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "DO $$ BEGIN
+                UPDATE {table} SET {change} WHERE organization_id = '{}';
+                RAISE EXCEPTION 'accepted invalid value';
+             EXCEPTION WHEN check_violation THEN NULL; END $$",
+                opened.organization
+            ),
+        )
+        .await;
+    }
+    testing::execute_plain(&mut tx,&format!(
+        "DO $$ BEGIN
+             INSERT INTO outreach_messages
+                 (id,organization_id,business_unit_id,candidate_id,enrollment_id,direction,channel,status,
+                  step_id,step_index,provider_message_hash,created_at,updated_at)
+             SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,enrollment_id,direction,
+                    channel,status,step_id,step_index,provider_message_hash,now(),now()
+             FROM outreach_messages WHERE organization_id = '{}';
+             RAISE EXCEPTION 'duplicate provider digest';
+         EXCEPTION WHEN unique_violation THEN NULL; END $$",opened.organization)).await;
+    testing::execute_plain(&mut tx,&format!(
+        "UPDATE outreach_enrollments SET status='completed', end_reason='candidate_erased', ended_at=now(),
+            stop_email_hash=email_hash, stop_hashes_expire_at=now()+interval '180 days',
+            email_hash=NULL, email_address=NULL
+         WHERE organization_id='{}' AND id='{enrollment}'",opened.organization)).await;
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn outreach_enrollment_openapi_requires_nullable_fields_and_all_five_operations() {
+    let doc: Value = serde_json::from_str(&openapi::to_json()).unwrap();
+    let paths = &doc["paths"];
+    let unit = "/v1/business-units/{business_unit_id}";
+    for (path, method, status) in [
+        ("/prospects/{prospect_id}/enrollment-check", "get", "200"),
+        ("/prospects/{prospect_id}/enrollments", "post", "201"),
+        (
+            "/outreach-enrollments/{enrollment_id}/cancel",
+            "post",
+            "200",
+        ),
+        ("/outreach-enrollments/{enrollment_id}", "get", "200"),
+        (
+            "/candidates/{candidate_id}/outreach-enrollments",
+            "get",
+            "200",
+        ),
+    ] {
+        let operation = &paths[format!("{unit}{path}")][method];
+        for code in [status, "403", "404"] {
+            assert!(
+                operation["responses"][code].is_object(),
+                "{method} {path} {code}"
+            );
+        }
+    }
+    let enroll = &paths[format!("{unit}/prospects/{{prospect_id}}/enrollments")]["post"];
+    for code in ["400", "409", "410", "413", "415", "422"] {
+        assert!(
+            enroll["responses"][code]["content"]["application/problem+json"]["schema"].is_object()
+        );
+    }
+    let schemas = &doc["components"]["schemas"];
+    let timeline = &schemas["OutreachTimelineEntry"];
+    for name in ["EnrollmentEndReasonResponse", "MessageOutcomeCodeResponse"] {
+        let values = schemas[name]["enum"].as_array().unwrap();
+        assert!(values.contains(&json!("recipient_unavailable")));
+        assert!(values.contains(&json!("opted_out_elsewhere")));
+    }
+    assert!(
+        timeline["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sender_differs"))
+    );
+    assert_eq!(timeline["properties"]["sender_differs"]["type"], "boolean");
+    assert!(timeline["properties"].get("reply_sender_hash").is_none());
+    let conflict = &schemas["EnrollmentConflict"];
+    assert!(conflict["allOf"][1]["properties"]["enrollment_id"].is_object());
+    assert!(conflict["allOf"][1]["properties"]["recipient"].is_object());
+    assert!(conflict["allOf"][1].get("required").is_none());
+    for (name, fields) in [
+        ("EnrollmentCheck", &["email", "phone", "first_send_at"][..]),
+        (
+            "OutreachEnrollment",
+            &["end_reason", "reply_channel", "replied_at", "ended_at"],
+        ),
+        (
+            "OutreachTimelineEntry",
+            &[
+                "step_index",
+                "subject",
+                "body",
+                "facts_used",
+                "outcome_code",
+                "earliest_at",
+                "send_at",
+                "sent_at",
+                "received_at",
+            ],
+        ),
+    ] {
+        for field in fields {
+            let schema = &schemas[name];
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(field)),
+                "{name}.{field}"
+            );
+            assert!(
+                schema["properties"][field].to_string().contains("null"),
+                "{name}.{field}"
+            );
+        }
     }
 }

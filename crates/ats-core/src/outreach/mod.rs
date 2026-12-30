@@ -117,3 +117,82 @@ mod tests {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrollmentStatus {
+    Active,
+    Replied,
+    Bounced,
+    Unsubscribed,
+    Completed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    AllStepsSent,
+    Cancelled,
+    AddedToPipeline,
+    JobNotOpen,
+    RecipientChanged,
+    SenderRevoked,
+    OptedOutElsewhere,
+    LinkKeyRevoked,
+    CandidateErased,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageDirection {
+    Outbound,
+    Inbound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageChannel {
+    Email,
+    Whatsapp,
+    Sms,
+    Application,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStatus {
+    Scheduled,
+    Sending,
+    Sent,
+    Delivered,
+    Failed,
+    Skipped,
+    Cancelled,
+    Received,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeCode {
+    SendFailed,
+    HardBounce,
+    MissingFact,
+    NoChannelAccount,
+    Suppressed,
+    OptedOut,
+    OptedOutElsewhere,
+    AddressBusy,
+    Replied,
+    Bounced,
+    Unsubscribed,
+    CancelledByStaff,
+    AddedToPipeline,
+    JobNotOpen,
+    RecipientChanged,
+    SenderRevoked,
+    GuardrailBlock,
+    NoticeNotGiven,
+    TemplateUnchecked,
+    LinkKeyRevoked,
+    CandidateErased,
+}

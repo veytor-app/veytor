@@ -83,6 +83,45 @@ fn requirement(
 ) -> Option<(Requirement, &'static str, &'static str, Option<Value>)> {
     use Requirement::*;
     Some(match (method, path) {
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollment-check",
+        ) => (
+            OutreachPii(UnitPermission::OutreachManage),
+            "GET",
+            "/v1/business-units/{u}/prospects/{c}/enrollment-check?sequence_id={c}",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/enrollments") => (
+            OutreachPii(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/prospects/{c}/enrollments",
+            Some(json!({"sequence_id":"{c}"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}/cancel",
+        ) => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/outreach-enrollments/{c}/cancel",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/outreach-enrollments/{enrollment_id}") => (
+            UnitTransition(UnitPermission::OutreachRead),
+            "GET",
+            "/v1/business-units/{u}/outreach-enrollments/{c}",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/outreach-enrollments",
+        ) => (
+            UnitTransition(UnitPermission::OutreachRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/outreach-enrollments",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => (
             UnitTransition(UnitPermission::OutreachManage),
             "POST",
