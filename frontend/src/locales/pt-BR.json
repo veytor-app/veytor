@@ -4020,6 +4020,7 @@
       "purpose": "Finalidade",
       "occurredAt": "Quando",
       "model": "Recurso, provedor e modelo",
+      "screeningTranscription": "Transcrição da triagem",
       "recipientUnverified": "Esta triagem foi enviada a um contato anterior. Os detalhes ficam ocultos até a equipe confirmar quem respondeu.",
       "older": {
         "load": "Carregar avaliações mais antigas",

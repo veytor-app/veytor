@@ -4020,6 +4020,7 @@
       "purpose": "Purpose",
       "occurredAt": "When",
       "model": "Feature, provider, and model",
+      "screeningTranscription": "Screening transcription",
       "recipientUnverified": "This screening went to a previous contact. The details are hidden until staff confirm who answered.",
       "older": {
         "load": "Load older evaluations",

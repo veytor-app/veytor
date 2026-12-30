@@ -24,6 +24,8 @@ export function PortalEvaluations({
 }) {
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
+  const featureLabel = (feature: string) =>
+    feature === "screening.transcription" ? t("privacy.evaluations.screeningTranscription") : feature;
   const older = useOlderEvaluations(sessionReference, olderCursor);
   const evaluations = [...latest, ...older.items];
   // The first row of a new page takes the focus: the reader goes on where the list grew.
@@ -58,7 +60,10 @@ export function PortalEvaluations({
             >
               <dl className="grid min-w-0 gap-3 sm:grid-cols-3">
                 {"recipient_unverified" in evaluation ? (
-                  <PortalDetail label={evaluation.feature} testId={`privacy-evaluation-warning-${evaluation.id}`}>
+                  <PortalDetail
+                    label={featureLabel(evaluation.feature)}
+                    testId={`privacy-evaluation-warning-${evaluation.id}`}
+                  >
                     {t("privacy.evaluations.recipientUnverified")}
                   </PortalDetail>
                 ) : (
@@ -83,7 +88,7 @@ export function PortalEvaluations({
                     testId={`privacy-evaluation-model-${evaluation.id}`}
                   >
                     <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-                      {evaluation.feature} · {evaluation.provider} · {evaluation.model}
+                      {featureLabel(evaluation.feature)} · {evaluation.provider} · {evaluation.model}
                     </span>
                   </PortalDetail>
                 )}
