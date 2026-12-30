@@ -2517,9 +2517,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "version": 1
 <     },
 <     "interview_recording": {
-<       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "a7f2459126774ce2fc5ec1eaf9c097d414395980482ee87082bf615725f5413d",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nThe interviewer can use the transcripts and recordings to prepare an AI draft that cites passages from the interview. The AI evaluates only your words, never your face, voice or accent. A person decides whether to hire you. Withdrawing your consent deletes the transcripts, recordings and drafts.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "privacy": {
 <       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
@@ -2595,9 +2595,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <       "version": 1
 <     },
 <     "interview_recording": {
-<       "sha256": "26c07f2b0e15b8cdaed08dc723e2847e00b6d3c24faf2a76897062d1ca0a46ba",
-<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
-<       "version": 1
+<       "sha256": "a7f2459126774ce2fc5ec1eaf9c097d414395980482ee87082bf615725f5413d",
+<       "text": "# Consent to interview recording and AI analysis\n\nWith your consent, Acme Recruiting records your interviews for roles at Acme Engineering, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.\n\nThe interviewer can use the transcripts and recordings to prepare an AI draft that cites passages from the interview. The AI evaluates only your words, never your face, voice or accent. A person decides whether to hire you. Withdrawing your consent deletes the transcripts, recordings and drafts.\n\nYou can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.\n\nThis consent is optional. If you do not give it, or withdraw it later, your interviews are not recorded or analysed by AI. Withdrawing does not affect your application. You can withdraw it at any time in the privacy portal: https://ats.veytor.test/privacy/acme\n\nQuestions: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     },
 <     "privacy": {
 <       "sha256": "d31977e26a113de96e5de519738f43e477029c7c972e631c5ee886a93004139a",
@@ -6838,8 +6838,8 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     },
 <     {
 <       "kind": "interview_recording",
-<       "text": "# Consentimento para gravação de entrevistas e análise por IA\n\nCom o seu consentimento, Acme Recruiting grava as suas entrevistas para vagas em Acme Engineering e usa IA para transcrevê-las e analisá-las. Toda análise por IA fica registrada em um log de auditoria à prova de adulteração.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, as suas entrevistas não são gravadas nem analisadas por IA. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
-<       "version": 1
+<       "text": "# Consentimento para gravação de entrevistas e análise por IA\n\nCom o seu consentimento, Acme Recruiting grava as suas entrevistas para vagas em Acme Engineering e usa IA para transcrevê-las e analisá-las. Toda análise por IA fica registrada em um log de auditoria à prova de adulteração.\n\nA pessoa que conduz a entrevista pode usar as transcrições e gravações para preparar um rascunho da IA que cita trechos da entrevista. A IA avalia apenas suas palavras, nunca seu rosto, voz ou sotaque. Uma pessoa decide se você será contratado. A retirada do consentimento exclui as transcrições, gravações e rascunhos.\n\nVocê pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.\n\nEste consentimento é opcional. Se você não o der, ou retirá-lo depois, as suas entrevistas não são gravadas nem analisadas por IA. Retirar o consentimento não afeta a sua candidatura. Você pode retirá-lo a qualquer momento no portal de privacidade: https://ats.veytor.test/privacy/acme\n\nDúvidas: https://ats.veytor.test/privacy/acme\n",
+<       "version": 2
 <     }
 <   ],
 <   "open": true,
