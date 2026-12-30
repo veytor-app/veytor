@@ -1,0 +1,205 @@
+import { useState } from "react";
+
+import { useTranslation } from "react-i18next";
+
+import { FieldShell } from "@/components/forms/field-shell";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { CANDIDATE_LOCALES } from "@/lib/candidates";
+
+import { type Draft, type Scope, type Sequence, saveSequence, transition, useSourcingWrite } from "./api";
+import { Choice, useWriteErrors } from "./fields";
+import { SequencePreview } from "./preview";
+import { StepFields } from "./step-fields";
+import { newStep, ordered } from "./templates";
+
+type Action = "activate" | "archive" | "discard";
+function draftFor(sequence: Sequence): Draft {
+  return { name: sequence.name, locale: sequence.locale, steps: sequence.steps };
+}
+export function SequenceEditor({
+  scope,
+  initial,
+  close,
+  open,
+  canPreview,
+}: {
+  scope: Scope;
+  initial: Sequence | null;
+  close: () => void;
+  open: boolean;
+  canPreview: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const [saved, setSaved] = useState(initial);
+  const [draft, setDraft] = useState<Draft>(() =>
+    initial
+      ? draftFor(initial)
+      : { name: "", locale: i18n.language === "pt-BR" ? "pt-BR" : "en-US", steps: [newStep("email", 0)] },
+  );
+  const [action, setAction] = useState<Action>();
+  const [selected, select] = useState("");
+  const dirty = !saved || JSON.stringify(draft) !== JSON.stringify(draftFor(saved));
+  const write = useSourcingWrite(
+    scope,
+    (operation: "save" | "activate" | "archive") =>
+      operation === "save" || !saved ? saveSequence(scope, saved?.id, draft) : transition(scope, saved.id, operation),
+    (result) => {
+      setSaved(result);
+      setDraft(draftFor(result));
+    },
+  );
+  const { message, field } = useWriteErrors(write.error);
+  const archived = saved?.status === "archived";
+  const steps = draft.steps;
+  const replace = (next: Draft["steps"]) => setDraft({ ...draft, steps: ordered(next) });
+  function requestClose() {
+    if (write.isPending) return;
+    if (dirty) setAction("discard");
+    else close();
+  }
+  return (
+    <Sheet
+      open
+      onOpenChange={(visible) => {
+        if (!visible) requestClose();
+      }}
+    >
+      <SheetContent
+        className="w-full overflow-y-auto p-5 sm:max-w-xl"
+        closeLabel={t("sourcing.close")}
+        closeTestId="sourcing-close"
+        data-testid="sourcing-editor"
+      >
+        <SheetTitle>{t("sourcing.editor")}</SheetTitle>
+        <SheetDescription>{t("sourcing.editorHint")}</SheetDescription>
+        {saved && <p data-testid={`sourcing-${saved.status}`}>{t(`sourcing.${saved.status}`)}</p>}
+        <form
+          className="grid min-w-0 gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!write.isPending && dirty) write.mutate("save");
+          }}
+        >
+          <fieldset disabled={archived || write.isPending} className="grid min-w-0 gap-4">
+            <FieldShell label={t("sourcing.name")} testId="sourcing-name" error={field("/name")}>
+              {(control) => (
+                <Input
+                  {...control}
+                  required
+                  data-testid="sourcing-name"
+                  value={draft.name}
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                />
+              )}
+            </FieldShell>
+            <Choice
+              id="sequence-locale"
+              label={t("sourcing.locale")}
+              value={draft.locale}
+              options={CANDIDATE_LOCALES}
+              display={(item) => t(`jobs.languages.${item}`)}
+              change={(locale) => setDraft({ ...draft, locale })}
+            />
+            {steps.map((step, index) => (
+              <StepFields
+                key={step.id}
+                step={step}
+                index={index}
+                total={steps.length}
+                error={field}
+                findings={dirty ? [] : (saved?.findings ?? [])}
+                change={(next) => replace(steps.map((item, i) => (i === index ? next : item)))}
+                remove={() => replace(steps.filter((_, i) => i !== index))}
+                move={(delta) => {
+                  const next = [...steps];
+                  next.splice(index, 1);
+                  next.splice(index + delta, 0, step);
+                  replace(next);
+                }}
+              />
+            ))}
+            <Button
+              variant="outline"
+              type="button"
+              disabled={steps.length >= 5}
+              onClick={() => replace([...steps, newStep("email", 1)])}
+              data-testid="sourcing-add"
+            >
+              {t("sourcing.addStep")}
+            </Button>
+          </fieldset>
+          {message && (
+            <p role="alert" className="text-destructive" data-testid="sourcing-write-error">
+              {message}
+            </p>
+          )}
+          {!archived && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {!dirty && saved?.status === "draft" && open && (
+                <Button
+                  variant="outline"
+                  type="button"
+                  disabled={write.isPending}
+                  onClick={() => setAction("activate")}
+                  data-testid="sourcing-activate"
+                >
+                  {t("sourcing.activate")}
+                </Button>
+              )}
+              {!dirty && saved?.status === "active" && (
+                <Button
+                  variant="outline"
+                  type="button"
+                  disabled={write.isPending}
+                  onClick={() => setAction("archive")}
+                  data-testid="sourcing-archive"
+                >
+                  {t("sourcing.archive")}
+                </Button>
+              )}
+              <Button disabled={!dirty || write.isPending} data-testid="sourcing-save">
+                {t("sourcing.save")}
+              </Button>
+            </div>
+          )}
+        </form>
+        {saved && !dirty && canPreview && (
+          <SequencePreview key={saved.updated_at} scope={scope} sequence={saved} selected={selected} select={select} />
+        )}
+        <AlertDialog
+          open={!!action}
+          onOpenChange={(visible) => {
+            if (!visible) setAction(undefined);
+          }}
+        >
+          {action && (
+            <AlertDialogContent>
+              <AlertDialogTitle>{t(`sourcing.${action}`)}</AlertDialogTitle>
+              <AlertDialogDescription>{t(`sourcing.${action}Hint`)}</AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel data-testid="sourcing-back">{t("sourcing.cancel")}</AlertDialogCancel>
+                <AlertDialogAction
+                  data-testid="sourcing-confirm"
+                  onClick={() => (action === "discard" ? close() : write.mutate(action))}
+                >
+                  {t(`sourcing.${action}`)}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          )}
+        </AlertDialog>
+      </SheetContent>
+    </Sheet>
+  );
+}
