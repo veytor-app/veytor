@@ -2148,6 +2148,40 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         )
         .await;
     assert_eq!(panel.status, 200);
+    let synthesis = format!("{path}/synthesis");
+    let pending = run
+        .call(
+            "request a cited draft",
+            owner,
+            Method::POST,
+            &synthesis,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(pending.status, 202, "{}", pending.body);
+    assert_eq!(pending.body["status"], "pending");
+    let draft = run
+        .call(
+            "read the current draft",
+            owner,
+            Method::GET,
+            &synthesis,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(draft.status, 200, "{}", draft.body);
+    assert_eq!(draft.body["id"], pending.body["id"]);
+    let locked = run
+        .call(
+            "protect the peer draft",
+            interviewer,
+            Method::GET,
+            &synthesis,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(locked.status, 200, "{}", locked.body);
+    assert_eq!(locked.body, json!({"locked":true}));
     let submitted = run.call(
         "the interviewer submits a final scorecard", interviewer, Method::POST, &format!("{stage_path}/scorecard"),
         Request::json(json!({"ratings":[{"attribute_id":attribute,"rating":"yes"}],"recommendation":"yes","notes":"Interview evidence"})),
