@@ -1395,7 +1395,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an interview.
-         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         * @description Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
          *     false. With `reopen_link` the candidate may book again with the same link.
          */
         post: operations["cancelInterview"];
@@ -8346,10 +8346,15 @@ export interface components {
         };
         /**
          * @description A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
-         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
-         *     account without any, and always for `sms`.
+         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the
+         *     `interview_*` templates carry the interview messages of scheduling. `{}` for an account
+         *     without any, and always for `sms`.
          */
         MessagingTemplates: {
+            interview_cancelled?: components["schemas"]["MessagingTemplateSet"];
+            interview_confirmation?: components["schemas"]["MessagingTemplateSet"];
+            interview_invitation?: components["schemas"]["MessagingTemplateSet"];
+            interview_reminder?: components["schemas"]["MessagingTemplateSet"];
             opening?: components["schemas"]["MessagingTemplateSet"];
             resume?: components["schemas"]["MessagingTemplateSet"];
         };

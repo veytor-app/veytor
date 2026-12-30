@@ -107,6 +107,78 @@ With 1.1.0, a voice note can answer a question. Choice 2 keeps the recording for
 
 The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_id}` and must be reachable from the internet over HTTPS. The reverse proxy must pass the body and the `X-Hub-Signature-256` header through unchanged, and accept bodies of 1 MiB.
 
+## Interview messages
+
+Interview scheduling uses the same WhatsApp account, webhook, and settings as screening. It sends
+four messages: the invitation, the confirmation, and a cancellation by the team to a candidate who
+has no email address, and the reminders to a candidate who chose WhatsApp on the booking page.
+
+- The messages also need the email settings, because a reminder that cannot go by WhatsApp goes by
+  email.
+- WhatsApp is offered by the country of the job, as above, and never to a number that sent a stop
+  word.
+- The invitation carries the booking link, so it goes only to an enrolled phone. No other message
+  carries it.
+- **SMS.** Veytor has no SMS provider yet, so a deployment offers WhatsApp only. The SMS texts and
+  their delivery are tested against a fake channel.
+
+Register these templates too, with category *utility* and no buttons. Veytor does not check them,
+so register each body exactly as shown. A message whose template is not set on the account does not
+go by WhatsApp: a reminder then goes by email, and an invitation is left for staff to share.
+
+### `interview_invitation`
+
+```text
+{{1}} invites you to schedule your interview for the {{2}} role. Choose a time here: {{3}} The link is personal, so do not forward it.
+```
+
+```text
+{{1}} convida você a agendar sua entrevista para a vaga de {{2}}. Escolha um horário aqui: {{3}} O link é pessoal, então não o encaminhe.
+```
+
+Variables, in order: `{{1}}` organization name, `{{2}}` job title, `{{3}}` booking link.
+
+### `interview_confirmation`
+
+```text
+Your interview for the {{1}} role is booked for {{2}}. Video link: {{3}} Contact the team if you cannot attend.
+```
+
+```text
+Sua entrevista para a vaga de {{1}} está marcada para {{2}}. Link do vídeo: {{3}} Fale com a equipe se não puder participar.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start, `{{3}}` video link.
+
+### `interview_cancelled`
+
+```text
+The team cancelled your interview for the {{1}} role on {{2}}. Contact the team if you have questions.
+```
+
+```text
+A equipe cancelou sua entrevista para a vaga de {{1}} em {{2}}. Fale com a equipe se tiver dúvidas.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start.
+
+### `interview_reminder`
+
+```text
+Reminder of your interview for the {{1}} role: {{2}}. Video link: {{3}} Reply STOP to stop these messages.
+```
+
+```text
+Lembrete da sua entrevista para a vaga de {{1}}: {{2}}. Link do vídeo: {{3}} Responda PARAR para não receber mais estas mensagens.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start, `{{3}}` video link.
+
+Add them to the account's `templates` as `interview_invitation`, `interview_confirmation`,
+`interview_cancelled`, and `interview_reminder`, each with the name and languages you registered,
+as `opening` and `resume` in [step 3](#3-add-the-account-and-the-webhook). The `templates` of an
+update replace the whole set, so send `opening` and `resume` with them.
+
 ## Run a screening
 
 In 1.0.0 the app has no screen for screening: use the API. An Owner or Admin can make every call
