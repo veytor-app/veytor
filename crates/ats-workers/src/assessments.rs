@@ -25,6 +25,12 @@ pub struct Mail {
     pub route: Route,
 }
 
+impl std::fmt::Debug for Mail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mail").finish_non_exhaustive()
+    }
+}
+
 impl Mail {
     fn delivery<'a>(&'a self, pool: &'a PgPool) -> Delivery<'a> {
         Delivery {

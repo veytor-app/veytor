@@ -254,9 +254,13 @@ pub async fn detail(
         .ctx
         .require_in(unit, UnitPermission::AssessmentsRead)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let row = staff::detail(&mut tx, unit, path_id(&id)?)
-        .await
-        .map_err(|err| error(&state, err))?;
+    let row = staff::detail(
+        &mut tx,
+        unit,
+        AssessmentSubmissionId::from_uuid(path_id(&id)?),
+    )
+    .await
+    .map_err(|err| error(&state, err))?;
     tx.commit().await?;
     let answers = &row.answers.0;
     let questions = if row.kind == "disc" {
@@ -316,7 +320,7 @@ async fn change(
     if matches!(action, Action::Resend(_)) {
         require_key(&state)?;
     }
-    let id = path_id(&id)?;
+    let id = AssessmentSubmissionId::from_uuid(path_id(&id)?);
     let staff = Staff {
         unit,
         principal: scope.ctx.created_by(),
@@ -474,7 +478,7 @@ pub async fn share(
         .ctx
         .require_in(unit, UnitPermission::AssessmentsManage)?;
     let key = require_key(&state)?;
-    let id: AssessmentSubmissionId = path_id(&id)?;
+    let id = AssessmentSubmissionId::from_uuid(path_id(&id)?);
     let staff = Staff {
         unit,
         principal: scope.ctx.created_by(),

@@ -217,6 +217,41 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         WHERE organization_id=$1 AND id=$2",
     )
     .await;
+    let mut admitted = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))")
+        .bind(submission).execute(&mut *admitted).await.unwrap();
+    let deferred = runner::finalize_due(&pool, job, timeout).await.unwrap();
+    let runner::Due::Defer(retry_at) = deferred else {
+        panic!("an admitted save must defer finalization")
+    };
+    let now: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(retry_at.as_microsecond() > now);
+    ats_core::assessments::jobs::sweep(&pool, org, timeout)
+        .await
+        .unwrap();
+    assert!(status(&token).await.unwrap().status == Status::Started);
+    admitted.rollback().await.unwrap();
+
+    let mut locked = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *locked)
+        .await
+        .unwrap();
+    sqlx::query("SELECT id FROM candidates WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3 FOR UPDATE")
+        .bind(org.as_uuid()).bind(unit.as_uuid()).bind(candidate.as_uuid())
+        .fetch_one(&mut *locked).await.unwrap();
+    assert!(matches!(
+        runner::finalize_due(&pool, job, Duration::from_millis(50))
+            .await
+            .unwrap(),
+        runner::Due::Defer(_)
+    ));
+    locked.rollback().await.unwrap();
     let candidate_runner = runner::Runner {
         pool: &pool,
         key: &key,
@@ -235,6 +270,18 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         runner::Due::Done
     ));
     assert!(status(&token).await.unwrap().status == Status::TimedOut);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let result = ats_core::assessments::staff::detail(
+        &mut tx,
+        unit,
+        ats_core::ids::AssessmentSubmissionId::from_uuid(submission),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.earned_points, Some(0));
+    assert_eq!(result.total_points, Some(5));
+    assert!(result.answers.0.get(&question.to_string()).is_none());
+    tx.commit().await.unwrap();
     update(
         submission,
         "UPDATE assessment_submissions SET link_version=2 WHERE organization_id=$1 AND id=$2",
