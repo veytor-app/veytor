@@ -96,6 +96,9 @@ pub enum Outcome {
 
 #[derive(Serialize, Deserialize)]
 struct Frozen {
+    // A legacy retry has no binding and must be replaced by a staff resend.
+    #[serde(default)]
+    request_digest: Option<String>,
     route: String,
     recipient: String,
     subject: String,
@@ -154,17 +157,21 @@ async fn lock(pool: &PgPool, job: AssessmentInvitation) -> Result<Option<Locked>
     else {
         return Ok(None);
     };
-    const LOCK: &str =
-        "SELECT invitation_email, attempts, claim_token, frozen_delivery, recipient_email_sha256,
+    const LOCK: &str = "WITH locked AS MATERIALIZED (
+            SELECT attempts, claim_token, frozen_delivery, recipient_email_sha256,
+                claimed_until, results_erased_at, status, expires_at, deadline_at
+            FROM assessment_submissions
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+                AND id = $4 AND signing_generation = $5 AND link_version = $6
+                AND invitation_email IN ('pending','sending') FOR UPDATE
+        )
+        SELECT attempts, claim_token, frozen_delivery, recipient_email_sha256,
             coalesce(claimed_until > clock_timestamp(), false) AS live,
             (results_erased_at IS NULL AND (
                 (status = 'invited' AND expires_at > clock_timestamp()) OR
                 (status = 'started' AND deadline_at >= clock_timestamp())
             )) AS eligible
-        FROM assessment_submissions
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-            AND id = $4 AND signing_generation = $5 AND link_version = $6
-            AND invitation_email IN ('pending','sending') FOR UPDATE";
+        FROM locked";
     let state = sqlx::query_as::<_, State>(&tenant_sql(LOCK))
         .bind(job.organization_id)
         .bind(unit.as_uuid())
@@ -276,20 +283,7 @@ impl Delivery<'_> {
             if self.key.is_none() || locked.state.live {
                 continue;
             }
-            const AVAILABLE: &str = "SELECT NOT EXISTS (
-                SELECT 1 FROM underway.task t WHERE t.task_queue_name = $1
-                    AND t.input -> 'step_input' = $2::jsonb
-                    AND (t.state = 'pending' OR (t.state = 'in_progress'
-                        AND t.last_heartbeat_at IS NOT NULL
-                        AND (t.last_heartbeat_at + t.heartbeat > clock_timestamp()
-                            OR (SELECT count(*) FROM underway.task_attempt a
-                                WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id)
-                                < (t.retry_policy).max_attempts))))";
-            let available: bool = sqlx::query_scalar(AVAILABLE)
-                .bind(super::jobs::INVITATION)
-                .bind(Json(job))
-                .fetch_one(locked.tx.conn())
-                .await?;
+            let available = queue.recovery_eligible(locked.tx.conn(), job).await?;
             if available {
                 queue.invite(locked.tx.conn(), job).await?;
                 count += 1;
@@ -312,7 +306,10 @@ impl Delivery<'_> {
     /// A claim can only be obtained for the exact queued issuance. Retries reuse
     /// the original inputs even when the candidate's locale or the defaults change.
     pub async fn claim(&self, job: AssessmentInvitation) -> Result<Option<Claim>, DbError> {
-        if self.key.is_none() || job.signing_generation != 1 {
+        let Some(key) = self.key else {
+            return Ok(None);
+        };
+        if job.signing_generation != 1 {
             return Ok(None);
         }
         let Some(mut locked) = lock(self.pool, job).await? else {
@@ -333,7 +330,7 @@ impl Delivery<'_> {
             locked.end(job, "failed").await?;
             return Ok(None);
         }
-        let frozen = match locked.state.frozen_delivery.take() {
+        let mut frozen = match locked.state.frozen_delivery.take() {
             Some(frozen) => frozen.0,
             None => {
                 let country = repo::business_units::country_code(&mut locked.tx, locked.unit)
@@ -346,6 +343,7 @@ impl Delivery<'_> {
                     .split_once('\n')
                     .ok_or_else(|| DbError::Query("invalid assessment invitation".into()))?;
                 Frozen {
+                    request_digest: None,
                     route: self.route.binding.clone(),
                     recipient: locked
                         .candidate
@@ -362,6 +360,9 @@ impl Delivery<'_> {
                 }
             }
         };
+        if frozen.request_digest.is_none() && locked.state.attempts == 0 {
+            frozen.request_digest = Some(frozen.digest(job, key)?);
+        }
         let token = Uuid::new_v4();
         let started = Instant::now();
         const CLAIM: &str = "UPDATE assessment_submissions SET invitation_email = 'sending',
@@ -418,6 +419,10 @@ impl Delivery<'_> {
         let Some(locked) = self.guard(&claim).await? else {
             return Ok(Outcome::Stale);
         };
+        if claim.frozen.request_digest.as_deref() != Some(&claim.frozen.digest(claim.job, key)?) {
+            locked.end(claim.job, "failed").await?;
+            return Ok(Outcome::Failed);
+        }
         locked.tx.commit().await?;
         if claim.started.elapsed() + SEND_TIMEOUT >= CLAIM_LENGTH {
             return Ok(Outcome::Stale);
@@ -449,11 +454,6 @@ impl Delivery<'_> {
             return Err(EmailError::NotConfigured);
         }
         let job = claim.job;
-        let token = key.issue(job.submission_id, job.link_version);
-        let link = format!(
-            "{}/assessments/open#token={token}",
-            frozen.origin.trim_end_matches('/')
-        );
         let identity = format!(
             "assessment-invitation:{}:{}:{}",
             job.submission_id, job.signing_generation, job.link_version
@@ -466,12 +466,41 @@ impl Delivery<'_> {
         Ok(OutboundEmail::new(
             vec![Mailbox::new(&frozen.recipient)?],
             &frozen.subject,
-            frozen.body.replace("{link}", &link),
+            frozen.render(job, key),
             idempotency,
         )?
         .with_message_id(&frozen.message_id)?
         .with_frozen_date(date)
         .with_provider_only_key()
         .without_delivery_id_logs())
+    }
+}
+
+impl Frozen {
+    fn render(&self, job: AssessmentInvitation, key: &AssessmentLinkKey) -> String {
+        let token = key.issue(job.submission_id, job.link_version);
+        let link = format!(
+            "{}/assessments/open#token={token}",
+            self.origin.trim_end_matches('/')
+        );
+        self.body.replace("{link}", &link)
+    }
+
+    fn digest(
+        &self,
+        job: AssessmentInvitation,
+        key: &AssessmentLinkKey,
+    ) -> Result<String, DbError> {
+        let request = serde_json::to_vec(&(
+            job,
+            &self.route,
+            &self.recipient,
+            &self.subject,
+            self.render(job, key),
+            &self.date,
+            &self.message_id,
+        ))
+        .map_err(|error| DbError::Query(Box::new(error)))?;
+        Ok(hex::encode(Sha256::digest(request)))
     }
 }
