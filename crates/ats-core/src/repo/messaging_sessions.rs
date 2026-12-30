@@ -136,6 +136,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
     media_ref = NULL, transcript = NULL, transcript_status = NULL, transcription_deadline = NULL,
     media_object_key = CASE WHEN media_upload_state = 'pending' THEN media_object_key END,
     media_upload_state = CASE WHEN media_upload_state = 'pending' THEN media_upload_state END,
+    media_upload_until = CASE WHEN media_upload_state = 'pending' THEN media_upload_until END,
     media_bytes = CASE WHEN media_upload_state = 'pending' THEN media_bytes END,
     media_seconds = CASE WHEN media_upload_state = 'pending' THEN media_seconds END,
     media_sha256 = CASE WHEN media_upload_state = 'pending' THEN media_sha256 END,
@@ -154,7 +155,13 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
         .fetch_all(tx.conn())
         .await?;
     // Sessions before messages: the lock order of spec §4.
-    let objects = super::screening_audio::confirmed_keys(tx, unit, candidate).await?;
+    let objects = super::screening_audio::confirmed_keys(
+        tx,
+        unit,
+        super::screening_audio::Disposal::Candidate(candidate),
+        now,
+    )
+    .await?;
     for statement in [SESSIONS, MESSAGES] {
         sqlx::query(&tenant_sql(statement))
             .bind(tx.organization_id().as_uuid())

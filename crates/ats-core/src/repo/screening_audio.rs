@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{micros, tenant_sql};
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
+use crate::messaging::audio::UploadSettings;
 use crate::storage::ObjectKey;
 use crate::tenancy::TenantTx;
 
@@ -73,14 +74,17 @@ pub(crate) async fn intent(
     unit: BusinessUnitId,
     message: Uuid,
     key: &ObjectKey,
-    start: Duration,
+    upload: UploadSettings,
     seconds: u32,
     bytes: &[u8],
 ) -> Result<Option<i64>, DbError> {
-    const INTENT: &str = "UPDATE messaging_messages SET media_object_key = $4,
-        media_upload_state = 'pending', media_upload_start_by = clock_timestamp() + $5 * interval '1 second',
+    const INTENT: &str = "WITH deadline AS MATERIALIZED (
+        SELECT clock_timestamp() + $5 * interval '1 second' AS start_by)
+        UPDATE messaging_messages SET media_object_key = $4,
+        media_upload_state = 'pending', media_upload_start_by = deadline.start_by,
+        media_upload_until = greatest(media_upload_until, deadline.start_by + $9 * interval '1 second'),
         media_seconds = $6, media_bytes = $7, media_sha256 = $8, updated_at = clock_timestamp()
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        FROM deadline WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
         AND media_ref IS NOT NULL AND media_upload_state IS DISTINCT FROM 'confirmed'
         AND (media_sha256 IS NULL OR media_sha256 = $8)
         RETURNING (extract(epoch FROM media_upload_start_by) * 1000000)::bigint";
@@ -90,10 +94,11 @@ pub(crate) async fn intent(
         .bind(unit.as_uuid())
         .bind(message)
         .bind(key.as_str())
-        .bind(start.as_secs_f64())
+        .bind(upload.start.as_secs_f64())
         .bind(i64::from(seconds))
         .bind(bytes.len() as i32)
         .bind(digest.as_ref())
+        .bind(upload.request.as_secs_f64())
         .fetch_optional(tx.conn())
         .await?)
 }
@@ -138,26 +143,56 @@ pub(crate) async fn confirm(
         == 1)
 }
 
+pub(crate) enum Disposal {
+    Session(Uuid),
+    Candidate(CandidateId),
+}
+
+/// The caller clears these confirmed keys in the same transaction. A retry may have
+/// confirmed while an older request was still writing. Only disposal arms the final pass.
 pub(crate) async fn confirmed_keys(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    candidate: CandidateId,
+    scope: Disposal,
+    now: Timestamp,
 ) -> Result<Vec<ObjectKey>, DbError> {
-    const KEYS: &str = "SELECT media_object_key FROM messaging_messages
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-        AND media_upload_state = 'confirmed' ORDER BY id";
-    let keys: Vec<String> = sqlx::query_scalar(&tenant_sql(KEYS))
+    const KEYS: &str = "SELECT media_object_key,
+        (extract(epoch FROM media_upload_until) * 1000000)::bigint
+        FROM messaging_messages
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+        AND (candidate_id = $3 OR session_id = $4)
+        AND media_upload_state = 'confirmed' ORDER BY id FOR UPDATE";
+    let (candidate, session) = match scope {
+        Disposal::Candidate(id) => (Some(id.as_uuid()), None),
+        Disposal::Session(id) => (None, Some(id)),
+    };
+    let rows: Vec<(String, Option<i64>)> = sqlx::query_as(&tenant_sql(KEYS))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
-        .bind(candidate.as_uuid())
+        .bind(candidate)
+        .bind(session)
         .fetch_all(tx.conn())
         .await?;
-    keys.into_iter()
-        .map(|key| {
-            ObjectKey::parse_stored(&key)
-                .map_err(|_| DbError::Query("invalid screening audio key".into()))
-        })
-        .collect()
+    let mut keys = Vec::with_capacity(rows.len());
+    for (key, until) in rows {
+        let key = ObjectKey::parse_stored(&key)
+            .map_err(|_| DbError::Query("invalid screening audio key".into()))?;
+        if let Some(at) = until.map(super::from_micros).filter(|at| *at > now) {
+            super::object_deletions::schedule(
+                tx,
+                &super::object_deletions::NewDeletion {
+                    object_key: &key,
+                    reason: super::object_deletions::DeletionReason::UploadReconcile,
+                    erasure_request_id: None,
+                    due: super::object_deletions::Due::At(at),
+                },
+                now,
+            )
+            .await?;
+        }
+        keys.push(key);
+    }
+    Ok(keys)
 }
 
 pub(crate) async fn withdraw(
@@ -253,7 +288,7 @@ pub(crate) async fn due(
         WHERE /*tenant*/m.organization_id = $1 AND
         (m.transcription_deadline <= to_timestamp($2::float8 / 1000000)
         OR (m.media_upload_state = 'pending' AND s.ended_at IS NOT NULL
-            AND m.media_upload_start_by + $3 * interval '1 second' <= to_timestamp($2::float8 / 1000000)
+            AND coalesce(m.media_upload_until, m.media_upload_start_by + $3 * interval '1 second') <= to_timestamp($2::float8 / 1000000)
             AND m.updated_at + $4 * interval '1 second' <= to_timestamp($2::float8 / 1000000)))
         ORDER BY m.updated_at, m.id LIMIT $5";
     Ok(sqlx::query_as(&tenant_sql(DUE))
@@ -297,27 +332,27 @@ pub(crate) async fn remove_pending(
     message: Uuid,
     now: Timestamp,
     condition: Cleanup,
-) -> Result<Option<ObjectKey>, DbError> {
+) -> Result<Option<(ObjectKey, Option<Timestamp>)>, DbError> {
     const REMOVE: &str = "WITH pending AS (
-        SELECT id, media_object_key FROM messaging_messages
+        SELECT id, media_object_key, media_upload_until FROM messaging_messages
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
         AND media_upload_state = 'pending' AND
           (CASE WHEN $7::bigint IS NOT NULL THEN (extract(epoch FROM media_upload_start_by) * 1000000)::bigint = $7
-           ELSE media_upload_start_by + $5 * interval '1 second' <= to_timestamp($4::float8 / 1000000)
+           ELSE coalesce(media_upload_until, media_upload_start_by + $5 * interval '1 second') <= to_timestamp($4::float8 / 1000000)
            AND updated_at + $6 * interval '1 second' <= to_timestamp($4::float8 / 1000000) END)
         FOR UPDATE)
         UPDATE messaging_messages m SET media_object_key = NULL, media_upload_state = NULL,
-        media_upload_start_by = NULL, media_sha256 = NULL, media_bytes = NULL, media_seconds = NULL,
+        media_upload_start_by = NULL, media_upload_until = NULL, media_sha256 = NULL, media_bytes = NULL, media_seconds = NULL,
         media_ref = NULL, transcript_status = CASE WHEN transcript_status = 'pending' THEN 'failed' ELSE transcript_status END
         FROM pending WHERE m.organization_id = $1 AND m.business_unit_id = $2 AND m.id = pending.id
-        RETURNING pending.media_object_key";
+        RETURNING pending.media_object_key, (extract(epoch FROM pending.media_upload_until) * 1000000)::bigint";
     let (request, grace, deadline) = match condition {
         Cleanup::Settled(deadline) => (None, None, Some(deadline)),
         Cleanup::Sweep { request, grace } => {
             (Some(request.as_secs_f64()), Some(grace.as_secs_f64()), None)
         }
     };
-    let key: Option<String> = sqlx::query_scalar(&tenant_sql(REMOVE))
+    let key: Option<(String, Option<i64>)> = sqlx::query_as(&tenant_sql(REMOVE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(message)
@@ -327,8 +362,9 @@ pub(crate) async fn remove_pending(
         .bind(deadline)
         .fetch_optional(tx.conn())
         .await?;
-    key.map(|key| {
+    key.map(|(key, until)| {
         ObjectKey::parse_stored(&key)
+            .map(|key| (key, until.map(super::from_micros)))
             .map_err(|_| DbError::Query("invalid screening audio key".into()))
     })
     .transpose()
@@ -359,18 +395,10 @@ pub(crate) async fn stop(
 ) -> Result<(), DbError> {
     const STOP: &str = "UPDATE messaging_messages SET media_ref = NULL, transcript = NULL,
         transcript_status = 'failed', transcription_deadline = NULL, media_object_key = NULL,
-        media_upload_state = NULL, media_sha256 = NULL, media_seconds = NULL, media_bytes = NULL
+        media_upload_state = NULL, media_upload_until = NULL, media_sha256 = NULL, media_seconds = NULL, media_bytes = NULL
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
         AND media_upload_state IS DISTINCT FROM 'pending' AND content_kind = 'audio' AND transcript_status IS NOT NULL";
-    const KEYS: &str = "SELECT media_object_key FROM messaging_messages
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
-        AND media_upload_state = 'confirmed' ORDER BY id FOR UPDATE";
-    let keys: Vec<String> = sqlx::query_scalar(&tenant_sql(KEYS))
-        .bind(tx.organization_id().as_uuid())
-        .bind(unit.as_uuid())
-        .bind(session)
-        .fetch_all(tx.conn())
-        .await?;
+    let keys = confirmed_keys(tx, unit, Disposal::Session(session), now).await?;
     sqlx::query(&tenant_sql(STOP))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -378,8 +406,6 @@ pub(crate) async fn stop(
         .execute(tx.conn())
         .await?;
     for key in keys {
-        let key = ObjectKey::parse_stored(&key)
-            .map_err(|_| DbError::Query("invalid screening audio key".into()))?;
         super::object_deletions::schedule(
             tx,
             &super::object_deletions::NewDeletion {

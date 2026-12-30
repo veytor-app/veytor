@@ -5,6 +5,8 @@ ALTER TABLE messaging_messages
     ADD COLUMN media_object_key text,
     ADD COLUMN media_upload_state text CHECK (media_upload_state IN ('pending', 'confirmed')),
     ADD COLUMN media_upload_start_by timestamptz,
+    -- A replacement can confirm while an earlier request is still writing the same key.
+    ADD COLUMN media_upload_until timestamptz,
     ADD COLUMN media_sha256 bytea CHECK (octet_length(media_sha256) = 32),
     ADD COLUMN media_bytes integer CHECK (media_bytes BETWEEN 1 AND 16777216),
     ADD COLUMN media_seconds bigint CHECK (media_seconds BETWEEN 0 AND 4294967295),
@@ -15,6 +17,7 @@ ALTER TABLE messaging_messages
     ADD COLUMN withdrawn_before_attempt boolean NOT NULL DEFAULT false,
     ADD CHECK ((media_object_key IS NULL) = (media_upload_state IS NULL)),
     ADD CHECK ((media_upload_start_by IS NOT NULL) = (media_upload_state IS NOT DISTINCT FROM 'pending')),
+    ADD CHECK (media_upload_until IS NULL OR media_object_key IS NOT NULL),
     ADD CHECK (media_object_key IS NULL OR
         (media_sha256 IS NOT NULL AND media_bytes IS NOT NULL AND media_seconds IS NOT NULL)),
     ADD CHECK (media_ref IS NULL OR (direction = 'inbound' AND content_kind = 'audio' AND (held OR counted))),

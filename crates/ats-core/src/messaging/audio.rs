@@ -36,8 +36,8 @@ const PURPOSE: Purpose = Purpose::InterviewRecording;
 
 #[derive(Clone, Copy, Debug)]
 pub struct UploadSettings {
-    start: Duration,
-    request: Duration,
+    pub(crate) start: Duration,
+    pub(crate) request: Duration,
     reconcile: Duration,
 }
 
@@ -199,7 +199,7 @@ impl Turn<'_> {
                 held.unit,
                 message,
                 &key,
-                self.settings.upload.start,
+                self.settings.upload,
                 seconds,
                 &bytes,
             )
@@ -604,7 +604,7 @@ async fn remove_pending(
     condition: rows::Cleanup,
     grace: Duration,
 ) -> Result<(), DbError> {
-    if let Some(key) = rows::remove_pending(tx, unit, message, now, condition).await? {
+    if let Some((key, until)) = rows::remove_pending(tx, unit, message, now, condition).await? {
         let mut deletion = deletions::NewDeletion {
             object_key: &key,
             reason: deletions::DeletionReason::UploadReconcile,
@@ -616,7 +616,7 @@ async fn remove_pending(
         let later = now
             .checked_add(SignedDuration::from_secs(grace.as_secs() as i64))
             .map_err(|_| invalid("screening cleanup deadline"))?;
-        deletion.due = deletions::Due::At(later);
+        deletion.due = deletions::Due::At(later.max(until.unwrap_or(later)));
         deletions::schedule(tx, &deletion, now).await?;
     }
     Ok(())

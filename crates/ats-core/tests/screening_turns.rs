@@ -698,6 +698,7 @@ enum Interruption {
     Gate {
         started: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
+        lose_after_put: bool,
     },
 }
 
@@ -728,10 +729,19 @@ impl ObjectStore for GatedStore<'_> {
         declared: ContentKind,
     ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
         Box::pin(async move {
-            if let Interruption::Gate { started, release } = &self.interruption {
+            if let Interruption::Gate {
+                started,
+                release,
+                lose_after_put,
+            } = &self.interruption
+            {
                 started.notify_one();
                 release.notified().await;
-                return self.store.put(key, bytes, declared).await;
+                let object = self.store.put(key, bytes, declared).await?;
+                if *lose_after_put {
+                    return Err(StorageError::NotFound);
+                }
+                return Ok(object);
             }
             let object = self.store.put(key, bytes, declared).await?;
             if matches!(self.interruption, Interruption::LostAfterPut) {
@@ -1043,78 +1053,182 @@ async fn delete_due(world: &World, store: &dyn ObjectStore, at: Timestamp) {
 
 #[tokio::test]
 async fn a_stale_upload_cannot_disarm_cleanup_for_its_replacement() {
-    use tokio::sync::Notify;
     for first in [0, 1] {
-        let world = World::in_loop().await;
-        world.voice(4).await;
         let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
-        let started = [Arc::new(Notify::new()), Arc::new(Notify::new())];
-        let release = [Arc::new(Notify::new()), Arc::new(Notify::new())];
-        let done = [Notify::new(), Notify::new()];
-        let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
-        let run = |index: usize| {
-            let (world, backend, started, release, channels, done) =
-                (&world, &backend, &started, &release, &channels, &done);
-            async move {
-                let store = GatedStore {
-                    world,
-                    store: backend.store(),
-                    interruption: Interruption::Gate {
-                        started: started[index].clone(),
-                        release: release[index].clone(),
+        overlap_uploads(&backend, first, None).await;
+    }
+}
+
+#[tokio::test]
+async fn confirmed_replacement_keeps_cleanup_for_a_lost_older_write() {
+    for backend in audio_backends() {
+        for erase_first in [false, true] {
+            overlap_uploads(&backend, 1, Some(erase_first)).await;
+        }
+    }
+}
+
+async fn overlap_uploads(
+    backend: &storage_support::Backend,
+    first: usize,
+    confirmed: Option<bool>,
+) {
+    use tokio::sync::Notify;
+    let world = World::in_loop().await;
+    world.voice(4).await;
+    let key = ObjectKey::for_organization(
+        world.fixture.org.as_uuid(),
+        "screening",
+        &format!("{}/{}.ogg", world.session, world.job(0).trigger_message_id),
+    )
+    .unwrap();
+    let started = [Arc::new(Notify::new()), Arc::new(Notify::new())];
+    let release = [Arc::new(Notify::new()), Arc::new(Notify::new())];
+    let done = [Notify::new(), Notify::new()];
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let run = |index: usize| {
+        let (world, backend, started, release, channels, done) =
+            (&world, backend, &started, &release, &channels, &done);
+        async move {
+            let store = GatedStore {
+                world,
+                store: backend.store(),
+                interruption: Interruption::Gate {
+                    lose_after_put: index == 0 && confirmed.is_some(),
+                    started: started[index].clone(),
+                    release: release[index].clone(),
+                },
+            };
+            let settings = ats_core::messaging::audio::Settings {
+                store: Some(&store),
+                channels,
+                gateway: None,
+                upload: ats_core::messaging::audio::UploadSettings::from_lookup(
+                    &|name| match name {
+                        "SCREENING_UPLOAD_RECONCILE_MINUTES" if confirmed.is_some() => {
+                            Some("1".to_owned())
+                        }
+                        "SCREENING_UPLOAD_REQUEST_SECONDS" if confirmed.is_some() && index == 1 => {
+                            Some("60".to_owned())
+                        }
+                        _ => None,
                     },
-                };
-                let settings = ats_core::messaging::audio::Settings {
-                    store: Some(&store),
-                    channels,
-                    gateway: None,
-                    upload: Default::default(),
-                };
-                assert!(
-                    !ats_core::messaging::turns::handle_audio(
-                        &world.fixture.pool,
-                        &world.services(),
-                        LOCK,
-                        world.job(0),
-                        &settings
-                    )
+                )
+                .unwrap(),
+            };
+            let result = ats_core::messaging::turns::handle_audio(
+                &world.fixture.pool,
+                &world.services(),
+                LOCK,
+                world.job(0),
+                &settings,
+            )
+            .await;
+            if index == 0 && confirmed.is_some() {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), confirmed.is_some());
+            }
+            done[index].notify_one();
+        }
+    };
+    let retry = Notify::new();
+    let drive = async {
+        started[0].notified().await;
+        let first_deadline = Timestamp::from_microsecond(
+            world
+                .fixture
+                .count(
+                    "SELECT (extract(epoch FROM media_upload_start_by) * 1000000)::bigint
+             FROM messaging_messages WHERE media_upload_state = 'pending'",
+                )
+                .await,
+        )
+        .unwrap();
+        world.fixture.run("UPDATE messaging_sessions SET turn_claimed_until = clock_timestamp() - interval '1 second'").await;
+        retry.notify_one();
+        started[1].notified().await;
+        if let Some(erase_first) = confirmed {
+            release[first].notify_one();
+            done[first].notified().await;
+            let mut tx = tenant_tx(&world.fixture.pool, world.fixture.org).await;
+            let playback = ats_core::messaging::audio::playback(
+                &mut tx,
+                world.fixture.unit,
+                world.session,
+                world.job(0).trigger_message_id,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            tx.commit().await.unwrap();
+            assert!(
+                !playback
+                    .read(backend.store(), world.fixture.org)
                     .await
                     .unwrap()
-                );
-                done[index].notify_one();
+                    .is_empty()
+            );
+            if erase_first {
+                erase(&world).await;
+            } else {
+                world.reply("stop", "STOP", None).await;
             }
-        };
-        let retry = Notify::new();
-        let drive = async {
-            started[0].notified().await;
-            world.fixture.run("UPDATE messaging_sessions SET turn_claimed_until = clock_timestamp() - interval '1 second'").await;
-            retry.notify_one();
-            started[1].notified().await;
+        } else {
             world.reply("stop", "STOP", None).await;
             release[first].notify_one();
             done[first].notified().await;
-            delete_due(&world, backend.store(), Timestamp::now()).await;
-            release[1 - first].notify_one();
-            done[1 - first].notified().await;
-            let future = Timestamp::now()
-                .checked_add(SignedDuration::from_mins(31))
-                .unwrap();
-            delete_due(&world, backend.store(), future).await;
-            assert!(backend.stored().await.is_empty());
-        };
-        tokio::time::timeout(Duration::from_secs(15), async {
-            tokio::join!(
-                run(0),
-                async {
-                    retry.notified().await;
-                    run(1).await
-                },
-                drive
+        }
+        delete_due(&world, backend.store(), Timestamp::now()).await;
+        assert_deleted(backend, &key).await;
+        release[1 - first].notify_one();
+        done[1 - first].notified().await;
+        if confirmed.is_some() {
+            assert!(backend.store().head(&key).await.is_ok());
+            let due = Timestamp::from_microsecond(
+                world
+                    .fixture
+                    .count(
+                        "SELECT coalesce((extract(epoch FROM max(due_at)) * 1000000)::bigint, 0)
+                 FROM object_deletions WHERE reason = 'upload_reconcile'",
+                    )
+                    .await,
+            )
+            .unwrap();
+            assert!(
+                due >= first_deadline
+                    .checked_add(SignedDuration::from_secs(120))
+                    .unwrap()
             );
-        })
-        .await
-        .unwrap();
-    }
+            delete_due(
+                &world,
+                backend.store(),
+                due.checked_sub(SignedDuration::from_micros(1)).unwrap(),
+            )
+            .await;
+            assert!(backend.store().head(&key).await.is_ok());
+            delete_due(&world, backend.store(), due).await;
+            assert_deleted(backend, &key).await;
+            return;
+        }
+        let future = Timestamp::now()
+            .checked_add(SignedDuration::from_mins(31))
+            .unwrap();
+        delete_due(&world, backend.store(), future).await;
+        assert!(backend.stored().await.is_empty());
+    };
+    tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(
+            run(0),
+            async {
+                retry.notified().await;
+                run(1).await
+            },
+            drive
+        );
+    })
+    .await
+    .unwrap();
 }
 
 async fn correct_phone(world: &World, phone: &str) {
