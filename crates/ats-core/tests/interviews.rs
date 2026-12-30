@@ -81,6 +81,89 @@ async fn fixture() -> (
 }
 
 #[tokio::test]
+async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
+    use ats_core::interviews::privacy::{PurgeConsent, purge_consent};
+    let (_database, pool, org, candidate, access, upload, now) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let old = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        old,
+        &[
+            ("Alex", SpeakerRole::Candidate),
+            ("Lee", SpeakerRole::Interviewer),
+        ],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    let mut record = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    record.id = ConsentId::new();
+    record.action = ConsentAction::Withdrawn;
+    record.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(1)).unwrap();
+    repo::privacy_consents::append(&mut tx, &record)
+        .await
+        .unwrap();
+    let withdrawal = record.id;
+    record.id = ConsentId::new();
+    record.action = ConsentAction::Granted;
+    record.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(2)).unwrap();
+    repo::privacy_consents::append(&mut tx, &record)
+        .await
+        .unwrap();
+    let new = transcripts::create(&mut tx, access, &upload, &|| record.occurred_at)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let input: String = sqlx::query_scalar(
+        "SELECT (input->'step_input')::text FROM underway.task WHERE task_queue_name = 'interviews.purge_consent'"
+    ).fetch_one(&pool).await.unwrap();
+    let job: PurgeConsent = serde_json::from_str(&input).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&input).unwrap(),
+        serde_json::json!({
+            "organization_id": org.as_uuid(), "business_unit_id": access.unit.as_uuid(),
+            "candidate_id": candidate.as_uuid(), "withdrawal_id": withdrawal.as_uuid()
+        })
+    );
+    for _ in 0..2 {
+        purge_consent(&pool, job, record.occurred_at).await.unwrap();
+    }
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::get(&mut tx, access, old).await,
+        Err(Error::NotFound)
+    ));
+    assert!(transcripts::get(&mut tx, access, new).await.is_ok());
+    assert_eq!(
+        testing::count_rows(&mut tx, "interview_transcript_segments").await,
+        0
+    );
+    assert_eq!(testing::count_rows(&mut tx, "interviews").await, 2);
+    tx.commit().await.unwrap();
+    let rows = testing::system_scalar(
+        &pool,
+        "SELECT string_agg(i::text, '') FROM interviews i WHERE status = 'purged'",
+    )
+    .await
+    .unwrap();
+    for canary in ["Alex", "Lee", "First point", "Second point"] {
+        assert!(!rows.contains(canary));
+    }
+}
+
+#[tokio::test]
 async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
     let (_database, pool, org, recorded_candidate, access, upload, now) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
