@@ -2,8 +2,6 @@ import { QueryClient } from "@tanstack/react-query";
 
 import { expect, it, vi } from "vitest";
 
-import { apiClient } from "@/lib/api-client";
-
 import { findSavedSequence, refreshLibrary, type Sequence, sequenceChanges, sequencesKey } from "./api";
 
 const saved: Sequence = {
@@ -40,11 +38,11 @@ it("requires a fresh read after a committed create even when the library was cac
   const key = sequencesKey(scope);
   client.setQueryData(key, { items: [] });
   const read = vi
-    .spyOn(apiClient, "GET")
-    .mockRejectedValueOnce(new Error("Lost recovery read"))
-    .mockResolvedValueOnce({ items: [saved] });
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new TypeError("Lost recovery read"))
+    .mockResolvedValueOnce(Response.json({ items: [saved] }));
   try {
-    await expect(refreshLibrary(client, scope)).rejects.toThrow("Lost recovery read");
+    await expect(refreshLibrary(client, scope)).rejects.toMatchObject({ status: 0 });
     expect(client.getQueryState(key)?.status).toBe("error");
     expect(client.getQueryData(key)).toEqual({ items: [] });
     const library = await refreshLibrary(client, scope);
