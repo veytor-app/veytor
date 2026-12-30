@@ -208,6 +208,8 @@ export interface components {
         Answers: {
             [key: string]: components["schemas"]["Answer"];
         };
+        /** @enum {string} */
+        AssessmentCancellation: "staff" | "candidate_erased" | "recipient_changed" | "staff_voided";
         AssessmentCandidate: {
             full_name: string | null;
             /** Format: uuid */
@@ -261,7 +263,7 @@ export interface components {
             advance_to_stage_id: string | null;
             /** Format: uuid */
             application_id: string;
-            cancel_reason: string | null;
+            cancel_reason: null | components["schemas"]["AssessmentCancellation"];
             candidate: components["schemas"]["AssessmentCandidate"];
             /** Format: date-time */
             deadline_at: string | null;
@@ -559,6 +561,7 @@ export interface operations {
             /** @description Assessment read successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -568,6 +571,7 @@ export interface operations {
             /** @description invalid-token. */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -577,6 +581,7 @@ export interface operations {
             /** @description rate-limited. */
             429: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -588,6 +593,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -619,6 +625,7 @@ export interface operations {
             /** @description Assessment operation successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -628,6 +635,7 @@ export interface operations {
             /** @description invalid-token. */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -637,6 +645,7 @@ export interface operations {
             /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
             409: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -646,6 +655,7 @@ export interface operations {
             /** @description Invalid assessment input. */
             422: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -655,6 +665,7 @@ export interface operations {
             /** @description rate-limited. */
             429: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -666,6 +677,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -695,6 +707,7 @@ export interface operations {
             /** @description Assessment operation successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -704,6 +717,7 @@ export interface operations {
             /** @description invalid-token. */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -713,6 +727,7 @@ export interface operations {
             /** @description notice-changed or assessment-finalized. */
             409: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -722,6 +737,7 @@ export interface operations {
             /** @description Invalid assessment input. */
             422: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -731,6 +747,7 @@ export interface operations {
             /** @description rate-limited. */
             429: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -742,6 +759,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -771,6 +789,7 @@ export interface operations {
             /** @description Assessment operation successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -780,6 +799,7 @@ export interface operations {
             /** @description invalid-token. */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -789,6 +809,7 @@ export interface operations {
             /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
             409: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -798,6 +819,7 @@ export interface operations {
             /** @description Invalid assessment input. */
             422: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -807,6 +829,7 @@ export interface operations {
             /** @description rate-limited. */
             429: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -818,6 +841,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -843,6 +867,7 @@ export interface operations {
             /** @description Assessment read successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -852,6 +877,7 @@ export interface operations {
             /** @description invalid-token. */
             401: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -861,6 +887,7 @@ export interface operations {
             /** @description rate-limited. */
             429: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -872,6 +899,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -1032,6 +1060,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -1289,6 +1318,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
@@ -1314,6 +1344,7 @@ export interface operations {
             /** @description Assessment operation successful. */
             200: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
@@ -1386,6 +1417,7 @@ export interface operations {
             /** @description service-unavailable. */
             503: {
                 headers: {
+                    "Cache-Control"?: "private, no-store";
                     /** @description Whole seconds before retry. */
                     "Retry-After"?: string;
                     [name: string]: unknown;
