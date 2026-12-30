@@ -646,6 +646,8 @@ async fn a_competing_turn_reuses_the_attempt_and_withdrawal_removes_the_transcri
         started.notified().await;
         world.reply("more", "another part", None).await;
         assert!(run(world.job(1)).await.is_err());
+        assert!(run(world.job(1)).await.is_err());
+        assert_eq!(fake.transcribe_requests().len(), 1);
         release.notify_one();
     };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(15), async {
@@ -665,6 +667,15 @@ async fn a_competing_turn_reuses_the_attempt_and_withdrawal_removes_the_transcri
     assert_eq!(fixture.count("SELECT count(*) FROM ai_audit_payloads WHERE to_jsonb(ai_audit_payloads)::text LIKE '%private-canary%'").await, 0);
     assert_eq!(fixture.count(&format!("SELECT count(*) FROM ai_audit_payloads WHERE to_jsonb(ai_audit_payloads)::text LIKE '%{}%'", world.session)).await, 1);
     consent(ConsentAction::Withdrawn).await;
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    assert!(
+        ats_core::privacy::ai_audit::verify(&mut tx)
+            .await
+            .unwrap()
+            .verified
+    );
+    tx.commit().await.unwrap();
+    check_exports(&world, false).await;
     assert_eq!(fixture.text("SELECT transcript_status FROM messaging_messages WHERE content_kind = 'audio' AND transcript IS NULL AND media_upload_state = 'confirmed'").await, "withdrawn");
 }
 
@@ -681,6 +692,8 @@ async fn erasure_during_an_upload_leaves_a_deletion_and_no_playable_audio() {
 enum Interruption {
     Stop,
     Erasure,
+    BeforeDispatch(bool),
+    LostAfterPut,
     Gate {
         started: Arc<tokio::sync::Notify>,
         release: Arc<tokio::sync::Notify>,
@@ -720,43 +733,49 @@ impl ObjectStore for GatedStore<'_> {
                 return self.store.put(key, bytes, declared).await;
             }
             let object = self.store.put(key, bytes, declared).await?;
+            if matches!(self.interruption, Interruption::LostAfterPut) {
+                return Err(StorageError::NotFound);
+            }
+            if matches!(self.interruption, Interruption::BeforeDispatch(_)) {
+                return Ok(object);
+            }
             assert_eq!(self.world.fixture.text("SELECT media_upload_state FROM messaging_messages WHERE content_kind = 'audio'").await, "pending");
             match self.interruption {
-                Interruption::Gate { .. } => unreachable!(),
+                Interruption::Gate { .. }
+                | Interruption::BeforeDispatch(_)
+                | Interruption::LostAfterPut => unreachable!(),
                 Interruption::Stop => self.world.reply("stop", "STOP", None).await,
                 Interruption::Erasure => {
-                    let fixture = &self.world.fixture;
-                    let erasure = Erasure::new(fixture.pool.clone(), fixture.digest_keys.clone())
-                        .with_test_profiles(|country| {
-                            let mut profile = CountryPackRegistry::privacy_profile(country);
-                            profile.legal_hold_days = 0;
-                            profile
-                        });
-                    erasure.prepare().await.unwrap();
-                    let candidate = fixture.uuid("SELECT id FROM candidates").await;
-                    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
-                    let receipt = erasure
-                        .erase(
-                            &mut tx,
-                            &CandidateRef {
-                                business_unit_id: fixture.unit,
-                                candidate_id: CandidateId::from_uuid(candidate),
-                                at: Timestamp::now(),
-                            },
-                            Requester::Staff(fixture.user),
-                            None,
-                        )
-                        .await
-                        .unwrap();
-                    assert_eq!(receipt.status, ErasureStatus::Completed);
-                    tx.commit().await.unwrap();
+                    erase(self.world).await;
                 }
             }
             Ok(object)
         })
     }
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
-        self.store.get(key)
+        Box::pin(async move {
+            let content = self.store.get(key).await?;
+            if let Interruption::BeforeDispatch(correct) = self.interruption {
+                if correct {
+                    correct_phone(self.world, "+15551239999").await;
+                } else {
+                    let f = &self.world.fixture;
+                    let mut tx = tenant_tx(&f.pool, f.org).await;
+                    ats_core::messaging::operations::cancel(
+                        &mut tx,
+                        f.unit,
+                        self.world.session,
+                        ats_core::privacy::audit::Actor::User(f.user),
+                        None,
+                        Timestamp::now(),
+                    )
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                }
+            }
+            Ok(content)
+        })
     }
     fn head<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
         self.store.head(key)
@@ -777,6 +796,34 @@ impl ObjectStore for GatedStore<'_> {
     fn check_ready(&self) -> BoxFuture<'_, Result<(), StorageError>> {
         self.store.check_ready()
     }
+}
+
+async fn erase(world: &World) {
+    let fixture = &world.fixture;
+    let erasure = Erasure::new(fixture.pool.clone(), fixture.digest_keys.clone())
+        .with_test_profiles(|country| {
+            let mut profile = CountryPackRegistry::privacy_profile(country);
+            profile.legal_hold_days = 0;
+            profile
+        });
+    erasure.prepare().await.unwrap();
+    let candidate = fixture.uuid("SELECT id FROM candidates").await;
+    let mut tx = tenant_tx(&fixture.pool, fixture.org).await;
+    let receipt = erasure
+        .erase(
+            &mut tx,
+            &CandidateRef {
+                business_unit_id: fixture.unit,
+                candidate_id: CandidateId::from_uuid(candidate),
+                at: Timestamp::now(),
+            },
+            Requester::Staff(fixture.user),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.status, ErasureStatus::Completed);
+    tx.commit().await.unwrap();
 }
 
 async fn interrupt_upload(interruption: Interruption) {
@@ -856,68 +903,126 @@ async fn interrupt_upload(interruption: Interruption) {
 
 #[tokio::test]
 async fn a_lost_upload_survives_stop_until_both_cleanup_deadlines_pass() {
-    let world = World::in_loop().await;
-    world
-        .send(
-            "voice",
-            Content::Audio(Secret::new("voice".to_owned())),
-            None,
+    for backend in audio_backends() {
+        let world = World::in_loop().await;
+        world.voice(4).await;
+        let message = world.job(0).trigger_message_id;
+        let object = ObjectKey::for_organization(
+            world.fixture.org.as_uuid(),
+            "screening",
+            &format!("{}/{}.ogg", world.session, message),
         )
-        .await;
-    let message = world.job(0).trigger_message_id;
-    let key = format!(
-        "orgs/{}/screening/{}/{}.ogg",
-        world.fixture.org.as_uuid(),
-        world.session,
-        message
-    );
-    world.fixture.run(&format!("UPDATE messaging_messages SET media_object_key = '{key}',
-        media_upload_state = 'pending', media_upload_start_by = clock_timestamp() + interval '60 seconds',
-        media_sha256 = decode(repeat('01', 32), 'hex'), media_bytes = 100, media_seconds = 4,
-        updated_at = clock_timestamp() WHERE content_kind = 'audio'")).await;
-    world.reply("stop", "STOP", None).await;
-    let now = Timestamp::now();
-    let mut tx = tenant_tx(&world.fixture.pool, world.fixture.org).await;
-    let pending =
-        ats_core::messaging::audio::playback(&mut tx, world.fixture.unit, world.session, message)
+        .unwrap();
+        let store = GatedStore {
+            world: &world,
+            store: backend.store(),
+            interruption: Interruption::LostAfterPut,
+        };
+        let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+        let settings = ats_core::messaging::audio::Settings {
+            store: Some(&store),
+            channels: &channels,
+            gateway: None,
+            upload: Default::default(),
+        };
+        assert!(
+            ats_core::messaging::turns::handle_audio(
+                &world.fixture.pool,
+                &world.services(),
+                LOCK,
+                world.job(0),
+                &settings
+            )
             .await
-            .unwrap();
-    assert!(pending.is_none());
-    tx.commit().await.unwrap();
-    assert_eq!(
-        world
-            .fixture
-            .count("SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'pending'")
-            .await,
-        1
-    );
-    let before = now.checked_add(SignedDuration::from_mins(10)).unwrap();
-    let after = now.checked_add(SignedDuration::from_mins(31)).unwrap();
-    for (time, expected) in [(before, 0), (after, 2), (after, 2)] {
-        ats_core::messaging::turns::sweep_audio(
-            &world.fixture.pool,
-            LOCK,
-            world.fixture.org,
-            time,
-            Default::default(),
+            .is_err()
+        );
+        let bytes = backend.store().get(&object).await.unwrap().bytes;
+        world.reply("stop", "STOP", None).await;
+        let now = Timestamp::now();
+        let mut tx = tenant_tx(&world.fixture.pool, world.fixture.org).await;
+        let pending = ats_core::messaging::audio::playback(
+            &mut tx,
+            world.fixture.unit,
+            world.session,
+            message,
         )
         .await
         .unwrap();
+        assert!(pending.is_none());
+        tx.commit().await.unwrap();
         assert_eq!(
             world
                 .fixture
-                .count("SELECT count(*) FROM object_deletions WHERE reason = 'upload_reconcile'")
+                .count(
+                    "SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'pending'"
+                )
                 .await,
-            expected
+            1
         );
+        let before = now.checked_add(SignedDuration::from_mins(10)).unwrap();
+        let after = now.checked_add(SignedDuration::from_mins(31)).unwrap();
+        for (time, expected) in [(before, 0), (after, 2), (after, 2)] {
+            ats_core::messaging::turns::sweep_audio(
+                &world.fixture.pool,
+                LOCK,
+                world.fixture.org,
+                time,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                world
+                    .fixture
+                    .count(
+                        "SELECT count(*) FROM object_deletions WHERE reason = 'upload_reconcile'"
+                    )
+                    .await,
+                expected
+            );
+        }
+        assert_eq!(
+            world
+                .fixture
+                .count("SELECT count(*) FROM messaging_messages WHERE media_object_key IS NOT NULL")
+                .await,
+            0
+        );
+        let second = after.checked_add(SignedDuration::from_mins(30)).unwrap();
+        let due = Timestamp::from_microsecond(world.fixture.count("SELECT (extract(epoch FROM max(due_at)) * 1000000)::bigint FROM object_deletions").await).unwrap();
+        assert_eq!(due, second);
+        delete_due(&world, backend.store(), after).await;
+        assert_deleted(&backend, &object).await;
+        backend
+            .store()
+            .put(&object, &bytes, ContentKind::Ogg)
+            .await
+            .unwrap();
+        delete_due(
+            &world,
+            backend.store(),
+            second.checked_sub(SignedDuration::from_micros(1)).unwrap(),
+        )
+        .await;
+        assert!(backend.store().head(&object).await.is_ok());
+        delete_due(&world, backend.store(), second).await;
+        assert_deleted(&backend, &object).await;
     }
-    assert_eq!(
-        world
-            .fixture
-            .count("SELECT count(*) FROM messaging_messages WHERE media_object_key IS NOT NULL")
-            .await,
-        0
-    );
+}
+
+fn audio_backends() -> [storage_support::Backend; 2] {
+    [
+        storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES),
+        storage_support::Backend::s3(DEFAULT_MAX_OBJECT_BYTES),
+    ]
+}
+
+async fn assert_deleted(backend: &storage_support::Backend, key: &ObjectKey) {
+    assert!(matches!(
+        backend.store().head(key).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(backend.stored_for(key).await.is_empty());
 }
 
 async fn delete_due(world: &World, store: &dyn ObjectStore, at: Timestamp) {
@@ -1131,6 +1236,8 @@ async fn check_exports(world: &World, hidden: bool) {
             );
         }
         assert!(!row.to_string().contains("private-canary"));
+        assert!(!doc.to_string().contains("LanguageCanary"));
+        assert!(!doc.to_string().contains("ModelCanary"));
     }
 }
 
@@ -1168,4 +1275,220 @@ async fn both_exports_hide_transcription_until_staff_confirm_the_recipient() {
     .unwrap();
     tx.commit().await.unwrap();
     check_exports(&world, false).await;
+}
+
+#[tokio::test]
+async fn failed_media_fetch_advances_the_turn() {
+    let world = World::in_loop().await;
+    world
+        .send(
+            "voice",
+            Content::Audio(Secret::new("missing".to_owned())),
+            None,
+        )
+        .await;
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    assert!(world.run_voice(backend.store(), &fake).await);
+    assert_eq!(world.state().await, "in_question_loop 1");
+    assert!(fake.transcribe_requests().is_empty());
+    assert!(backend.stored().await.is_empty());
+    assert_eq!(world.fixture.count("SELECT count(*) FROM messaging_messages WHERE transcript_status = 'failed' AND media_ref IS NULL").await, 1);
+}
+
+#[tokio::test]
+async fn cancellation_and_correction_before_dispatch_prevent_the_call() {
+    for correct in [false, true] {
+        let world = World::in_loop().await;
+        world
+            .consent(ats_core::privacy::consents::ConsentAction::Granted)
+            .await;
+        world.voice(4).await;
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        let store = GatedStore {
+            world: &world,
+            store: backend.store(),
+            interruption: Interruption::BeforeDispatch(correct),
+        };
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        assert!(!world.run_voice(&store, &fake).await);
+        assert!(fake.transcribe_requests().is_empty());
+        assert_eq!(
+            world
+                .fixture
+                .count("SELECT count(*) FROM ai_scoring_audit_logs")
+                .await,
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_late_transcription_has_only_a_discard_audit() {
+    use ats_core::ai::{FakeProvider, TranscribeStep};
+    use ats_core::privacy::consents::ConsentAction;
+    use tokio::sync::Notify;
+    enum Change {
+        Withdraw,
+        Stop,
+        Correct,
+        Expire,
+    }
+    for change in [
+        Change::Withdraw,
+        Change::Stop,
+        Change::Correct,
+        Change::Expire,
+    ] {
+        let world = World::in_loop().await;
+        world.consent(ConsentAction::Granted).await;
+        world.voice(4).await;
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        let fake = Arc::new(FakeProvider::new());
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        fake.script_transcription(TranscribeStep::Gated {
+            started: started.clone(),
+            release: release.clone(),
+        });
+        let interrupt = async {
+            started.notified().await;
+            match change {
+                Change::Withdraw => world.consent(ConsentAction::Withdrawn).await,
+                Change::Stop => world.reply("stop", "STOP", None).await,
+                Change::Correct => correct_phone(&world, "+15551239999").await,
+                Change::Expire => {
+                    world.fixture.run("UPDATE messaging_messages SET transcription_deadline = clock_timestamp() - interval '1 second' WHERE transcription_deadline IS NOT NULL").await;
+                    ats_core::messaging::turns::sweep_audio(
+                        &world.fixture.pool,
+                        LOCK,
+                        world.fixture.org,
+                        Timestamp::now(),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+            release.notify_one();
+        };
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(world.run_voice(backend.store(), &fake), interrupt)
+        })
+        .await
+        .unwrap();
+        assert!(!world.run_voice(backend.store(), &fake).await);
+        assert_eq!(fake.transcribe_requests().len(), 1);
+        let f = &world.fixture;
+        assert_eq!(
+            f.count("SELECT count(*) FROM messaging_messages WHERE transcript IS NOT NULL")
+                .await,
+            0
+        );
+        assert_eq!(
+            f.count("SELECT count(*) FROM ai_scoring_audit_logs").await,
+            0
+        );
+        let expected = match change {
+            Change::Withdraw => "ai.discarded_consent_changed",
+            Change::Stop | Change::Correct | Change::Expire => "ai.discarded_superseded",
+        };
+        assert_eq!(
+            f.count(&format!(
+                "SELECT count(*) FROM audit_logs WHERE action = '{expected}'"
+            ))
+            .await,
+            1
+        );
+        assert_eq!(
+            f.count("SELECT count(*) FROM audit_logs WHERE action LIKE 'ai.discarded_%'")
+                .await,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_missed_upload_deadline_never_starts_a_put() {
+    let world = World::in_loop().await;
+    world.voice(4).await;
+    // Move the committed intent's start deadline back in this isolated database.
+    sqlx::raw_sql(
+        "CREATE FUNCTION expire_intent() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW.media_upload_start_by := clock_timestamp() - interval '1 second'; RETURN NEW; END $$;
+    CREATE TRIGGER expire_intent BEFORE UPDATE OF media_upload_start_by ON messaging_messages
+    FOR EACH ROW WHEN (NEW.media_upload_state = 'pending') EXECUTE FUNCTION expire_intent()",
+    )
+    .execute(&world.fixture.pool)
+    .await
+    .unwrap();
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let settings = ats_core::messaging::audio::Settings {
+        store: Some(backend.store()),
+        channels: &channels,
+        gateway: None,
+        upload: Default::default(),
+    };
+    let result = ats_core::messaging::turns::handle_audio(
+        &world.fixture.pool,
+        &world.services(),
+        LOCK,
+        world.job(0),
+        &settings,
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(backend.stored().await.is_empty());
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'pending'")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn stop_and_erasure_physically_remove_confirmed_audio() {
+    for backend in audio_backends() {
+        for erase_first in [false, true] {
+            let world = World::in_loop().await;
+            world.voice(4).await;
+            let key = ObjectKey::for_organization(
+                world.fixture.org.as_uuid(),
+                "screening",
+                &format!("{}/{}.ogg", world.session, world.job(0).trigger_message_id),
+            )
+            .unwrap();
+            let fake = Arc::new(ats_core::ai::FakeProvider::new());
+            assert!(world.run_voice(backend.store(), &fake).await);
+            assert!(backend.store().head(&key).await.is_ok());
+            if erase_first {
+                erase(&world).await;
+            } else {
+                world.reply("stop", "STOP", None).await;
+            }
+            delete_due(&world, backend.store(), Timestamp::now()).await;
+            assert_deleted(&backend, &key).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn erasure_before_upload_leaves_no_object_or_intent() {
+    let world = World::in_loop().await;
+    world.voice(4).await;
+    erase(&world).await;
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    assert!(!world.run_voice(backend.store(), &fake).await);
+    assert!(backend.stored().await.is_empty());
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM messaging_messages WHERE media_object_key IS NOT NULL")
+            .await,
+        0
+    );
 }

@@ -583,7 +583,7 @@ async fn playback_rechecks_access_after_the_storage_read() {
     use tokio::net::TcpListener;
     let mut expected = None;
     for change in [
-        "UPDATE messaging_sessions SET recipient_unverified_at = now()",
+        "correct",
         "erase",
         "UPDATE business_unit_memberships SET role = 'interviewer' WHERE role = 'recruiter'",
     ] {
@@ -601,7 +601,18 @@ async fn playback_rechecks_access_after_the_storage_read() {
         let request = common::session_request("GET", &uri, Some(&world.recruiter), None);
         let read = async {
             let (mut socket, _) = listener.accept().await.unwrap();
-            if change == "erase" {
+            if change == "correct" {
+                let candidate: Uuid = world.scalar("SELECT id FROM candidates").await;
+                let response = call(
+                    &world.router,
+                    "PATCH",
+                    &world.uri(&format!("candidates/{candidate}")),
+                    &world.admin,
+                    Some(json!({"email":"corrected@example.com"})),
+                )
+                .await;
+                assert_eq!(response.status, 200, "{}", response.text);
+            } else if change == "erase" {
                 use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
                 use ats_core::privacy::registry::CandidateRef;
                 let erasure = Erasure::new(world.app.pool.clone(), testing::digest_keys())
@@ -656,6 +667,7 @@ async fn playback_rechecks_access_after_the_storage_read() {
         .await
         .unwrap();
         assert_eq!(response.status, 404);
+        assert!(!response.text.contains("OggS"));
         let mut body = response.json();
         body.as_object_mut().unwrap().remove("trace_id");
         assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
