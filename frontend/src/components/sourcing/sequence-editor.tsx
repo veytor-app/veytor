@@ -60,8 +60,10 @@ export function SequenceEditor({
   const [action, setAction] = useState<Action>();
   const [selected, select] = useState("");
   const dirty = !saved || Object.keys(sequenceChanges(saved, draft)).length > 0;
+  const [changed, setChanged] = useState(false);
   const [reconciled, setReconciled] = useState(false);
   function apply(result: Sequence) {
+    setChanged(false);
     setSaved(result);
     setDraft(draftFor(result));
   }
@@ -205,8 +207,24 @@ export function SequenceEditor({
             </div>
           )}
         </form>
-        {saved && !dirty && canPreview && (
-          <SequencePreview key={saved.updated_at} scope={scope} sequence={saved} selected={selected} select={select} />
+        {changed && !dirty && (
+          <p role="status" data-testid="sourcing-preview-changed">
+            {t("sourcing.previewChanged")}
+          </p>
+        )}
+        {saved && !dirty && canPreview && !write.isPending && (
+          <SequencePreview
+            key={saved.updated_at}
+            scope={scope}
+            sequence={saved}
+            selected={selected}
+            select={select}
+            refresh={(latest) => {
+              if (dirty || write.isPending) return;
+              apply(latest);
+              setChanged(true);
+            }}
+          />
         )}
         <AlertDialog
           open={!!action}

@@ -5334,6 +5334,7 @@
     "prospect": "Prospect",
     "preview": "Preview messages",
     "missing": "Missing fact",
+    "previewChanged": "The sequence changed. Check the updated steps, then preview again.",
     "reconciled": "We couldn’t confirm the change. Check the current sequence below.",
     "checkLibrary": "We couldn’t confirm the change. Check the sequence library before trying again.",
     "viewLibrary": "View sequences"

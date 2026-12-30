@@ -73,6 +73,12 @@ export function transition(scope: Scope, id: string, action: "activate" | "archi
     ? apiClient.POST("/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate", { params })
     : apiClient.POST("/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive", { params });
 }
+export function readSequence(scope: Scope, sequence_id: string, signal: AbortSignal) {
+  return apiClient.GET("/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}", {
+    params: { path: { business_unit_id: scope.business_unit_id, sequence_id } },
+    signal,
+  });
+}
 export function preview(scope: Scope, id: string, prospect_id: string, signal: AbortSignal) {
   return apiClient.POST("/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview", {
     params: { path: { business_unit_id: scope.business_unit_id, sequence_id: id } },

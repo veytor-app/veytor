@@ -5334,6 +5334,7 @@
     "prospect": "Prospecto",
     "preview": "Visualizar mensagens",
     "missing": "Dado ausente",
+    "previewChanged": "A sequência mudou. Confira as etapas atualizadas e veja a prévia novamente.",
     "reconciled": "Não foi possível confirmar a alteração. Confira a sequência atual abaixo.",
     "checkLibrary": "Não foi possível confirmar a alteração. Confira a lista de sequências antes de tentar novamente.",
     "viewLibrary": "Ver sequências"

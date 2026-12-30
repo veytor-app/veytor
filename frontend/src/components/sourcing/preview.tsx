@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -9,41 +9,29 @@ import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { type Preview, preview, type Scope, type Sequence, sourcingKey, useProspects } from "./api";
-import { occurrences, tokenPattern } from "./templates";
+import {
+  type Preview,
+  preview,
+  readSequence,
+  type Scope,
+  type Sequence,
+  sequencesKey,
+  sourcingKey,
+  useProspects,
+} from "./api";
+import { occurrences } from "./templates";
 
-// The server gives ordered sources, not offsets. Only highlight a span when its
-// literal boundaries are unambiguous. Keep the ordered sources visible either way.
-function spans(template: string, text: string, uses: Preview["facts_used"]) {
-  const tokens = [...template.matchAll(tokenPattern())];
-  const parts = template.split(/\{[^{}]+\}/g);
-  const result: { start: number; end: number; source: string }[] = [];
-  let offset = 0;
-  for (const [index, token] of tokens.entries()) {
-    const before = parts[index] ?? "";
-    if (!text.startsWith(before, offset)) return [];
-    const start = offset + before.length;
-    const after = parts[index + 1] ?? "";
-    const end = after ? text.indexOf(after, start) : index === tokens.length - 1 ? text.length : -1;
-    const use = uses[index];
-    if (!use || use.placeholder !== token[1] || end < start || (after && text.indexOf(after, end + 1) >= 0)) return [];
-    result.push({ start, end, source: use.fact });
-    offset = end;
-  }
-  return result;
-}
-function Rendered({ text, template, uses }: { text: string | null; template: string; uses: Preview["facts_used"] }) {
+function Rendered({ text, marks }: { text: string | null; marks: Preview["subject_spans"] }) {
   const { t } = useTranslation();
   if (text === null) return null;
-  const marks = spans(template, text, uses);
   return (
     <p className="wrap-anywhere whitespace-pre-wrap">
-      {marks.map(({ start, end, source }, index) => (
+      {marks.map(({ start, end, fact }, index) => (
         <span key={start}>
           {text.slice(marks[index - 1]?.end ?? 0, start)}
           <mark
             className="bg-accent text-accent-foreground"
-            title={t(`sourcing.${source}`, { defaultValue: t("sourcing.unknown") })}
+            title={t(`sourcing.${fact}`, { defaultValue: t("sourcing.unknown") })}
           >
             {text.slice(start, end)}
           </mark>
@@ -53,15 +41,8 @@ function Rendered({ text, template, uses }: { text: string | null; template: str
     </p>
   );
 }
-function PreviewStep({ step, sequence, index }: { step: Preview; sequence: Sequence; index: number }) {
+function PreviewStep({ step, index }: { step: Preview; index: number }) {
   const { t } = useTranslation();
-  const template = sequence.steps.find((item) => item.id === step.step_id);
-  if (!template) return null;
-  const subject = template.subject ?? "";
-  const body = template.body ?? "";
-  const count = [...subject.matchAll(tokenPattern())].length;
-  const bodyCount = [...body.matchAll(tokenPattern())].length;
-  const bodySources = step.facts_used.slice(step.subject === null ? step.facts_used.length - bodyCount : count);
   const missing = step.missing_facts;
   let cursor = 0;
   return (
@@ -69,14 +50,11 @@ function PreviewStep({ step, sequence, index }: { step: Preview; sequence: Seque
       <h3 className="font-semibold">
         {t("sourcing.step", { number: index + 1 })} · {t(`sourcing.${step.channel}`)}
       </h3>
-      <Rendered text={step.subject} template={subject} uses={step.facts_used} />
-      <Rendered text={step.body} template={body + (step.footer_included ? "\n\n" : "")} uses={bodySources} />
+      <Rendered text={step.subject} marks={step.subject_spans} />
+      <Rendered text={step.body} marks={step.body_spans} />
       {occurrences(step.whatsapp_parameters, (value) => value ?? "").map(({ value, key }, i) => {
         const source = value === null ? undefined : step.facts_used[cursor++];
-        const missingName = template.whatsapp_template?.parameters[i]
-          ?.match(tokenPattern())?.[0]
-          ?.slice(1, -1)
-          .split("|")[0];
+        const missingName = step.whatsapp_placeholders[i];
         return (
           <p key={key} data-testid={`sourcing-value-${index}-${i}`}>
             {t("sourcing.parameter", { number: i + 1 })} ·{" "}
@@ -114,22 +92,36 @@ export function SequencePreview({
   scope,
   selected,
   select,
+  refresh,
 }: {
   sequence: Sequence;
   scope: Scope;
   selected: string;
   select: (id: string) => void;
+  refresh: (sequence: Sequence) => void;
 }) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const [requested, setRequested] = useState(false);
   const choices = useProspects(scope, undefined);
   const items = choices.data?.pages.flatMap((page) => page.items) ?? [];
   const result = useQuery({
     queryKey: [...sourcingKey(scope), "preview", sequence.id, sequence.updated_at, selected],
-    queryFn: ({ signal }) => preview(scope, sequence.id, selected, signal),
+    queryFn: async ({ signal }) => {
+      const response = await preview(scope, sequence.id, selected, signal);
+      if (response.sequence_updated_at === sequence.updated_at) return { steps: response.steps };
+      const latest = await readSequence(scope, sequence.id, signal);
+      return { latest };
+    },
     enabled: requested && !!selected,
     gcTime: 0,
   });
+  const latest = result.data?.latest;
+  useEffect(() => {
+    if (!requested || !latest || result.isFetching || result.error) return;
+    refresh(latest);
+    void client.invalidateQueries({ queryKey: sequencesKey(scope) });
+  }, [requested, latest, result.isFetching, result.error, refresh, client, scope]);
   return (
     <section className="grid gap-3">
       {choices.error && (
@@ -199,9 +191,9 @@ export function SequencePreview({
         />
       )}
       {requested &&
-        result.data?.steps.map((step, index) => (
-          <PreviewStep key={step.step_id} step={step} index={index} sequence={sequence} />
-        ))}
+        !result.isFetching &&
+        !result.error &&
+        result.data?.steps?.map((step, index) => <PreviewStep key={step.step_id} step={step} index={index} />)}
     </section>
   );
 }
