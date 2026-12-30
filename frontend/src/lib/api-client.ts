@@ -85,6 +85,8 @@ export class ApiError extends Error implements ProblemDetails {
   readonly code?: string;
   /** The batch that is committing, on `import-in-progress`. */
   readonly importId?: string;
+  /** The existing submission on a duplicate assessment invitation. */
+  readonly submission_id?: string;
   /** How long to wait before trying again, from the response's `Retry-After` header. */
   readonly retryAfterSeconds?: number;
 
@@ -115,6 +117,7 @@ export class ApiError extends Error implements ProblemDetails {
       scheduling?: SchedulingState;
       addPlan?: AddPlan;
       importId?: string;
+      submission_id?: string;
     },
   ) {
     // The message carries the status and title only, never a body or a URL with query data.
@@ -141,6 +144,7 @@ export class ApiError extends Error implements ProblemDetails {
       this.code = problem.code;
     }
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
+    if (options?.submission_id) this.submission_id = options.submission_id;
     if (options?.importId) this.importId = options.importId;
     if (options?.refusedApplications) this.refusedApplications = options.refusedApplications;
     if (options?.refusalReasons) this.refusalReasons = options.refusalReasons;
@@ -434,6 +438,10 @@ async function toApiError(response: Response): Promise<ApiError> {
   const pipelineConflict = readPipelineConflict(response.status, problem);
   const importId =
     problem.type === "urn:talvoro:problem:import-in-progress" ? conflictId(problem.import_id) : undefined;
+  const submissionId =
+    response.status === 409 && problem.type === "urn:talvoro:problem:assessment-already-sent"
+      ? conflictId(problem.submission_id)
+      : undefined;
   const conflicts = candidateConflicts(problem.conflicts);
   const interviewers = ineligibleInterviewers(problem.interviewers);
   const scheduling = readSchedulingState(response.status, problem);
@@ -459,6 +467,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...refusals,
       ...(scheduling ? { scheduling } : {}),
       ...(addPlan ? { addPlan } : {}),
+      ...(submissionId ? { submission_id: submissionId } : {}),
       ...(importId ? { importId } : {}),
     },
   );

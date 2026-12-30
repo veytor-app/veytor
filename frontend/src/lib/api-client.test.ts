@@ -254,6 +254,22 @@ describe("createApiClient", () => {
     expect(apiError.trace_id).toBeUndefined();
   });
 
+  it("exposes the existing submission only on a duplicate assessment conflict with a UUID", async () => {
+    const id = "86dd55e9-a7d4-43de-b9f5-efca2b5e884e";
+    const type = "urn:talvoro:problem:assessment-already-sent";
+    const cases = [
+      { status: 409, type, submission_id: id, expected: id },
+      { status: 409, type, submission_id: "invalid", expected: undefined },
+      { status: 422, type, submission_id: id, expected: undefined },
+      { status: 409, type: "urn:talvoro:problem:application-held", submission_id: id, expected: undefined },
+    ];
+    for (const { status, type, submission_id, expected } of cases) {
+      const { jobs } = clientWith(() => jsonResponse({ type, submission_id }, { status }, "application/problem+json"));
+      const error = await rejection(jobs.GET("/jobs"));
+      expect(isApiError(error) && error.submission_id).toBe(expected);
+    }
+  });
+
   it("keeps only validated pipeline conflict IDs for reconciliation", async () => {
     const stage = "10000000-0000-4000-8000-000000000001";
     const application = "10000000-0000-4000-8000-000000000002";
