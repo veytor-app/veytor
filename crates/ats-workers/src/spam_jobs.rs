@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::Clock;
+use ats_core::candidates::identity::DigestKeys;
 use ats_core::spam::detect::{self, DETECT_QUEUE, DetectInput};
 use ats_core::spam::network::{self, SWEEP_QUEUE};
 use serde::{Deserialize, Serialize};
@@ -28,13 +29,15 @@ pub(crate) async fn add(
     supervisor: &mut Supervisor,
     pool: PgPool,
     clock: Arc<dyn Clock>,
+    keys: DigestKeys,
 ) -> Result<(), WorkerError> {
     let (detect_pool, detect_clock) = (pool.clone(), clock.clone());
     let job = Job::builder()
         .step(move |_, input: DetectInput| {
             let (pool, clock) = (detect_pool.clone(), detect_clock.clone());
+            let keys = keys.clone();
             async move {
-                detect::run(&pool, input, clock.now(), LOCK_TIMEOUT)
+                detect::run(&pool, &keys, input, clock.now(), LOCK_TIMEOUT)
                     .await
                     .map_err(|_| {
                         underway::task::Error::Retryable("detecting spam failed".into())
