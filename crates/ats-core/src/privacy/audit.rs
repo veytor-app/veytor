@@ -40,6 +40,7 @@ pub enum AuditAction {
     OutreachSequenceUpdated,
     OutreachSequenceActivated,
     OutreachSequenceArchived,
+    OutreachCancelled,
     CandidateUpdated,
     /// A write added, changed or cleared a candidate's email or phone (ADR 0010 section 5): the
     /// key kind and the change, never a value.
@@ -262,6 +263,7 @@ impl AuditAction {
         Self::OutreachSequenceUpdated,
         Self::OutreachSequenceActivated,
         Self::OutreachSequenceArchived,
+        Self::OutreachCancelled,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
         Self::PrivacyNoticeSent,
@@ -413,6 +415,7 @@ impl AuditAction {
             Self::OutreachSequenceUpdated => "outreach.sequence_updated",
             Self::OutreachSequenceActivated => "outreach.sequence_activated",
             Self::OutreachSequenceArchived => "outreach.sequence_archived",
+            Self::OutreachCancelled => "outreach.cancelled",
             Self::CandidateUpdated => "candidate.updated",
             Self::CandidateContactKeyChanged => "candidate.contact_key_changed",
             Self::PrivacyNoticeSent => "privacy_notice.sent",
@@ -1246,6 +1249,9 @@ pub enum AuditEvent {
         job_id: crate::ids::JobId,
         fields: Vec<&'static str>,
     },
+    OutreachCancelled {
+        enrollment_id: crate::ids::OutreachEnrollmentId,
+    },
     OutreachSequenceArchived {
         sequence_id: crate::ids::OutreachSequenceId,
         job_id: crate::ids::JobId,
@@ -1806,6 +1812,7 @@ impl AuditEvent {
             Self::OutreachSequenceUpdated { .. } => AuditAction::OutreachSequenceUpdated,
             Self::OutreachSequenceActivated { .. } => AuditAction::OutreachSequenceActivated,
             Self::OutreachSequenceArchived { .. } => AuditAction::OutreachSequenceArchived,
+            Self::OutreachCancelled { .. } => AuditAction::OutreachCancelled,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -2359,6 +2366,7 @@ impl AuditEvent {
                 job_id,
                 fields,
             } => json!({"job_id":job_id,"sequence_id":sequence_id,"fields":fields}),
+            Self::OutreachCancelled { enrollment_id } => json!({"enrollment_id":enrollment_id}),
             Self::OutreachSequenceArchived {
                 sequence_id,
                 job_id,

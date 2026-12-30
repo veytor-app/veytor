@@ -9,6 +9,85 @@ use crate::outreach::{LawfulBasis, ProspectStatus, SequenceStatus, Step};
 use crate::repo::{candidates::CreatedBy, from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
+/// The caller holds the candidate lock. Only a successful transition cancels messages.
+pub async fn cancel_enrollment(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: crate::ids::OutreachEnrollmentId,
+    at: Timestamp,
+) -> Result<bool, DbError> {
+    let changed = sqlx::query_scalar::<_, bool>(&tenant_sql(
+        "WITH ended AS (
+            UPDATE outreach_enrollments SET status = 'completed', end_reason = 'cancelled',
+                ended_at = to_timestamp($4::float8 / 1000000)
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+              AND status = 'active'
+            RETURNING id
+        ), cancelled AS (
+            UPDATE outreach_messages SET status = 'cancelled', outcome_code = 'cancelled_by_staff',
+                updated_at = to_timestamp($4::float8 / 1000000)
+            WHERE organization_id = $1 AND business_unit_id = $2 AND enrollment_id IN (SELECT id FROM ended)
+              AND status = 'scheduled'
+        )
+        SELECT EXISTS (SELECT 1 FROM ended)",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(id.as_uuid())
+    .bind(micros(at))
+    .fetch_one(tx.conn())
+    .await?;
+    Ok(changed)
+}
+
+/// Read one enrollment or a candidate's history in one snapshot. Only the comparison
+/// of the reply sender with the destination can leave the repository.
+pub async fn enrollments(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: Option<CandidateId>,
+    enrollment: Option<crate::ids::OutreachEnrollmentId>,
+) -> Result<Vec<crate::outreach::OutreachEnrollment>, DbError> {
+    let rows = sqlx::query_scalar::<_, Json<crate::outreach::OutreachEnrollment>>(&tenant_sql(
+        "SELECT jsonb_build_object(
+            'id', e.id, 'candidate_id', e.candidate_id, 'prospect_id', e.prospect_id,
+            'job_id', e.job_id, 'sequence', jsonb_build_object('id', s.id, 'name', s.name),
+            'status', e.status, 'end_reason', e.end_reason, 'reply_channel', e.reply_channel,
+            'replied_at', e.replied_at, 'recipient_timezone', e.recipient_timezone,
+            'recipient_country', e.recipient_country,
+            'sender', jsonb_build_object('user_id', u.id, 'display_name', u.display_name),
+            'enrolled_at', e.enrolled_at, 'ended_at', e.ended_at,
+            'timeline', COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                    'id', m.id, 'direction', m.direction, 'channel', m.channel,
+                    'step_index', m.step_index, 'status', m.status, 'outcome_code', m.outcome_code,
+                    'earliest_at', m.earliest_at, 'send_at', m.send_at, 'sent_at', m.sent_at,
+                    'received_at', m.received_at, 'subject', m.subject, 'body', m.body,
+                    'facts_used', m.facts_used,
+                    'sender_differs', COALESCE(m.reply_sender_hash <> e.email_hash, false)
+                ) ORDER BY m.created_at, m.id)
+                FROM outreach_messages m
+                WHERE m.organization_id = e.organization_id AND m.business_unit_id = e.business_unit_id
+                  AND m.candidate_id = e.candidate_id AND m.enrollment_id = e.id
+            ), '[]'::jsonb))
+         FROM outreach_enrollments e
+         JOIN outreach_sequences s ON s.organization_id = e.organization_id
+             AND s.business_unit_id = e.business_unit_id AND s.id = e.sequence_id
+         JOIN users u ON u.organization_id = e.organization_id AND u.id = e.sender_user_id
+         WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
+           AND ($3::uuid IS NULL OR e.candidate_id = $3)
+           AND ($4::uuid IS NULL OR e.id = $4)
+         ORDER BY e.enrolled_at DESC, e.id DESC",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.map(CandidateId::as_uuid))
+    .bind(enrollment.map(crate::ids::OutreachEnrollmentId::as_uuid))
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(rows.into_iter().map(|row| row.0).collect())
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Facts {

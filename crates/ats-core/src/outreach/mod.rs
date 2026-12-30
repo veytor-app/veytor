@@ -7,7 +7,11 @@ pub mod render;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::ids::OutreachStepId;
+use crate::ids::{
+    CandidateId, JobId, JobProspectId, OutreachEnrollmentId, OutreachMessageId, OutreachSequenceId,
+    OutreachStepId, UserId,
+};
+use render::FactUse;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -195,4 +199,80 @@ pub enum OutcomeCode {
     TemplateUnchecked,
     LinkKeyRevoked,
     CandidateErased,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EnrollmentSequence {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: OutreachSequenceId,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EnrollmentSender {
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: UserId,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OutreachEnrollment {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: OutreachEnrollmentId,
+    #[schema(value_type = String, format = "uuid")]
+    pub prospect_id: JobProspectId,
+    #[schema(value_type = String, format = "uuid")]
+    pub candidate_id: CandidateId,
+    #[schema(value_type = String, format = "uuid")]
+    pub job_id: JobId,
+    pub sequence: EnrollmentSequence,
+    pub status: EnrollmentStatus,
+    #[schema(required = true)]
+    pub end_reason: Option<EndReason>,
+    #[schema(required = true)]
+    pub reply_channel: Option<MessageChannel>,
+    #[schema(format = "date-time", required = true)]
+    pub replied_at: Option<String>,
+    pub recipient_timezone: String,
+    pub recipient_country: String,
+    pub sender: EnrollmentSender,
+    #[schema(format = "date-time")]
+    pub enrolled_at: String,
+    #[schema(format = "date-time", required = true)]
+    pub ended_at: Option<String>,
+    pub timeline: Vec<OutreachTimelineEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OutreachTimelineEntry {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: OutreachMessageId,
+    pub direction: MessageDirection,
+    /// True only for an inbound email from a different address than the enrollment destination.
+    pub sender_differs: bool,
+    #[schema(required = true)]
+    pub step_index: Option<i16>,
+    pub channel: MessageChannel,
+    pub status: MessageStatus,
+    #[schema(required = true)]
+    pub outcome_code: Option<OutcomeCode>,
+    #[schema(format = "date-time", required = true)]
+    pub earliest_at: Option<String>,
+    #[schema(format = "date-time", required = true)]
+    pub send_at: Option<String>,
+    #[schema(format = "date-time", required = true)]
+    pub sent_at: Option<String>,
+    #[schema(format = "date-time", required = true)]
+    pub received_at: Option<String>,
+    #[schema(required = true)]
+    pub subject: Option<String>,
+    #[schema(required = true)]
+    pub body: Option<String>,
+    #[schema(required = true)]
+    pub facts_used: Option<Vec<FactUse>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OutreachEnrollmentList {
+    pub items: Vec<OutreachEnrollment>,
 }

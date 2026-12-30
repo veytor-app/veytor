@@ -1035,9 +1035,37 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
          SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,id,'outbound','email',
              'sent',gen_random_uuid(),0,decode(repeat('bb',32),'hex'),now(),now()
          FROM outreach_enrollments WHERE organization_id = '{}' AND id = '{enrollment}'",opened.organization)).await;
-    for table in ["outreach_enrollments", "outreach_messages"] {
-        assert_eq!(testing::count_rows(&mut tx, table).await, 1);
-    }
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO outreach_messages
+                (id,organization_id,business_unit_id,candidate_id,enrollment_id,direction,channel,status,
+                 step_id,step_index,created_at,updated_at)
+             SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,id,'outbound','email',
+                 'scheduled',gen_random_uuid(),1,now()+interval '1 second',now()
+             FROM outreach_enrollments WHERE organization_id = '{}' AND id = '{enrollment}'",
+            opened.organization
+        ),
+    )
+    .await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO outreach_messages
+                (id,organization_id,business_unit_id,candidate_id,enrollment_id,direction,channel,status,
+                 reply_sender_hash,received_at,created_at,updated_at)
+             SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,id,'inbound','email',
+                 'received',decode(repeat('cc',32),'hex'),now(),now()+interval '2 seconds',now()
+             FROM outreach_enrollments WHERE organization_id = '{}' AND id = '{enrollment}'",
+            opened.organization
+        ),
+    )
+    .await;
+    assert_eq!(
+        testing::count_rows(&mut tx, "outreach_enrollments").await,
+        1
+    );
+    assert_eq!(testing::count_rows(&mut tx, "outreach_messages").await, 3);
     tx.commit().await.unwrap();
     let (foreign, _) = testing::create_organization(&app.pool, "foreign-enrollment").await;
     let mut other = testing::tenant_tx(&app.pool, foreign).await;
@@ -1060,6 +1088,8 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
     let active = read.json();
     assert_eq!(active["status"], "active");
     assert_eq!(active["timeline"][0]["sender_differs"], false);
+    assert_eq!(active["timeline"][2]["sender_differs"], true);
+    assert!(!read.text.contains("reply_sender_hash"));
     assert!(!read.text.contains("provider_message_hash"));
     let candidate = active["candidate_id"].as_str().unwrap();
     let list = call(
@@ -1106,7 +1136,7 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
                   step_id,step_index,provider_message_hash,created_at,updated_at)
              SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,enrollment_id,direction,
                     channel,status,step_id,step_index,provider_message_hash,now(),now()
-             FROM outreach_messages WHERE organization_id = '{}';
+             FROM outreach_messages WHERE organization_id = '{}' AND provider_message_hash IS NOT NULL;
              RAISE EXCEPTION 'duplicate provider digest';
          EXCEPTION WHEN unique_violation THEN NULL; END $$",opened.organization)).await;
     testing::execute_plain(&mut tx,&format!(
@@ -1115,6 +1145,19 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
             email_hash=NULL, email_address=NULL
          WHERE organization_id='{}' AND id='{enrollment}'",opened.organization)).await;
     tx.rollback().await.unwrap();
+    let cancel_path = format!("{path}/cancel");
+    let cancelled = call(&app.router, "POST", &cancel_path, &opened.owner, None).await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+    assert_eq!(cancelled.json()["status"], "completed");
+    assert_eq!(cancelled.json()["end_reason"], "cancelled");
+    assert_eq!(cancelled.json()["timeline"][0]["status"], "sent");
+    assert_eq!(cancelled.json()["timeline"][1]["status"], "cancelled");
+    assert_eq!(
+        cancelled.json()["timeline"][1]["outcome_code"],
+        "cancelled_by_staff"
+    );
+    let repeat = call(&app.router, "POST", &cancel_path, &opened.owner, None).await;
+    assert_eq!(repeat.status, 409, "{}", repeat.text);
 }
 
 #[test]

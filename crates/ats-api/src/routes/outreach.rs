@@ -1720,14 +1720,44 @@ pub async fn enroll(
     )
 )]
 pub async fn cancel_enrollment(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
-    Path((_, _id)): Path<(String, String)>,
+    Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<OutreachEnrollment>, ApiError> {
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::OutreachManage)?;
     scope.ctx.require_user_session()?;
-    Err(ApiError::NotFound)
+    let unit = scope.business_unit.id;
+    let id = ats_core::ids::OutreachEnrollmentId::from_uuid(parse_id(&raw)?);
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let candidate = outreach::enrollments(&mut tx, unit, None, Some(id))
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)?
+        .candidate_id;
+    lock_candidate(&mut tx, unit, candidate).await?;
+    let now = state.clock.now();
+    if !outreach::cancel_enrollment(&mut tx, unit, id, now).await? {
+        return Err(ApiError::Conflict {
+            detail: "The enrollment has already ended.",
+        });
+    }
+    audit(
+        &mut tx,
+        &scope,
+        Subject::Candidate(candidate),
+        AuditEvent::OutreachCancelled { enrollment_id: id },
+        now,
+    )
+    .await?;
+    let mut row = outreach::enrollments(&mut tx, unit, None, Some(id))
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    mask_timeline(&state, &scope, &mut row);
+    Ok(Json(row))
 }
 
 /// Read an enrollment and its timeline. Requires outreach.read.
@@ -1743,13 +1773,22 @@ pub async fn cancel_enrollment(
     )
 )]
 pub async fn get_enrollment(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
-    Path((_, _id)): Path<(String, String)>,
+    Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<OutreachEnrollment>, ApiError> {
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
-    Err(ApiError::NotFound)
+    let id = ats_core::ids::OutreachEnrollmentId::from_uuid(parse_id(&raw)?);
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let mut row = outreach::enrollments(&mut tx, scope.business_unit.id, None, Some(id))
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    mask_timeline(&state, &scope, &mut row);
+    Ok(Json(row))
 }
 
 /// List the candidate's enrollments, newest first. Requires outreach.read.
@@ -1765,11 +1804,33 @@ pub async fn get_enrollment(
     )
 )]
 pub async fn list_enrollments(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
-    Path((_, _id)): Path<(String, String)>,
+    Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<OutreachEnrollmentList>, ApiError> {
     scope
         .ctx
         .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
-    Err(ApiError::NotFound)
+    let candidate = CandidateId::from_uuid(parse_id(&raw)?);
+    let unit = scope.business_unit.id;
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    repo::candidates::get(&mut tx, unit, candidate)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let mut items = outreach::enrollments(&mut tx, unit, Some(candidate), None).await?;
+    tx.commit().await?;
+    for row in &mut items {
+        mask_timeline(&state, &scope, row);
+    }
+    Ok(Json(OutreachEnrollmentList { items }))
+}
+
+fn mask_timeline(state: &AppState, scope: &BusinessUnitScope, row: &mut OutreachEnrollment) {
+    if !sees_facts(&masker(state, scope)) {
+        for message in &mut row.timeline {
+            message.subject = None;
+            message.body = None;
+            message.facts_used = None;
+        }
+    }
 }
