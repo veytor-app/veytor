@@ -30,6 +30,7 @@ struct Fixture {
     unit: BusinessUnitId,
     actor: UserId,
     application: Uuid,
+    job: Uuid,
     candidate: ats_core::ids::CandidateId,
     target: Uuid,
     template: AssessmentTemplateId,
@@ -89,6 +90,7 @@ impl Fixture {
             unit,
             actor,
             application: application.application_id,
+            job: application.job_id,
             candidate,
             target: application.interview_stage_id,
             template: template.id,
@@ -1278,6 +1280,123 @@ async fn resend_rotates_the_link_and_resets_the_delivery_claim() {
         .await
         .unwrap();
     assert_eq!(queued, 2);
+}
+
+#[tokio::test]
+async fn held_and_archived_sends_leave_no_issuance_or_audit() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    for held in [true, false] {
+        testing::execute_plain(&mut tx, &format!(
+            "UPDATE applications SET automations_held = {held} WHERE organization_id = '{}' AND id = '{}'",
+            fixture.org, fixture.application
+        )).await;
+        if held {
+            assert!(matches!(fixture.send(&mut tx).await, Err(StaffError::Held)));
+        } else {
+            templates::archive(
+                &mut tx,
+                fixture.unit,
+                fixture.template,
+                jiff::Timestamp::now(),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                fixture.send(&mut tx).await,
+                Err(StaffError::Template(TemplateError::Archived))
+            ));
+        }
+    }
+    tx.commit().await.unwrap();
+    assert!(
+        testing::snapshot(&fixture.pool, "assessment_submissions")
+            .await
+            .is_empty()
+    );
+    assert!(
+        testing::snapshot(&fixture.pool, "audit_logs")
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        testing::system_scalar(&fixture.pool, "SELECT count(*)::text FROM underway.task")
+            .await
+            .unwrap(),
+        "0"
+    );
+}
+
+#[tokio::test]
+async fn resend_and_country_changes_serialize_in_both_orders_for_both_packs() {
+    for unit in [true, false] {
+        for change_first in [true, false] {
+            let fixture = std::sync::Arc::new(Fixture::new().await);
+            let mut tx = fixture.transaction().await;
+            let id = fixture.send(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let before = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+            let audit = testing::snapshot(&fixture.pool, "audit_logs").await;
+            let change = if unit {
+                format!(
+                    "UPDATE business_units SET country_code = 'US' WHERE organization_id = '{}' AND id = '{}'",
+                    fixture.org, fixture.unit
+                )
+            } else {
+                format!(
+                    "UPDATE jobs SET location_country_code = 'US' WHERE organization_id = '{}' AND id = '{}'",
+                    fixture.org, fixture.job
+                )
+            };
+            let mut first = fixture.transaction().await;
+            let pid = testing::backend_pid(&mut first).await;
+            if change_first {
+                testing::execute_plain(&mut first, &change).await;
+            } else {
+                assert_eq!(
+                    fixture
+                        .staff()
+                        .resend(&mut first, id, Some(14))
+                        .await
+                        .unwrap(),
+                    2
+                );
+            }
+            let other = fixture.clone();
+            let mut task = tokio::spawn(async move {
+                let mut tx = other.transaction().await;
+                let result = if change_first {
+                    other.staff().resend(&mut tx, id, Some(14)).await
+                } else {
+                    testing::execute_plain(&mut tx, &change).await;
+                    Ok(2)
+                };
+                tx.commit().await.unwrap();
+                result
+            });
+            testing::until_waiters_on_or_done(&fixture.pool, pid, 1, &mut task).await;
+            first.commit().await.unwrap();
+            let result = task.await.unwrap();
+            if change_first {
+                assert!(matches!(
+                    result,
+                    Err(StaffError::Template(TemplateError::Blocked(_)))
+                ));
+                assert_eq!(
+                    testing::snapshot(&fixture.pool, "assessment_submissions").await,
+                    before
+                );
+                assert_eq!(testing::snapshot(&fixture.pool, "audit_logs").await, audit);
+            } else {
+                result.unwrap();
+            }
+            let count: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+                .fetch_one(&fixture.pool)
+                .await
+                .unwrap();
+            assert_eq!(count, if change_first { 1 } else { 2 });
+        }
+    }
 }
 
 #[tokio::test]
