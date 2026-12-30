@@ -136,7 +136,16 @@ pub async fn review(
                 .map(|item| (item.from_stage, item.expected_revision))
         });
         if !stale.is_empty() {
-            return Err(ApplicationError::Stale(stale).into());
+            // An already rejected member needs no move, so the pipeline cannot check
+            // the full selection for us. On refusal, still report all live offers under
+            // the same application locks, before any target stage locks or writes.
+            let offer_live = crate::offers::holding(tx, unit, &ids).await?;
+            return Err(BulkMoveRefusal::Items(bulk::RefusedItems {
+                stale,
+                offer_live,
+                ..Default::default()
+            })
+            .into());
         }
     }
     // A member already rejected is recorded so, without a move.

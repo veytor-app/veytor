@@ -187,7 +187,7 @@ pub struct SpamClusterReviewConflict<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub items: Option<Vec<StalePipelineApplication>>,
-    /// For `offer-live`, each application a live offer holds.
+    /// Each application held by a live offer, for `offer-live` or alongside stale items for `stage-conflict`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub offers: Option<Vec<LiveOfferApplication>>,

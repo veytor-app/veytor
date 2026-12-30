@@ -245,14 +245,13 @@ pub(crate) async fn record_activity(
     candidate: &Candidate,
     at: Timestamp,
 ) -> Result<(), ApplicationError> {
-    record_activities(tx, unit, &[candidate], at).await
+    record_activities(tx, unit, [(candidate, at)]).await
 }
 
-pub(super) async fn record_activities(
+pub(super) async fn record_activities<'a>(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    locked: &[&Candidate],
-    at: Timestamp,
+    locked: impl IntoIterator<Item = (&'a Candidate, Timestamp)>,
 ) -> Result<(), ApplicationError> {
     // The candidates are already locked. Read the controller without taking a unit lock, since
     // changing the retention policy locks the unit before updating its candidates.
@@ -262,8 +261,8 @@ pub(super) async fn record_activities(
     let country = CountryCode::parse(&controller.country_code)
         .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
     let activities: Vec<_> = locked
-        .iter()
-        .map(|candidate| {
+        .into_iter()
+        .map(|(candidate, at)| {
             let profile = candidates::effective_profile(country, candidate.country);
             let at = at.max(candidate.last_activity_at);
             repo::applications::Activity {
