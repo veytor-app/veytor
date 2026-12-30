@@ -1,8 +1,16 @@
-import type { components as Pipeline } from "@/lib/api-types.gen";
+import type { ReactNode } from "react";
 
-import type { components } from "../../../../openapi/assessment-contract.gen";
+import type { paths as LivePaths, components as Pipeline } from "@/lib/api-types.gen";
 
-type Schema = components["schemas"];
+import type { components as Preview, paths as PreviewPaths } from "../../../../openapi/assessment-contract.gen";
+
+// Switch as a unit when the staff operations are published in the generated client.
+type Published =
+  "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments" extends keyof LivePaths
+    ? true
+    : false;
+export type AssessmentPaths = Published extends true ? LivePaths : PreviewPaths;
+type Schema = Published extends true ? Pipeline["schemas"] : Preview["schemas"];
 export type Submission = Schema["AssessmentSubmission"];
 export type Detail = Schema["AssessmentDetail"];
 export type Send = Schema["SendAssessment"];
@@ -28,4 +36,5 @@ export type StaffAssessmentsProps = {
   read: (signal: AbortSignal) => Promise<Schema["AssessmentList"]>;
   readDetail: (id: string, signal: AbortSignal) => Promise<Detail>;
   manage?: Manage;
+  history?: (items: readonly Submission[], focus: (id: string) => void) => ReactNode;
 };

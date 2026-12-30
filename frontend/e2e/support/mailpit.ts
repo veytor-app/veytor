@@ -91,6 +91,10 @@ export async function emailedLink(recipient: string, kind: EmailedLinkKind, coun
   return emailedLinkTo(recipient, `/auth/${kind}`, kind, count);
 }
 
+export async function emailedAssessmentLink(recipient: string, count: number): Promise<URL> {
+  return emailedLinkTo(recipient, "/assessments/open", "assessment", count);
+}
+
 /** The offer link (`/offer/open#token=…`) of the `count`-th email to `recipient`. */
 export async function emailedOfferLink(recipient: string, count: number): Promise<URL> {
   return emailedLinkTo(recipient, "/offer/open", "offer", count);

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
+import type { Manage } from "@/components/assessments/contract";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,19 +16,39 @@ import { Textarea } from "@/components/ui/textarea";
 import { businessUnitMembersQueryOptions } from "@/lib/business-units";
 import type { Automation, Stage } from "@/lib/pipeline/api";
 
+import {
+  type AssessmentAutomation,
+  AssessmentAutomationFields,
+  type SavedAssessmentAutomation,
+  validAssessmentAutomation,
+} from "./assessment-automation";
 import { stageName } from "./labels";
 
 const EMAIL = "send_candidate_email";
 const USERS = "notify_users";
 const placeholderNames = ["candidate_name", "job_title", "company_name"] as const;
 
-function blank(type: typeof EMAIL | typeof USERS): Automation {
+type Draft = Automation | AssessmentAutomation;
+type Options = Pick<Manage, "templates" | "stages" | "currentStageId">;
+type EditorContract =
+  | { stage: Stage; assessment?: never; save: (automations: Automation[]) => void }
+  | {
+      stage: Omit<Stage, "entry_automations"> & {
+        entry_automations: (Stage["entry_automations"][number] | SavedAssessmentAutomation)[];
+      };
+      assessment: Options;
+      save: (automations: Draft[]) => void;
+    };
+
+function blank(type: Draft["type"]): Draft {
+  if (type === "send_assessment") return { type, template_id: "", expires_in_days: 7 };
   return type === EMAIL ? { type, subject: "", body: "" } : { type, user_ids: [] };
 }
 
 export function AutomationEditor({
   unit,
   stage,
+  assessment,
   busy,
   error,
   reload,
@@ -36,16 +57,14 @@ export function AutomationEditor({
   save,
 }: {
   unit: string;
-  stage: Stage;
   busy: boolean;
   error: string | undefined;
   reload: (() => void) | undefined;
   reloadFailed: boolean;
   close: () => void;
-  save: (automations: Automation[]) => void;
-}) {
+} & EditorContract) {
   const { t } = useTranslation();
-  const [drafts, setDrafts] = useState<{ key: string; value: Automation }[]>(() =>
+  const [drafts, setDrafts] = useState<{ key: string; value: Draft }[]>(() =>
     stage.entry_automations.map((value) => ({ key: value.id, value })),
   );
   const members = useQuery({
@@ -55,11 +74,12 @@ export function AutomationEditor({
   const recipients = members.data?.filter(
     ({ access }) => access === "organization" || access === "recruiter" || access === "hiring_manager",
   );
+  const hasAssessment = drafts.some(({ value }) => value.type === "send_assessment");
   const valid = drafts.every(({ value }) => {
-    if (value.type === EMAIL) return Boolean(value.subject.trim() && value.body.trim());
-    return value.type === USERS && value.user_ids.length > 0;
+    if (value.type === "send_assessment") return assessment && validAssessmentAutomation(value, assessment);
+    return value.type === EMAIL ? Boolean(value.subject.trim() && value.body.trim()) : value.user_ids.length > 0;
   });
-  function change(key: string, value: Automation) {
+  function change(key: string, value: Draft) {
     setDrafts((previous) => previous.map((draft) => (draft.key === key ? { key, value } : draft)));
   }
   return (
@@ -77,7 +97,10 @@ export function AutomationEditor({
           className="grid min-w-0 gap-4 p-6"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!busy && !reload && valid) save(drafts.map(({ value }) => value));
+            if (busy || reload || !valid) return;
+            const values = drafts.map(({ value }) => value);
+            if (assessment) save(values);
+            else if (values.every((value) => value.type !== "send_assessment")) save(values);
           }}
         >
           <DialogTitle className="font-display">{t("pipeline.settings.automations")}</DialogTitle>
@@ -100,7 +123,11 @@ export function AutomationEditor({
                   <Select
                     value={value.type}
                     onValueChange={(type) => {
-                      if (type === EMAIL || type === USERS) {
+                      if (
+                        type === EMAIL ||
+                        type === USERS ||
+                        (type === "send_assessment" && assessment && !hasAssessment)
+                      ) {
                         change(key, { ...blank(type), ...(value.id ? { id: value.id } : {}) });
                       }
                     }}
@@ -118,6 +145,15 @@ export function AutomationEditor({
                       <SelectItem value={USERS} data-testid={`pipeline-automation-users-${index}`}>
                         {t("pipeline.settings.notifyUsers")}
                       </SelectItem>
+                      {assessment && (
+                        <SelectItem
+                          value="send_assessment"
+                          disabled={hasAssessment && value.type !== "send_assessment"}
+                          data-testid={`pipeline-automation-assessment-${index}`}
+                        >
+                          {t("assessments.staff.send")}
+                        </SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>
@@ -131,7 +167,15 @@ export function AutomationEditor({
                   {t("pipeline.settings.removeAutomation")}
                 </Button>
               </div>
-              {value.type === EMAIL ? (
+              {value.type === "send_assessment" ? (
+                assessment && (
+                  <AssessmentAutomationFields
+                    value={value}
+                    options={assessment}
+                    change={(draft) => change(key, draft)}
+                  />
+                )
+              ) : value.type === EMAIL ? (
                 <>
                   <Label htmlFor={`pipeline-subject-${key}`}>{t("pipeline.settings.subject")}</Label>
                   <Input

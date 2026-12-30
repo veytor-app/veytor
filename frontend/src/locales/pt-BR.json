@@ -5391,6 +5391,14 @@
       "scored_or_knockout_required": "Adicione uma pergunta com pontuação ou eliminatória."
     },
     "staff": {
+      "candidateProfile": "Candidato",
+      "idealProfile": "Ideal",
+      "distance": "Distância até o perfil ideal {{value}}",
+      "selfReport": "O DISC é um autorrelato. Ele orienta as decisões de contratação, mas nunca decide por si só.",
+      "discIncomplete": "Perfil DISC incompleto",
+      "automatedMove": "Movimentação automática",
+      "assessmentMove": "Movido por avaliação",
+      "assessmentMoveTitle": "Movido por avaliação · {{title}}",
       "title": "Avaliações",
       "loading": "Carregando avaliações",
       "retry": "Tentar novamente",

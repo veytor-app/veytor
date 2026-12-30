@@ -4,6 +4,26 @@ import { Badge } from "@/components/ui/badge";
 import { isTranslationKey } from "@/lib/i18n";
 
 import type { Detail, Submission } from "./contract";
+import { DiscRadarChart } from "./disc-radar-chart";
+
+function DiscResult({ item }: { item: Submission }) {
+  const { t } = useTranslation();
+  if (item.disc_incomplete) return <p>{t("assessments.staff.discIncomplete")}</p>;
+  if (!item.disc) return null;
+  const profiles = [{ label: t("assessments.staff.candidateProfile"), vector: item.disc }];
+  if (item.ideal_disc) profiles.push({ label: t("assessments.staff.idealProfile"), vector: item.ideal_disc });
+  return (
+    <div className="grid min-w-0 gap-2 sm:[&_figure]:grid-cols-1 [&_td]:px-1 [&_th]:px-1">
+      <DiscRadarChart profiles={profiles} />
+      {item.ideal_disc && item.disc_distance !== null && (
+        <p data-testid="disc-distance">
+          {t("assessments.staff.distance", { value: (item.disc_distance / 100).toFixed(2) })}
+        </p>
+      )}
+      <p className="text-muted-foreground">{t("assessments.staff.selfReport")}</p>
+    </div>
+  );
+}
 
 export function AssessmentResults({ item }: { item: Submission }) {
   const { t, i18n } = useTranslation();
@@ -11,7 +31,8 @@ export function AssessmentResults({ item }: { item: Submission }) {
   if (item.results_voided) return <p>{t("assessments.staff.voided")}</p>;
   const { score, passed, progression } = item;
   return (
-    <div className="grid gap-1 tabular-nums" data-testid={`result-${item.id}`}>
+    <div className="grid min-w-0 gap-1 tabular-nums" data-testid={`result-${item.id}`}>
+      {item.template.kind === "disc" && <DiscResult item={item} />}
       {score && (
         <p>
           {t("assessments.staff.score", {
