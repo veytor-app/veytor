@@ -2,7 +2,7 @@ import createClient from "openapi-fetch";
 import { expect, test } from "vitest";
 
 import { pipelineFixtureIds as ids, pipelineFixture } from "../e2e/support/pipeline";
-import type { paths } from "../src/lib/api-types.gen";
+import type { components, paths } from "../src/lib/api-types.gen";
 
 const unit = { business_unit_id: ids.businessUnit };
 const job = { ...unit, job_id: ids.job };
@@ -197,4 +197,17 @@ test("column paging rejects malformed and out-of-range cursors", async () => {
     expect(result.response.status).toBe(400);
     expect(result.error?.type).toBe("urn:talvoro:problem:malformed-request");
   }
+});
+
+test("assessment stage inputs allow omitted IDs and expiry, while reads require the ID", () => {
+  type Input = components["schemas"]["StageEntryAutomationInput"];
+  type Saved = components["schemas"]["StageEntryAutomation"];
+  const input = { type: "send_assessment", template_id: ids.job } satisfies Input;
+  const saved = { ...input, id: ids.applied, expires_in_days: 7 } satisfies Saved;
+  const patch = {
+    entry_automations: [input, { ...input, passing_score: 70, advance_to_stage_id: ids.interview }],
+    expected_entry_automations: [saved],
+  } satisfies components["schemas"]["UpdatePipelineStage"];
+  expect(patch.entry_automations[0]).not.toHaveProperty("expires_in_days");
+  expect(patch.expected_entry_automations).toEqual([saved]);
 });

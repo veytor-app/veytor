@@ -487,3 +487,201 @@ async fn distinguishes_active_stage_limit_and_last_stage_refusals() {
         }
     }
 }
+
+#[tokio::test]
+async fn assessment_stage_validation_uses_the_job_unit_and_final_board_order() {
+    let pipeline = Pipeline::new().await;
+    let stages = pipeline.call("GET", "", None).await.json()["items"].clone();
+    let id = |index: usize| stages[index]["id"].clone();
+    let path = format!("/{}", id(1).as_str().unwrap());
+    let create = |unit, body| {
+        let uri = format!("/v1/business-units/{unit}/assessment-templates");
+        let pipeline = &pipeline;
+        async move {
+            let response = call(
+                &pipeline.app.router,
+                "POST",
+                &uri,
+                &pipeline.session,
+                Some(body),
+            )
+            .await;
+            assert_eq!(response.status, 201, "{}", response.text);
+            response.json()["id"].clone()
+        }
+    };
+    let scored = json!({"kind":"questionnaire", "title":"Scored", "questions":[
+        {"type":"single_choice", "prompt":"Which method?", "points":2,
+        "options":[{"label":"PUT", "correct":true}, {"label":"POST"}]}]});
+    let template = create(pipeline.unit, scored.clone()).await;
+    let disc = create(pipeline.unit, json!({"kind":"disc","title":"Profile"})).await;
+    let option = uuid::Uuid::new_v4();
+    let unscored = create(
+        pipeline.unit,
+        json!({"kind":"questionnaire","title":"Survey",
+        "questions":[{"type":"single_choice","prompt":"Which method?", "points":0,
+        "options":[{"id":option,"label":"PUT"},{"label":"POST"}],
+        "knockout":{"disqualifying_option_ids":[option]}}]}),
+    )
+    .await;
+    let other_unit =
+        testing::create_business_unit(&pipeline.app.pool, pipeline.org, "Other unit").await;
+    let foreign = create(other_unit, scored.clone()).await;
+    let archived = create(pipeline.unit, scored).await;
+    let archive = format!(
+        "/v1/business-units/{}/assessment-templates/{}/archive",
+        pipeline.unit,
+        archived.as_str().unwrap()
+    );
+    assert_eq!(
+        call(
+            &pipeline.app.router,
+            "POST",
+            &archive,
+            &pipeline.session,
+            None
+        )
+        .await
+        .status,
+        200
+    );
+    let other_job = call(
+        &pipeline.app.router,
+        "POST",
+        &format!("/v1/business-units/{}/jobs", pipeline.unit),
+        &pipeline.session,
+        Some(json!({"title":"Other job"})),
+    )
+    .await;
+    assert_eq!(other_job.status, 201);
+    let other_stages = call(
+        &pipeline.app.router,
+        "GET",
+        &format!(
+            "/v1/business-units/{}/jobs/{}/stages",
+            pipeline.unit,
+            other_job.json()["id"].as_str().unwrap()
+        ),
+        &pipeline.session,
+        None,
+    )
+    .await;
+    let other_target = other_stages.json()["items"][2]["id"].clone();
+    let archive_path = format!("/{}/archive", id(3).as_str().unwrap());
+    assert_eq!(pipeline.call("POST", &archive_path, None).await.status, 200);
+    let before = pipeline.call("GET", "", None).await.json();
+    let base = json!({"type":"send_assessment", "template_id":template});
+    let mut forward = base.clone();
+    forward["passing_score"] = json!(70);
+    forward["advance_to_stage_id"] = id(2);
+    let check = |body, code: &'static str| {
+        let pipeline = &pipeline;
+        let path = &path;
+        async move {
+            let response = pipeline.call("PATCH", path, Some(body)).await;
+            assert_eq!(response.status, 422, "{}", response.text);
+            assert_eq!(
+                response.json()["errors"][0]["code"],
+                code,
+                "{}",
+                response.text
+            );
+        }
+    };
+    for (field, value, code) in [
+        ("template_id", foreign, "automation.template_unavailable"),
+        ("template_id", archived, "automation.template_unavailable"),
+        ("template_id", disc, "automation.no_passing_score"),
+        ("template_id", unscored, "automation.no_passing_score"),
+        ("passing_score", json!(0), "automation.assessment_disabled"),
+        ("passing_score", json!(-1), "automation.passing_score"),
+        ("passing_score", json!(101), "automation.passing_score"),
+        ("expires_in_days", json!(0), "automation.expires_in_days"),
+        ("expires_in_days", json!(31), "automation.expires_in_days"),
+        (
+            "advance_to_stage_id",
+            id(0),
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            id(1),
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            id(3),
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            other_target,
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            id(4),
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            id(5),
+            "automation.target_not_forward",
+        ),
+        (
+            "advance_to_stage_id",
+            json!(uuid::Uuid::new_v4()),
+            "automation.target_not_forward",
+        ),
+        (
+            "passing_score",
+            json!(100),
+            "automation.assessment_disabled",
+        ),
+        (
+            "expires_in_days",
+            json!(1),
+            "automation.assessment_disabled",
+        ),
+        (
+            "expires_in_days",
+            json!(30),
+            "automation.assessment_disabled",
+        ),
+    ] {
+        let mut entry = forward.clone();
+        entry[field] = value;
+        check(json!({"entry_automations":[entry]}), code).await;
+    }
+    for field in ["passing_score", "advance_to_stage_id"] {
+        let mut entry = forward.clone();
+        entry.as_object_mut().unwrap().remove(field);
+        check(
+            json!({"entry_automations":[entry]}),
+            "automation.progression_pair",
+        )
+        .await;
+    }
+    check(
+        json!({"entry_automations":[base,forward]}),
+        "automation.duplicate_assessment",
+    )
+    .await;
+    check(
+        json!({"entry_automations":[forward],"after_stage_id":id(2)}),
+        "automation.target_not_forward",
+    )
+    .await;
+    check(
+        json!({"entry_automations":[base]}),
+        "automation.assessment_disabled",
+    )
+    .await;
+    check(
+        json!({"entry_automations":[forward]}),
+        "automation.assessment_disabled",
+    )
+    .await;
+    let saved = pipeline.call("GET", "", None).await.json();
+    assert_eq!(saved, before);
+}

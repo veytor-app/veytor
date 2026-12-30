@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::assessments::templates::{self, TemplateKind};
 use crate::db::DbError;
+use crate::ids::AssessmentTemplateId;
 use crate::ids::{BusinessUnitId, JobId, PipelineStageId};
 use crate::jobs::JobStatus;
+use crate::jobs::drafts::JobIssue;
 use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::pipeline::position::{self, PositionError};
 use crate::repo::pipeline::{self, Stage};
@@ -33,6 +36,8 @@ pub enum StageError {
     Name,
     #[error("placement must refer to a different active stage of the same job")]
     Placement,
+    #[error("invalid stage-entry automation")]
+    Automation(JobIssue),
 }
 
 /// The versioned representation of a stage-entry automation stored in PostgreSQL.
@@ -50,6 +55,22 @@ pub enum Automation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
+    SendAssessment {
+        id: Uuid,
+        template_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passing_score: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advance_to_stage_id: Option<Uuid>,
+        #[serde(default = "default_expiry")]
+        expires_in_days: i64,
+    },
+}
+
+pub const DEFAULT_ASSESSMENT_EXPIRY_DAYS: i64 = 7;
+
+fn default_expiry() -> i64 {
+    DEFAULT_ASSESSMENT_EXPIRY_DAYS
 }
 
 pub struct StagePatch {
@@ -200,6 +221,130 @@ pub async fn create_idempotent(
     Ok((stage, true))
 }
 
+fn automation_error(
+    index: usize,
+    field: &str,
+    code: &'static str,
+    message: &'static str,
+) -> StageError {
+    StageError::Automation(JobIssue {
+        pointer: format!("/entry_automations/{index}{field}"),
+        code,
+        message,
+    })
+}
+
+/// Called after the job lock and against the proposed board position. The integration
+/// must connect the stage-entry guard and worker before enabling assessment writes.
+async fn validate_assessment(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    job: JobId,
+    stage: &Stage,
+    automations: &[Automation],
+) -> Result<(), StageError> {
+    let mut assessments = automations
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| matches!(entry, Automation::SendAssessment { .. }));
+    let Some((
+        index,
+        Automation::SendAssessment {
+            template_id,
+            passing_score,
+            advance_to_stage_id,
+            expires_in_days,
+            ..
+        },
+    )) = assessments.next()
+    else {
+        return Ok(());
+    };
+    if let Some((duplicate, _)) = assessments.next() {
+        return Err(automation_error(
+            duplicate,
+            "",
+            "automation.duplicate_assessment",
+            "Use at most one assessment per stage.",
+        ));
+    }
+    if !(1..=30).contains(expires_in_days) {
+        return Err(automation_error(
+            index,
+            "/expires_in_days",
+            "automation.expires_in_days",
+            "Use an expiry of 1 to 30 days.",
+        ));
+    }
+    let template = templates::for_stage(tx, unit, AssessmentTemplateId::from_uuid(*template_id))
+        .await?
+        .ok_or_else(|| {
+            automation_error(
+                index,
+                "/template_id",
+                "automation.template_unavailable",
+                "Choose an active template in this business unit.",
+            )
+        })?;
+    match (passing_score, advance_to_stage_id) {
+        (None, None) => {}
+        (Some(score), Some(target)) => {
+            if !(0..=100).contains(score) {
+                return Err(automation_error(
+                    index,
+                    "/passing_score",
+                    "automation.passing_score",
+                    "Use a passing score of 0 to 100.",
+                ));
+            }
+            if template.kind == TemplateKind::Disc
+                || !template
+                    .content
+                    .questions
+                    .iter()
+                    .any(|question| question.points > 0)
+            {
+                return Err(automation_error(
+                    index,
+                    "/passing_score",
+                    "automation.no_passing_score",
+                    "Choose a template with a scored question for automatic progression.",
+                ));
+            }
+            let target_stage = pipeline::get_stage(tx, unit, job, *target).await?;
+            if stage.category != "active"
+                || !target_stage.is_some_and(|target_stage| {
+                    target_stage.id != stage.id
+                        && target_stage.category == "active"
+                        && target_stage.archived_at.is_none()
+                        && target_stage.position > stage.position
+                })
+            {
+                return Err(automation_error(
+                    index,
+                    "/advance_to_stage_id",
+                    "automation.target_not_forward",
+                    "Choose a later active stage of this job.",
+                ));
+            }
+        }
+        _ => {
+            return Err(automation_error(
+                index,
+                "",
+                "automation.progression_pair",
+                "Set both the passing score and target stage, or omit both.",
+            ));
+        }
+    }
+    Err(automation_error(
+        index,
+        "/type",
+        "automation.assessment_disabled",
+        "Assessment automations are not available yet.",
+    ))
+}
+
 pub async fn update(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -240,6 +385,7 @@ pub async fn update(
         stage.position = allocate_position(tx, unit, job, &mut stages, after, now).await?;
     }
     if let Some(automations) = patch.entry_automations {
+        validate_assessment(tx, unit, job, &stage, &automations).await?;
         stage.entry_automations_json = sqlx::types::Json(automations);
     }
     let stage = pipeline::update_stage(tx, unit, job, &stage, now).await?;

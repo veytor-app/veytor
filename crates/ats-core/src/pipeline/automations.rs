@@ -210,6 +210,9 @@ async fn deliver_one(
     let Some(run) = runs::lock_deliverable(&mut tx, work.id).await? else {
         return Ok(false);
     };
+    if matches!(run.automation_json.0, Automation::SendAssessment { .. }) {
+        return Err(DbError::Query("assessment dispatch is disabled".into()));
+    }
     let skip = if candidate.anonymized_at.is_some() {
         Some("candidate_erased")
     } else if runs::latest(&mut tx, work).await? != Some(transition) {
@@ -361,6 +364,11 @@ async fn render_email(
     let candidate_name = candidate.full_name.as_deref().unwrap_or("");
     let job_title = &job.content.title;
     let (address, subject, body) = match &run.automation_json.0 {
+        Automation::SendAssessment { .. } => {
+            return Err(DbError::Query(
+                "assessments have no stage-entry email".into(),
+            ));
+        }
         Automation::SendCandidateEmail { subject, body, .. } => {
             let unit = repo::business_units::get(tx, work.business_unit_id)
                 .await?

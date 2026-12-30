@@ -1871,6 +1871,7 @@
     "runs": {
       "title": "Automations",
       "type": {
+        "send_assessment": "Send assessment",
         "send_candidate_email": "Email to the candidate",
         "notify_users": "Notification to the team"
       },
@@ -1882,6 +1883,10 @@
         "failed": "Failed"
       },
       "outcome": {
+        "already_sent": "This assessment was already sent.",
+        "template_archived": "The assessment template was archived.",
+        "compliance_blocked": "The assessment failed a compliance check.",
+        "result_voided": "The result that triggered this automation was voided.",
         "stage_left": "The application left the stage before this ran.",
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",

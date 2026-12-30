@@ -65,6 +65,19 @@ fn timestamp(micros: i64) -> Result<String, ApiError> {
 impl From<Automation> for StageEntryAutomation {
     fn from(automation: Automation) -> Self {
         match automation {
+            Automation::SendAssessment {
+                id,
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days,
+            } => Self::SendAssessment {
+                id,
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days: Some(expires_in_days),
+            },
             Automation::SendCandidateEmail { id, subject, body } => {
                 Self::SendCandidateEmail { id, subject, body }
             }
@@ -84,6 +97,19 @@ impl From<Automation> for StageEntryAutomation {
 impl From<StageEntryAutomation> for Automation {
     fn from(automation: StageEntryAutomation) -> Self {
         match automation {
+            StageEntryAutomation::SendAssessment {
+                id,
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days,
+            } => Self::SendAssessment {
+                id,
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days: expires_in_days.unwrap_or(stages::DEFAULT_ASSESSMENT_EXPIRY_DAYS),
+            },
             StageEntryAutomation::SendCandidateEmail { id, subject, body } => {
                 Self::SendCandidateEmail { id, subject, body }
             }
@@ -165,6 +191,11 @@ fn stage_error(error: StageError, lock_timeout: std::time::Duration) -> ApiError
         StageError::NotFound => ApiError::NotFound,
         StageError::JobState(status) => ApiError::JobTransitionConflict { status },
         StageError::Conflict(detail) => ApiError::PipelineConflict { detail },
+        StageError::Automation(issue) => ApiError::Validation(vec![FieldError::with_code(
+            issue.pointer,
+            issue.code,
+            issue.message,
+        )]),
         StageError::Name => invalid("/name", "Enter a stage name of one to 60 characters."),
         StageError::Placement => invalid(
             "/after_stage_id",
@@ -226,6 +257,19 @@ async fn validate_automations(
     for (index, input) in inputs.into_iter().enumerate() {
         let pointer = format!("/entry_automations/{index}");
         let automation = match input {
+            StageEntryAutomationInput::SendAssessment {
+                id,
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days,
+            } => Automation::SendAssessment {
+                id: id.unwrap_or_else(Uuid::new_v4),
+                template_id,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days: expires_in_days.unwrap_or(stages::DEFAULT_ASSESSMENT_EXPIRY_DAYS),
+            },
             StageEntryAutomationInput::SendCandidateEmail { id, subject, body } => {
                 let subject_len = subject.chars().count();
                 if !(1..=200).contains(&subject_len) || subject.chars().any(char::is_control) {
@@ -286,7 +330,9 @@ async fn validate_automations(
             }
         };
         let id = match &automation {
-            Automation::SendCandidateEmail { id, .. } | Automation::NotifyUsers { id, .. } => *id,
+            Automation::SendCandidateEmail { id, .. }
+            | Automation::NotifyUsers { id, .. }
+            | Automation::SendAssessment { id, .. } => *id,
         };
         if !ids.insert(id) {
             return Err(invalid(
