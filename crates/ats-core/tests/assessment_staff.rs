@@ -212,7 +212,10 @@ impl Fixture {
         )
         .await?;
         tx.commit().await.unwrap();
-        Ok(document["assessments"].clone())
+        Ok(document
+            .get("assessments")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])))
     }
 }
 
@@ -421,6 +424,255 @@ async fn export_counts_answered_questions_and_never_exposes_the_key() {
             assert_eq!(entry["progression"], outcome);
         }
     }
+}
+
+#[tokio::test]
+async fn automation_rejects_a_stale_transition_before_issuance() {
+    use ats_core::assessments::staff::{AutomationSend, send_automation};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let request = AutomationSend {
+        unit: fixture.unit,
+        application: fixture.application,
+        run: ats_core::ids::StageAutomationRunId::new(),
+        transition: Uuid::new_v4(),
+        settings: SendSettings {
+            template: fixture.template,
+            time_limit_minutes: None,
+            passing_score: None,
+            advance_to_stage_id: None,
+            expires_in_days: None,
+        },
+    };
+    assert!(matches!(
+        send_automation(&mut tx, &fixture.queue, request).await,
+        Err(StaffError::NotFound)
+    ));
+    tx.commit().await.unwrap();
+    assert!(
+        testing::snapshot(&fixture.pool, "assessment_submissions")
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn recovery_requeues_the_original_issuance_only_after_its_job_is_lost() {
+    use ats_core::assessments::delivery::{Delivery, Route};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET updated_at = now() - interval '20 minutes'
+         WHERE organization_id='{}' AND id='{id}'",
+            fixture.org
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let route = Route::for_test(
+        "test-account",
+        "sender@example.test",
+        std::sync::Arc::new(ats_core::email::RecordingEmailSender::new()),
+    );
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    assert_eq!(
+        delivery.recover(fixture.org, &fixture.queue).await.unwrap(),
+        0
+    );
+    testing::system_execute(
+        &fixture.pool,
+        "DELETE FROM underway.task WHERE task_queue_name = 'assessments.invitation_email'",
+    )
+    .await;
+    assert_eq!(
+        delivery.recover(fixture.org, &fixture.queue).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        delivery.recover(fixture.org, &fixture.queue).await.unwrap(),
+        0
+    );
+    let tasks = testing::snapshot(&fixture.pool, "underway.task").await;
+    assert_eq!(tasks.len(), 1);
+    assert!(tasks[0].contains(&id.to_string()));
+    assert!(tasks[0].contains("\"link_version\": 1"));
+}
+
+#[tokio::test]
+async fn erasure_scrubs_a_claimed_attempt_and_leaves_another_candidates_delivery_untouched() {
+    use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE assessment_submissions SET status='started', started_at=now(), deadline_at=expires_at,
+         answers='{{\"block\":{{\"revision\":1,\"most\":\"canary\",\"least\":\"b\"}}}}',
+         answers_saved_at=now(), notice_version=1, notice_sha256=repeat('a',64),
+         invitation_email='sending', claimed_until=now()+interval '1 minute', claim_token=gen_random_uuid(),
+         frozen_delivery='{{\"recipient\":\"first@example.test\"}}'
+         WHERE organization_id='{}' AND id='{id}'", fixture.org
+    )).await;
+    tx.commit().await.unwrap();
+    let at = jiff::Timestamp::now();
+    let candidate = testing::insert_candidate(
+        &fixture.pool,
+        fixture.org,
+        fixture.unit,
+        fixture.actor,
+        "Other Candidate",
+        "other@example.test",
+        at,
+    )
+    .await;
+    let app = insert_application(
+        &fixture.pool,
+        fixture.org,
+        fixture.unit,
+        candidate,
+        fixture.actor,
+        at,
+    )
+    .await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE jobs SET location_country_code = 'BR' WHERE organization_id = '{}' AND id = '{}'",
+        fixture.org, app.job_id
+    )).await;
+    let other = fixture
+        .staff()
+        .send(
+            &mut tx,
+            app.application_id,
+            SendSettings {
+                template: fixture.template,
+                time_limit_minutes: None,
+                passing_score: None,
+                advance_to_stage_id: None,
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let erasure = Erasure::new(fixture.pool.clone(), testing::digest_keys());
+    erasure.prepare().await.unwrap();
+    let mut tx = fixture.transaction().await;
+    let receipt = erasure
+        .erase(
+            &mut tx,
+            &CandidateRef {
+                business_unit_id: fixture.unit,
+                candidate_id: fixture.candidate,
+                at,
+            },
+            Requester::Staff(fixture.actor),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(receipt.status, ErasureStatus::Completed);
+    tx.commit().await.unwrap();
+    let after = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    assert_eq!(
+        before
+            .iter()
+            .find(|entry| entry.contains(&other.to_string())),
+        after
+            .iter()
+            .find(|entry| entry.contains(&other.to_string()))
+    );
+    let erased = after
+        .iter()
+        .find(|entry| entry.contains(&id.to_string()))
+        .unwrap();
+    let row: serde_json::Value = serde_json::from_str(erased).unwrap();
+    assert_eq!(row["cancel_reason"], "candidate_erased");
+    assert_eq!(row["answers"], serde_json::json!({}));
+    assert_eq!(row["invitation_email"], "failed");
+    for field in [
+        "recipient_email_sha256",
+        "answers_saved_at",
+        "claim_token",
+        "claimed_until",
+        "frozen_delivery",
+    ] {
+        assert!(row[field].is_null(), "{field}");
+    }
+    assert!(!erased.contains("canary"));
+    assert!(!row["results_erased_at"].is_null());
+}
+
+#[tokio::test]
+async fn foreign_staff_operations_cannot_reach_a_submission_even_without_rls() {
+    use ats_core::assessments::staff;
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let before = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let (org, unit) = testing::create_organization(&fixture.pool, "foreign-assessments").await;
+    for (org, unit) in [(org, fixture.unit), (fixture.org, unit)] {
+        let mut tx = testing::tenant_tx_without_row_level_security(&fixture.pool, org).await;
+        let foreign = Staff {
+            unit,
+            ..fixture.staff()
+        };
+        assert!(matches!(
+            staff::detail(&mut tx, unit, id).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            staff::read(&mut tx, unit, Some(fixture.application), None).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            foreign.resend(&mut tx, id, None).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            foreign.cancel(&mut tx, id).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            foreign.share(&mut tx, id).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            foreign.void(&mut tx, id, VoidReason::Other).await,
+            Err(StaffError::NotFound)
+        ));
+        assert!(matches!(
+            foreign
+                .send(
+                    &mut tx,
+                    fixture.application,
+                    SendSettings {
+                        template: fixture.template,
+                        time_limit_minutes: None,
+                        passing_score: None,
+                        advance_to_stage_id: None,
+                        expires_in_days: None,
+                    }
+                )
+                .await,
+            Err(StaffError::NotFound)
+        ));
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(
+        testing::snapshot(&fixture.pool, "assessment_submissions").await,
+        before
+    );
 }
 
 #[tokio::test]
