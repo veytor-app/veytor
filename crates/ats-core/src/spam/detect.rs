@@ -582,9 +582,14 @@ async fn write(
     }
 
     // A member already there may be linked for a reason it did not have.
+    let held_by_application: HashMap<_, _> = found
+        .held
+        .iter()
+        .map(|member| (member.application_id, member))
+        .collect();
     for joiner in &group {
         let application = joiner.applicant.application_id;
-        let Some(held) = found.held.iter().find(|m| m.application_id == application) else {
+        let Some(held) = held_by_application.get(&application) else {
             continue;
         };
         if joiner

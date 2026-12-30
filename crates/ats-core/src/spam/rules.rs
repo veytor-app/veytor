@@ -109,21 +109,16 @@ pub fn group(own: Applicant, partners: &Partners) -> Option<Vec<Joiner>> {
         }
     }
 
-    let fingerprints: Vec<(Uuid, u64)> = partners
-        .fingerprint
-        .map(|print| (own.application_id, print))
-        .into_iter()
-        .chain(partners.near.iter().map(|(p, f)| (p.application_id, *f)))
-        .collect();
-    let similarity = |application: Uuid| {
-        let print = fingerprints.iter().find(|(id, _)| *id == application)?.1;
-        let nearest = fingerprints
-            .iter()
-            .filter(|(id, _)| *id != application)
-            .map(|(_, other)| hamming(print, *other))
-            .min()?;
-        i16::try_from(64 - nearest).ok()
-    };
+    let mut similarities = HashMap::new();
+    if let Some(print) = partners.fingerprint.filter(|_| !partners.near.is_empty()) {
+        let distances = nearest_distances(print, &partners.near);
+        let similarity =
+            |value| i16::try_from(64 - distances[&value]).expect("distance at most three");
+        similarities.insert(own.application_id, similarity(print));
+        for (partner, value) in &partners.near {
+            similarities.insert(partner.application_id, similarity(*value));
+        }
+    }
     Some(
         order
             .into_iter()
@@ -131,10 +126,7 @@ pub fn group(own: Applicant, partners: &Partners) -> Option<Vec<Joiner>> {
                 let reasons = reasons
                     .remove(&applicant.application_id)
                     .unwrap_or_default();
-                let similarity = reasons
-                    .contains(&ClusterReason::NearDuplicateResume)
-                    .then(|| similarity(applicant.application_id))
-                    .flatten();
+                let similarity = similarities.get(&applicant.application_id).copied();
                 Joiner {
                     applicant,
                     reasons,
@@ -143,6 +135,38 @@ pub fn group(own: Applicant, partners: &Partners) -> Option<Vec<Joiner>> {
             })
             .collect(),
     )
+}
+
+/// Every partner is within three bits of the trigger, which is itself a neighbor.
+/// Count duplicate prints first, then check the closer neighbors once per distinct print.
+fn nearest_distances(own: u64, near: &[(Applicant, u64)]) -> HashMap<u64, u32> {
+    let mut counts = HashMap::from([(own, 1usize)]);
+    for (_, print) in near {
+        *counts.entry(*print).or_default() += 1;
+    }
+    counts
+        .iter()
+        .map(|(&print, &count)| {
+            let distance = if count > 1 {
+                0
+            } else if print == own {
+                near.iter()
+                    .map(|(_, other)| hamming(own, *other))
+                    .min()
+                    .expect("at least one partner")
+            } else if (0..64).any(|bit| counts.contains_key(&(print ^ (1 << bit)))) {
+                1
+            } else if (0..64).any(|first| {
+                (first + 1..64)
+                    .any(|second| counts.contains_key(&(print ^ (1 << first) ^ (1 << second))))
+            }) {
+                2
+            } else {
+                3
+            };
+            (print, distance)
+        })
+        .collect()
 }
 
 /// An open cluster that holds an application of the group.
