@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 
 import { apiClient, buildUrl, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components, paths } from "./api-types.gen";
+import type { ApplicationScorecards } from "./pipeline/scorecards";
 
 type Schema = components["schemas"];
 export type Interview = Schema["Interview"];
@@ -16,8 +17,29 @@ export const interviewKey = (unit: string, id: string) => ["recorded-interviews"
 export const listKey = (unit: string, application: string) =>
   ["recorded-interviews", unit, "list", application] as const;
 
+// A cached success may predate panel removal or consent withdrawal.
+export function currentRead<T>(query: { isFetchedAfterMount: boolean; isSuccess: boolean; data: T | undefined }) {
+  return query.isFetchedAfterMount && query.isSuccess ? query.data : undefined;
+}
+
+export function isPanelInterviewer(
+  interview: Pick<Interview, "application_id" | "stage_id" | "interviewer">,
+  userId: string | undefined,
+  scorecards: ApplicationScorecards | undefined,
+) {
+  return (
+    !!userId &&
+    interview.interviewer?.id === userId &&
+    scorecards?.application_id === interview.application_id &&
+    scorecards.stages.some(
+      (stage) => stage.stage_id === interview.stage_id && stage.panel.some((member) => member.user.id === userId),
+    )
+  );
+}
+
 export function interviewsQuery(unit: string, application: string) {
   return queryOptions({
+    refetchOnMount: "always",
     queryKey: listKey(unit, application),
     queryFn: ({ signal }) =>
       apiClient.GET(list, {
@@ -29,6 +51,7 @@ export function interviewsQuery(unit: string, application: string) {
 
 export function interviewQuery(unit: string, id: string) {
   return queryOptions({
+    refetchOnMount: "always",
     queryKey: interviewKey(unit, id),
     queryFn: ({ signal }) => apiClient.GET(detail, { params: { path: path(unit, id) }, signal }),
   });
@@ -36,6 +59,8 @@ export function interviewQuery(unit: string, id: string) {
 
 export function transcriptQuery(unit: string, id: string, q?: string) {
   return queryOptions({
+    refetchOnMount: "always",
+    staleTime: 0,
     queryKey: [...interviewKey(unit, id), "transcript", q],
     queryFn: ({ signal }) =>
       apiClient.GET(`${detail}/transcript`, {
@@ -59,7 +84,7 @@ export function createInterview(
       const parts = new FormData();
       parts.set("stage_id", stage_id);
       parts.set("interviewer_user_id", interviewer_user_id);
-      parts.set("transcript", transcript);
+      parts.set("transcript", new Blob([transcript], { type: "text/vtt" }), transcript.name);
       return parts;
     },
   });
@@ -85,7 +110,7 @@ export function saveSpeakers(unit: string, id: string, roles: Schema["SpeakerAss
   return apiClient.PUT(`${detail}/speakers`, { params: { path: path(unit, id) }, body: { roles } });
 }
 
-export function interviewError(t: TFunction, error: unknown) {
+export function interviewError(t: TFunction, error: unknown, upload?: "transcript" | "recording") {
   if (isWriteOutcomeUnknown(error)) return t("interviews.recorded.errors.unknown");
   if (isApiError(error)) {
     if (error.type === "urn:talvoro:problem:consent-required") return t("interviews.recorded.errors.consent");
@@ -95,7 +120,10 @@ export function interviewError(t: TFunction, error: unknown) {
         return t(`interviews.recorded.errors.${code}`, { defaultValue: t("interviews.recorded.errors.invalid") });
     }
     if (error.status === 413) return t("interviews.recorded.errors.size");
-    if (error.status === 415) return t("interviews.recorded.errors.format");
+    if (error.status === 415)
+      return t(
+        upload === "transcript" ? "interviews.recorded.errors.transcriptFormat" : "interviews.recorded.errors.format",
+      );
     if (error.status === 403) return t("interviews.recorded.errors.denied");
     if (error.status === 404 || error.status === 410) return t("interviews.recorded.errors.unavailable");
     if (error.status === 409) return t("interviews.recorded.errors.changed");

@@ -2044,6 +2044,7 @@
         "consent": "Recording consent is required. The candidate can grant it in their privacy portal.",
         "invalid": "Check the fields and try again.",
         "size": "The file is too large. Choose a smaller file.",
+        "transcriptFormat": "Choose a WebVTT transcript (.vtt).",
         "format": "Choose an MP4 or WebM recording.",
         "denied": "You do not have permission for this action. Check the interview panel.",
         "unavailable": "This interview or application is unavailable.",

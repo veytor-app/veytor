@@ -2044,6 +2044,7 @@
         "consent": "É necessário o consentimento para gravação. A pessoa candidata pode concedê-lo no portal de privacidade.",
         "invalid": "Confira os campos e tente novamente.",
         "size": "O arquivo é muito grande. Escolha um arquivo menor.",
+        "transcriptFormat": "Escolha uma transcrição WebVTT (.vtt).",
         "format": "Escolha uma gravação MP4 ou WebM.",
         "denied": "Você não tem permissão para esta ação. Confira a banca da entrevista.",
         "unavailable": "Esta entrevista ou candidatura está indisponível.",
