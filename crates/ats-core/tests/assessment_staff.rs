@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use ats_core::assessments::{
     jobs::Producer,
-    staff::{SendSettings, Staff, StaffError},
+    staff::{SendSettings, Staff, StaffError, VoidReason},
     templates::{self, TemplateError, TemplateInput, TemplateKind},
 };
 use ats_core::country_packs::CountryCode;
@@ -122,6 +122,80 @@ impl Fixture {
             self.org, self.unit
         )).await;
     }
+}
+
+#[tokio::test]
+async fn void_hides_results_preserves_the_record_and_releases_the_template() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    assert!(matches!(
+        fixture
+            .staff()
+            .void(&mut tx, id, VoidReason::WrongRecipient)
+            .await,
+        Err(StaffError::NotFinal)
+    ));
+    let answers = ats_core::assessments::disc::INSTRUMENT_V1.blocks.iter().map(|block| {
+        (block.id.to_owned(), serde_json::json!({"revision":1,"most":block.statement_ids[0],"least":block.statement_ids[1]}))
+    }).collect::<serde_json::Map<_,_>>();
+    let vector = serde_json::from_value::<ats_core::assessments::scoring::Answers>(
+        serde_json::Value::Object(answers.clone()),
+    )
+    .unwrap()
+    .disc_vector()
+    .unwrap();
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE assessment_submissions SET status='submitted', started_at=now(), deadline_at=expires_at,
+            answers='{}', disc_d={}, disc_i={}, disc_s={}, disc_c={},
+            finalized_at=now(), notice_version=1, notice_sha256=repeat('a',64),
+            invitation_email='sent' WHERE organization_id='{}' AND id='{}'",
+        serde_json::Value::Object(answers), vector.d, vector.i, vector.s, vector.c, fixture.org, id
+    )).await;
+    let before = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(before.disc.unwrap().0, vector);
+    assert!(before.answers.0.get("b01").is_some());
+    fixture
+        .staff()
+        .void(&mut tx, id, VoidReason::WrongRecipient)
+        .await
+        .unwrap();
+    let detail = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert!(detail.results_voided);
+    assert_eq!(detail.cancel_reason.as_deref(), Some("staff_voided"));
+    assert_eq!(detail.finalized_at, before.finalized_at);
+    assert_eq!(detail.started_at, before.started_at);
+    assert_eq!(detail.progression.as_deref(), Some("voided"));
+    assert!(detail.disc.is_none());
+    assert!(detail.answers.0.get("b01").is_none());
+    assert!(detail.earned_points.is_none());
+    assert!(matches!(
+        fixture.staff().void(&mut tx, id, VoidReason::Other).await,
+        Err(StaffError::Finalized)
+    ));
+    let replacement = fixture.send(&mut tx).await.unwrap();
+    assert_ne!(replacement, id);
+    tx.commit().await.unwrap();
+    let rows = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let stored = rows
+        .iter()
+        .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
+        .find(|row| row["id"] == id.to_string())
+        .unwrap();
+    assert_eq!(stored["disc_d"], vector.d);
+    assert_eq!(stored["answers"]["b01"]["most"], "b01s1");
+    let audit = testing::snapshot(&fixture.pool, "audit_logs").await;
+    let event = audit
+        .iter()
+        .find(|entry| entry.contains("assessment.voided"))
+        .unwrap();
+    assert!(!event.contains("wrong_recipient"));
+    assert!(!event.contains("first@example.test"));
+    assert!(!event.contains("Applicants 30 or younger"));
 }
 
 #[tokio::test]
