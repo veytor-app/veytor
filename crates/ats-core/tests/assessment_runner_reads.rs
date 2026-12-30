@@ -274,7 +274,17 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         submission_id: submission,
     };
     let early = runner::finalize_due(&pool, job, timeout).await.unwrap();
-    assert!(matches!(early, runner::Due::Defer(_)));
+    let cutoff = started["deadline_at"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        + jiff::SignedDuration::from_secs(30);
+    let second = jiff::SignedDuration::from_secs(1);
+    assert!(matches!(
+        early,
+        runner::Due::Defer { cutoff: stored, retry_at } if stored == cutoff && retry_at == cutoff + second
+    ));
     update(
         submission,
         "UPDATE assessment_submissions SET deadline_at=clock_timestamp()-interval '31 seconds'
@@ -294,16 +304,26 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     let mut admitted = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))")
         .bind(submission).execute(&mut *admitted).await.unwrap();
-    let deferred = runner::finalize_due(&pool, job, timeout).await.unwrap();
-    let runner::Due::Defer(retry_at) = deferred else {
+    let cutoff = status(&token)
+        .await
+        .unwrap()
+        .deadline_at
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        + jiff::SignedDuration::from_secs(30);
+    let deferred = runner::at_test_time(observed, runner::finalize_due(&pool, job, timeout))
+        .await
+        .unwrap();
+    let runner::Due::Defer {
+        cutoff: stored,
+        retry_at,
+    } = deferred
+    else {
         panic!("an admitted save must defer finalization")
     };
-    let now: i64 =
-        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(retry_at.as_microsecond() > now);
+    assert_eq!(stored, cutoff);
+    assert_eq!(retry_at, observed + second);
     let retry = async |at: jiff::Timestamp, timeout| {
         runner::at_test_time(at, queue.run_finalization(&pool, job, timeout))
             .await
@@ -330,11 +350,15 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     sqlx::query("SELECT id FROM candidates WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3 FOR UPDATE")
         .bind(org.as_uuid()).bind(unit.as_uuid()).bind(candidate.as_uuid())
         .fetch_one(&mut *locked).await.unwrap();
+    let deferred = runner::at_test_time(
+        retry_at,
+        runner::finalize_due(&pool, job, Duration::from_millis(50)),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
-        runner::finalize_due(&pool, job, Duration::from_millis(50))
-            .await
-            .unwrap(),
-        runner::Due::Defer(_)
+        deferred,
+        runner::Due::Defer { cutoff: stored, retry_at: next } if stored == cutoff && next == retry_at + second
     ));
     retry(retry_at, Duration::from_millis(50)).await;
     locked.rollback().await.unwrap();

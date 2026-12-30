@@ -895,7 +895,11 @@ impl AssessmentContext {
 
 pub enum Due {
     Done,
-    Defer(Timestamp),
+    /// The queue validates the original cutoff and schedules the next attempt separately.
+    Defer {
+        cutoff: Timestamp,
+        retry_at: Timestamp,
+    },
 }
 
 pub async fn finalize_due(
@@ -922,7 +926,7 @@ pub async fn finalize_due(
     let now = database_now(&mut tx).await?;
     tx.commit().await?;
     if now <= cutoff {
-        return Ok(defer(cutoff));
+        return Ok(defer(cutoff, now));
     }
     let result = AssessmentContext::locked(
         pool,
@@ -953,7 +957,7 @@ pub async fn finalize_due(
     );
     if !deadline.is_late(context.now) {
         context.tx.commit().await?;
-        return Ok(defer(deadline.cutoff()));
+        return Ok(defer(deadline.cutoff(), context.now));
     }
     if let Err(error) = context.finish(None).await {
         context.tx.rollback().await?;
@@ -976,11 +980,14 @@ async fn retry_after(
     let mut tx = begin(pool, &scope, timeout).await.map_err(worker_error)?;
     let now = database_now(&mut tx).await?;
     tx.commit().await?;
-    Ok(defer(cutoff.max(now)))
+    Ok(defer(cutoff, now))
 }
 
-fn defer(at: Timestamp) -> Due {
-    Due::Defer(crate::ai::clock::add(at, Duration::from_secs(1)))
+fn defer(cutoff: Timestamp, now: Timestamp) -> Due {
+    Due::Defer {
+        cutoff,
+        retry_at: crate::ai::clock::add(cutoff.max(now), Duration::from_secs(1)),
+    }
 }
 
 fn worker_error(error: RunnerError) -> DbError {
