@@ -432,8 +432,8 @@ async fn invitation_retry_freezes_the_request_and_resend_fences_the_old_version(
     let id = fixture.send(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
     let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
-    let sender = RecordingEmailSender::new();
-    let route = Route::for_test("test-account", "sender@example.test", &sender);
+    let sender = std::sync::Arc::new(RecordingEmailSender::new());
+    let route = Route::for_test("test-account", "sender@example.test", sender.clone());
     let delivery = Delivery {
         pool: &fixture.pool,
         key: Some(&key),
@@ -459,8 +459,12 @@ async fn invitation_retry_freezes_the_request_and_resend_fences_the_old_version(
     let message = row["frozen_delivery"]["message_id"].as_str().unwrap();
     let token = key.issue(id.as_uuid(), 1);
     assert!(!rows[0].contains(&token));
-    let replacement = RecordingEmailSender::new();
-    let other = Route::for_test("different-account", "sender@example.test", &replacement);
+    let replacement = std::sync::Arc::new(RecordingEmailSender::new());
+    let other = Route::for_test(
+        "different-account",
+        "sender@example.test",
+        replacement.clone(),
+    );
     let changed = Delivery {
         route: &other,
         ..delivery
@@ -493,8 +497,8 @@ async fn invitation_retry_freezes_the_request_and_resend_fences_the_old_version(
     let messages = sender.sent();
     assert_ne!(messages[0].message_id, messages[1].message_id);
     assert_ne!(
-        messages[0].email.idempotency_key(),
-        messages[1].email.idempotency_key()
+        messages[0].email.idempotency_key().as_str(),
+        messages[1].email.idempotency_key().as_str()
     );
     assert!(!messages[1].email.text_body().contains(&token));
     assert!(!testing::snapshot(&fixture.pool, "assessment_submissions").await[0].contains(&token));
@@ -571,8 +575,8 @@ async fn expired_claim_and_correction_cannot_send_or_complete_a_replacement() {
     let id = fixture.send(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
     let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
-    let sender = RecordingEmailSender::new();
-    let route = Route::for_test("test-account", "sender@example.test", &sender);
+    let sender = std::sync::Arc::new(RecordingEmailSender::new());
+    let route = Route::for_test("test-account", "sender@example.test", sender.clone());
     let delivery = Delivery {
         pool: &fixture.pool,
         key: Some(&key),
