@@ -13,7 +13,7 @@ use uuid::Uuid;
 pub const MAX_BYTES: usize = 1024 * 1024;
 pub const SIGNATURE: &str = "x-veytor-signature";
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InboundEmailEvent {
     Message {

@@ -232,25 +232,36 @@ fn tls_parameters(host: &str) -> Result<TlsParameters, EmailError> {
     TlsParameters::new(host.to_owned()).map_err(|_| EmailError::NotConfigured)
 }
 
-/// Authentication failures indicate a configuration problem. A reply can confirm rejection.
-/// A failure without a reply is retryable during setup and uncertain during submission.
-fn recipient_error(error: &SmtpError) -> EmailError {
-    let code = std::error::Error::source(error).map(ToString::to_string);
-    if error.is_permanent()
-        && code.as_deref().and_then(|s| s.split_whitespace().next()) == Some("5.1.1")
-    {
-        return EmailError::Rejected {
-            permanent: true,
-            cause: crate::email::RejectionCause::Recipient,
-        };
+/// Only a structured enhanced status at RCPT TO identifies a recipient failure.
+fn rejection_cause(
+    at_recipient: bool,
+    enhanced: Option<(u8, u16, u16)>,
+) -> crate::email::RejectionCause {
+    use crate::email::RejectionCause;
+    match (at_recipient, enhanced) {
+        (true, Some((5, 1, _))) => RejectionCause::Recipient,
+        _ => RejectionCause::Other,
     }
-    map_smtp_error(
+}
+
+/// Lettre exposes the reply code but flattens the enhanced status into provider text.
+fn recipient_error(error: &SmtpError) -> EmailError {
+    let rejection = map_smtp_error(
         error,
         EmailError::Rejected {
             permanent: false,
             cause: crate::email::RejectionCause::Other,
         },
-    )
+    );
+    match rejection {
+        EmailError::Rejected {
+            permanent: true, ..
+        } => EmailError::Rejected {
+            permanent: true,
+            cause: rejection_cause(true, None),
+        },
+        other => other,
+    }
 }
 
 fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
@@ -272,6 +283,18 @@ fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #[test]
+        fn only_structured_recipient_address_failures_are_hard_bounces(detail in 0u16..=999) {
+            use crate::email::RejectionCause::{Other, Recipient};
+            assert_eq!(rejection_cause(true,Some((5,1,detail))),Recipient);
+            assert_eq!(rejection_cause(false,Some((5,1,detail))),Other);
+            assert_eq!(rejection_cause(true,Some((5,7,detail))),Other);
+            assert_eq!(rejection_cause(true,Some((4,1,detail))),Other);
+            assert_eq!(rejection_cause(true,None),Other);
+        }
+    }
 
     fn settings(host: &str, tls: SmtpTls) -> SmtpSettings {
         SmtpSettings {

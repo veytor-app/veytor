@@ -7908,6 +7908,24 @@ export interface components {
             candidate_id: string;
             prospect: components["schemas"]["JobProspect"];
         };
+        InboundEmailEvent: {
+            auto_submitted?: string | null;
+            from: string;
+            in_reply_to?: string | null;
+            message_id: string;
+            precedence?: string | null;
+            recipients: string[];
+            subject: string;
+            text: string;
+            /** @enum {string} */
+            type: "message";
+        } | {
+            original_message_id: string;
+            permanent: boolean;
+            recipient: string;
+            /** @enum {string} */
+            type: "bounce";
+        };
         InboundEmailResult: {
             /** Format: uuid */
             candidate_id: string;
@@ -32927,7 +32945,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": components["schemas"]["InboundEmailEvent"];
             };
         };
         responses: {

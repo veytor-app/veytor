@@ -215,10 +215,10 @@ async fn an_unreachable_api_definitively_rejects_the_send() {
 }
 
 #[tokio::test]
-async fn outreach_resend_distinguishes_recipient_and_request_rejections() {
+async fn outreach_resend_validation_does_not_establish_a_bounce() {
     use ats_core::email::RejectionCause;
     for (name, cause) in [
-        ("invalid_recipient", RejectionCause::Recipient),
+        ("invalid_parameter", RejectionCause::Other),
         ("validation_error", RejectionCause::Other),
         ("invalid_sender", RejectionCause::Other),
     ] {

@@ -122,16 +122,25 @@ pub async fn claim(
     key: &LinkKey,
     hash: &HashKey,
 ) -> Result<Option<Send>, DbError> {
+    claim_at(tx, candidate, key, hash, Timestamp::now()).await
+}
+
+async fn claim_at(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    key: &LinkKey,
+    hash: &HashKey,
+    now: Timestamp,
+) -> Result<Option<Send>, DbError> {
     if !key_lock(tx, &key.id, false).await? {
         return Ok(None);
     }
     let Some(row) = locked(tx, candidate, false).await? else {
         return Ok(None);
     };
-    if row
-        .privacy_notice
-        .is_none_or(|p| p.status != NoticeStatus::Pending)
-    {
+    if row.privacy_notice.is_none_or(|p| {
+        p.status != NoticeStatus::Pending || p.outcome == Some(NoticeOutcome::Phone)
+    }) {
         return Ok(None);
     }
     let Some(email) = row.email else {
@@ -146,14 +155,14 @@ pub async fn claim(
     };
     let digest = hex::encode(send.hash);
     let changed = sqlx::query(&tenant_sql(
-        "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop = $3, privacy_notice_claimed_at = clock_timestamp()
+        "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop = $3, privacy_notice_claimed_at = to_timestamp($5::float8/1000000)
          WHERE /*tenant*/organization_id = $1 AND candidate_id = $2
            AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL
            AND privacy_notice_backstop->>'send_id' IS NULL
            AND NOT (privacy_notice_backstop->>'undelivered_at' IS NOT NULL AND privacy_notice_backstop->>'email_hash' = $4)"))
         .bind(org.as_uuid()).bind(candidate.as_uuid())
         .bind(json!({"send_id":send.id,"email_hash":digest,"link_key_id":send.key,"undelivered_at":null}))
-        .bind(digest).execute(tx.conn()).await?;
+        .bind(digest).bind(now.as_microsecond()).execute(tx.conn()).await?;
     Ok((changed.rows_affected() == 1).then_some(send))
 }
 
@@ -286,13 +295,14 @@ pub async fn revoke(tx: &mut TenantTx, keys: &LinkKeys, key: &str) -> Result<(),
         let changed = sqlx::query(&tenant_sql(
             "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at = NULL, privacy_notice_via = NULL,
              privacy_notice_address_kind = NULL, privacy_notice_address_hash = NULL, privacy_notice_version = NULL,
+             privacy_notice_redelivery=privacy_notice_redelivery OR privacy_notice_given_at IS NOT NULL,
              privacy_notice_backstop = privacy_notice_backstop - 'send_id', privacy_notice_claimed_at=NULL
              WHERE /*tenant*/organization_id = $1 AND candidate_id = $2 AND privacy_notice_backstop->>'link_key_id' = $3
              AND (privacy_notice_via = 'notice_email' OR privacy_notice_given_at IS NULL)"))
             .bind(org).bind(id).bind(key).execute(tx.conn()).await?;
         if changed.rows_affected() == 1 {
             backstops += 1;
-            reschedule(tx, candidate).await?;
+            expedite(tx, candidate).await?;
         }
         if changed.rows_affected() == 1
             && row
@@ -403,7 +413,8 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
     };
     let changed=sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles
-         SET privacy_notice_claimed_at=NULL, privacy_notice_backstop=jsonb_set(privacy_notice_backstop,'{undelivered_at}', to_jsonb(clock_timestamp())),
+         SET privacy_notice_redelivery=privacy_notice_redelivery OR privacy_notice_given_at IS NOT NULL,
+             privacy_notice_claimed_at=NULL, privacy_notice_backstop=jsonb_set(privacy_notice_backstop,'{undelivered_at}', to_jsonb(clock_timestamp())),
              privacy_notice_given_at=NULL, privacy_notice_via=NULL, privacy_notice_version=NULL,
              privacy_notice_address_kind=NULL, privacy_notice_address_hash=NULL
          WHERE /*tenant*/organization_id=$1 AND candidate_id=$2
@@ -416,6 +427,7 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
         return Ok(false);
     }
     let unit = row.business_unit_id;
+    crate::identity::notice::cancel_open(tx, unit, send.candidate).await?;
     let state = repo::privacy_notice::get(tx, unit, send.candidate)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
@@ -430,7 +442,7 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
         },
     )
     .await?;
-    reschedule(tx, send.candidate).await?;
+    expedite(tx, send.candidate).await?;
     Ok(true)
 }
 
@@ -452,6 +464,10 @@ pub async fn schedule(
         organization_id: tx.organization_id().as_uuid(),
         candidate_id: candidate.as_uuid(),
     };
+    sqlx::query(&tenant_sql(
+        "UPDATE candidate_sourcing_profiles SET privacy_notice_scheduled_at=to_timestamp($3::float8/1000000)
+         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_given_at IS NULL"))
+        .bind(input.organization_id).bind(input.candidate_id).bind(at.as_microsecond()).execute(tx.conn()).await?;
     let live: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name=$1
          AND input->'step_input'->>'organization_id'=$2 AND input->'step_input'->>'candidate_id'=$3
@@ -474,17 +490,30 @@ pub async fn schedule(
 }
 
 pub async fn expedite(tx: &mut TenantTx, candidate: CandidateId) -> Result<(), DbError> {
-    let owed:bool=sqlx::query_scalar(&tenant_sql(
-        "SELECT EXISTS (SELECT 1 FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1
-        AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL)"))
-        .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).fetch_one(tx.conn()).await?;
-    if owed {
-        schedule(tx, candidate, Timestamp::now()).await?
+    expedite_at(tx, candidate, Timestamp::now()).await
+}
+
+pub(crate) async fn expedite_at(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let at = sqlx::query_scalar::<_,i64>(&tenant_sql(
+        "SELECT (extract(epoch FROM least(privacy_notice_scheduled_at, to_timestamp($3::float8/1000000)))*1000000)::bigint
+         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1
+         AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL"))
+        .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(now.as_microsecond()).fetch_optional(tx.conn()).await?;
+    if let Some(at) = at {
+        schedule(tx, candidate, crate::repo::from_micros(at)).await?;
     }
     Ok(())
 }
 
-pub(super) async fn reschedule(tx: &mut TenantTx, candidate: CandidateId) -> Result<(), DbError> {
+pub(super) async fn reschedule(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    now: Timestamp,
+) -> Result<(), DbError> {
     let due = sqlx::query_scalar::<_, i64>(&tenant_sql(
         "SELECT (extract(epoch FROM privacy_notice_due_at)*1000000)::bigint
          FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1 AND candidate_id=$2",
@@ -496,7 +525,7 @@ pub(super) async fn reschedule(tx: &mut TenantTx, candidate: CandidateId) -> Res
     let at = crate::repo::from_micros(due)
         .checked_sub(jiff::SignedDuration::from_hours(168))
         .map_err(|_| DbError::Query("notice deadline out of range".into()))?;
-    schedule(tx, candidate, at.max(Timestamp::now())).await
+    schedule(tx, candidate, at.max(now)).await
 }
 
 pub(crate) async fn wake_stage(tx: &mut TenantTx, candidate: CandidateId) -> Result<(), DbError> {
@@ -537,9 +566,32 @@ pub struct Backstop {
     pub phone: Option<crate::identity::notice::NoticeLane>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryBoundary {
+    Claimed,
+    ProviderResult,
+}
+
 impl Backstop {
     /// The claim, final authorization, and result are separate guarded transactions.
     pub async fn deliver(&self, input: Input) -> Result<(), DbError> {
+        self.deliver_inner(input, async |_| {}).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn deliver_with_hook(
+        &self,
+        input: Input,
+        hook: impl AsyncFn(DeliveryBoundary),
+    ) -> Result<(), DbError> {
+        self.deliver_inner(input, hook).await
+    }
+
+    async fn deliver_inner(
+        &self,
+        input: Input,
+        hook: impl AsyncFn(DeliveryBoundary),
+    ) -> Result<(), DbError> {
         let org = crate::ids::OrganizationId::from_uuid(input.organization_id);
         let candidate = CandidateId::from_uuid(input.candidate_id);
         let scope = crate::tenancy::TenantScope::new(org);
@@ -568,7 +620,18 @@ impl Backstop {
         {
             return Ok(());
         }
-        let Some(send) = claim(&mut tx, candidate, &links.current, hash).await? else {
+        if row
+            .privacy_notice
+            .is_some_and(|p| p.outcome == Some(NoticeOutcome::Phone))
+        {
+            return self.resume_phone(tx, candidate).await;
+        }
+        if profile.scheduled_at.is_some_and(|at| at > self.clock.now()) {
+            return Ok(());
+        }
+        let Some(send) =
+            claim_at(&mut tx, candidate, &links.current, hash, self.clock.now()).await?
+        else {
             let busy:bool=sqlx::query_scalar(&tenant_sql(
                 "SELECT coalesce(privacy_notice_backstop->>'send_id' IS NOT NULL AND privacy_notice_backstop->>'undelivered_at' IS NULL,false)
                  FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1 AND candidate_id=$2"))
@@ -583,13 +646,23 @@ impl Backstop {
             .backstop_email(&mut tx, row, send.id, message_id)
             .await?;
         tx.commit().await?;
+        hook(DeliveryBoundary::Claimed).await;
         let mut tx = begin().await?;
-        if !authorize(&mut tx, &send, hash).await? {
-            expedite(&mut tx, candidate).await?;
+        let Some(row) = current(&mut tx, &send, hash, false).await? else {
+            expedite_at(&mut tx, candidate, self.clock.now()).await?;
             return tx.commit().await;
+        };
+        let Some(profile) = super::profile(&mut tx, row.business_unit_id, candidate).await? else {
+            return Ok(());
+        };
+        if !profile.redelivery && profile.due_at.is_some_and(|due| self.clock.now() >= due) {
+            return self
+                .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
+                .await;
         }
         tx.commit().await?;
         let result = email.sender.send(message).await;
+        hook(DeliveryBoundary::ProviderResult).await;
         let mut tx = begin().await?;
         if result.is_ok() {
             accept(&mut tx, &send, hash, &email.keys, version).await?;
@@ -630,7 +703,7 @@ impl Backstop {
         let retry_at = now
             .checked_add(jiff::SignedDuration::from_secs(30 << retries.min(5)))
             .unwrap_or(Timestamp::MAX);
-        if retries > 5 || state.due_at.is_none_or(|due| retry_at >= due) {
+        if retries > 5 || (!profile.redelivery && state.due_at.is_none_or(|due| retry_at >= due)) {
             return self
                 .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
                 .await;
@@ -655,6 +728,31 @@ impl Backstop {
         {
             return Ok(());
         }
+        if row
+            .privacy_notice
+            .is_some_and(|p| p.outcome == Some(NoticeOutcome::Phone))
+        {
+            return self.resume_phone(tx, candidate).await;
+        }
+        if profile.scheduled_at.is_some_and(|at| at > self.clock.now()) {
+            return Ok(());
+        }
+        let active: bool = sqlx::query_scalar(&tenant_sql(
+            "SELECT privacy_notice_claimed_at IS NOT NULL FROM candidate_sourcing_profiles
+             WHERE /*tenant*/organization_id=$1 AND candidate_id=$2",
+        ))
+        .bind(tx.organization_id().as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_one(tx.conn())
+        .await?;
+        if active {
+            return Ok(());
+        }
+        if !profile.redelivery && profile.due_at.is_some_and(|due| self.clock.now() >= due) {
+            return self
+                .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
+                .await;
+        }
         if row.phone.is_none() {
             let outcome = if row.email.is_none() {
                 NoticeOutcome::NoAddress
@@ -663,14 +761,13 @@ impl Backstop {
             };
             return self.finish_unavailable(tx, row, outcome).await;
         }
-        let Some(lane) = self.phone.as_ref().filter(|lane| {
+        if !self.phone.as_ref().is_some_and(|lane| {
             lane.outreach_hash.is_some() && lane.channel.is_configured(tx.organization_id())
-        }) else {
+        }) {
             return self
                 .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
                 .await;
         };
-        let org = tx.organization_id();
         let now = self.clock.now();
         repo::privacy_notice::put(
             &mut tx,
@@ -685,8 +782,15 @@ impl Backstop {
         )
         .await?;
         crate::identity::notice::ensure_row(&mut tx, unit, candidate, now).await?;
+        self.resume_phone(tx, candidate).await
+    }
+
+    async fn resume_phone(&self, tx: TenantTx, candidate: CandidateId) -> Result<(), DbError> {
+        let org = tx.organization_id();
         tx.commit().await?;
-        crate::identity::notice::process_candidate(&self.pool, lane, org, candidate).await?;
+        if let Some(lane) = &self.phone {
+            crate::identity::notice::process_candidate(&self.pool, lane, org, candidate).await?;
+        }
         Ok(())
     }
 
@@ -701,6 +805,11 @@ impl Backstop {
         let state = repo::privacy_notice::get(&mut tx, unit, candidate)
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
+        sqlx::query(&tenant_sql(
+            "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL,
+             privacy_notice_backstop=privacy_notice_backstop-'send_id'
+             WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at IS NOT NULL"))
+            .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).execute(tx.conn()).await?;
         repo::privacy_notice::put(
             &mut tx,
             unit,
@@ -740,7 +849,8 @@ impl Backstop {
         let mut system = crate::tenancy::SystemTx::begin_read_committed(&self.pool).await?;
         let now = self.clock.now();
         let orgs=sqlx::query_scalar::<_,Uuid>("SELECT DISTINCT organization_id FROM candidate_sourcing_profiles
-            WHERE privacy_notice_given_at IS NULL AND privacy_notice_due_at <= to_timestamp($1::float8/1000000)+interval '7 days'")
+            WHERE privacy_notice_given_at IS NULL AND (coalesce(privacy_notice_scheduled_at,privacy_notice_due_at-interval '7 days') <= to_timestamp($1::float8/1000000)
+                OR privacy_notice_claimed_at <= to_timestamp($1::float8/1000000)-interval '1 hour')")
             .bind(now.as_microsecond()).fetch_all(system.conn()).await?;
         system.commit().await?;
         for org in orgs {
@@ -753,17 +863,18 @@ impl Backstop {
                 "SELECT p.candidate_id FROM candidate_sourcing_profiles p
                  JOIN candidates c ON c.organization_id=p.organization_id AND c.id=p.candidate_id
                  WHERE /*tenant*/p.organization_id=$1 AND p.privacy_notice_given_at IS NULL
-                 AND p.privacy_notice_due_at <= to_timestamp($2::float8/1000000)+interval '7 days'
+                 AND (coalesce(p.privacy_notice_scheduled_at,p.privacy_notice_due_at-interval '7 days') <= to_timestamp($2::float8/1000000)
+                      OR p.privacy_notice_claimed_at <= to_timestamp($2::float8/1000000)-interval '1 hour')
                  AND c.privacy_notice_status='pending' AND c.privacy_notice_outcome IS DISTINCT FROM 'phone'
-                 AND (p.privacy_notice_backstop->>'send_id' IS NULL OR p.privacy_notice_backstop->>'undelivered_at' IS NOT NULL OR p.privacy_notice_claimed_at<clock_timestamp()-interval '1 hour')
+                 AND (p.privacy_notice_backstop->>'send_id' IS NULL OR p.privacy_notice_backstop->>'undelivered_at' IS NOT NULL OR p.privacy_notice_claimed_at<=to_timestamp($2::float8/1000000)-interval '1 hour')
                  ORDER BY p.candidate_id FOR UPDATE OF c SKIP LOCKED"))
                 .bind(org).bind(now.as_microsecond()).fetch_all(tx.conn()).await?;
             for candidate in candidates {
                 let stale=sqlx::query_scalar::<_,Uuid>(&tenant_sql(
                     "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL
-                     WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at<clock_timestamp()-interval '1 hour'
+                     WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at<=to_timestamp($3::float8/1000000)-interval '1 hour'
                      RETURNING business_unit_id"))
-                    .bind(org).bind(candidate).fetch_optional(tx.conn()).await?;
+                    .bind(org).bind(candidate).bind(now.as_microsecond()).fetch_optional(tx.conn()).await?;
                 let candidate = CandidateId::from_uuid(candidate);
                 if let Some(unit) = stale {
                     ambiguous(
@@ -849,6 +960,7 @@ pub(crate) async fn contact_changed(
     sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at=NULL,privacy_notice_via=NULL,
             privacy_notice_version=NULL,privacy_notice_address_kind=NULL,privacy_notice_address_hash=NULL,
+            privacy_notice_redelivery=privacy_notice_redelivery OR privacy_notice_given_at IS NOT NULL,
             privacy_notice_backstop=CASE WHEN $3 THEN NULL ELSE privacy_notice_backstop END,privacy_notice_claimed_at=NULL,privacy_notice_failures=0
          WHERE /*tenant*/organization_id=$1 AND candidate_id=$2"))
         .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(email_changed).execute(tx.conn()).await?;
@@ -875,7 +987,11 @@ pub(crate) async fn contact_changed(
         )
         .await?;
     }
-    schedule(tx, candidate, now).await?;
+    if reopened.is_some() {
+        reschedule(tx, candidate, now).await?;
+    } else {
+        schedule(tx, candidate, now).await?;
+    }
     Ok(true)
 }
 

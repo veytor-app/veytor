@@ -440,8 +440,7 @@ async fn change(
 fn after(error: &EmailError) -> Outcome {
     match error {
         EmailError::Rejected {
-            permanent: true,
-            cause: crate::email::RejectionCause::Other,
+            permanent: true, ..
         }
         | EmailError::InvalidAddress => Outcome::Done,
         _ => Outcome::Retry,
@@ -731,6 +730,27 @@ async fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permanent_rejections_end_one_off_messages_for_either_cause() {
+        use crate::email::RejectionCause;
+        for cause in [RejectionCause::Recipient, RejectionCause::Other] {
+            assert_eq!(
+                after(&EmailError::Rejected {
+                    permanent: true,
+                    cause
+                }),
+                Outcome::Done
+            );
+            assert_eq!(
+                after(&EmailError::Rejected {
+                    permanent: false,
+                    cause
+                }),
+                Outcome::Retry
+            );
+        }
+    }
 
     #[test]
     fn every_message_text_has_a_subject_and_only_known_placeholders() {

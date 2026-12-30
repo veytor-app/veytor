@@ -172,6 +172,25 @@ pub async fn run_transition(
     delivery: &Delivery<'_>,
     input: StageEntryInput,
 ) -> Result<(), DeliveryError> {
+    run_transition_inner(pool, delivery, input, async || {}).await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn run_transition_with_hook(
+    pool: &PgPool,
+    delivery: &Delivery<'_>,
+    input: StageEntryInput,
+    hook: impl AsyncFn(),
+) -> Result<(), DeliveryError> {
+    run_transition_inner(pool, delivery, input, hook).await
+}
+
+async fn run_transition_inner(
+    pool: &PgPool,
+    delivery: &Delivery<'_>,
+    input: StageEntryInput,
+    hook: impl AsyncFn(),
+) -> Result<(), DeliveryError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
     let mut tx = TenantTx::begin_guarded(pool, &scope, delivery.lock_timeout).await?;
     let work = runs::work(&mut tx, input.transition_id).await?;
@@ -179,7 +198,7 @@ pub async fn run_transition(
     let mut unfinished = false;
     for item in work {
         if !matches!(
-            deliver_one(pool, &scope, delivery, input.transition_id, &item).await,
+            deliver_one(pool, &scope, delivery, input.transition_id, &item, &hook).await,
             Ok(true)
         ) {
             unfinished = true;
@@ -197,6 +216,7 @@ async fn deliver_one(
     delivery: &Delivery<'_>,
     transition: Uuid,
     work: &Work,
+    hook: &impl AsyncFn(),
 ) -> Result<bool, DbError> {
     let mut tx = TenantTx::begin_guarded(pool, scope, delivery.lock_timeout).await?;
     if work.has_recipient {
@@ -223,7 +243,12 @@ async fn deliver_one(
                 match gate(&mut tx, work.candidate_id, delivery.keys).await? {
                     Gate::Given => None,
                     Gate::Pending => {
-                        crate::repo::outreach::notice::expedite(&mut tx, work.candidate_id).await?;
+                        crate::repo::outreach::notice::expedite_at(
+                            &mut tx,
+                            work.candidate_id,
+                            delivery.clock.now(),
+                        )
+                        .await?;
                         tx.commit().await?;
                         return Ok(true);
                     }
@@ -272,6 +297,7 @@ async fn deliver_one(
     let message = if let Some(message) = team_message {
         message
     } else {
+        hook().await;
         let mut tx = TenantTx::begin_guarded(pool, scope, delivery.lock_timeout).await?;
         let current =
             repo::candidates::get_for_share(&mut tx, work.business_unit_id, work.candidate_id)
@@ -290,7 +316,12 @@ async fn deliver_one(
                 Gate::NotGiven => Some("notice_not_given"),
                 Gate::Pending => {
                     runs::hold(&mut tx, work.id, token).await?;
-                    crate::repo::outreach::notice::expedite(&mut tx, work.candidate_id).await?;
+                    crate::repo::outreach::notice::expedite_at(
+                        &mut tx,
+                        work.candidate_id,
+                        delivery.clock.now(),
+                    )
+                    .await?;
                     tx.commit().await?;
                     return Ok(true);
                 }

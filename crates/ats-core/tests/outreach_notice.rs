@@ -252,7 +252,8 @@ async fn imported_notice_is_scheduled_and_sent_once_with_its_signed_message_id()
     let db = TestDatabase::create().await;
     let pool = db::connect(&db.settings()).await.unwrap();
     db::migrate(&pool).await.unwrap();
-    let (org, candidate) = import(&pool, "delivery").await;
+    let created = Timestamp::now();
+    let (org, candidate) = import_at(&pool, "delivery", created).await;
     let input = notice::Input {
         organization_id: org.as_uuid(),
         candidate_id: candidate.as_uuid(),
@@ -273,7 +274,7 @@ async fn imported_notice_is_scheduled_and_sent_once_with_its_signed_message_id()
         clock: clock.clone(),
         email: Some(Dispatcher {
             pool: pool.clone(),
-            clock,
+            clock: clock.clone(),
             sender: sender.clone(),
             keys: testing::digest_keys(),
             public_origin: "https://ats.example.org".into(),
@@ -285,6 +286,13 @@ async fn imported_notice_is_scheduled_and_sent_once_with_its_signed_message_id()
         domain: Some("example.org".into()),
         phone: None,
     };
+    worker.deliver(input).await.unwrap();
+    assert!(sender.sent().is_empty());
+    clock.set(
+        ats_core::outreach::notice_deadline(created)
+            .checked_sub(jiff::SignedDuration::from_hours(168))
+            .unwrap(),
+    );
     let (a, b) = tokio::join!(worker.deliver(input), worker.deliver(input));
     a.unwrap();
     b.unwrap();
@@ -411,7 +419,7 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
         clock: clock.clone(),
         email: Some(Dispatcher {
             pool: pool.clone(),
-            clock,
+            clock: clock.clone(),
             sender: sender.clone(),
             keys: testing::digest_keys(),
             public_origin: "https://ats.example.org".into(),
@@ -466,7 +474,263 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
             expected
         );
         tx.commit().await.unwrap();
+        if cause == RejectionCause::Other {
+            clock.advance(std::time::Duration::from_secs(60));
+        }
         worker.deliver(input).await.unwrap();
         assert_eq!(sender.sent().len(), 1);
+    }
+
+    let created = Timestamp::now();
+    let due = ats_core::outreach::notice_deadline(created);
+    for (slug, retry) in [("expired", false), ("late-retry", true)] {
+        let (org, candidate) = import_at(&pool, slug, created).await;
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        if retry {
+            clock.set(
+                due.checked_sub(jiff::SignedDuration::from_hours(1))
+                    .unwrap(),
+            );
+            sender.fail_next(EmailError::Rejected {
+                permanent: false,
+                cause: RejectionCause::Other,
+            });
+            worker.deliver(input).await.unwrap();
+        }
+        clock.set(due);
+        worker.deliver(input).await.unwrap();
+        assert_eq!(sender.sent().len(), 1);
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        assert_eq!(
+            notice::gate(&mut tx, candidate, &testing::digest_keys())
+                .await
+                .unwrap(),
+            notice::Gate::NotGiven
+        );
+        tx.commit().await.unwrap();
+    }
+    clock.set(created);
+    let (org, candidate) = import_at(&pool, "deadline-at-authorization", created).await;
+    let input = notice::Input {
+        organization_id: org.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+    };
+    clock.set(due.checked_sub(jiff::SignedDuration::from_secs(1)).unwrap());
+    worker
+        .deliver_with_hook(input, async |boundary| {
+            if boundary == notice::DeliveryBoundary::Claimed {
+                clock.set(due);
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(sender.sent().len(), 1);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_eq!(
+        notice::gate(&mut tx, candidate, &testing::digest_keys())
+            .await
+            .unwrap(),
+        notice::Gate::NotGiven
+    );
+    tx.commit().await.unwrap();
+    clock.set(created);
+    for (slug, stale) in [("expedited", false), ("stale", true)] {
+        let (org, candidate) = import_at(&pool, slug, created).await;
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        notice::expedite(&mut tx, candidate).await.unwrap();
+        if stale {
+            notice::claim(
+                &mut tx,
+                candidate,
+                &worker.links.as_ref().unwrap().current,
+                &testing::screening_hash_key(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        let payload = serde_json::to_value(input).unwrap();
+        sqlx::query(
+            "DELETE FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2",
+        )
+        .bind(notice::QUEUE)
+        .bind(&payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+        clock.set(
+            created
+                .checked_add(jiff::SignedDuration::from_hours(2))
+                .unwrap(),
+        );
+        worker.sweep().await.unwrap();
+        worker.sweep().await.unwrap();
+        let count:i64=sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2").bind(notice::QUEUE).bind(&payload).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, if stale { 0 } else { 1 });
+        worker.deliver(input).await.unwrap();
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        assert_eq!(
+            notice::gate(&mut tx, candidate, &testing::digest_keys())
+                .await
+                .unwrap(),
+            if stale {
+                notice::Gate::NotGiven
+            } else {
+                notice::Gate::Given
+            }
+        );
+        tx.commit().await.unwrap();
+        clock.set(created);
+    }
+}
+
+#[tokio::test]
+async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_supersession() {
+    use ats_core::{
+        ai::ManualClock,
+        candidates::{
+            Activity,
+            write::{self, Change, Controller, Writer},
+        },
+        email::RecordingEmailSender,
+        privacy::{
+            erasure::{Erasure, Requester},
+            notice::Dispatcher,
+            registry::CandidateRef,
+        },
+        repo::outreach::notice::DeliveryBoundary,
+    };
+    use std::sync::Arc;
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let now = Timestamp::now();
+    for (slug, boundary) in [
+        ("correct-before", DeliveryBoundary::Claimed),
+        ("correct-after", DeliveryBoundary::ProviderResult),
+        ("erase", DeliveryBoundary::Claimed),
+        ("supersede", DeliveryBoundary::Claimed),
+        ("revoke", DeliveryBoundary::ProviderResult),
+    ] {
+        let (org, candidate) = import_at(&pool, slug, now).await;
+        let user = testing::insert_user(
+            &pool,
+            org,
+            "owner@example.org",
+            ats_core::auth::OrgRole::Owner,
+            None,
+        )
+        .await;
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        let sender = Arc::new(RecordingEmailSender::new());
+        let clock = Arc::new(ManualClock::new(now));
+        let mut worker = notice::Backstop {
+            pool: pool.clone(),
+            clock: clock.clone(),
+            hash: Some(testing::screening_hash_key()),
+            links: Some(keys("k1")),
+            domain: Some("example.org".into()),
+            phone: None,
+            email: Some(Dispatcher {
+                pool: pool.clone(),
+                clock: clock.clone(),
+                sender: sender.clone(),
+                keys: testing::digest_keys(),
+                public_origin: "https://ats.example.org".into(),
+                trusted_origins: vec![],
+                recovery_origin: None,
+            }),
+        };
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        notice::expedite(&mut tx, candidate).await.unwrap();
+        tx.commit().await.unwrap();
+        clock.advance(std::time::Duration::from_secs(1));
+        worker.deliver_with_hook(input,async |point| {
+            if point != boundary {return;}
+            let mut tx=testing::tenant_tx(&pool,org).await;
+            let identity=testing::digest_keys();
+            let unit=ats_core::ids::BusinessUnitId::from_uuid(testing::system_scalar(&pool,&format!("SELECT business_unit_id::text FROM candidates WHERE organization_id='{org}' AND id='{candidate}'")).await.unwrap().parse().unwrap());
+            let current=ats_core::repo::candidates::get_for_update(&mut tx,unit,candidate).await.unwrap().unwrap();
+            match slug {
+                "erase" => {
+                    let receipt = Erasure::new(pool.clone(),identity).erase(&mut tx,&CandidateRef{business_unit_id:unit,candidate_id:candidate,at:now.checked_add(jiff::SignedDuration::from_hours(24*365*3)).unwrap()},Requester::Staff(user),None).await.unwrap();
+                    assert!(receipt.erased_at.is_some());
+                }
+                "supersede" => {
+                    ats_core::privacy::notice::record(&mut tx,unit,candidate,ats_core::privacy::audit::ReceivedVia::InPerson,now,&ats_core::privacy::notice::AuditContext{actor:ats_core::privacy::audit::Actor::User(user),trace_id:None},now).await.unwrap();
+                }
+                "revoke" => {notice::revoke(&mut tx,&keys("k2"),"k1").await.unwrap();}
+                _ => {
+                    let stored=current.fields().unwrap();
+                    let changed=ats_core::candidates::ValidCandidate{email:Some("new@example.org".into()),..stored.clone()};
+                    write::update(&mut tx,&Writer{keys:&identity,unit,actor:ats_core::privacy::audit::Actor::User(user),trace_id:None,at:now,code_channel:false,email:true,public_origin:Some("https://ats.example.org"),deliver_notice:None},Change{current:&current,stored:&stored,fields:&changed,preferences:None,controller:Controller{country_code:"US",retention_days:None},activity:Activity::Keep,resumes:None}).await.unwrap();
+                }
+            }
+            tx.commit().await.unwrap();
+        }).await.unwrap();
+        let before = sender.sent();
+        assert_eq!(
+            before.len(),
+            usize::from(boundary == DeliveryBoundary::ProviderResult),
+            "{slug}"
+        );
+        if slug == "revoke" {
+            worker.links = Some(keys("k2"));
+        }
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let gate = notice::gate(&mut tx, candidate, &testing::digest_keys())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            gate,
+            match slug {
+                "erase" => notice::Gate::NotGiven,
+                "supersede" => notice::Gate::Given,
+                _ => notice::Gate::Pending,
+            }
+        );
+        clock.advance(std::time::Duration::from_secs(1));
+        worker.deliver(input).await.unwrap();
+        let sent = sender.sent();
+        if matches!(slug, "erase" | "supersede") {
+            assert!(sent.is_empty());
+            continue;
+        }
+        assert_eq!(sent.len(), before.len() + 1, "{slug}");
+        let last = sent.last().unwrap();
+        assert_eq!(
+            last.email.to()[0].address(),
+            if slug == "revoke" {
+                "ada@example.org"
+            } else {
+                "new@example.org"
+            }
+        );
+        let (_, key) = ats_core::outreach::inbound_email::verify_notice_id(
+            worker.links.as_ref().unwrap(),
+            &last.message_id,
+        )
+        .unwrap();
+        assert_eq!(key, if slug == "revoke" { "k2" } else { "k1" });
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        assert_eq!(
+            notice::gate(&mut tx, candidate, &testing::digest_keys())
+                .await
+                .unwrap(),
+            notice::Gate::Given
+        );
+        tx.commit().await.unwrap();
     }
 }

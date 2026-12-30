@@ -2299,11 +2299,37 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
         privacy::notice::{NoticeState, NoticeStatus},
         repo::outreach::{self, Facts, ProfileWrite, notice},
     };
-    for accepted in [true, false] {
+    for (accepted, bounce, before_result, phone) in [
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, true, false, true),
+        (true, true, true, true),
+        (false, false, false, false),
+    ] {
         let world = World::new().await;
         let candidate = world.fixture.candidate_id;
-        let due = ats_core::outreach::notice_deadline(Timestamp::now());
+        let due = ats_core::outreach::notice_deadline(later());
         let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+        if phone {
+            let mut fields = repo::candidates::get_for_update(&mut tx, world.unit, candidate)
+                .await
+                .unwrap()
+                .unwrap()
+                .fields()
+                .unwrap();
+            fields.phone = Some("+14155550123".into());
+            repo::candidates::update(
+                &mut tx,
+                &testing::digest_keys(),
+                world.unit,
+                candidate,
+                &fields,
+                later(),
+                due,
+            )
+            .await
+            .unwrap();
+        }
         repo::privacy_notice::put(
             &mut tx,
             world.unit,
@@ -2325,7 +2351,7 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
                 basis: None,
                 due_at: Some(due),
                 by: CreatedBy::User(world.user),
-                at: Timestamp::now(),
+                at: later(),
             },
         )
         .await
@@ -2351,61 +2377,178 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
             "SELECT attempts::text FROM stage_automation_runs WHERE organization_id='{}' AND status='pending'",world.org
         )).await;
         assert_eq!(attempts.as_deref(), Some("0"));
-        let worker = notice::Backstop {
+        let mut worker = notice::Backstop {
             pool: world.pool.clone(),
-            clock: std::sync::Arc::new(ats_core::ai::ManualClock::new(Timestamp::now())),
+            clock: std::sync::Arc::new(ats_core::ai::ManualClock::new(later())),
             email: None,
             hash: None,
             links: None,
             domain: None,
             phone: None,
         };
+        let notice_input = notice::Input {
+            organization_id: world.org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        let mailpit = ats_core::testing::mailpit::Mailpit::from_env();
+        let smtp = ats_core::email::SmtpSender::new(
+            &mailpit.smtp_settings(),
+            ats_core::email::Mailbox::new("notices@example.org").unwrap(),
+        )
+        .unwrap();
+        let mail = std::sync::Arc::new(StageMail {
+            smtp,
+            ids: Default::default(),
+        });
         if accepted {
-            let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-            let hash = testing::screening_hash_key();
-            let key = ats_core::outreach::keys::LinkKeys::from_lookup(&|name| match name {
+            worker.hash = Some(testing::screening_hash_key());
+            worker.links = ats_core::outreach::keys::LinkKeys::from_lookup(&|name| match name {
                 "OUTREACH_LINK_KEY_ID" => Some("k1".into()),
                 "OUTREACH_LINK_KEY" => Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
                 _ => None,
             })
-            .unwrap()
             .unwrap();
-            let send = notice::claim(&mut tx, candidate, &key.current, &hash)
-                .await
-                .unwrap()
-                .unwrap();
-            tx.commit().await.unwrap();
-            let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-            assert!(
-                notice::accept(&mut tx, &send, &hash, &testing::digest_keys(), 1)
-                    .await
-                    .unwrap()
-            );
-            tx.commit().await.unwrap();
-        } else {
-            worker
-                .deliver(notice::Input {
-                    organization_id: world.org.as_uuid(),
-                    candidate_id: candidate.as_uuid(),
-                })
-                .await
-                .unwrap();
+            worker.domain = Some("example.org".into());
+            worker.email = Some(ats_core::privacy::notice::Dispatcher {
+                pool: world.pool.clone(),
+                clock: worker.clock.clone(),
+                sender: mail.clone(),
+                keys: testing::digest_keys(),
+                public_origin: "https://ats.example.test".into(),
+                trusted_origins: vec![],
+                recovery_origin: None,
+            });
         }
-        assert_eq!(world.queue_count().await, 2);
-        world.deliver(&sender, input).await.unwrap();
-        let runs = world.runs(world.fixture.application_id).await;
+        let channel = std::sync::Arc::new(ats_core::identity::RecordingCodeChannel::new());
+        if phone {
+            worker.phone = Some(ats_core::identity::notice::NoticeLane {
+                outreach_hash: worker.hash.clone(),
+                channel: channel.clone(),
+                clock: worker.clock.clone(),
+                origin: "https://ats.example.test".into(),
+            });
+        }
+        let reject = async || {
+            let message_id = mail.ids.lock().unwrap()[0].clone();
+            notice::bounce(
+                &world.pool,
+                worker.links.as_ref().unwrap(),
+                worker.hash.as_ref().unwrap(),
+                &message_id,
+                "first@example.com",
+            )
+            .await
+            .unwrap();
+        };
+        worker
+            .deliver_with_hook(notice_input, async |boundary| {
+                if before_result && boundary == notice::DeliveryBoundary::ProviderResult {
+                    reject().await;
+                }
+            })
+            .await
+            .unwrap();
         if accepted {
-            assert_eq!(
-                sender.sent()[1].email.to()[0].address(),
-                "first@example.com"
+            let ids = mail.ids.lock().unwrap().clone();
+            assert_eq!(ids.len(), 1);
+            let received = mailpit
+                .find_by_message_id(&ids[0], std::time::Duration::from_secs(10))
+                .await;
+            assert_eq!(received.to[0].address, "first@example.com");
+            assert!(received.text.contains("privacy"));
+            assert!(
+                ats_core::outreach::inbound_email::verify_notice_id(
+                    worker.links.as_ref().unwrap(),
+                    &received.message_id
+                )
+                .is_some()
             );
-            assert!(runs.iter().all(|r| r.status == "sent"));
+        }
+        if !before_result {
+            assert_eq!(world.queue_count().await, 2);
+        }
+        if bounce {
+            let clock = ats_core::ai::ManualClock::new(later());
+            let delivery = ats_core::pipeline::automations::Delivery {
+                keys: &testing::digest_keys(),
+                sender: Some(mail.as_ref()),
+                clock: &clock,
+                public_origin: Some("https://ats.example.test"),
+                lock_timeout: std::time::Duration::from_secs(1),
+                send_deadline: std::time::Duration::from_secs(5),
+                monotonic: &std::time::Instant::now,
+            };
+            if before_result {
+                world.deliver(mail.as_ref(), input).await.unwrap();
+            } else {
+                ats_core::pipeline::automations::run_transition_with_hook(
+                    &world.pool,
+                    &delivery,
+                    input,
+                    reject,
+                )
+                .await
+                .unwrap();
+            }
+            assert_eq!(mail.ids.lock().unwrap().len(), 1);
+            assert!(
+                world
+                    .runs(world.fixture.application_id)
+                    .await
+                    .iter()
+                    .any(|r| r.status == "pending")
+            );
+            worker.deliver(notice_input).await.unwrap();
+            assert_eq!(mail.ids.lock().unwrap().len(), 1);
+        }
+        world.deliver(mail.as_ref(), input).await.unwrap();
+        let runs = world.runs(world.fixture.application_id).await;
+        if phone {
+            assert_eq!(channel.sent().len(), 1);
+            assert_eq!(channel.sent()[0].destination, "+14155550123");
+        }
+        if accepted && (!bounce || phone) {
+            let ids = mail.ids.lock().unwrap().clone();
+            assert_eq!(ids.len(), 2);
+            let received = mailpit
+                .find_by_message_id(&ids[1], std::time::Duration::from_secs(10))
+                .await;
+            assert_eq!(received.to[0].address, "first@example.com");
+            assert!(received.subject.starts_with("Welcome"));
+            assert!(runs.iter().any(|r| r.status == "sent"));
+        } else if bounce {
+            assert_eq!(mail.ids.lock().unwrap().len(), 1);
+            assert!(
+                runs.iter()
+                    .any(|r| r.outcome_code.as_deref() == Some("notice_not_given"))
+            );
         } else {
+            assert!(mail.ids.lock().unwrap().is_empty());
             assert_eq!(sender.sent().len(), 1);
             assert!(
                 runs.iter().any(|r| r.status == "skipped"
                     && r.outcome_code.as_deref() == Some("notice_not_given"))
             );
         }
+    }
+}
+
+struct StageMail {
+    smtp: ats_core::email::SmtpSender,
+    ids: std::sync::Mutex<Vec<String>>,
+}
+impl ats_core::email::EmailSender for StageMail {
+    fn send(
+        &self,
+        email: ats_core::email::OutboundEmail,
+    ) -> ats_core::email::BoxFuture<
+        '_,
+        Result<ats_core::email::SentEmail, ats_core::email::EmailError>,
+    > {
+        Box::pin(async move {
+            let sent = self.smtp.send(email).await?;
+            self.ids.lock().unwrap().push(sent.message_id.clone());
+            Ok(sent)
+        })
     }
 }
