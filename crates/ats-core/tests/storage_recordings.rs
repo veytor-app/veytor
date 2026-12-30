@@ -2,7 +2,9 @@
 
 mod storage_support;
 
-use ats_core::storage::{ContentKind, RangeError, StorageError, WebmTracks, webm_tracks};
+use ats_core::storage::{
+    ContentKind, ObjectKey, ObjectStore, RangeError, StorageError, WebmTracks, webm_tracks,
+};
 use futures_util::StreamExt;
 use futures_util::stream;
 use sha2::{Digest, Sha256};
@@ -191,6 +193,11 @@ fn webm_track_types_and_bounds() {
         Some(ContentKind::Webm)
     );
     assert!(webm_tracks(WEBM).unwrap().audio_only());
+    let mut nested = WEBM.to_vec();
+    nested[21] = 0x8a;
+    nested[23] = 0x88;
+    nested.extend_from_slice(b"\x18\x53\x80\x67\xff");
+    assert!(webm_tracks(&nested).is_err());
     let mut mixed = WEBM.to_vec();
     mixed[21] = 0x8a;
     mixed.extend_from_slice(b"\xae\x83\x83\x81\x01");
@@ -238,5 +245,166 @@ proptest::proptest! {
         *bytes.last_mut().unwrap() = kind;
         proptest::prop_assert!(webm_tracks(&bytes[..end]).is_err());
         proptest::prop_assert_eq!(webm_tracks(&bytes).unwrap().audio_only(),kind == 2);
+    }
+}
+
+#[tokio::test]
+async fn a_text_import_with_ftyp_at_offset_four_is_still_json() {
+    let json = br#"[{"xftyp":"Ada","email":"ada@example.test"}]"#;
+    for backend in [Backend::local(1024), Backend::s3(1024)] {
+        let key = ObjectKey::for_organization(uuid::Uuid::new_v4(), "imports", "candidates.json")
+            .unwrap();
+        let store = backend.store();
+        if let Backend::Local { store, .. } = &backend {
+            let path = store.path_of(&key);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, json).unwrap();
+            assert_eq!(
+                store.get(&key).await.unwrap().object.content_kind,
+                ContentKind::Json
+            );
+            store.delete_permanently(&key).await.unwrap();
+        }
+        store.put(&key, json, ContentKind::Json).await.unwrap();
+        let read = store.get(&key).await.unwrap();
+        assert_eq!(read.object.content_kind, ContentKind::Json);
+        assert_eq!(read.bytes, json);
+        store.delete_permanently(&key).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn local_deletion_recovers_a_partial_file_and_a_published_hard_link() {
+    let backend = Backend::local(1024);
+    let Backend::Local { store, .. } = &backend else {
+        unreachable!()
+    };
+    let key = backend.unique_key();
+    let path = store.path_of(&key);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let temporary = path.with_file_name(format!(
+        ".recording+{}.tmp",
+        sha256_hex(key.as_str().as_bytes())
+    ));
+    for published in [false, true] {
+        std::fs::write(&temporary, MP4).unwrap();
+        if published {
+            std::fs::hard_link(&temporary, &path).unwrap();
+        }
+        store.delete_permanently(&key).await.unwrap();
+        assert!(backend.stored().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn local_streaming_writers_and_recovery_exclude_one_another() {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    let backend = Backend::local(1024);
+    let Backend::Local { store, dir, .. } = &backend else {
+        unreachable!()
+    };
+    let second = ats_core::storage::LocalFsObjectStore::new(
+        dir.path().to_owned(),
+        vec![1; 32].into(),
+        1024,
+        Arc::new(ats_core::ai::SystemClock),
+    );
+    let key = backend.unique_key();
+    let started = Notify::new();
+    let resume = Notify::new();
+    let chunks = stream::iter([Ok(MP4.to_vec()), Ok(vec![0; 4096])]).chain(stream::once(async {
+        started.notify_one();
+        resume.notified().await;
+        Ok(vec![42])
+    }));
+    let first = store.put_stream(&key, ContentKind::Mp4, 8192, Box::pin(chunks));
+    let race = async {
+        started.notified().await;
+        assert!(second.delete_permanently(&key).await.is_err());
+        let other = stream::iter([Ok(MP4.to_vec())]);
+        assert!(
+            second
+                .put_stream(&key, ContentKind::Mp4, 8192, Box::pin(other))
+                .await
+                .is_err()
+        );
+        resume.notify_one();
+    };
+    let (stored, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(first, race)
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored.unwrap().size_bytes, 4113);
+    assert_eq!(store.get_range(&key, 4112, 4112).await.unwrap(), [42]);
+    second.delete_permanently(&key).await.unwrap();
+    assert!(backend.stored().await.is_empty());
+}
+
+#[tokio::test]
+async fn multipart_abort_retries_after_a_transient_failure_on_error_and_drop() {
+    use axum::http::{Method, StatusCode};
+    use axum::response::IntoResponse;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::Notify;
+    for cancel in [false, true] {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(Notify::new());
+        let server = axum::Router::new().fallback({
+            let attempts = attempts.clone();
+            let done = done.clone();
+            move |method: Method| {
+                let attempts = attempts.clone();
+                let done = done.clone();
+                async move {
+                    match method {
+                        Method::POST => "<InitiateMultipartUploadResult><UploadId>test</UploadId></InitiateMultipartUploadResult>".into_response(),
+                        Method::PUT => ([("etag", "part")], "").into_response(),
+                        Method::DELETE if attempts.fetch_add(1, Ordering::SeqCst) == 0 => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                        Method::DELETE => {
+                            done.notify_one();
+                            StatusCode::NO_CONTENT.into_response()
+                        }
+                        _ => StatusCode::BAD_REQUEST.into_response(),
+                    }
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut settings = ats_core::testing::s3::settings_from_env();
+        settings.endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+        let store = ats_core::storage::S3ObjectStore::new(
+            settings,
+            PART as u64,
+            Arc::new(ats_core::ai::SystemClock),
+        )
+        .unwrap();
+        let key = ObjectKey::for_organization(uuid::Uuid::new_v4(), "recordings", "test").unwrap();
+        let started = Notify::new();
+        let chunks = stream::iter([Ok(MP4.to_vec()), Ok(vec![0; PART - MP4.len()])]).chain(
+            stream::once(async {
+                if cancel {
+                    started.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                Ok(vec![0])
+            }),
+        );
+        let upload = store.put_stream(&key, ContentKind::Mp4, PART as u64, Box::pin(chunks));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::select! {
+                _ = started.notified() => assert!(cancel),
+                error = upload => assert_eq!(error, Err(StorageError::TooLarge { limit: PART as u64 })),
+            }
+            done.notified().await;
+        }).await;
+        server.abort();
+        result.expect("abort finished after the transient error");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 }
