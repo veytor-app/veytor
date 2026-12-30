@@ -1377,6 +1377,199 @@ async fn outreach_enrollment_access_and_rollback() {
 }
 
 #[tokio::test]
+async fn outreach_enrollment_projects_a_candidate_stop_before_dispatch() {
+    use ats_core::testing;
+    let app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let path = format!(
+        "/v1/business-units/{}/outreach-enrollments/{enrollment}",
+        opened.unit
+    );
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    let candidate = read.json()["candidate_id"].as_str().unwrap().to_owned();
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO outreach_candidate_opt_outs (organization_id, business_unit_id, candidate_id, source)
+         VALUES ('{}', '{}', '{candidate}', 'keyword')", opened.organization, opened.unit,
+    )).await;
+    tx.commit().await.unwrap();
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    let projected = read.json();
+    assert_eq!(projected["status"], "unsubscribed");
+    assert!(projected["end_reason"].is_null());
+    assert_eq!(projected["timeline"][1]["status"], "cancelled");
+    assert_eq!(projected["timeline"][1]["outcome_code"], "unsubscribed");
+    let cancel = call(
+        &app.router,
+        "POST",
+        &format!("{path}/cancel"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(cancel.status, 409, "{}", cancel.text);
+    let stored = testing::snapshot(&app.pool, "outreach_enrollments").await;
+    assert!(stored[0].contains(r#""status":"active""#));
+}
+
+#[tokio::test]
+async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_step() {
+    use ats_core::testing;
+    let app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/outreach-enrollments/{enrollment}");
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    let candidate = read.json()["candidate_id"].as_str().unwrap().to_owned();
+    let phone = "+14155550123";
+    let patch = call(
+        &app.router,
+        "PATCH",
+        &format!("{root}/candidates/{candidate}"),
+        &opened.owner,
+        Some(json!({"phone":phone})),
+    )
+    .await;
+    assert_eq!(patch.status, 200, "{}", patch.text);
+    let hash = hex::encode(testing::screening_hash_key().address_digest(
+        opened.organization,
+        ats_core::messaging::ChannelKind::Sms,
+        phone,
+    ));
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO outreach_opt_outs (organization_id, business_unit_id, address_kind, address_hash, source, created_at)
+         VALUES ('{org}', '{unit}', 'phone', decode('{hash}', 'hex'), 'provider', '2026-12-01 00:00:00+00'),
+                ('{org}', NULL, 'phone', decode('{hash}', 'hex'), 'link', '2026-12-02 00:00:00+00')",
+        org = opened.organization, unit = opened.unit,
+    )).await;
+    tx.commit().await.unwrap();
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    let row = read.json();
+    assert_eq!(row["status"], "unsubscribed");
+    assert_eq!(row["ended_at"], "2026-12-02T00:00:00+00:00");
+    assert_eq!(row["timeline"][1]["outcome_code"], "unsubscribed");
+    let prospects = call(
+        &app.router,
+        "GET",
+        &format!("{root}/jobs/{}/prospects", opened.job),
+        &opened.owner,
+        None,
+    )
+    .await;
+    let prospect = &prospects.json()["items"][0]["enrollment"];
+    assert_eq!(prospect["status"], "unsubscribed");
+    assert!(prospect["next_send_at"].is_null());
+}
+
+#[tokio::test]
+async fn outreach_enrollment_hidden_stops_have_one_unit_scoped_projection() {
+    use ats_core::auth::{OrgRole, permissions::BusinessUnitRole};
+    use ats_core::testing;
+    let app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let user = testing::insert_user(
+        &app.pool,
+        opened.organization,
+        "recruiter@example.com",
+        OrgRole::Member,
+        None,
+    )
+    .await;
+    testing::insert_membership(
+        &app.pool,
+        opened.organization,
+        user,
+        opened.unit,
+        BusinessUnitRole::Recruiter,
+    )
+    .await;
+    let recruiter = common::session_for(&app.pool, opened.organization, user).await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/outreach-enrollments/{enrollment}");
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    let candidate = read.json()["candidate_id"].as_str().unwrap().to_owned();
+    let list = format!("{root}/candidates/{candidate}/outreach-enrollments");
+    let org = opened.organization;
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO outreach_opt_outs (organization_id, address_kind, address_hash, source)
+         SELECT organization_id, 'email', email_hash, 'link' FROM outreach_enrollments
+         WHERE organization_id = '{org}' AND id = '{enrollment}'"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let mut unit_projection = None;
+    for stored in ["scheduled", "cancelled", "skipped"] {
+        if stored != "scheduled" {
+            let mut tx = testing::tenant_tx(&app.pool, org).await;
+            testing::execute_plain(&mut tx, &format!(
+                "WITH ended AS (
+                    UPDATE outreach_enrollments SET status = 'completed', end_reason = 'opted_out_elsewhere',
+                        ended_at = (SELECT max(created_at) FROM outreach_opt_outs WHERE organization_id = '{org}')
+                    WHERE organization_id = '{org}' AND id = '{enrollment}' RETURNING id
+                 )
+                 UPDATE outreach_messages SET status = '{stored}', outcome_code = 'opted_out_elsewhere'
+                 WHERE organization_id = '{org}' AND enrollment_id IN (SELECT id FROM ended) AND step_index = 1"
+            )).await;
+            tx.commit().await.unwrap();
+        }
+        let before = testing::snapshot(&app.pool, "outreach_enrollments").await;
+        for (session, reason, status) in [
+            (
+                &opened.owner,
+                "opted_out_elsewhere",
+                if stored == "skipped" {
+                    "skipped"
+                } else {
+                    "cancelled"
+                },
+            ),
+            (&recruiter, "recipient_unavailable", "cancelled"),
+        ] {
+            let read = call(&app.router, "GET", &path, session, None).await;
+            assert_eq!(read.status, 200, "{}", read.text);
+            let row = read.json();
+            assert_eq!(row["status"], "completed");
+            assert_eq!(row["end_reason"], reason);
+            assert!(row["ended_at"].is_string());
+            assert_eq!(row["timeline"][1]["status"], status);
+            assert_eq!(row["timeline"][1]["outcome_code"], reason);
+            assert_eq!(row["timeline"][0]["status"], "sent");
+            let history = call(&app.router, "GET", &list, session, None).await;
+            assert_eq!(history.json()["items"], json!([row]));
+            if session == &recruiter {
+                assert!(!read.text.contains("opted_out_elsewhere"));
+                if let Some(expected) = &unit_projection {
+                    assert_eq!(&row, expected);
+                } else {
+                    unit_projection = Some(row);
+                }
+            }
+        }
+        let prospects = call(
+            &app.router,
+            "GET",
+            &format!("{root}/jobs/{}/prospects", opened.job),
+            &recruiter,
+            None,
+        )
+        .await;
+        let prospect = &prospects.json()["items"][0]["enrollment"];
+        assert_eq!(prospect["status"], "completed");
+        assert!(prospect["next_send_at"].is_null());
+        assert_eq!(
+            testing::snapshot(&app.pool, "outreach_enrollments").await,
+            before
+        );
+    }
+}
+
+#[tokio::test]
 async fn outreach_enrollment_constraints_and_tenant_visibility() {
     use ats_core::testing;
     let app = AuthApp::new().await;

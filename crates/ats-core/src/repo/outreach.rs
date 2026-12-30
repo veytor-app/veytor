@@ -176,14 +176,42 @@ pub async fn cancel_enrollment(
     Ok(changed)
 }
 
-/// Read one enrollment or a candidate's history in one snapshot. Only the comparison
+pub async fn enrollment_candidate(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: crate::ids::OutreachEnrollmentId,
+) -> Result<Option<CandidateId>, DbError> {
+    let candidate = sqlx::query_scalar::<_, uuid::Uuid>(&tenant_sql(
+        "SELECT candidate_id FROM outreach_enrollments
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(id.as_uuid())
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(candidate.map(CandidateId::from_uuid))
+}
+
+pub enum EnrollmentRead {
+    One(crate::ids::OutreachEnrollmentId),
+    History(CandidateId),
+    Latest(JobProspectId),
+}
+
+/// Read the timeline and any pending stop in the caller's snapshot. Only the comparison
 /// of the reply sender with the destination can leave the repository.
 pub async fn enrollments(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    candidate: Option<CandidateId>,
-    enrollment: Option<crate::ids::OutreachEnrollmentId>,
+    selection: EnrollmentRead,
+    key: Option<&crate::messaging::hash_key::HashKey>,
 ) -> Result<Vec<crate::outreach::OutreachEnrollment>, DbError> {
+    let (candidate, enrollment, prospect) = match selection {
+        EnrollmentRead::One(id) => (None, Some(id.as_uuid()), None),
+        EnrollmentRead::History(id) => (Some(id.as_uuid()), None, None),
+        EnrollmentRead::Latest(id) => (None, None, Some(id.as_uuid())),
+    };
     let rows = sqlx::query_scalar::<_, Json<crate::outreach::OutreachEnrollment>>(&tenant_sql(
         "SELECT jsonb_build_object(
             'id', e.id, 'candidate_id', e.candidate_id, 'prospect_id', e.prospect_id,
@@ -213,15 +241,84 @@ pub async fn enrollments(
          WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
            AND ($3::uuid IS NULL OR e.candidate_id = $3)
            AND ($4::uuid IS NULL OR e.id = $4)
-         ORDER BY e.enrolled_at DESC, e.id DESC",
+           AND ($5::uuid IS NULL OR e.prospect_id = $5)
+         ORDER BY e.enrolled_at DESC, e.id DESC
+         LIMIT CASE WHEN $5 IS NOT NULL THEN 1 END",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(unit.as_uuid())
-    .bind(candidate.map(CandidateId::as_uuid))
-    .bind(enrollment.map(crate::ids::OutreachEnrollmentId::as_uuid))
+    .bind(candidate)
+    .bind(enrollment)
+    .bind(prospect)
     .fetch_all(tx.conn())
     .await?;
-    Ok(rows.into_iter().map(|row| row.0).collect())
+    let mut rows: Vec<_> = rows.into_iter().map(|row| row.0).collect();
+    for row in &mut rows {
+        if row.status == crate::outreach::EnrollmentStatus::Active {
+            project_active_stop(tx, unit, row, key).await?;
+        }
+    }
+    Ok(rows)
+}
+
+/// A stop can precede the claim that persists its transition. Project its effect from
+/// the newest covering stop, including an address added after the enrollment.
+async fn project_active_stop(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    row: &mut crate::outreach::OutreachEnrollment,
+    key: Option<&crate::messaging::hash_key::HashKey>,
+) -> Result<(), DbError> {
+    use crate::messaging::ChannelKind;
+    use crate::outreach::{EnrollmentStatus, MessageStatus, OutcomeCode};
+
+    let org = tx.organization_id();
+    let current = super::candidates::get(tx, unit, row.candidate_id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let digest = |kind, address: Option<&str>| {
+        key.zip(address)
+            .map(|(key, address)| key.address_digest(org, kind, address))
+    };
+    let email = digest(ChannelKind::Email, current.email.as_deref());
+    let phone = digest(ChannelKind::Sms, current.phone.as_deref());
+    let stop = sqlx::query_as::<_, (bool, Json<String>)>(&tenant_sql(
+        "SELECT bool_or(local_stop), to_jsonb(max(stopped_at))
+         FROM (
+            SELECT true AS local_stop, outreach_opted_out_at AS stopped_at
+            FROM outreach_candidate_opt_outs
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+            UNION ALL
+            SELECT o.business_unit_id IS NOT DISTINCT FROM $2, o.created_at
+            FROM outreach_enrollments e
+            JOIN outreach_opt_outs o ON o.organization_id = e.organization_id
+            WHERE e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3 AND e.id = $4
+              AND ((o.address_kind = 'email' AND o.address_hash IN (e.email_hash, $5))
+                OR (o.address_kind = 'phone' AND o.address_hash IN (e.phone_hash, $6)))
+         ) AS stops HAVING count(*) > 0",
+    ))
+    .bind(org.as_uuid()).bind(unit.as_uuid()).bind(row.candidate_id.as_uuid()).bind(row.id.as_uuid())
+    .bind(email.as_ref().map(|v| v.as_slice())).bind(phone.as_ref().map(|v| v.as_slice()))
+    .fetch_optional(tx.conn()).await?;
+    let Some((local, Json(at))) = stop else {
+        return Ok(());
+    };
+    row.ended_at = Some(at);
+    let outcome = if local {
+        row.status = EnrollmentStatus::Unsubscribed;
+        OutcomeCode::Unsubscribed
+    } else {
+        row.status = EnrollmentStatus::Completed;
+        row.end_reason = Some(EndReason::OptedOutElsewhere);
+        OutcomeCode::OptedOutElsewhere
+    };
+    for message in &mut row.timeline {
+        if message.status == MessageStatus::Scheduled {
+            message.status = MessageStatus::Cancelled;
+            message.outcome_code = Some(outcome);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]

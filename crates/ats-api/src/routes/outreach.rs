@@ -126,9 +126,9 @@ pub struct ProspectCandidate {
 pub struct ProspectEnrollment {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
-    pub status: String,
+    pub status: ats_core::outreach::EnrollmentStatus,
     #[schema(required = true)]
-    pub reply_channel: Option<String>,
+    pub reply_channel: Option<ats_core::outreach::MessageChannel>,
     pub sequence_name: String,
     #[schema(required = true, format = "date-time")]
     pub next_send_at: Option<String>,
@@ -267,7 +267,7 @@ use ats_core::{
     queue::ResumeQueue,
     repo::{
         self,
-        outreach::{self, Facts, Prospect, Sequence},
+        outreach::{self, EnrollmentRead, Facts, Prospect, Sequence},
     },
     tenancy::TenantTx,
 };
@@ -479,6 +479,29 @@ async fn prospect_body(
     } else {
         None
     };
+    let enrollment = outreach::enrollments(
+        tx,
+        unit,
+        EnrollmentRead::Latest(row.id),
+        state.screening_hash_key.as_ref(),
+    )
+    .await?
+    .pop()
+    .map(|item| {
+        let next_send_at = item
+            .timeline
+            .iter()
+            .filter(|m| m.status == ats_core::outreach::MessageStatus::Scheduled)
+            .filter_map(|m| m.send_at.clone())
+            .min();
+        ProspectEnrollment {
+            id: item.id.as_uuid(),
+            status: item.status,
+            reply_channel: item.reply_channel,
+            sequence_name: item.sequence.name,
+            next_send_at,
+        }
+    });
     let mut masked = Vec::new();
     Ok(JobProspect {
         id: row.id.as_uuid(),
@@ -486,7 +509,7 @@ async fn prospect_body(
         status: row.status,
         application_id: row.application,
         created_at: row.created_at.to_string(),
-        enrollment: None,
+        enrollment,
         sourcing_profile,
         candidate: ProspectCandidate {
             id: candidate.id.as_uuid(),
@@ -1731,14 +1754,32 @@ pub async fn cancel_enrollment(
     let unit = scope.business_unit.id;
     let id = ats_core::ids::OutreachEnrollmentId::from_uuid(parse_id(&raw)?);
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
-    let candidate = outreach::enrollments(&mut tx, unit, None, Some(id))
+    let candidate = outreach::enrollment_candidate(&mut tx, unit, id)
         .await?
-        .pop()
-        .ok_or(ApiError::NotFound)?
-        .candidate_id;
-    lock_candidate(&mut tx, unit, candidate).await?;
+        .ok_or(ApiError::NotFound)?;
+    let locked = lock_candidate(&mut tx, unit, candidate).await?;
+    if let Some(key) = &state.screening_hash_key {
+        outreach::lock_addresses(
+            &mut tx,
+            key,
+            locked.email.as_deref(),
+            locked.phone.as_deref(),
+        )
+        .await?;
+    }
+    let current = outreach::enrollments(
+        &mut tx,
+        unit,
+        EnrollmentRead::One(id),
+        state.screening_hash_key.as_ref(),
+    )
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound)?;
     let now = state.clock.now();
-    if !outreach::cancel_enrollment(&mut tx, unit, id, now).await? {
+    if current.status != ats_core::outreach::EnrollmentStatus::Active
+        || !outreach::cancel_enrollment(&mut tx, unit, id, now).await?
+    {
         return Err(ApiError::Conflict {
             detail: "The enrollment has already ended.",
         });
@@ -1762,10 +1803,15 @@ pub async fn cancel_enrollment(
         now,
     )
     .await?;
-    let mut row = outreach::enrollments(&mut tx, unit, None, Some(id))
-        .await?
-        .pop()
-        .ok_or(ApiError::NotFound)?;
+    let mut row = outreach::enrollments(
+        &mut tx,
+        unit,
+        EnrollmentRead::One(id),
+        state.screening_hash_key.as_ref(),
+    )
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     mask_timeline(&state, &scope, &mut row);
     Ok(Json(row))
@@ -1793,10 +1839,15 @@ pub async fn get_enrollment(
         .require_in(scope.business_unit.id, UnitPermission::OutreachRead)?;
     let id = ats_core::ids::OutreachEnrollmentId::from_uuid(parse_id(&raw)?);
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let mut row = outreach::enrollments(&mut tx, scope.business_unit.id, None, Some(id))
-        .await?
-        .pop()
-        .ok_or(ApiError::NotFound)?;
+    let mut row = outreach::enrollments(
+        &mut tx,
+        scope.business_unit.id,
+        EnrollmentRead::One(id),
+        state.screening_hash_key.as_ref(),
+    )
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     mask_timeline(&state, &scope, &mut row);
     Ok(Json(row))
@@ -1828,7 +1879,13 @@ pub async fn list_enrollments(
     repo::candidates::get(&mut tx, unit, candidate)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let mut items = outreach::enrollments(&mut tx, unit, Some(candidate), None).await?;
+    let mut items = outreach::enrollments(
+        &mut tx,
+        unit,
+        EnrollmentRead::History(candidate),
+        state.screening_hash_key.as_ref(),
+    )
+    .await?;
     tx.commit().await?;
     for row in &mut items {
         mask_timeline(&state, &scope, row);
