@@ -168,6 +168,7 @@ for (const code of [429, 503]) {
     await expect(page.getByTestId("assessment-question")).toBeVisible();
     await page.clock.fastForward(20000);
     await expect.poll(() => reads).toBe(2);
+    await expect(page.getByTestId("assessment-submit")).toBeDisabled();
     await page.clock.fastForward(10000);
     await expect(page.getByTestId("assessment-question")).toHaveCount(0);
     expect(reads).toBe(2);
