@@ -9779,6 +9779,91 @@
         ],
         "type": "object"
       },
+      "InboundEmailEvent": {
+        "oneOf": [
+          {
+            "properties": {
+              "auto_submitted": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "from": {
+                "type": "string"
+              },
+              "in_reply_to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message_id": {
+                "type": "string"
+              },
+              "precedence": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipients": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "message"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "recipients",
+              "from",
+              "subject",
+              "text",
+              "message_id",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "original_message_id": {
+                "type": "string"
+              },
+              "permanent": {
+                "type": "boolean"
+              },
+              "recipient": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "bounce"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "original_message_id",
+              "recipient",
+              "permanent",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "InboundEmailResult": {
         "properties": {
           "candidate_id": {
@@ -50775,7 +50860,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/InboundEmailEvent"
               }
             }
           },
