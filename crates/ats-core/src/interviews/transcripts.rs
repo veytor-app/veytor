@@ -209,6 +209,16 @@ async fn load(
     Ok(AuthorizedInterview { row, id, access })
 }
 
+/// Check the target before returning any error about the submitted speaker map.
+pub async fn require_speaker_write(
+    tx: &mut TenantTx,
+    access: Access,
+    id: InterviewId,
+) -> Result<(), Error> {
+    load(tx, access, id, true).await?;
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct Assignment<'a> {
     label: &'a str,
@@ -293,17 +303,28 @@ pub async fn get(tx: &mut TenantTx, access: Access, id: InterviewId) -> Result<M
         .ok_or(Error::NotFound)
 }
 
-pub async fn list(
+/// Resolve the scoped application before reading an upload body. The write
+/// transaction checks it again under the candidate and application locks.
+pub async fn require_application(
     tx: &mut TenantTx,
     access: Access,
     application: ApplicationId,
-) -> Result<Vec<Metadata>, Error> {
+) -> Result<(), Error> {
     if repo::applications::candidate_of(tx, access.unit, application.as_uuid())
         .await?
         .is_none()
     {
         return Err(Error::NotFound);
     }
+    Ok(())
+}
+
+pub async fn list(
+    tx: &mut TenantTx,
+    access: Access,
+    application: ApplicationId,
+) -> Result<Vec<Metadata>, Error> {
+    require_application(tx, access, application).await?;
     let panel = own_panel(tx, access, application.as_uuid()).await?;
     let mut rows = metadata(tx, access, None, Some(application)).await?;
     rows.retain(|row| {

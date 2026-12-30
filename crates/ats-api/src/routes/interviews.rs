@@ -201,6 +201,11 @@ pub async fn create_copilot_interview(
     use axum::extract::FromRequest;
     let access = access(&scope)?;
     let application = ApplicationId::from_uuid(path_id(&raw)?);
+    let mut lookup = scope.ctx.tenant_read_snapshot().await?;
+    transcripts::require_application(&mut lookup, access, application)
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    lookup.commit().await?;
     let multipart = axum::extract::Multipart::from_request(request, &state)
         .await
         .map_err(|_| ApiError::UnsupportedMediaType)?;
@@ -408,20 +413,31 @@ pub async fn set_interview_speakers(
     input: Result<ApiJson<SpeakersInput>, ApiError>,
 ) -> Result<Json<Interview>, ApiError> {
     let access = access(&scope)?;
-    let ApiJson(input) = input?;
     let id = InterviewId::from_uuid(path_id(&raw)?);
-    let roles: Vec<_> = input
-        .roles
-        .iter()
-        .map(|role| (role.label.as_str(), role.role))
-        .collect();
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let result = async {
-        transcripts::set_roles(&mut tx, access, id, &roles, &|| state.clock.now()).await?;
-        transcripts::get(&mut tx, access, id).await
+        let ApiJson(input) = match input {
+            Ok(input) => input,
+            Err(error) => {
+                transcripts::require_speaker_write(&mut tx, access, id)
+                    .await
+                    .map_err(|error| interview_error(error, &state))?;
+                return Err(error);
+            }
+        };
+        let roles: Vec<_> = input
+            .roles
+            .iter()
+            .map(|role| (role.label.as_str(), role.role))
+            .collect();
+        transcripts::set_roles(&mut tx, access, id, &roles, &|| state.clock.now())
+            .await
+            .map_err(|error| interview_error(error, &state))?;
+        transcripts::get(&mut tx, access, id)
+            .await
+            .map_err(|error| interview_error(error, &state))
     }
-    .await
-    .map_err(|error| interview_error(error, &state));
+    .await;
     let row = end_guarded(tx, result, state.lock_timeout).await?;
     Ok(Json(detail(row)))
 }
