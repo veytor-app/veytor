@@ -7315,6 +7315,10 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
         };
+        FactUse: {
+            fact: string;
+            placeholder: string;
+        };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
             /**
@@ -9576,13 +9580,13 @@ export interface components {
         PreviewStep: {
             body: string | null;
             channel: components["schemas"]["Channel"];
-            facts_used: string[];
+            facts_used: components["schemas"]["FactUse"][];
             footer_included: boolean;
             missing_facts: string[];
             /** Format: uuid */
             step_id: string;
             subject: string | null;
-            whatsapp_parameters: string[];
+            whatsapp_parameters: (string | null)[];
         };
         /**
          * @description Who created a job.

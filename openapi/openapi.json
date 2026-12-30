@@ -7799,6 +7799,21 @@
         ],
         "type": "object"
       },
+      "FactUse": {
+        "properties": {
+          "fact": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "placeholder",
+          "fact"
+        ],
+        "type": "object"
+      },
       "FieldError": {
         "description": "One invalid field in a `validation-failed` response.",
         "properties": {
@@ -15130,7 +15145,7 @@
           },
           "facts_used": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/FactUse"
             },
             "type": "array"
           },
@@ -15155,7 +15170,10 @@
           },
           "whatsapp_parameters": {
             "items": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": "array"
           }
