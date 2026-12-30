@@ -88,7 +88,7 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/crm/import-profile",
             Some(
-                json!({"job_id":"{j}","full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
+                json!({"job_id":"{pj}","full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
             ),
         ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => (
