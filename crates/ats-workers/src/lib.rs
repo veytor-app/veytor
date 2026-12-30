@@ -476,10 +476,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 62;
+pub const JOB_WORKERS: u32 = 58;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 25;
+pub const SCHEDULERS: u32 = 23;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.

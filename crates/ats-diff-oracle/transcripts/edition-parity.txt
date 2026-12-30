@@ -2796,6 +2796,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
+<   "assessments": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
@@ -2870,6 +2871,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "application_fit_evaluations": [],
 <   "application_submissions": [],
 <   "applications": [],
+<   "assessments": [],
 <   "candidate": {
 <     "business_unit_id": "<id-9>",
 <     "country_code": null,
@@ -6924,7 +6926,88 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 145. the owner creates a scheduling link
+## 145. the owner creates an assessment template
+
+> POST /v1/business-units/<id-9>/assessment-templates
+> cookie: session
+> {
+>   "kind": "disc",
+>   "title": "Work preferences"
+> }
+< 201 application/json
+< {
+<   "archived_at": null,
+<   "compliance": {
+<     "blocking": false,
+<     "findings": [],
+<     "rules_version": "jr1-887436e085505e27"
+<   },
+<   "created_at": "<timestamp>",
+<   "created_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "id": "<id-109>",
+<   "instructions": "",
+<   "instrument": "talvoro-disc-v1",
+<   "kind": "disc",
+<   "language": "en-US",
+<   "questions": [],
+<   "time_limit_minutes": null,
+<   "title": "Work preferences",
+<   "updated_at": "<timestamp>"
+< }
+
+## 146. the owner sends an assessment to the candidate without an email
+
+> POST /v1/business-units/<id-9>/applications/<id-108>/assessments
+> cookie: session
+> {
+>   "template_id": "<id-109>"
+> }
+< 201 application/json
+< {
+<   "advance_to_stage_id": null,
+<   "application_id": "<id-108>",
+<   "cancel_reason": null,
+<   "candidate": {
+<     "full_name": "Rui Costa",
+<     "id": "<id-106>"
+<   },
+<   "deadline_at": null,
+<   "disc": null,
+<   "disc_distance": null,
+<   "disc_incomplete": false,
+<   "expires_at": "<timestamp>",
+<   "finalized_at": null,
+<   "id": "<id-110>",
+<   "ideal_disc": null,
+<   "invitation_email": "no_email",
+<   "invited_at": "<timestamp>",
+<   "invited_by": {
+<     "id": "<id-7>",
+<     "kind": "user"
+<   },
+<   "invited_stage_id": "<id-62>",
+<   "knockout_flagged": null,
+<   "link_version": 1,
+<   "passed": null,
+<   "passing_score": null,
+<   "progression": null,
+<   "results_erased": false,
+<   "results_voided": false,
+<   "score": null,
+<   "started_at": null,
+<   "status": "invited",
+<   "template": {
+<     "id": "<id-109>",
+<     "kind": "disc",
+<     "title": "Work preferences"
+<   },
+<   "time_limit_minutes": null
+< }
+
+## 147. the owner creates a scheduling link
 
 > POST /v1/business-units/<id-9>/applications/<id-108>/scheduling-links
 > cookie: session
@@ -6945,7 +7028,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [],
 <   "expires_at": "<timestamp>",
 <   "horizon_days": 14,
-<   "id": "<id-109>",
+<   "id": "<id-111>",
 <   "interviewer": {
 <     "display_name": "Olivia Owner",
 <     "id": "<id-7>"
@@ -6963,7 +7046,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "title_findings": []
 < }
 
-## 146. the candidate accepts the offer
+## 148. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>
