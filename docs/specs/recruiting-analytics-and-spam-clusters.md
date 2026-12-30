@@ -77,7 +77,7 @@ One row per application and resume document the detector has fingerprinted.
 | `organization_id`, `business_unit_id` | uuid | Of the application. |
 | `application_id` | uuid | Composite foreign key to the application in its unit. |
 | `candidate_id` | uuid | The application's candidate. |
-| `document_id` | uuid | The resume document (`applications.resume_document_id`, ATS-006). |
+| `document_id` | uuid | The application's eligible resume under ATS-006 §5.1a. Use the staff selection while eligible, otherwise the newest eligible linked resume by `created_at`, then `id`, both descending. |
 | `simhash` | bigint | The 64-bit SimHash of §8.2, as a signed 64-bit integer. |
 | `band_0` to `band_3` | integer | The four 16-bit bands of `simhash` (bits 0–15, 16–31, 32–47, 48–63), each indexed with `business_unit_id` (§8.4). |
 | `detector_version` | smallint | The version of §8.2's normalization and hashing; a change of either increments it. |

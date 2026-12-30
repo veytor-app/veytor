@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::candidates::identity::DigestKeys;
 use crate::db::DbError;
 use crate::ids::{
     ApplicationId, BusinessUnitId, OrganizationId, ResumeFingerprintId, SpamClusterId,
@@ -61,8 +62,7 @@ pub async fn enqueue(
     crate::talent::queue::enqueue(tx.conn(), DETECT_QUEUE, &input, Duration::ZERO).await
 }
 
-/// Enqueues a detection for each application whose resume is `document`, when a parse of it
-/// succeeds.
+/// A successful text parse can affect the linked application and any explicit selections.
 pub(crate) async fn enqueue_for_document(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -71,11 +71,14 @@ pub(crate) async fn enqueue_for_document(
     let organization = tx.organization_id().as_uuid();
     let applications: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(
         "SELECT a.id FROM resume_parses p
+         JOIN candidate_documents d ON d.organization_id = p.organization_id
+             AND d.business_unit_id = p.business_unit_id AND d.candidate_id = p.candidate_id
+             AND d.id = p.document_id
          JOIN applications a ON a.organization_id = p.organization_id
              AND a.business_unit_id = p.business_unit_id AND a.candidate_id = p.candidate_id
-             AND a.resume_document_id = p.document_id
+             AND (a.id = d.application_id OR a.resume_document_id = d.id)
          WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.id = $3
-             AND p.extractor <> 'vision_ocr'
+             AND p.status = 'succeeded' AND p.extractor IN ('pdf_text', 'docx_text')
          ORDER BY a.id",
     ))
     .bind(organization)
@@ -117,16 +120,18 @@ pub type Pause<'a> =
 /// group does not qualify, gets at most its fingerprint.
 pub async fn run(
     pool: &PgPool,
+    keys: &DigestKeys,
     input: DetectInput,
     now: Timestamp,
     lock_timeout: Duration,
 ) -> Result<(), DetectError> {
-    run_with(pool, input, now, lock_timeout, None).await
+    run_with(pool, keys, input, now, lock_timeout, None).await
 }
 
 /// [`run`], allowing a test to pause an attempt at either read boundary.
 pub async fn run_with(
     pool: &PgPool,
+    keys: &DigestKeys,
     input: DetectInput,
     now: Timestamp,
     lock_timeout: Duration,
@@ -137,13 +142,13 @@ pub async fn run_with(
     for _ in 0..ATTEMPTS {
         let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
         lock_unit(&mut tx, unit).await?;
-        let Some(found) = read(&mut tx, unit, input.application_id, now, pause).await? else {
+        let Some(found) = read(&mut tx, keys, unit, input.application_id, now, pause).await? else {
             return Ok(());
         };
         if let Some(pause) = pause {
             pause(ReadPoint::BeforeLocks).await;
         }
-        if !lock(&mut tx, unit, &found).await? {
+        if !lock(&mut tx, keys, unit, &found).await? {
             tx.rollback().await?;
             continue;
         }
@@ -194,6 +199,7 @@ struct Held {
 /// What one attempt read without locks.
 struct Found {
     own: Applicant,
+    document: Option<Uuid>,
     /// The resume document and fingerprint to store, when the application has none yet.
     new_fingerprint: Option<(Uuid, u64)>,
     group: Option<Vec<Joiner>>,
@@ -229,7 +235,7 @@ impl Found {
 }
 
 const OWN: &str = "\
-SELECT a.candidate_id, a.job_id, a.resume_document_id,
+SELECT a.candidate_id, a.job_id,
     (extract(epoch FROM a.created_at) * 1000000)::bigint AS created_at
 FROM applications a
 JOIN candidates c ON c.organization_id = a.organization_id
@@ -308,9 +314,22 @@ fn minutes(at: Timestamp, minutes: i64) -> Timestamp {
         .unwrap_or(Timestamp::MAX)
 }
 
+/// ATS-006 §5.1a applies before looking for a parse or reusing a fingerprint.
+async fn effective_document(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    application: Uuid,
+) -> Result<Option<Uuid>, DbError> {
+    let documents =
+        crate::resumes::staff::application_documents(tx, keys, unit, &[application]).await?;
+    Ok(documents.get(&application).copied())
+}
+
 /// The unlocked reads. `None` when the application is unknown or its candidate is erased.
 async fn read(
     tx: &mut TenantTx,
+    keys: &DigestKeys,
     unit: BusinessUnitId,
     application: Uuid,
     now: Timestamp,
@@ -332,7 +351,7 @@ async fn read(
         job_id: row.try_get("job_id")?,
     };
     let created_at = crate::repo::from_micros(row.try_get("created_at")?);
-    let document: Option<Uuid> = row.try_get("resume_document_id")?;
+    let document = effective_document(tx, keys, unit, application).await?;
 
     let mut partners = Partners::default();
     let mut new_fingerprint = None;
@@ -477,6 +496,7 @@ async fn read(
     };
     Ok(Some(Found {
         own,
+        document,
         new_fingerprint,
         group,
         open_of,
@@ -489,9 +509,13 @@ async fn read(
     }))
 }
 
-/// Takes the row locks and checks that no candidate was erased and no consulted cluster changed
-/// since the unlocked reads.
-async fn lock(tx: &mut TenantTx, unit: BusinessUnitId, found: &Found) -> Result<bool, DbError> {
+/// Recheck erasure, the effective resume and cluster revisions under the ordered locks.
+async fn lock(
+    tx: &mut TenantTx,
+    keys: &DigestKeys,
+    unit: BusinessUnitId,
+    found: &Found,
+) -> Result<bool, DbError> {
     let organization = tx.organization_id().as_uuid();
     let candidates: Vec<Uuid> = found.candidates().into_iter().collect();
     let erased: Vec<bool> = sqlx::query_scalar(&tenant_sql(
@@ -505,6 +529,10 @@ async fn lock(tx: &mut TenantTx, unit: BusinessUnitId, found: &Found) -> Result<
     .fetch_all(tx.conn())
     .await?;
     if erased.len() != candidates.len() || erased.contains(&true) {
+        return Ok(false);
+    }
+    // Selection, document review and key changes serialize on the candidate row.
+    if effective_document(tx, keys, unit, found.own.application_id).await? != found.document {
         return Ok(false);
     }
     let clusters: Vec<Uuid> = found.revisions.keys().copied().collect();
