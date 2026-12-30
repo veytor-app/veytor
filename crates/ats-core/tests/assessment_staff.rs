@@ -2845,3 +2845,92 @@ async fn cutoff_race(scenario: CutoffRace) {
         1
     );
 }
+
+#[tokio::test]
+async fn finalization_checks_the_invited_transition_after_return_to_the_same_stage() {
+    use ats_core::assessments::{credential::AssessmentLinkKey, runner};
+    use serde_json::json;
+
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let template = fixture
+        .questionnaire(&mut tx, 1, 0, JobLanguage::EnUs)
+        .await;
+    let question = &template.content.questions[0];
+    let id = fixture
+        .staff()
+        .send(
+            &mut tx,
+            fixture.application,
+            SendSettings {
+                template: template.id,
+                time_limit_minutes: None,
+                passing_score: Some(80),
+                advance_to_stage_id: Some(fixture.target),
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    let token = key.issue(id.as_uuid(), 1);
+    let session = runner::Runner {
+        pool: &fixture.pool,
+        key: &key,
+        token: &token,
+        ip: "203.0.113.1".parse().unwrap(),
+        lock_timeout: Duration::from_secs(10),
+        origin: "https://example.test",
+    };
+    let notice = runner::current(
+        session.pool,
+        session.key,
+        session.token,
+        session.ip,
+        session.lock_timeout,
+        session.origin,
+    )
+    .await
+    .unwrap()
+    .notice;
+    session
+        .start(&fixture.queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+
+    let mut tx = fixture.transaction().await;
+    for (from, to, day) in [
+        (fixture.stage, fixture.target, 2),
+        (fixture.target, fixture.stage, 3),
+    ] {
+        testing::execute_plain(&mut tx, &format!(
+            "INSERT INTO stage_transitions (id,organization_id,business_unit_id,job_id,application_id,from_stage_id,to_stage_id,moved_by,moved_at)
+             VALUES (gen_random_uuid(),'{}','{}','{}','{}','{from}','{to}',jsonb_build_object('kind','user','id','{}'::uuid),'2026-01-0{day}T00:00:00Z')",
+            fixture.org, fixture.unit, fixture.job, fixture.application, fixture.actor
+        )).await;
+    }
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE applications SET stage_entered_at='2026-01-03T00:00:00Z'
+         WHERE organization_id='{}' AND id='{}'",
+            fixture.org, fixture.application
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let answers = serde_json::from_value(json!({
+        (question.id.to_string()): {"revision": 1, "option_id": question.options[0].id}
+    }))
+    .unwrap();
+    session.submit(Some(answers)).await.unwrap();
+    let mut tx = fixture.transaction().await;
+    let result = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(result.passed, Some(true));
+    assert_eq!(result.progression.as_deref(), Some("stage_left"));
+    assert_eq!(result.progression_transition_id, None);
+    tx.commit().await.unwrap();
+}
