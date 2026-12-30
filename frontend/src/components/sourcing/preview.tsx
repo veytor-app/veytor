@@ -94,14 +94,14 @@ function PreviewStep({ step, sequence, index }: { step: Preview; sequence: Seque
       })}
       {occurrences(step.facts_used, (item) => `${item.placeholder}:${item.fact}`).map(
         ({ value: { placeholder, fact }, key }) => (
-          <p key={key} className="text-muted-foreground">
+          <p key={key} className="text-muted-foreground" data-testid={`sourcing-source-${index}`}>
             {t(`sourcing.${placeholder}`, { defaultValue: t("sourcing.unknown") })} →{" "}
             {t(`sourcing.${fact}`, { defaultValue: t("sourcing.unknown") })}
           </p>
         ),
       )}
       {missing.length > 0 && (
-        <p className="text-destructive">
+        <p className="text-destructive" data-testid={`sourcing-missing-${index}`}>
           {t("sourcing.missing")}{" "}
           {missing.map((item) => t(`sourcing.${item}`, { defaultValue: t("sourcing.unknown") })).join(", ")}
         </p>
@@ -155,7 +155,7 @@ export function SequencePreview({
             </SelectTrigger>
             <SelectContent>
               {items.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
+                <SelectItem key={item.id} value={item.id} data-testid={`sourcing-option-${item.id}`}>
                   {item.candidate.full_name ?? t("sourcing.hidden")}
                 </SelectItem>
               ))}

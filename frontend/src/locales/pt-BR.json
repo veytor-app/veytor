@@ -5334,12 +5334,8 @@
     "prospect": "Prospecto",
     "preview": "Visualizar mensagens",
     "missing": "Dado ausente",
-    "notice": {
-      "pending": "Aviso pendente",
-      "sent": "Aviso enviado",
-      "recorded": "Aviso registrado",
-      "undelivered": "Aviso não entregue",
-      "ambiguous": "Verifique a entrega"
-    }
+    "reconciled": "Não foi possível confirmar a alteração. Confira a sequência atual abaixo.",
+    "checkLibrary": "Não foi possível confirmar a alteração. Confira a lista de sequências antes de tentar novamente.",
+    "viewLibrary": "Ver sequências"
   }
 }

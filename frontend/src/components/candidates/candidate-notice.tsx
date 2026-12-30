@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useTranslation } from "react-i18next";
 
@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { isApiError } from "@/lib/api-client";
 import {
   type Candidate,
+  candidateQueryOptions,
   candidateWriteMutationKey,
   isCandidateWriteOutcomeUnknown,
   recordPrivacyNotice,
@@ -25,7 +26,16 @@ const STATUSES = ["pending", "sent", "ambiguous", "undelivered", "recorded"] as 
 const REASONS = ["no_address", "channel_unavailable"] as const;
 const RECORD_FIELDS = ["received_via", "given_on"] as const;
 
-export function CandidateNotice({ candidate, canManage }: { candidate: Candidate; canManage: boolean }) {
+type NoticeCandidate = Candidate | Pick<Candidate, "id" | "business_unit_id" | "privacy_notice">;
+export function CandidateNotice({
+  candidate,
+  canManage,
+  onRefresh,
+}: {
+  candidate: NoticeCandidate;
+  canManage: boolean;
+  onRefresh?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const formatDate = useFormatDate();
   const [open, setOpen] = useState(false);
@@ -86,13 +96,78 @@ export function CandidateNotice({ candidate, canManage }: { candidate: Candidate
         </Button>
       ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
-        {open ? <RecordNoticeForm candidate={candidate} owed={owed} onClose={() => setOpen(false)} /> : null}
+        {open && canManage && (
+          <RecordNoticeDialog candidate={candidate} owed={owed} onClose={() => setOpen(false)} onRefresh={onRefresh} />
+        )}
       </Dialog>
     </div>
   );
 }
 
-function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; owed: boolean; onClose: () => void }) {
+function RecordNoticeDialog({
+  candidate,
+  owed,
+  onClose,
+  onRefresh,
+}: {
+  candidate: NoticeCandidate;
+  owed: boolean;
+  onClose: () => void;
+  onRefresh?: (() => void) | undefined;
+}) {
+  const { t } = useTranslation();
+  // Prospect rows omit the creation date used by the recording form.
+  const detail = useQuery({
+    ...candidateQueryOptions(candidate.business_unit_id, candidate.id),
+    enabled: !("created_at" in candidate),
+  });
+  const full = "created_at" in candidate ? candidate : detail.data;
+  const loading = !("created_at" in candidate) && detail.isFetching;
+  const failed = !("created_at" in candidate) && detail.isError;
+  const allowed =
+    full &&
+    !full.anonymized_at &&
+    full.masked_fields.length === 0 &&
+    STATUSES.some(
+      (status) => status === full.privacy_notice?.status && ["pending", "ambiguous", "undelivered"].includes(status),
+    );
+  return (
+    <DialogContent
+      data-testid="candidate-notice-dialog"
+      className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 overflow-y-auto"
+    >
+      {full && allowed && !failed && !loading ? (
+        <RecordNoticeForm candidate={full} owed={owed} onClose={onClose} onRefresh={onRefresh} />
+      ) : (
+        <div className="grid gap-3 p-6">
+          <DialogTitle>{t("candidates.notice.record")}</DialogTitle>
+          <DialogDescription>{t(loading ? "sourcing.loading" : "candidates.notice.failed")}</DialogDescription>
+          <Button
+            onClick={() => {
+              onRefresh?.();
+              onClose();
+            }}
+            data-testid="candidate-notice-cancel"
+          >
+            {t("candidates.create.cancel")}
+          </Button>
+        </div>
+      )}
+    </DialogContent>
+  );
+}
+
+function RecordNoticeForm({
+  candidate,
+  owed,
+  onClose,
+  onRefresh,
+}: {
+  candidate: Candidate;
+  owed: boolean;
+  onClose: () => void;
+  onRefresh: (() => void) | undefined;
+}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const today = new Date().toISOString().slice(0, 10);
@@ -107,6 +182,7 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
       return recordPrivacyNotice(queryClient, candidate, { received_via: method, given_on: date });
     },
     onSuccess: onClose,
+    onSettled: onRefresh,
   });
   const outcomeUnknown = isCandidateWriteOutcomeUnknown(mutation.error);
   const fieldErrors = isApiError(mutation.error) ? serverFieldErrors(mutation.error, RECORD_FIELDS) : [];
@@ -123,76 +199,71 @@ function RecordNoticeForm({ candidate, owed, onClose }: { candidate: Candidate; 
   }
 
   return (
-    <DialogContent
-      data-testid="candidate-notice-dialog"
-      className="top-1/2 max-h-[calc(100dvh-2rem)] -translate-y-1/2 overflow-y-auto"
-    >
-      <form noValidate onSubmit={submit} className="flex flex-col gap-4 p-6">
-        <div className="flex flex-col gap-1">
-          <DialogTitle>{t("candidates.notice.record")}</DialogTitle>
-          <DialogDescription>{t("candidates.notice.recordDescription")}</DialogDescription>
-        </div>
-        <FieldShell
-          testId="candidate-notice-method"
-          label={t("candidates.notice.method")}
-          error={submitted && !method ? t("errors.fields.received_via.invalid") : fieldError("received_via")}
-        >
-          {(control) => (
-            <Select value={method} onValueChange={setMethod}>
-              <SelectTrigger {...control} className="w-full" data-testid="field-candidate-notice-method">
-                <SelectValue placeholder={t("candidates.notice.selectMethod")} />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {METHODS.map((value) => (
-                  <SelectItem key={value} value={value} data-testid={`candidate-notice-method-${value}`}>
-                    {t(`candidates.notice.methods.${value}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+    <form noValidate onSubmit={submit} className="flex flex-col gap-4 p-6">
+      <div className="flex flex-col gap-1">
+        <DialogTitle>{t("candidates.notice.record")}</DialogTitle>
+        <DialogDescription>{t("candidates.notice.recordDescription")}</DialogDescription>
+      </div>
+      <FieldShell
+        testId="candidate-notice-method"
+        label={t("candidates.notice.method")}
+        error={submitted && !method ? t("errors.fields.received_via.invalid") : fieldError("received_via")}
+      >
+        {(control) => (
+          <Select value={method} onValueChange={setMethod}>
+            <SelectTrigger {...control} className="w-full" data-testid="field-candidate-notice-method">
+              <SelectValue placeholder={t("candidates.notice.selectMethod")} />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {METHODS.map((value) => (
+                <SelectItem key={value} value={value} data-testid={`candidate-notice-method-${value}`}>
+                  {t(`candidates.notice.methods.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </FieldShell>
+      <FieldShell
+        testId="candidate-notice-date"
+        label={t("candidates.notice.date")}
+        error={submitted && dateInvalid ? t("errors.fields.given_on.out_of_range") : fieldError("given_on")}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            type="date"
+            value={date}
+            min={createdOn}
+            max={today}
+            onChange={(event) => setDate(event.target.value)}
+            data-testid="field-candidate-notice-date"
+          />
+        )}
+      </FieldShell>
+      {mutation.isError && !fieldErrors.length ? (
+        <p role="alert" className="text-destructive text-sm" data-testid="candidate-notice-error">
+          {t(
+            outcomeUnknown
+              ? "candidates.writeOutcomeUnknown"
+              : isNotSent(mutation.error)
+                ? "errors.notSent"
+                : "candidates.notice.failed",
           )}
-        </FieldShell>
-        <FieldShell
-          testId="candidate-notice-date"
-          label={t("candidates.notice.date")}
-          error={submitted && dateInvalid ? t("errors.fields.given_on.out_of_range") : fieldError("given_on")}
+        </p>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onClose} data-testid="candidate-notice-cancel">
+          {t("candidates.create.cancel")}
+        </Button>
+        <Button
+          type="submit"
+          disabled={mutation.isPending || outcomeUnknown || !owed}
+          data-testid="candidate-notice-submit"
         >
-          {(control) => (
-            <Input
-              {...control}
-              type="date"
-              value={date}
-              min={createdOn}
-              max={today}
-              onChange={(event) => setDate(event.target.value)}
-              data-testid="field-candidate-notice-date"
-            />
-          )}
-        </FieldShell>
-        {mutation.isError && !fieldErrors.length ? (
-          <p role="alert" className="text-destructive text-sm" data-testid="candidate-notice-error">
-            {t(
-              outcomeUnknown
-                ? "candidates.writeOutcomeUnknown"
-                : isNotSent(mutation.error)
-                  ? "errors.notSent"
-                  : "candidates.notice.failed",
-            )}
-          </p>
-        ) : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose} data-testid="candidate-notice-cancel">
-            {t("candidates.create.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            disabled={mutation.isPending || outcomeUnknown || !owed}
-            data-testid="candidate-notice-submit"
-          >
-            {mutation.isPending ? t("candidates.edit.saving") : t("candidates.notice.save")}
-          </Button>
-        </div>
-      </form>
-    </DialogContent>
+          {mutation.isPending ? t("candidates.edit.saving") : t("candidates.notice.save")}
+        </Button>
+      </div>
+    </form>
   );
 }

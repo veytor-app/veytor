@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 
@@ -7,12 +8,13 @@ import { Mail, MessageCircle, MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
+import { CandidateNotice } from "@/components/candidates/candidate-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import type { Prospect } from "./api";
+import { type Prospect, type Scope, sourcingKey } from "./api";
 
 function Details({ prospect }: { prospect: Prospect }) {
   const { t } = useTranslation();
@@ -82,7 +84,21 @@ function Enrollment({ row }: { row: Prospect }) {
     </div>
   );
 }
-export function ProspectTable({ items, more, load }: { items: Prospect[]; more: boolean; load: () => void }) {
+export function ProspectTable({
+  items,
+  more,
+  load,
+  scope,
+  canRecord,
+}: {
+  items: Prospect[];
+  more: boolean;
+  load: () => void;
+  scope: Scope;
+  canRecord: boolean;
+}) {
+  const client = useQueryClient();
+  const refresh = () => void client.invalidateQueries({ queryKey: [...sourcingKey(scope), "prospects"] });
   const { t } = useTranslation();
   const sentinel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -99,32 +115,25 @@ export function ProspectTable({ items, more, load }: { items: Prospect[]; more: 
       header: t("sourcing.full_name"),
       cell: ({
         row: {
-          original: { candidate },
+          original: { candidate, id },
         },
       }) => (
-        <div className="flex items-center gap-3">
+        <div className="flex items-start gap-3">
           <PersonAvatar id={candidate.id} name={candidate.full_name} />
           <div className="grid min-w-0 gap-1">
             <Link
               className="text-primary font-medium wrap-anywhere underline-offset-4 hover:underline"
+              data-testid={`sourcing-candidate-${id}`}
               to="/candidates/$candidateId"
               params={{ candidateId: candidate.id }}
             >
               {candidate.full_name ?? t("sourcing.hidden")}
             </Link>
-            {candidate.privacy_notice && (
-              <Badge
-                className="max-w-full wrap-normal whitespace-normal"
-                variant={
-                  candidate.privacy_notice.overdue ||
-                  ["pending", "undelivered", "ambiguous"].includes(candidate.privacy_notice.status)
-                    ? "ember"
-                    : "outline"
-                }
-              >
-                {t(`sourcing.notice.${candidate.privacy_notice.status}`, { defaultValue: t("sourcing.unknown") })}
-              </Badge>
-            )}
+            <CandidateNotice
+              candidate={{ ...candidate, business_unit_id: scope.business_unit_id }}
+              canManage={canRecord && !candidate.anonymized}
+              onRefresh={refresh}
+            />
           </div>
         </div>
       ),

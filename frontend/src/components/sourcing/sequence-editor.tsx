@@ -15,9 +15,19 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { CANDIDATE_LOCALES } from "@/lib/candidates";
 
-import { type Draft, type Scope, type Sequence, saveSequence, transition, useSourcingWrite } from "./api";
+import {
+  type Draft,
+  findSavedSequence,
+  type Scope,
+  type Sequence,
+  saveSequence,
+  sequenceChanges,
+  transition,
+  useSourcingWrite,
+} from "./api";
 import { Choice, useWriteErrors } from "./fields";
 import { SequencePreview } from "./preview";
 import { StepFields } from "./step-fields";
@@ -49,23 +59,39 @@ export function SequenceEditor({
   );
   const [action, setAction] = useState<Action>();
   const [selected, select] = useState("");
-  const dirty = !saved || JSON.stringify(draft) !== JSON.stringify(draftFor(saved));
+  const dirty = !saved || Object.keys(sequenceChanges(saved, draft)).length > 0;
+  const [reconciled, setReconciled] = useState(false);
+  function apply(result: Sequence) {
+    setSaved(result);
+    setDraft(draftFor(result));
+  }
   const write = useSourcingWrite(
     scope,
     (operation: "save" | "activate" | "archive") =>
-      operation === "save" || !saved ? saveSequence(scope, saved?.id, draft) : transition(scope, saved.id, operation),
-    (result) => {
-      setSaved(result);
-      setDraft(draftFor(result));
+      operation === "save" || !saved ? saveSequence(scope, saved, draft) : transition(scope, saved.id, operation),
+    apply,
+    (rows) => {
+      const match = findSavedSequence(rows, saved, draft);
+      if (match) {
+        apply(match);
+        setReconciled(true);
+      }
     },
   );
+  const uncertain = isWriteOutcomeUnknown(write.error);
+  const locked = write.isPending || (uncertain && !reconciled);
+  function submit(operation: "save" | "activate" | "archive") {
+    if (locked) return;
+    setReconciled(false);
+    write.mutate(operation);
+  }
   const { message, field } = useWriteErrors(write.error);
   const archived = saved?.status === "archived";
   const steps = draft.steps;
   const replace = (next: Draft["steps"]) => setDraft({ ...draft, steps: ordered(next) });
   function requestClose() {
     if (write.isPending) return;
-    if (dirty) setAction("discard");
+    if (dirty && !uncertain) setAction("discard");
     else close();
   }
   return (
@@ -88,10 +114,10 @@ export function SequenceEditor({
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!write.isPending && dirty) write.mutate("save");
+            if (dirty) submit("save");
           }}
         >
-          <fieldset disabled={archived || write.isPending} className="grid min-w-0 gap-4">
+          <fieldset disabled={archived || locked} className="grid min-w-0 gap-4">
             <FieldShell label={t("sourcing.name")} testId="sourcing-name" error={field("/name")}>
               {(control) => (
                 <Input
@@ -141,8 +167,13 @@ export function SequenceEditor({
           </fieldset>
           {message && (
             <p role="alert" className="text-destructive" data-testid="sourcing-write-error">
-              {message}
+              {uncertain ? t(reconciled ? "sourcing.reconciled" : "sourcing.checkLibrary") : message}
             </p>
+          )}
+          {uncertain && !reconciled && (
+            <Button type="button" variant="outline" onClick={close} data-testid="sourcing-check-library">
+              {t("sourcing.viewLibrary")}
+            </Button>
           )}
           {!archived && (
             <div className="flex flex-wrap justify-end gap-2">
@@ -150,7 +181,7 @@ export function SequenceEditor({
                 <Button
                   variant="outline"
                   type="button"
-                  disabled={write.isPending}
+                  disabled={locked}
                   onClick={() => setAction("activate")}
                   data-testid="sourcing-activate"
                 >
@@ -161,14 +192,14 @@ export function SequenceEditor({
                 <Button
                   variant="outline"
                   type="button"
-                  disabled={write.isPending}
+                  disabled={locked}
                   onClick={() => setAction("archive")}
                   data-testid="sourcing-archive"
                 >
                   {t("sourcing.archive")}
                 </Button>
               )}
-              <Button disabled={!dirty || write.isPending} data-testid="sourcing-save">
+              <Button disabled={!dirty || locked} data-testid="sourcing-save">
                 {t("sourcing.save")}
               </Button>
             </div>
@@ -191,7 +222,7 @@ export function SequenceEditor({
                 <AlertDialogCancel data-testid="sourcing-back">{t("sourcing.cancel")}</AlertDialogCancel>
                 <AlertDialogAction
                   data-testid="sourcing-confirm"
-                  onClick={() => (action === "discard" ? close() : write.mutate(action))}
+                  onClick={() => (action === "discard" ? close() : submit(action))}
                 >
                   {t(`sourcing.${action}`)}
                 </AlertDialogAction>

@@ -70,7 +70,12 @@ export function SourcingPage({
       <PageHeader
         title={t("sourcing.title")}
         meta={
-          <Link to="/jobs/$jobId" params={{ jobId }} className="text-primary wrap-anywhere underline">
+          <Link
+            data-testid={`sourcing-job-${jobId}`}
+            to="/jobs/$jobId"
+            params={{ jobId }}
+            className="text-primary wrap-anywhere underline"
+          >
             {job.data.title}
           </Link>
         }
@@ -101,6 +106,8 @@ export function SourcingPage({
       {items.length ? (
         <ProspectTable
           items={items}
+          scope={scope}
+          canRecord={canPreview && hasUnitPermission(me, unit.id, "candidates.manage")}
           more={list.hasNextPage && !list.isFetching}
           load={() => void list.fetchNextPage({ cancelRefetch: false })}
         />

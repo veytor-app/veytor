@@ -5334,12 +5334,8 @@
     "prospect": "Prospect",
     "preview": "Preview messages",
     "missing": "Missing fact",
-    "notice": {
-      "pending": "Notice pending",
-      "sent": "Notice sent",
-      "recorded": "Notice recorded",
-      "undelivered": "Notice undelivered",
-      "ambiguous": "Check delivery"
-    }
+    "reconciled": "We couldn’t confirm the change. Check the current sequence below.",
+    "checkLibrary": "We couldn’t confirm the change. Check the sequence library before trying again.",
+    "viewLibrary": "View sequences"
   }
 }

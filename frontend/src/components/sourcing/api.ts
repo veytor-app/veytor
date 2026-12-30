@@ -37,11 +37,30 @@ export function importProfile(scope: Scope, body: ImportProfile) {
     body,
   });
 }
-export function saveSequence(scope: Scope, id: string | undefined, body: Draft) {
-  return id
+export function sequenceChanges(saved: Sequence, draft: Draft): Schema["UpdateSequence"] {
+  return {
+    ...(saved.name !== draft.name && { name: draft.name }),
+    ...(saved.locale !== draft.locale && { locale: draft.locale }),
+    ...(JSON.stringify(saved.steps) !== JSON.stringify(draft.steps) && { steps: draft.steps }),
+  };
+}
+
+export function findSavedSequence(rows: Sequence[], saved: Sequence | null, draft: Draft) {
+  if (saved) return rows.find((row) => row.id === saved.id);
+  // A name alone can match another recruiter's draft. Use the client-generated step IDs.
+  const matches = rows.filter(
+    (row) =>
+      row.steps.length === draft.steps.length &&
+      row.steps.every((step, index) => step.id && step.id === draft.steps[index]?.id),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function saveSequence(scope: Scope, saved: Sequence | null, body: Draft) {
+  return saved
     ? apiClient.PATCH("/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}", {
-        params: { path: { business_unit_id: scope.business_unit_id, sequence_id: id } },
-        body,
+        params: { path: { business_unit_id: scope.business_unit_id, sequence_id: saved.id } },
+        body: sequenceChanges(saved, body),
       })
     : apiClient.POST("/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences", {
         params: { path: scope },
@@ -62,7 +81,12 @@ export function preview(scope: Scope, id: string, prospect_id: string, signal: A
   });
 }
 
-export function useSourcingWrite<T, R>(scope: Scope, send: (input: T) => Promise<R>, onSaved: (result: R) => void) {
+export function useSourcingWrite<T, R>(
+  scope: Scope,
+  send: (input: T) => Promise<R>,
+  onSaved: (result: R) => void,
+  onUnknown?: (rows: Sequence[]) => void,
+) {
   const client = useQueryClient();
   const [write] = useState(() => onlineWrites(isWriteOutcomeUnknown));
   return useMutation({
@@ -71,6 +95,24 @@ export function useSourcingWrite<T, R>(scope: Scope, send: (input: T) => Promise
       try {
         const result = await write(() => send(input));
         current(() => onSaved(result));
+      } catch (error) {
+        if (onUnknown && isWriteOutcomeUnknown(error)) {
+          const key = sequencesKey(scope);
+          await current(() => client.cancelQueries({ queryKey: key }));
+          const library = await current(() =>
+            client
+              .fetchQuery({
+                queryKey: key,
+                queryFn: ({ signal }) => sequences(scope, signal),
+                staleTime: 0,
+                networkMode: "always",
+                retry: false,
+              })
+              .catch(() => undefined),
+          );
+          if (library) current(() => onUnknown(library.items));
+        }
+        throw error;
       } finally {
         current(() => void client.invalidateQueries({ queryKey: sourcingKey(scope) }));
       }

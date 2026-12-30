@@ -1,3 +1,4 @@
+import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { chooseLocale } from "./support/locale";
 import { openJob } from "./support/pipeline-job";
@@ -21,13 +22,14 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await click(id);
     await click(`${id}-${value}`);
   };
+  type Schema = components["schemas"];
   const capture = async (screen: string) => {
     const directory = process.env.SOURCING_SCREENSHOTS;
     const widths = directory ? [1440, 1280, 1024, 768, 390] : [1280];
     for (const width of widths) {
       await page.setViewportSize({ width, height: 720 });
       if (screen === "list") {
-        const button = page.getByRole("row").filter({ hasText: "Alex Example" }).getByRole("button");
+        const button = byId(`why-${alex.id}`);
         const right = await button.evaluate((element) => element.getBoundingClientRect().right);
         const edge = await byId("list").evaluate((element) => element.getBoundingClientRect().right);
         expect(right).toBeLessThanOrEqual(edge);
@@ -40,6 +42,7 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     }
     await page.setViewportSize({ width: 1280, height: 720 });
   };
+  let alex: Schema["JobProspect"];
   try {
     const unit = await owner.createUnit(`Sourcing ${randomUUID().slice(0, 8)}`);
     const member = (role: "recruiter" | "hiring_manager" | "interviewer") =>
@@ -73,15 +76,24 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await click("zone-America/Sao_Paulo");
     await fill("skills", "Rust");
     await byId("skills").press("Enter");
-    await click("submit");
-    await expect(byId("list")).toContainText("Alex Example");
+    const imported = async () => {
+      const pending = page.waitForResponse((response) => response.url() === url && response.ok());
+      await click("submit");
+      const result: Schema["ImportedProfile"] = await (await pending).json();
+      await expect(byId(`row-${result.prospect.id}`)).toBeVisible();
+      return result.prospect;
+    };
+    alex = await imported();
+    await expect(byId(`candidate-${alex.id}`)).toHaveAttribute("href", `/candidates/${alex.candidate.id}`);
+    await expect(byId(`job-${job.id}`)).toHaveAttribute("href", `/jobs/${job.id}`);
+    await expect(byId(`row-${alex.id}`).getByTestId("candidate-notice-due")).toBeVisible();
     await start("Sam Example");
     await fill("phone", `+55119${randomInt(10000000, 99999999)}`);
     await fill("linkedin_url", linked);
     await click("submit");
     await expect(byId("list")).toContainText("Sam Example");
     await capture("list");
-    await page.getByRole("row").filter({ hasText: "Alex Example" }).getByRole("button").click();
+    await click(`why-${alex.id}`);
     await expect(page.getByRole("dialog")).toContainText("Rust");
     await page.keyboard.press("Escape");
     await choose("filter", "dismissed");
@@ -98,6 +110,60 @@ test("source prospects, explain substitutions and activate a sequence", async ({
       await expect(byId(`holder-${key}`)).toHaveAttribute("href", /\/candidates\//);
     await click("cancel");
     await expect(byId("list")).not.toContainText("Taylor Example");
+    const candidates = url.replace(/crm\/import-profile$/, "candidates");
+    const attach = async (name: string, key: "phone" | "linkedin_url", value: string) => {
+      const created = await page.request.post(candidates, {
+        headers: { Origin: origin },
+        data: { full_name: name, locale: appLocale, [key]: value },
+      });
+      expect(created.status()).toBe(201);
+      await start(name);
+      await fill(key, value);
+      return imported();
+    };
+    const another = await attach("Alex Example", "linkedin_url", `https://www.linkedin.com/in/${randomUUID()}`);
+    const phoneOnly = await attach("Lee Example", "phone", `+55119${randomInt(10000000, 99999999)}`);
+    const phoneRow = byId(`row-${phoneOnly.id}`);
+    await expect(phoneRow.getByTestId("candidate-notice-reason")).toHaveText(
+      app.t("candidates.notice.reasons.channel_unavailable"),
+    );
+    const prospects = `${job.url}/prospects`;
+    const isProspectList = (url: URL) => url.href.startsWith(prospects);
+    await page.route(isProspectList, async (route) => {
+      const response = await route.fetch();
+      const data: Schema["ProspectList"] = await response.json();
+      for (const item of data.items) {
+        if (item.id === phoneOnly.id && item.candidate.privacy_notice) item.candidate.privacy_notice.overdue = true;
+        if (item.id === alex.id) item.candidate.privacy_notice = null;
+      }
+      await route.fulfill({ response, json: data });
+    });
+    await page.reload();
+    await expect(phoneRow.getByTestId("candidate-notice-due")).toContainText(app.t("candidates.notice.overdue"));
+    await expect(byId(`row-${alex.id}`).getByTestId("candidate-notice")).toHaveCount(0);
+    await page.unroute(isProspectList);
+    const row = byId(`row-${another.id}`);
+    await expect(row.getByTestId("candidate-notice-reason")).toHaveText(app.t("candidates.notice.reasons.no_address"));
+    await expect(row.getByTestId("candidate-notice-record")).toBeVisible();
+    await row.getByTestId("candidate-notice-record").click();
+    await page.getByTestId("field-candidate-notice-method").click();
+    await page.getByTestId("candidate-notice-method-in_person").click();
+    await page.getByTestId("candidate-notice-submit").click();
+    await expect(row.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
+    const library = `${job.url}/outreach-sequences`;
+    const dropAfterCommit = async (endpoint: string, status: number) => {
+      app.monitor.expectFailedRequest(endpoint);
+      await page.route(
+        endpoint,
+        async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          const response = await route.fetch();
+          expect(response.status()).toBe(status);
+          await route.abort("connectionclosed");
+        },
+        { times: 1 },
+      );
+    };
     await click("new");
     await fill("name", "Engineering");
     await fill("subject-0", "Hello {first_name}");
@@ -112,10 +178,14 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await fill("subject-1", "Follow up");
     await fill("body-1", "About {job_title}");
     await capture("editor");
+    await dropAfterCommit(library, 201);
     await click("save");
+    await expect(byId("write-error")).toHaveText(app.t("sourcing.reconciled"));
+    await expect(byId("save")).toBeDisabled();
     await expect(byId("activate")).toBeVisible();
     await click("prospect");
-    await page.getByRole("option", { name: "Alex Example" }).click();
+    await expect(byId(`option-${another.id}`)).toBeVisible();
+    await click(`option-${alex.id}`);
     await click("preview");
     await expect(byId("preview-0")).toContainText("Hello Alex");
     await expect(byId("preview-0")).toContainText("your team");
@@ -123,9 +193,41 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await expect(byId("preview-0").locator("mark")).toHaveCount(2);
     await byId("preview-0").scrollIntoViewIfNeeded();
     await capture("preview");
+    const readLibrary = async () => {
+      const response = await page.request.get(library);
+      expect(response.ok()).toBeTruthy();
+      const data: Schema["SequenceList"] = await response.json();
+      expect(data.items).toHaveLength(1);
+      const [sequence] = data.items;
+      if (!sequence) throw new Error("Missing saved sequence");
+      return sequence;
+    };
+    const sequence = await readLibrary();
+    const endpoint = job.url.replace(/\/jobs\/.*$/, `/outreach-sequences/${sequence.id}`);
+    const second = await page.context().newPage();
+    try {
+      await second.goto(`${origin}/jobs/${job.id}/sourcing`);
+      const other = (id: string) => second.getByTestId(`sourcing-${id}`);
+      await other("edit").click();
+      await other("name").fill("Engineering team");
+      await fill("body-1", "New text for {job_title}");
+      await click("save");
+      await expect(byId("save")).toBeDisabled();
+      const patch = second.waitForRequest((request) => request.url() === endpoint && request.method() === "PATCH");
+      await other("save").click();
+      expect((await patch).postDataJSON()).toEqual({ name: "Engineering team" });
+      await expect(other("body-1")).toHaveValue("New text for {job_title}");
+      await expect(other("save")).toBeDisabled();
+    } finally {
+      await second.close();
+    }
+    await dropAfterCommit(`${endpoint}/activate`, 200);
     await click("activate");
     await click("confirm");
     await expect(byId("active")).toBeVisible();
+    await expect(byId("write-error")).toHaveText(app.t("sourcing.reconciled"));
+    await expect(byId("name")).toHaveValue("Engineering team");
+    await expect(byId("activate")).toHaveCount(0);
     await click("add");
     await choose("channel-2", "sms");
     await fill("body-2", "Hi {first_name}");
@@ -148,12 +250,18 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await expect(byId("value-2-0")).toContainText("Alex");
     await expect(byId("value-2-1")).toContainText(appLocale === "en-US" ? "Company" : "Empresa");
     await expect(byId("value-2-2")).toContainText("Engineer");
+    await expect(byId("source-2")).toHaveText([
+      `${app.t("sourcing.first_name")} → ${app.t("sourcing.full_name")}`,
+      `${app.t("sourcing.current_title")} → ${app.t("sourcing.current_title")}`,
+    ]);
+    await expect(byId("missing-2")).toHaveText(`${app.t("sourcing.missing")} ${app.t("sourcing.current_company")}`);
     await click("archive");
     await click("confirm");
     await expect(byId("archived")).toBeVisible();
     await signInAs(page, origin, manager);
     await page.goto(`/jobs/${job.id}/sourcing`);
     await expect(byId("list")).toContainText("Alex Example");
+    await expect(page.getByTestId("candidate-notice-record")).toHaveCount(0);
     await expect(byId("import")).toHaveCount(0);
     await expect(byId("new")).toHaveCount(0);
     await expect(byId("edit")).toHaveCount(0);
