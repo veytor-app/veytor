@@ -9,9 +9,9 @@ import { createI18n } from "@/lib/i18n";
 import { Feedback } from "./template-fields";
 
 it.each([
-  ["  Olá 🧩 Are you pregnant?", 7],
-  ["  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ", 8],
-  ["\u0085Olá 🧩 Are you pregnant\u0085", 7],
+  ["  Olá 🧩 Are you pregnant?", 9],
+  ["  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ", 10],
+  ["\u0085Olá 🧩 Are you pregnant\u0085", 8],
 ])("marks only the server's UTF-16 range in %s", (value, start) => {
   const issues = [
     {
@@ -28,7 +28,7 @@ it.each([
   expect(html.match(/<mark [^>]*>(.*?)<\/mark>/)?.[1]).toBe("Are you pregnant");
 });
 
-it("keeps a final U+FEFF in the checked range and excludes trailing Unicode whitespace", () => {
+it("checks offsets against the full submitted value", () => {
   const value = "x\uFEFF\u0085";
   const issue = {
     pointer: "/title",
@@ -46,5 +46,6 @@ it("keeps a final U+FEFF in the checked range and excludes trailing Unicode whit
       ),
     );
   expect(render(2)).toContain("x\uFEFF</mark>");
-  expect(render(3)).not.toContain("<mark");
+  expect(render(3)).toContain("x\uFEFF\u0085</mark>");
+  expect(render(4)).not.toContain("<mark");
 });
