@@ -4,7 +4,7 @@ use crate::ids::{ApplicationId, BusinessUnitId, InterviewAttemptId, InterviewId}
 use crate::interviews::{InterviewStatus, transcripts::Metadata};
 use crate::storage::BoxFuture;
 use serde::{Deserialize, Serialize};
-use std::{fmt, time::Duration};
+use std::{fmt, net::IpAddr, time::Duration};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -202,6 +202,8 @@ pub enum RoomOperation {
 }
 
 pub struct AnswerClip {
+    /// Server time at multipart completion, before admission or lock waits (ADR 0026 A6).
+    pub received_at: jiff::Timestamp,
     pub client_turn_id: Uuid,
     pub question_id: Uuid,
     pub start_ms: u32,
@@ -223,7 +225,7 @@ pub enum RoomResult {
     Recorded,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Error {
     Disabled,
     InvalidToken,
@@ -237,6 +239,10 @@ pub enum Error {
     AttemptsExhausted,
     AttemptInProgress,
     TimeOver,
+    /// The same client turn still has a live claim.
+    TurnClaimed(Duration),
+    /// Temporary provider failure or exhausted turn capacity.
+    RetryableUnavailable(Duration),
     RateLimited(Duration),
     TooLarge,
     UnsupportedMedia,
@@ -253,9 +259,12 @@ pub trait AiInterviewer: fmt::Debug + Send + Sync {
         unit: BusinessUnitId,
         operation: StaffOperation,
     ) -> BoxFuture<'a, Result<StaffResult, Error>>;
+    /// Apply the per-IP limit to the trusted client address and the separate
+    /// per-interview limit to the interview identified by the verified link.
     fn room<'a>(
         &'a self,
         authorization: &'a str,
+        client_ip: IpAddr,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>>;
 }
@@ -278,6 +287,7 @@ impl AiInterviewer for CommunityInterviewer {
     fn room<'a>(
         &'a self,
         _: &'a str,
+        _: IpAddr,
         _: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
         Box::pin(async { Err(Error::Disabled) })
