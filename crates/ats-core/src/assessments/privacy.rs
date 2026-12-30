@@ -1,5 +1,10 @@
-//! The dormant assessment table has no public writer or export section yet.
-//! Keep erasure scoped even for rows created by a test or a later deployment.
+//! Candidate corrections, exports and erasure share the candidate lock.
+
+use serde::Serialize;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use super::{disc::DiscVector, runner::recipient_digest, scoring::Answers, templates::Content};
 
 use crate::db::DbError;
 use crate::ids::{AssessmentSubmissionId, BusinessUnitId, CandidateId};
@@ -14,6 +19,122 @@ use crate::tenancy::TenantTx;
 
 pub(crate) struct Assessments;
 pub(crate) static PROVIDER: Assessments = Assessments;
+
+#[derive(sqlx::FromRow)]
+struct ExportRow {
+    id: Uuid,
+    job_id: Uuid,
+    kind: String,
+    template_snapshot: Json<Content>,
+    status: String,
+    invited_at: i64,
+    expires_at: i64,
+    started_at: Option<i64>,
+    deadline_at: Option<i64>,
+    finalized_at: Option<i64>,
+    answers: Json<Answers>,
+    earned_points: Option<i32>,
+    total_points: Option<i32>,
+    passed: Option<bool>,
+    knockout_flagged: Option<bool>,
+    progression: Option<String>,
+    disc: Option<Json<DiscVector>>,
+}
+
+#[derive(Serialize)]
+struct ExportQuestion {
+    id: String,
+    prompt: String,
+    options: Vec<ExportOption>,
+}
+
+#[derive(Serialize)]
+struct ExportOption {
+    id: Uuid,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct ExportAssessment {
+    id: Uuid,
+    job_id: Uuid,
+    kind: String,
+    title: String,
+    status: String,
+    invited_at: i64,
+    expires_at: i64,
+    started_at: Option<i64>,
+    deadline_at: Option<i64>,
+    finalized_at: Option<i64>,
+    questions: Vec<ExportQuestion>,
+    answers: Answers,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earned_points: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_points: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    passed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    knockout_flagged: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progression: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disc: Option<DiscVector>,
+}
+
+impl From<ExportRow> for ExportAssessment {
+    fn from(row: ExportRow) -> Self {
+        let content = row.template_snapshot.0;
+        let mut scored = 0;
+        let mut knockouts = 0;
+        let questions = content
+            .questions
+            .into_iter()
+            .map(|question| {
+                let id = question.id.to_string();
+                if row.answers.get(&id).is_some() {
+                    scored += usize::from(question.points > 0);
+                    knockouts += usize::from(question.knockout.is_some());
+                }
+                ExportQuestion {
+                    id,
+                    prompt: question.prompt,
+                    options: question
+                        .options
+                        .into_iter()
+                        .map(|option| ExportOption {
+                            id: option.id.as_uuid(),
+                            label: option.label,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        let progression = row.progression.filter(|outcome| {
+            (scored != 1 && knockouts != 1) || matches!(outcome.as_str(), "incomplete" | "erased")
+        });
+        Self {
+            id: row.id,
+            job_id: row.job_id,
+            kind: row.kind,
+            title: content.title,
+            status: row.status,
+            invited_at: row.invited_at,
+            expires_at: row.expires_at,
+            started_at: row.started_at,
+            deadline_at: row.deadline_at,
+            finalized_at: row.finalized_at,
+            questions,
+            answers: row.answers.0,
+            earned_points: row.earned_points.filter(|_| scored != 1),
+            total_points: row.total_points.filter(|_| scored != 1),
+            passed: row.passed.filter(|_| scored != 1),
+            knockout_flagged: row.knockout_flagged.filter(|_| knockouts != 1),
+            progression,
+            disc: row.disc.map(|vector| vector.0),
+        }
+    }
+}
 
 /// The caller holds the candidate lock. Invalidate every still-usable email link,
 /// even if a later edit restores the old address. Shared links have no digest.
@@ -82,12 +203,52 @@ impl CandidateDataProvider for Assessments {
 
     fn export<'a>(
         &'a self,
-        _tx: &'a mut TenantTx,
-        _candidate: &'a CandidateRef,
+        tx: &'a mut TenantTx,
+        candidate: &'a CandidateRef,
         _audience: &'a ExportAudience,
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
-        Box::pin(async { Ok(ExportSection::new()) })
+        Box::pin(async move {
+            let locked = crate::repo::candidates::get_for_update(
+                tx,
+                candidate.business_unit_id,
+                candidate.candidate_id,
+            )
+            .await?
+            .ok_or(PrivacyError::NotFound)?;
+            if locked.is_anonymized() {
+                return Err(PrivacyError::Anonymized);
+            }
+            const EXPORT: &str = "SELECT id, job_id, kind, template_snapshot, status,
+                (extract(epoch FROM created_at) * 1000000)::bigint AS invited_at,
+                (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_at,
+                (extract(epoch FROM started_at) * 1000000)::bigint AS started_at,
+                (extract(epoch FROM deadline_at) * 1000000)::bigint AS deadline_at,
+                (extract(epoch FROM finalized_at) * 1000000)::bigint AS finalized_at,
+                answers, earned_points, total_points, passed, knockout_flagged, progression,
+                CASE WHEN disc_d IS NOT NULL THEN jsonb_build_object(
+                    'd', disc_d, 'i', disc_i, 's', disc_s, 'c', disc_c) END AS disc
+                FROM assessment_submissions
+                WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+                    AND voided_at IS NULL AND results_erased_at IS NULL
+                    AND (recipient_email_sha256 IS NULL OR recipient_email_sha256 = $4)
+                ORDER BY created_at, id";
+            let rows: Vec<ExportRow> = sqlx::query_as(&tenant_sql(EXPORT))
+                .bind(tx.organization_id().as_uuid())
+                .bind(candidate.business_unit_id.as_uuid())
+                .bind(candidate.candidate_id.as_uuid())
+                .bind(locked.email.as_deref().map(recipient_digest))
+                .fetch_all(tx.conn())
+                .await
+                .map_err(DbError::from)?;
+            let entries = rows
+                .into_iter()
+                .map(ExportAssessment::from)
+                .collect::<Vec<_>>();
+            let value =
+                serde_json::to_value(entries).map_err(|error| DbError::Query(Box::new(error)))?;
+            Ok(ExportSection::from_iter([("assessments".into(), value)]))
+        })
     }
 
     fn erase<'a>(
