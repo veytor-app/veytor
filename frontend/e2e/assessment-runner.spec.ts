@@ -113,9 +113,21 @@ test("notice, autosave, reload and countdown submission", async ({ page, appLoca
   await expect(page.getByTestId("assessment-time")).toHaveText("1:30");
   await page.getByTestId("assessment-previous").click();
   await expect(page.getByTestId("assessment-option-0")).toBeChecked();
-  await page.clock.fastForward(30000);
+  // Each scheduled state read sees the same elapsed time as the browser.
+  for (const [sample, display] of [
+    ["00:00:50", "1:10"],
+    ["00:01:10", "0:50"],
+    ["00:01:30", "0:30"],
+    ["00:01:50", "0:10"],
+  ] as const) {
+    state.server_now = `2026-01-01T${sample}Z`;
+    const refreshed = page.waitForResponse((response) => response.url().endsWith(root));
+    await page.clock.fastForward(20000);
+    await refreshed;
+    await expect(page.getByTestId("assessment-time")).toHaveText(display);
+  }
   await expect(page.getByTestId("assessment-announcement")).not.toBeEmpty();
-  await page.clock.fastForward(60000);
+  await page.clock.fastForward(11000);
   await expect(page.getByTestId("assessment-submitted")).toBeVisible();
   expect(bodies).toEqual([JSON.stringify({ answers })]);
 });
