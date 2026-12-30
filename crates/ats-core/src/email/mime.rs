@@ -61,7 +61,8 @@ pub(crate) fn compose(
     date: Timestamp,
     boundary: &str,
 ) -> Result<RawMessage, EmailError> {
-    let from_address = address(from)?;
+    let from = email.sender_mailbox(from);
+    let from_address = address(&from)?;
     let to_addresses = email
         .to()
         .iter()
@@ -77,7 +78,7 @@ pub(crate) fn compose(
     header(&mut out, "Date", &[date]);
     header(&mut out, "Message-ID", &[format!("<{message_id}>")]);
     header(&mut out, "MIME-Version", &["1.0".to_owned()]);
-    header(&mut out, "From", &mailbox_list(&[(from, from_address)]));
+    header(&mut out, "From", &mailbox_list(&[(&from, from_address)]));
     let to = email.to().iter().zip(to_addresses).collect::<Vec<_>>();
     header(&mut out, "To", &mailbox_list(&to));
     if let Some(reply_to) = email.reply_to() {
@@ -88,6 +89,9 @@ pub(crate) fn compose(
         );
     }
     header(&mut out, "Subject", &subject_words(email.subject()));
+    for (name, value) in email.unsubscribe_headers() {
+        header(&mut out, name, &[value]);
+    }
     for name in [IDEMPOTENCY_HEADER, OLD_IDEMPOTENCY_HEADER] {
         header(
             &mut out,

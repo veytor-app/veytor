@@ -49,6 +49,7 @@ const REPLY_LOCAL: &str = "reply.leak-check";
 const SUBJECT_MARK: &str = "SUBJECT-MARK-0b7c";
 const TEXT_MARK: &str = "TEXT-MARK-93aa";
 const HTML_MARK: &str = "HTML-MARK-1f4d";
+const TOKEN: &str = "TOKEN-MARK-1f4d";
 const FROM_LOCAL: &str = "sender.leak-check";
 
 fn email(key: &str) -> OutboundEmail {
@@ -150,12 +151,26 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
         Some(format!("privacy_notice.{notice_id}").as_str())
     );
 
+    let outreach_id = format!("o.{}.signature@reply.veytor.test", Uuid::new_v4().simple());
+    let outreach = email(&outreach_id)
+        .with_message_id(&outreach_id)
+        .unwrap()
+        .with_from_name("FROM-NAME-MARK")
+        .unwrap()
+        .with_list_unsubscribe(format!("https://veytor.test/opt-out?token={TOKEN}"))
+        .unwrap();
+    smtp.send(outreach.clone()).await.unwrap();
+    let refusal = resend_sender(&rejecting)
+        .send(outreach.clone())
+        .await
+        .unwrap_err();
+
     let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     let send_lines: Vec<_> = logged
         .lines()
         .filter(|line| line.contains("email send finished"))
         .collect();
-    assert_eq!(send_lines.len(), 7, "{logged}");
+    assert_eq!(send_lines.len(), 9, "{logged}");
     assert!(send_lines[5].contains("backend=\"smtp\"") && send_lines[5].contains("sent"));
     assert!(
         send_lines[6].contains("backend=\"resend\"")
@@ -175,7 +190,9 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
     assert!(logged.contains(&sent.message_id), "{logged}");
     assert!(logged.contains(&resend_sent.message_id), "{logged}");
     assert!(logged.contains(&smtp_key), "{logged}");
-    let everything = format!("{logged}\n{failed} {failed:?} {rejected} {rejected:?}");
+    assert!(!logged.contains(&outreach_id));
+    let everything =
+        format!("{outreach:?}\n{refusal:?}\n{logged}\n{failed} {failed:?} {rejected} {rejected:?}");
     for mark in [
         TO_LOCAL,
         "second.leak-check",
@@ -183,6 +200,10 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
         NAME_MARK,
         REPLY_LOCAL,
         FROM_LOCAL,
+        "FROM-NAME-MARK",
+        "https://veytor.test/opt-out",
+        TOKEN,
+        &outreach_id,
         SUBJECT_MARK,
         TEXT_MARK,
         HTML_MARK,

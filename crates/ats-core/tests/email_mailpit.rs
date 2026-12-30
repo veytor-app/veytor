@@ -313,10 +313,44 @@ async fn outreach_mailpit_preserves_the_signed_notice_message_id() {
     .unwrap();
     sender.send(email).await.unwrap();
     let received = mailpit.find_by_message_id(&id, WAIT).await;
+    assert!(received.header("List-Unsubscribe").is_empty());
+    assert!(received.header("List-Unsubscribe-Post").is_empty());
     let header = received.header("Message-Id");
     assert_eq!(header.len(), 1);
     assert_eq!(
         inbound_email::verify_notice_id(&keys, header[0]),
         Some((send, "k1"))
+    );
+}
+
+#[tokio::test]
+async fn outreach_mailpit_delivers_one_click_headers_with_the_configured_address() {
+    let mailpit = Mailpit::from_env();
+    let sender = SmtpSender::new(&mailpit.smtp_settings(), from()).unwrap();
+    let id = format!("o.{}.example@reply.veytor.test", Uuid::new_v4().simple());
+    let name = "Ren\u{e9} via Engineering";
+    let uri = "https://veytor.test/v1/outreach/opt-out?token=example-token";
+    let email = OutboundEmail::new(
+        vec![Mailbox::new("ada@example.org").unwrap()],
+        "Introduction",
+        "Hello",
+        IdempotencyKey::new(&id).unwrap(),
+    )
+    .unwrap()
+    .with_message_id(&id)
+    .unwrap()
+    .with_from_name(name)
+    .unwrap()
+    .with_list_unsubscribe(uri)
+    .unwrap();
+    let sent = sender.send(email).await.unwrap();
+    assert_eq!(sent.message_id, id);
+    let received = mailpit.find_by_message_id(&id, WAIT).await;
+    assert_eq!(received.from, MailpitAddress::new(name, from().address()));
+    assert_eq!(received.header("Message-ID"), [format!("<{id}>")]);
+    assert_eq!(received.header("List-Unsubscribe"), [format!("<{uri}>")]);
+    assert_eq!(
+        received.header("List-Unsubscribe-Post"),
+        ["List-Unsubscribe=One-Click"]
     );
 }

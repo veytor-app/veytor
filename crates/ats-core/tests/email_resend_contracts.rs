@@ -18,12 +18,12 @@ use serde_json::Value;
 /// Compares the request body with the committed snapshot, after replacing the
 /// `Message-ID` with a placeholder. With `VEYTOR_UPDATE_SNAPSHOTS=1`, writes it instead
 /// (review the diff before committing it).
-fn assert_request_snapshot(body: &[u8], message_id: &str) {
+fn assert_request_snapshot(body: &[u8], message_id: &str, fixture: &str) {
     let mut actual: Value = serde_json::from_slice(body).expect("the request body is JSON");
     let header = actual["headers"]["Message-ID"].take();
     assert_eq!(header, Value::String(format!("<{message_id}>")));
     actual["headers"]["Message-ID"] = Value::String(MESSAGE_ID_PLACEHOLDER.to_owned());
-    let path = fixtures_dir().join("request_send.json");
+    let path = fixtures_dir().join(fixture);
     let pretty = format!("{}\n", serde_json::to_string_pretty(&actual).unwrap());
     if std::env::var("VEYTOR_UPDATE_SNAPSHOTS")
         .or_else(|_| std::env::var("TALVORO_UPDATE_SNAPSHOTS"))
@@ -70,7 +70,7 @@ async fn success_sends_the_snapshotted_request_and_returns_the_message_id() {
         .collect();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
     assert!(!String::from_utf8_lossy(&request.body).contains(TEST_KEY));
-    assert_request_snapshot(&request.body, &sent.message_id);
+    assert_request_snapshot(&request.body, &sent.message_id, "request_send.json");
     let body: Value = serde_json::from_slice(&request.body).unwrap();
     assert_eq!(body["headers"][IDEMPOTENCY_HEADER], "invite-0f3e9a");
 }
@@ -237,4 +237,26 @@ async fn outreach_resend_validation_does_not_establish_a_bounce() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn outreach_request_preserves_the_caller_id_and_one_click_headers() {
+    let mock = MockResend::start(Fixture::load("success")).await;
+    let id = "o.example.signature@reply.veytor.test";
+    let message = OutboundEmail::new(
+        vec![Mailbox::new("ada@example.org").unwrap()],
+        "Introduction",
+        "Hello",
+        IdempotencyKey::new(id).unwrap(),
+    )
+    .unwrap()
+    .with_message_id(id)
+    .unwrap()
+    .with_from_name("Ren\u{e9} via Engineering")
+    .unwrap()
+    .with_list_unsubscribe("https://veytor.test/v1/outreach/opt-out?token=example-token")
+    .unwrap();
+    let sent = sender(&mock).send(message).await.unwrap();
+    assert_eq!(sent.message_id, id);
+    assert_request_snapshot(&mock.requests()[0].body, id, "request_outreach.json");
 }
