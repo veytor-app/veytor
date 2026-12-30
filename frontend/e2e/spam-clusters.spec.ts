@@ -17,7 +17,8 @@ import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 
 type Schema = components["schemas"];
 
-/** The same text for every bot: only the name, the email, and the phone differ. */
+// Keep enough shared experience for all three copies to stay within three SimHash bits
+// of each other when the names change. Only the name, email and phone differ.
 const COPIED = [
   "Senior software engineer with nine years of experience building payment platforms",
   "Designed event driven services that process several million transactions every day",
@@ -27,6 +28,20 @@ const COPIED = [
   "Skills include Rust TypeScript PostgreSQL Kafka Kubernetes Terraform and observability",
   "Bachelor degree in computer science with a thesis on distributed consensus protocols",
   "Speaks English and Portuguese and enjoys reviewing designs before any code is written",
+  "Designed a reconciliation service to match bank statements with merchant payouts",
+  "Built a replay tool for support teams to trace failed payments across regions",
+  "Introduced contract tests for the settlement API and the accounting integration",
+  "Worked with finance to reconcile daily balances and investigate discrepancies",
+  "Automated rollbacks for deployments that exceeded the agreed error budget",
+  "Presented a workshop on debugging production incidents using distributed traces",
+  "Reviewed database migrations for safe deployment during peak shopping periods",
+  "Maintained a catalogue of service owners and their operational responsibilities",
+  "Documented a recovery plan for the payments team and led quarterly exercises",
+  "Partnered with the security team to review access to sensitive transaction data",
+  "Coached engineers on performance testing and interpreting service metrics",
+  "Managed a phased rollout of new payment methods to international customers",
+  "Built a dashboard to track settlement delays by provider and currency",
+  "Published a guide to investigating mismatches between orders and invoices",
 ];
 
 const UNRELATED = [
