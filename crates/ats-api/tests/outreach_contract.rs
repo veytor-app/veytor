@@ -1045,6 +1045,33 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
         assert_eq!(testing::count_rows(&mut other, table).await, 0);
     }
     other.rollback().await.unwrap();
+    let dismiss = call(
+        &app.router,
+        "POST",
+        &format!("{root}/prospects/{prospect}/dismiss"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(dismiss.status, 409, "{}", dismiss.text);
+    let path = format!("{root}/outreach-enrollments/{enrollment}");
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    assert_eq!(read.status, 200, "{}", read.text);
+    let active = read.json();
+    assert_eq!(active["status"], "active");
+    assert_eq!(active["timeline"][0]["sender_differs"], false);
+    assert!(!read.text.contains("provider_message_hash"));
+    let candidate = active["candidate_id"].as_str().unwrap();
+    let list = call(
+        &app.router,
+        "GET",
+        &format!("{root}/candidates/{candidate}/outreach-enrollments"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(list.status, 200, "{}", list.text);
+    assert_eq!(list.json()["items"], json!([active]));
     let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
     for (table, change) in [
         ("outreach_enrollments", "status='unknown'"),

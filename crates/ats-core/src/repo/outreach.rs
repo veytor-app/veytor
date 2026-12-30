@@ -205,7 +205,12 @@ pub async fn dismiss(
 ) -> Result<bool, DbError> {
     Ok(sqlx::query(&tenant_sql(
         "UPDATE job_prospects SET status = 'dismissed', updated_at = to_timestamp($4::float8 / 1000000)
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status = 'sourced'"))
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status = 'sourced'
+           AND NOT EXISTS (
+               SELECT 1 FROM outreach_enrollments
+               WHERE organization_id = $1 AND business_unit_id = $2
+                 AND prospect_id = $3 AND status = 'active'
+           )"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid()).bind(micros(at))
         .execute(tx.conn()).await?.rows_affected() == 1)
 }

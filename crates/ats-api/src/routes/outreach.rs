@@ -793,7 +793,7 @@ pub async fn dismiss_prospect(
     let now = state.clock.now();
     if !outreach::dismiss(&mut tx, unit, id, now).await? {
         return Err(ApiError::Conflict {
-            detail: "Only a sourced prospect can be dismissed.",
+            detail: "Only a sourced prospect without an active enrollment can be dismissed.",
         });
     }
     audit(
