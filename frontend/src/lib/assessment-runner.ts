@@ -52,6 +52,8 @@ export class Runner {
   private operation?: AbortController;
   private responseTimer?: ReturnType<typeof setTimeout>;
   private readAfter = 0;
+  private failures = 0;
+  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     token: string,
@@ -81,9 +83,19 @@ export class Runner {
     clearTimeout(this.recoveryTimer);
     clearTimeout(this.responseTimer);
     this.dropPayload();
+    this.clearEdits();
+    this.view = { phase: "loading" };
+  }
+  private clearEdits() {
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
     this.revisions.clear();
     this.saves.clear();
-    this.view = { phase: "loading" };
+  }
+  private backoff(error: unknown) {
+    const delay = Math.min(1000 * 2 ** this.failures, 10000);
+    this.failures++;
+    return Math.max(delay, retryDelay(error));
   }
   private finish(phase: "invalid" | "submitted" | "timed_out") {
     this.close();
@@ -114,8 +126,7 @@ export class Runner {
     this.display = new AbortController();
     clearTimeout(this.tick);
     clearTimeout(this.expiryTimer);
-    this.revisions.clear();
-    this.saves.clear();
+    this.clearEdits();
     this.authorizedUntil = 0;
     if (this.view.phase === "pending") return;
     this.show({ phase: "loading", unavailable: true });
@@ -150,6 +161,7 @@ export class Runner {
         return;
       }
       this.applied = index;
+      this.failures = 0;
       this.authorizedUntil = sent + DISPLAY;
       clearTimeout(this.expiryTimer);
       this.expiryTimer = setTimeout(() => this.expire(), this.authorizedUntil - now());
@@ -185,7 +197,7 @@ export class Runner {
         index < this.applied
       )
         return;
-      const delay = retryDelay(error);
+      const delay = this.backoff(error);
       this.readAfter = now() + delay;
       if (start && error instanceof Refusal && error.notice && this.view.state && this.authorized()) {
         this.show({
@@ -213,7 +225,7 @@ export class Runner {
       return;
     }
     const seconds = Math.ceil(remaining / 1000);
-    const previous = this.view.seconds ?? Infinity;
+    const previous = this.view.seconds ?? seconds + 1;
     const announcement =
       previous > 60 && seconds <= 60 ? 60 : previous > 300 && seconds <= 300 ? 300 : this.view.announcement;
     this.show({ ...this.view, seconds, announcement });
@@ -236,6 +248,8 @@ export class Runner {
     if (answer && this.editable() && this.saves.get(id) === "failed") void this.save(id, answer);
   }
   private async save(id: string, answer: Answer) {
+    clearTimeout(this.retries.get(id));
+    this.retries.delete(id);
     const signal = this.display.signal;
     const current = () => !signal.aborted && this.editable() && this.revisions.get(id) === answer.revision;
     const mark = (status: Save) => {
@@ -257,9 +271,12 @@ export class Runner {
         this.show({ ...this.view, unavailable: true });
         this.scheduleRead(now());
       } else if (error instanceof Refusal && (error.status === 429 || error.status === 503)) {
-        setTimeout(() => {
-          if (current()) void this.save(id, answer);
-        }, retryDelay(error));
+        this.retries.set(
+          id,
+          setTimeout(() => {
+            if (current()) void this.save(id, answer);
+          }, retryDelay(error)),
+        );
       } else mark("failed");
     }
   }
@@ -271,8 +288,8 @@ export class Runner {
     const sent = now();
     this.pending = { body, expires: Math.min(sent + GRACE, this.cutoff) };
     this.show({ phase: "pending" });
-    this.saves.clear();
-    this.revisions.clear();
+    this.clearEdits();
+    this.failures = 0;
     this.armPayloadExpiry();
     void this.dispatch();
   }
@@ -322,6 +339,7 @@ export class Runner {
         this.recover(1000);
         return;
       }
+      this.failures = 0;
       this.pending.expires = Math.min(this.pending.expires, cutoff(result, sent));
       this.armPayloadExpiry();
       // A status read grants one dispatch. Recheck both bounds at the actual send.
@@ -341,7 +359,7 @@ export class Runner {
       }
       if (this.invalid(error)) return;
       if (error instanceof Refusal && error.status === 409) this.dropPayload();
-      this.recover(retryDelay(error));
+      this.recover(this.backoff(error));
     }
   }
 }

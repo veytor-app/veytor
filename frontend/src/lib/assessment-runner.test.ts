@@ -69,6 +69,53 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("public runner", () => {
+  it("checks replay eligibility again when its dispatch timer runs", async () => {
+    network
+      .mockResolvedValueOnce(retry(1))
+      .mockResolvedValueOnce(json(status))
+      .mockResolvedValueOnce(json({ ...status, status: "timed_out" }));
+    runner.submit();
+    await vi.advanceTimersByTimeAsync(1000);
+    const time = vi.spyOn(performance, "now").mockReturnValue(6000);
+    await vi.advanceTimersByTimeAsync(1);
+    time.mockRestore();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(runner.view.phase).toBe("timed_out");
+  });
+  it("keeps 40 credentials independent across revalidation, edits and submit", async () => {
+    network.mockReset().mockImplementation(async (url, init) => {
+      const token = new Headers(init?.headers).get("Authorization");
+      if (String(url).endsWith("/submit")) return json({ ...state, status: "submitted", items: null, answers: null });
+      if (init?.method === "PUT") return json({ ...status, revision: 1, saved_at: now });
+      return json({
+        ...state,
+        organization_name: token,
+        server_now: new Date(Date.parse(now) + performance.now()).toISOString(),
+      });
+    });
+    const runners = Array.from(
+      { length: 40 },
+      (_, index) =>
+        new Runner(
+          String(index),
+          () => true,
+          () => {},
+          () => {},
+        ),
+    );
+    for (const session of runners) session.open();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const session of runners) session.edit("one", { text: "First" });
+    await vi.advanceTimersByTimeAsync(119000);
+    runners.forEach((session, index) => {
+      expect(session.view.state?.organization_name).toBe(`Assessment ${index}`);
+      expect(session.view.state?.answers?.one).toEqual({ text: "First", revision: 1 });
+      session.submit();
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runners.every((session) => session.view.phase === "submitted")).toBe(true);
+  });
   it("does not replay a committed submit even when the response was unreadable", async () => {
     network
       .mockResolvedValueOnce(new Response("broken"))
