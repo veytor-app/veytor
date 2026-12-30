@@ -108,6 +108,17 @@ pub struct ExportRecordedInterview {
     #[schema(required = true)]
     pub recording: Option<ExportInterviewRecording>,
     pub attempts: Vec<ExportInterviewAttempt>,
+    #[schema(required = true)]
+    pub synthesis: Option<ExportInterviewSynthesis>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportInterviewSynthesis {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: uuid::Uuid,
+    pub status: ats_core::interviews::synthesis::SynthesisStatus,
+    /// Omitted when the reader cannot see the draft. Null when it has no items yet.
+    pub items: Option<Vec<ats_core::interviews::synthesis::Item>>,
 }
 
 #[derive(ToSchema)]

@@ -515,6 +515,13 @@ fn evaluation(
         "weights": weights,
         "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
     });
+    // Staff see only the current draft through recorded_interviews, which checks
+    // the reader's panel status. The audit chain also contains replaced drafts.
+    if matches!(audience, ExportAudience::Staff(_))
+        && row.feature == crate::interviews::synthesis::PURPOSE
+    {
+        return Ok(evaluation);
+    }
     if let Some(outcome) = outcome {
         evaluation["outcome"] = serde_json::from_str(&outcome)
             .map_err(|_| DbError::Query("invalid stored AI outcome".into()))?;

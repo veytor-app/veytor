@@ -19,8 +19,11 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 use std::sync::Arc;
+use std::time::Duration;
 use underway::job::{Job, To};
 use uuid::Uuid;
+
+const CLAIM_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 const CURRENT: &str = concat!(
     super::super::privacy::before_withdrawal!(
@@ -50,7 +53,7 @@ RETURNING template_snapshot";
 const EXPIRE: &str = "
 UPDATE interview_syntheses SET status = 'failed', completed_at = $5::text::timestamptz
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3
-AND id = $4 AND status = 'pending' AND claimed_at <= $5::text::timestamptz - interval '15 minutes'";
+AND id = $4 AND status = 'pending' AND claimed_at <= $5::text::timestamptz - make_interval(secs => $6::double precision)";
 const TRANSCRIPT: &str = super::super::privacy::before_withdrawal!(
     "
 SELECT i.transcript_segments_json FROM interviews i
@@ -232,6 +235,7 @@ async fn prepare(
             .bind(input.interview_id)
             .bind(input.synthesis_id)
             .bind(now.to_string())
+            .bind(CLAIM_LIFETIME.as_secs_f64())
             .execute(tx.conn())
             .await?;
         return Ok(None);
@@ -248,6 +252,9 @@ async fn prepare(
         input.finish(tx, now, "failed", None).await?;
         return Ok(None);
     };
+    // Commit the recovery task with the claim. A short retry can acknowledge
+    // the live claim without losing its deadline, even if publication fails.
+    crate::talent::queue::enqueue(tx.conn(), JOB, input, CLAIM_LIFETIME).await?;
     Ok(Some(Prepared {
         ticket: proof.ticket(),
         request,

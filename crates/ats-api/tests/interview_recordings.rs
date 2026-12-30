@@ -137,14 +137,14 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     assert_eq!(waiting.status, StatusCode::CONFLICT);
     assert_eq!(waiting.json()["detail"], "awaiting_speakers");
     let synthesis = format!("/v1/business-units/{unit}/recorded-interviews/{id}/synthesis");
-    let request = |method| {
+    let synthesis_request = |method| {
         common::send(
             &router,
             common::session_request(method, &synthesis, Some(&session), None),
         )
     };
-    assert_eq!(request("GET").await.status, StatusCode::NOT_FOUND);
-    assert_eq!(request("POST").await.status, StatusCode::CONFLICT);
+    assert_eq!(synthesis_request("GET").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(synthesis_request("POST").await.status, StatusCode::CONFLICT);
     let mut tx = testing::tenant_tx(&pool, org).await;
     let roles = [
         (label.as_str(), ats_core::interviews::SpeakerRole::Candidate),
@@ -154,7 +154,7 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let missing = request("POST").await;
+    let missing = synthesis_request("POST").await;
     assert_eq!(missing.status, StatusCode::CONFLICT);
     assert!(
         missing.json()["type"]
@@ -179,11 +179,11 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    let pending = request("POST").await;
+    let pending = synthesis_request("POST").await;
     assert_eq!(pending.status, StatusCode::ACCEPTED);
     assert_eq!(pending.json()["status"], "pending");
-    assert_eq!(request("POST").await.json(), pending.json());
-    let response = request("GET").await;
+    assert_eq!(synthesis_request("POST").await.json(), pending.json());
+    let response = synthesis_request("GET").await;
     assert_eq!(response.status, StatusCode::OK);
     let draft = response.json();
     assert_eq!(draft["id"], pending.json()["id"]);
@@ -327,6 +327,28 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    let current = synthesis_request("GET").await.json();
+    let fake = Arc::new(ats_core::ai::fake::FakeProvider::new());
+    fake.respond_for(ats_core::interviews::synthesis::PURPOSE, serde_json::json!({"attributes":[{
+        "attribute_id":current["template"][0]["id"], "suggested_rating":"yes",
+        "evidence":[{"statement":"Design","polarity":"supporting","citations":[{"segment_id":1,"quote":text}]}]
+    }]}));
+    let gateway = testing::ai_feature::fake_gateway(fake, app.clock.clone())
+        .with_authorization_pool(pool.clone());
+    ats_core::interviews::synthesis::run(
+        &pool,
+        &gateway,
+        app.clock.as_ref(),
+        ats_core::interviews::synthesis::Input {
+            organization_id: org.as_uuid(),
+            business_unit_id: unit.as_uuid(),
+            interview_id: id.as_uuid(),
+            synthesis_id: serde_json::from_value(current["id"].clone()).unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    let completed = synthesis_request("GET").await.json();
     let staff = common::call(
         &router,
         "POST",
@@ -367,11 +389,36 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     let staff_json = staff.json();
     assert_eq!(
         staff_json["recorded_interviews"][0]["synthesis"]["status"],
-        "pending"
+        "completed"
     );
     assert_eq!(
         json["recorded_interviews"][0]["synthesis"]["status"],
-        "pending"
+        "completed"
+    );
+    let schemas =
+        serde_json::to_value(ats_api::openapi::document()).unwrap()["components"]["schemas"]
+            .clone();
+    let schema = |name: &str| {
+        let mut root = schemas[name].clone();
+        root["components"] = serde_json::json!({"schemas": schemas});
+        ats_core::ai::JsonSchema::new(root).unwrap()
+    };
+    assert!(schemas["ExportRecordedInterview"]["properties"]["synthesis"].is_object());
+    let recorded = schema("ExportRecordedInterview");
+    for document in [&staff_json, &json] {
+        let entry = &document["recorded_interviews"][0];
+        assert!(recorded.is_valid(entry), "{:?}", recorded.violations(entry));
+    }
+    let evidence = &completed["items"][0]["evidence"][0];
+    assert_eq!(
+        evidence["citations"][0],
+        serde_json::json!({"segment_id":1,"start_ms":0,"end_ms":1000,"quote":text})
+    );
+    assert!(schema("Evidence").is_valid(evidence));
+    assert!(schema("InterviewSynthesis").is_valid(&completed));
+    assert_eq!(
+        json["recorded_interviews"][0]["synthesis"]["items"],
+        completed["items"]
     );
     let metadata = &staff_json["recorded_interviews"][0]["recording"];
     assert_eq!(metadata["content_type"], "video/mp4");
