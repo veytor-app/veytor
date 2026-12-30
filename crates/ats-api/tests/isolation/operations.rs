@@ -1071,6 +1071,25 @@ async fn seed_outreach(pool: &sqlx::PgPool, tenant: &Tenant) {
     )
     .await
     .unwrap();
+    ats_core::testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO outreach_enrollments
+                (id, organization_id, business_unit_id, job_id, candidate_id, prospect_id, sequence_id,
+                 status, end_reason, steps_snapshot, locale, lawful_basis, email_address, email_hash,
+                 recipient_country, recipient_timezone, sender_user_id, enrolled_at, ended_at)
+             SELECT '{candidate}', organization_id, business_unit_id, job_id, '{candidate}', '{prospect}', id,
+                 'completed', 'cancelled', steps, locale, '{{}}', 'history@example.org', decode(repeat('ab',32),'hex'),
+                 'US', 'America/New_York', '{sender}', now(), now()
+             FROM outreach_sequences WHERE organization_id = '{org}' AND business_unit_id = '{unit}'
+                AND id = '{sequence}'",
+            org = tenant.id,
+            sender = tenant.users[0].id,
+            prospect = tenant.pipeline.application_id,
+            sequence = tenant.pipeline.transition_id
+        ),
+    )
+    .await;
     tx.commit().await.unwrap();
 }
 
