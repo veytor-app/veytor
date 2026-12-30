@@ -94,6 +94,44 @@ async fn fixture() -> (
 }
 
 #[tokio::test]
+async fn room_consent_round_trips_in_the_existing_ledger() {
+    let (_database, pool, org, candidate, access, ..) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let mut grant = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(grant.source, ConsentSource::Portal);
+    grant.id = ConsentId::new();
+    grant.source = ConsentSource::InterviewRoom;
+    grant.evidence_message_id = None;
+    grant.occurred_at = "2026-12-01T10:01:00Z".parse().unwrap();
+    repo::privacy_consents::append(&mut tx, &grant)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let stored = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored.id, grant.id);
+    assert_eq!(stored.source.as_str(), "interview_room");
+    assert_eq!(stored.action, ConsentAction::Granted);
+}
+
+#[tokio::test]
 async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
     let (_database, pool, ..) = fixture().await;
     let tables = [
