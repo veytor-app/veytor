@@ -459,6 +459,86 @@ async fn automation_rejects_a_stale_transition_before_issuance() {
 }
 
 #[tokio::test]
+async fn invitation_recovery_uses_the_producers_issuance_check() {
+    use ats_core::assessments::delivery::{Delivery, Route};
+    use ats_core::queue::{AssessmentFinalization, AssessmentInvitation, AssessmentQueue};
+    use std::{future::Future, pin::Pin, sync::Mutex};
+    type ResultFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, db::DbError>> + Send + 'a>>;
+    struct Queue {
+        expected: AssessmentInvitation,
+        issued: Mutex<Vec<AssessmentInvitation>>,
+    }
+    impl AssessmentQueue for Queue {
+        fn recovery_eligible<'a>(
+            &'a self,
+            _: &'a mut sqlx::PgConnection,
+            job: AssessmentInvitation,
+        ) -> ResultFuture<'a, bool> {
+            Box::pin(async move {
+                assert_eq!(job, self.expected);
+                Ok(self.issued.lock().unwrap().is_empty())
+            })
+        }
+        fn invite<'a>(
+            &'a self,
+            _: &'a mut sqlx::PgConnection,
+            job: AssessmentInvitation,
+        ) -> ResultFuture<'a, ()> {
+            Box::pin(async move {
+                self.issued.lock().unwrap().push(job);
+                Ok(())
+            })
+        }
+        fn finalize<'a>(
+            &'a self,
+            _: &'a mut sqlx::PgConnection,
+            _: AssessmentFinalization,
+            _: jiff::Timestamp,
+        ) -> ResultFuture<'a, ()> {
+            unreachable!("invitation recovery cannot enqueue finalization")
+        }
+    }
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET updated_at = now() - interval '20 minutes'
+         WHERE organization_id = '{}' AND id = '{id}'",
+            fixture.org
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let queue = Queue {
+        expected: AssessmentInvitation {
+            organization_id: fixture.org.as_uuid(),
+            submission_id: id.as_uuid(),
+            signing_generation: 1,
+            link_version: 1,
+        },
+        issued: Mutex::new(vec![]),
+    };
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let route = Route::for_test(
+        "test-account",
+        "sender@example.test",
+        std::sync::Arc::new(ats_core::email::RecordingEmailSender::new()),
+    );
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    // The legacy producer still has a live task. This layout has no such task.
+    assert_eq!(delivery.recover(fixture.org, &queue).await.unwrap(), 1);
+    assert_eq!(delivery.recover(fixture.org, &queue).await.unwrap(), 0);
+    assert_eq!(*queue.issued.lock().unwrap(), [queue.expected]);
+}
+
+#[tokio::test]
 async fn recovery_requeues_the_original_issuance_only_after_its_job_is_lost() {
     use ats_core::assessments::delivery::{Delivery, Route};
     let fixture = Fixture::new().await;
@@ -707,14 +787,37 @@ async fn changed_link_key_cannot_reuse_a_frozen_invitation() {
         credential::AssessmentLinkKey,
         delivery::{Delivery, Outcome, Route},
     };
-    use ats_core::email::{EmailError, RecordingEmailSender};
+    use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
+    #[derive(Default)]
+    struct Provider {
+        calls: std::sync::Mutex<Vec<OutboundEmail>>,
+    }
+    impl EmailSender for Provider {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                let mut calls = self.calls.lock().unwrap();
+                for previous in calls.iter().filter(|sent| {
+                    sent.idempotency_key().as_str() == email.idempotency_key().as_str()
+                }) {
+                    assert_eq!(previous.text_body(), email.text_body());
+                    assert_eq!(previous.message_id(), email.message_id());
+                }
+                let message_id = email.message_id().unwrap().to_owned();
+                calls.push(email);
+                if calls.len() == 1 {
+                    return Err(EmailError::Unavailable);
+                }
+                Ok(SentEmail { message_id })
+            })
+        }
+    }
     let fixture = Fixture::new().await;
     let mut tx = fixture.transaction().await;
     let id = fixture.send(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
     let key = AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
     let replacement = AssessmentLinkKey::parse(&format!("{}A", "B".repeat(42))).unwrap();
-    let sender = std::sync::Arc::new(RecordingEmailSender::new());
+    let sender = std::sync::Arc::new(Provider::default());
     let route = Route::for_test("test-account", "sender@example.test", sender.clone());
     let delivery = Delivery {
         pool: &fixture.pool,
@@ -728,14 +831,13 @@ async fn changed_link_key_cannot_reuse_a_frozen_invitation() {
         signing_generation: 1,
         link_version: 1,
     };
-    sender.fail_next(EmailError::Unavailable);
     assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Retry);
     let changed = Delivery {
         key: Some(&replacement),
         ..delivery
     };
     assert_eq!(changed.deliver(job).await.unwrap(), Outcome::Failed);
-    assert!(sender.sent().is_empty());
+    assert_eq!(sender.calls.lock().unwrap().len(), 1);
     assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Stale);
     let mut tx = fixture.transaction().await;
     fixture.staff().resend(&mut tx, id, None).await.unwrap();
@@ -750,7 +852,13 @@ async fn changed_link_key_cannot_reuse_a_frozen_invitation() {
             .unwrap(),
         Outcome::Sent
     );
-    assert_eq!(sender.sent().len(), 1);
+    let calls = sender.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0].message_id(), calls[1].message_id());
+    assert_ne!(
+        calls[0].idempotency_key().as_str(),
+        calls[1].idempotency_key().as_str()
+    );
 }
 
 #[tokio::test]
@@ -918,6 +1026,69 @@ async fn invitation_delivers_a_localized_fragment_link_through_mailpit() {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn invitation_completion_cannot_overwrite_a_correction_during_provider_io() {
+    use ats_core::assessments::delivery::{Delivery, Outcome, Route};
+    use ats_core::email::{BoxFuture, EmailError, EmailSender, OutboundEmail, SentEmail};
+    use std::sync::Arc;
+    use tokio::sync::Barrier;
+    struct Provider {
+        accepted: Barrier,
+        release: Barrier,
+    }
+    impl EmailSender for Provider {
+        fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+            Box::pin(async move {
+                self.accepted.wait().await;
+                self.release.wait().await;
+                Ok(SentEmail {
+                    message_id: email.message_id().unwrap().to_owned(),
+                })
+            })
+        }
+    }
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let sender = Arc::new(Provider {
+        accepted: Barrier::new(2),
+        release: Barrier::new(2),
+    });
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let route = Route::for_test("test-account", "sender@example.test", sender.clone());
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let job = ats_core::queue::AssessmentInvitation {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: 1,
+    };
+    let (result, ()) = tokio::join!(delivery.deliver(job), async {
+        sender.accepted.wait().await;
+        let mut tx = fixture.transaction().await;
+        fixture.correct(&mut tx, "new@example.test").await;
+        tx.commit().await.unwrap();
+        sender.release.wait().await;
+    });
+    assert_eq!(result.unwrap(), Outcome::Stale);
+    let rows = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["invitation_email"], "recipient_changed");
+    assert!(row["frozen_delivery"].is_null());
+    assert!(
+        testing::snapshot(&fixture.pool, "audit_logs")
+            .await
+            .iter()
+            .all(|row| !row.contains("assessment.invitation_email_sent"))
+    );
 }
 
 #[tokio::test]
