@@ -430,6 +430,8 @@ async fn portal_export_rechecks_both_expiries_after_the_candidate_lock() {
         let portal = fixture.portal().await;
         let mut tx = fixture.transaction().await;
         fixture.send(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = fixture.transaction().await;
         ats_core::repo::candidates::get_for_update(&mut tx, fixture.unit, fixture.candidate)
             .await
             .unwrap()
