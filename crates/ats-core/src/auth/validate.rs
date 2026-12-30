@@ -38,6 +38,7 @@ const SLUG_HYPHEN: &str = "must not start or end with a hyphen";
 pub const MIN_PASSWORD_CHARS: usize = 12;
 pub const MAX_PASSWORD_CHARS: usize = 128;
 pub const MAX_NAME_CHARS: usize = 120;
+pub const MAX_SLUG_CHARS: usize = 63;
 
 /// An organization slug: `[a-z0-9-]`, 3 to 63 characters, not starting or ending with `-`.
 /// Never normalized: an uppercase slug is invalid, not lowercased.
@@ -45,7 +46,7 @@ pub fn slug(value: &str) -> Result<String, Invalid> {
     let valid_chars = value
         .bytes()
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !(3..=63).contains(&value.len()) {
+    if !(3..=MAX_SLUG_CHARS).contains(&value.len()) {
         return Err(Invalid(SLUG_LENGTH));
     }
     if !valid_chars {

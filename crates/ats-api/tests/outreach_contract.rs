@@ -31,6 +31,53 @@ use common::{AuthApp, call};
 use fast_apply::open_job;
 use serde_json::json;
 
+fn fixture_value(table: &'static str, key: &str) -> &'static str {
+    table
+        .lines()
+        .filter_map(|row| row.split_once('\t'))
+        .find_map(|(id, value)| (id == key).then_some(value))
+        .expect("localized fixture")
+}
+
+#[tokio::test]
+async fn outreach_sms_limit_includes_long_portal_contact() {
+    use ats_api::app::{AppState, AuthConfig, LayerConfig};
+    let app = AuthApp::new().await;
+    let slug = "a".repeat(63);
+    let opened = open_job(&app, &slug).await;
+    let origin = format!(
+        "https://{}.{}.{}.{}.com",
+        "a".repeat(60),
+        "b".repeat(60),
+        "c".repeat(60),
+        "d".repeat(39)
+    );
+    assert_eq!(origin.len(), 234);
+    let state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(origin.clone()),
+            ..Default::default()
+        });
+    let router = ats_api::app::router(state, LayerConfig::default());
+    let path = format!(
+        "/v1/business-units/{}/jobs/{}/outreach-sequences",
+        opened.unit, opened.job
+    );
+    for (size, status) in [(531, 201), (532, 422), (583, 422)] {
+        let body = json!({"name":"SMS","locale":"pt-BR","steps":[{"channel":"sms","wait_days":0,"body":"x".repeat(size)}]});
+        let mut request = common::session_request("POST", &path, Some(&opened.owner), Some(&body));
+        request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        let response = common::send(&router, request).await;
+        assert_eq!(response.status, status, "{size} {}", response.text);
+        if status == 422 {
+            assert_eq!(response.json()["errors"][0]["pointer"], "/steps/0/body");
+        }
+    }
+}
+
 #[tokio::test]
 async fn outreach_never_crosses_tenants_with_a_valid_local_job_or_sequence() {
     let app = AuthApp::new().await;
@@ -135,7 +182,19 @@ async fn outreach_sms_limit_and_missing_fields_in_preview() {
     assert_eq!(step["missing_facts"], json!(["skill"]));
     assert_eq!(step["footer_included"], false);
     let sms = preview["steps"][1]["body"].as_str().unwrap();
-    assert!(sms.contains("Fonte: evento."));
+    let footer = include_str!("../../ats-core/src/country_packs/us/outreach/footer_sms.pt-BR.txt");
+    let label = fixture_value(
+        include_str!("../../ats-core/src/country_packs/us/outreach/source_labels.pt-BR.tsv"),
+        "event",
+    );
+    let source = footer
+        .split("{job_title}")
+        .nth(1)
+        .unwrap()
+        .split("{privacy_contact}")
+        .next()
+        .unwrap();
+    assert!(sms.contains(&source.replace("{source_label}", label)));
     assert!(sms.contains(&format!("{}/privacy/sourcing-sms", common::ORIGIN)));
     assert_eq!(
         ats_core::testing::snapshot(&app.pool, "audit_logs").await,
@@ -213,9 +272,14 @@ async fn outreach_guardrail_keeps_the_warning_snapshot_across_job_language_chang
     let opened = open_job(&app, "sourcing-warning").await;
     let root = format!("/v1/business-units/{}", opened.unit);
     let uri = format!("{root}/jobs/{}/outreach-sequences", opened.job);
+    let phrases = include_str!("../../ats-core/src/country_packs/generic/job_phrases.pt-BR.tsv");
     for (language, blocked, warning) in [
         ("en-US", "men only", "young, energetic digital natives"),
-        ("pt-BR", "somente homens", "nativos digitais"),
+        (
+            "pt-BR",
+            fixture_value(phrases, "generic.sex.preference"),
+            fixture_value(phrases, "generic.age.digital_native"),
+        ),
     ] {
         let set_language = |value: &str| {
             format!(
