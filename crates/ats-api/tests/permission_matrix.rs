@@ -32,6 +32,7 @@ enum Requirement {
     /// An organization permission on an Enterprise-only route: a caller who holds it gets
     /// `403 enterprise-feature` in the Community build, one who does not `403 forbidden`.
     EnterpriseOrganization(OrgPermission),
+    EnterpriseUnit(UnitPermission),
     /// An organization permission checked before the object is looked up: `403` exactly when
     /// the matrix denies it.
     OrganizationLookup(OrgPermission),
@@ -1624,6 +1625,79 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/interviews",
             None,
         ),
+        ("get", "/v1/interview-room") => (EnterpriseFeature, "GET", "/v1/interview-room", None),
+        ("post", "/v1/interview-room/consent") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/interview-room/consent",
+            None,
+        ),
+        ("post", "/v1/interview-room/opt-out") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/interview-room/opt-out",
+            None,
+        ),
+        ("post", "/v1/interview-room/attempts") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/interview-room/attempts",
+            None,
+        ),
+        ("post", "/v1/interview-room/attempts/{attempt_id}/answers") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/interview-room/attempts/00000000-0000-4000-8000-000000000000/answers",
+            None,
+        ),
+        ("post", "/v1/interview-room/attempts/{attempt_id}/end") => (
+            EnterpriseFeature,
+            "POST",
+            "/v1/interview-room/attempts/00000000-0000-4000-8000-000000000000/end",
+            None,
+        ),
+        ("put", "/v1/interview-room/attempts/{attempt_id}/recording") => (
+            EnterpriseFeature,
+            "PUT",
+            "/v1/interview-room/attempts/00000000-0000-4000-8000-000000000000/recording",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+        ) => (
+            EnterpriseUnit(UnitPermission::InterviewsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/{pa}/recorded-interviews/ai",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
+        ) => (
+            EnterpriseUnit(UnitPermission::InterviewsManage),
+            "POST",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/resend",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
+        ) => (
+            EnterpriseUnit(UnitPermission::InterviewsManage),
+            "POST",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/cancel",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/attempts",
+        ) => (
+            EnterpriseUnit(UnitPermission::InterviewsRead),
+            "GET",
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/attempts",
+            None,
+        ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
@@ -1837,7 +1911,9 @@ fn the_enterprise_operations_are_exactly_the_annotated_ones() {
             matches!(
                 requirement(method, path),
                 Some((
-                    Requirement::EnterpriseFeature | Requirement::EnterpriseOrganization(_),
+                    Requirement::EnterpriseFeature
+                        | Requirement::EnterpriseOrganization(_)
+                        | Requirement::EnterpriseUnit(_),
                     ..
                 ))
             )
@@ -2299,6 +2375,20 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     response.status == 403 && response.json()["code"] != "password-required";
                 assert_eq!(denied, !holds(permission), "{what}");
             }
+            Requirement::EnterpriseUnit(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    assert_eq!(response.status, 403, "{what}");
+                    let expected = if spec_matrix::user_holds_in(user.role, membership, permission)
+                    {
+                        "urn:talvoro:problem:enterprise-feature"
+                    } else {
+                        "urn:talvoro:problem:forbidden"
+                    };
+                    assert_eq!(response.json()["type"], expected, "{what}");
+                }
+            }
             Requirement::EnterpriseOrganization(permission) => {
                 assert_eq!(response.status, 403, "{what}");
                 let expected = if holds(permission) {
@@ -2547,7 +2637,9 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
         if response.status == 403
             && !matches!(
                 needs,
-                Requirement::EnterpriseOrganization(_) | Requirement::ScorecardSubmit
+                Requirement::EnterpriseOrganization(_)
+                    | Requirement::EnterpriseUnit(_)
+                    | Requirement::ScorecardSubmit
             )
         {
             assert_eq!(

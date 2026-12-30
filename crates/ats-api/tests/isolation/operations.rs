@@ -1250,11 +1250,18 @@ fn recorded_interview_plans(
 
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
     let verb = match (method, suffix) {
-        ("post", "applications/{application_id}/recorded-interviews/copilot") => "POST",
+        (
+            "post",
+            "applications/{application_id}/recorded-interviews/copilot"
+            | "applications/{application_id}/recorded-interviews/ai"
+            | "recorded-interviews/{interview_id}/resend"
+            | "recorded-interviews/{interview_id}/cancel",
+        ) => "POST",
         (
             "get",
             "applications/{application_id}/recorded-interviews"
             | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/attempts"
             | "recorded-interviews/{interview_id}/transcript"
             | "recorded-interviews/{interview_id}/recording",
         ) => "GET",
@@ -1282,13 +1289,23 @@ fn recorded_interview_plans(
         .into_iter()
         .map(|foreign| Plan::foreign(verb, uri(&foreign, target), None))
         .collect();
-    let permission = if verb == "DELETE" {
+    let disabled = suffix.ends_with("/ai")
+        || suffix.ends_with("/resend")
+        || suffix.ends_with("/cancel")
+        || suffix.ends_with("/attempts");
+    let permission = if suffix.ends_with("/attempts") {
+        UnitPermission::InterviewsRead
+    } else if disabled || verb == "DELETE" {
         UnitPermission::InterviewsManage
     } else {
         UnitPermission::InterviewsFeedbackWrite
     };
     let held = Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
-    let plan = if held { Plan::foreign } else { Plan::own };
+    let plan = if held && !disabled {
+        Plan::foreign
+    } else {
+        Plan::own
+    };
     plans.push(plan(verb, uri(&unit, target), None));
     plans.push(Plan::own(verb, uri(&unit, own), None));
     Some(plans)
@@ -1305,6 +1322,19 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if path == "/v1/interview-room" || path.starts_with("/v1/interview-room/") {
+        let verb = match method {
+            "get" => "GET",
+            "post" => "POST",
+            "put" => "PUT",
+            _ => return None,
+        };
+        return Some(vec![Plan::own(
+            verb,
+            path.replace("{attempt_id}", &target.recorded_interview.to_string()),
+            None,
+        )]);
+    }
     if let Some(plans) = recorded_interview_plans(method, path, own, caller, target) {
         return Some(plans);
     }
