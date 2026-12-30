@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
 import { useTranslation } from "react-i18next";
 
 import { FieldShell } from "@/components/forms/field-shell";
@@ -21,6 +23,7 @@ import { CANDIDATE_LOCALES } from "@/lib/candidates";
 import {
   type Draft,
   findSavedSequence,
+  refreshLibrary,
   type Scope,
   type Sequence,
   saveSequence,
@@ -51,6 +54,7 @@ export function SequenceEditor({
   canPreview: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const client = useQueryClient();
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState<Draft>(() =>
     initial
@@ -67,23 +71,31 @@ export function SequenceEditor({
     setSaved(result);
     setDraft(draftFor(result));
   }
+  function reconcile(rows: Sequence[]) {
+    const match = findSavedSequence(rows, saved, draft);
+    if (match) {
+      apply(match);
+      setReconciled(true);
+    }
+  }
+  const check = useMutation({
+    mutationFn: () => refreshLibrary(client, scope),
+    onSuccess: (library) => {
+      if (library) close();
+    },
+  });
   const write = useSourcingWrite(
     scope,
     (operation: "save" | "activate" | "archive") =>
       operation === "save" || !saved ? saveSequence(scope, saved, draft) : transition(scope, saved.id, operation),
     apply,
-    (rows) => {
-      const match = findSavedSequence(rows, saved, draft);
-      if (match) {
-        apply(match);
-        setReconciled(true);
-      }
-    },
+    reconcile,
   );
   const uncertain = isWriteOutcomeUnknown(write.error);
   const locked = write.isPending || (uncertain && !reconciled);
   function submit(operation: "save" | "activate" | "archive") {
     if (locked) return;
+    check.reset();
     setReconciled(false);
     write.mutate(operation);
   }
@@ -92,7 +104,7 @@ export function SequenceEditor({
   const steps = draft.steps;
   const replace = (next: Draft["steps"]) => setDraft({ ...draft, steps: ordered(next) });
   function requestClose() {
-    if (write.isPending) return;
+    if (write.isPending || check.isPending) return;
     if (dirty && !uncertain) setAction("discard");
     else close();
   }
@@ -173,9 +185,22 @@ export function SequenceEditor({
             </p>
           )}
           {uncertain && !reconciled && (
-            <Button type="button" variant="outline" onClick={close} data-testid="sourcing-check-library">
-              {t("sourcing.viewLibrary")}
-            </Button>
+            <>
+              {check.isError && (
+                <p role="alert" data-testid="sourcing-check-failed">
+                  {t("sourcing.loadFailed")}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={check.isPending}
+                onClick={() => check.mutate()}
+                data-testid="sourcing-check-library"
+              >
+                {t("sourcing.viewLibrary")}
+              </Button>
+            </>
           )}
           {!archived && (
             <div className="flex flex-wrap justify-end gap-2">

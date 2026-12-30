@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -8,7 +8,7 @@ import { Mail, MessageCircle, MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
-import { CandidateNotice } from "@/components/candidates/candidate-notice";
+import { CandidateNotice, RecordNoticeDialog } from "@/components/candidates/candidate-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -98,7 +98,9 @@ export function ProspectTable({
   canRecord: boolean;
 }) {
   const client = useQueryClient();
-  const refresh = () => void client.invalidateQueries({ queryKey: [...sourcingKey(scope), "prospects"] });
+  // Table cells remount when the list refreshes. Keep the recording dialog outside the cells.
+  const [recording, setRecording] = useState<Prospect["candidate"]>();
+  const refresh = () => client.invalidateQueries({ queryKey: [...sourcingKey(scope), "prospects"] });
   const { t } = useTranslation();
   const sentinel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -132,7 +134,7 @@ export function ProspectTable({
             <CandidateNotice
               candidate={{ ...candidate, business_unit_id: scope.business_unit_id }}
               canManage={canRecord && !candidate.anonymized}
-              onRefresh={refresh}
+              onRecord={() => setRecording(candidate)}
             />
           </div>
         </div>
@@ -208,6 +210,13 @@ export function ProspectTable({
           ))}
         </TableBody>
       </Table>
+      {recording && canRecord && (
+        <RecordNoticeDialog
+          candidate={{ ...recording, business_unit_id: scope.business_unit_id }}
+          onRefresh={refresh}
+          onClose={() => setRecording(undefined)}
+        />
+      )}
       {more && (
         <Button ref={sentinel} onClick={load} data-testid="sourcing-more" variant="outline">
           {t("sourcing.more")}

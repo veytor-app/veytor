@@ -44,7 +44,7 @@ export function SourcingPage({
   const library = useQuery({ queryKey: sequencesKey(scope), queryFn: ({ signal }) => sequences(scope, signal) });
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<Sequence | null>();
-  const error = job.error ?? list.error ?? library.error;
+  const error = job.error ?? list.error ?? (library.data ? null : library.error);
   if (isApiError(error) && error.status === 404) return <NotFoundContent />;
   if (error)
     return (
@@ -97,7 +97,12 @@ export function SourcingPage({
           display={(item) => t(`sourcing.${item}`)}
         />
         {manage && (
-          <Button variant="outline" data-testid="sourcing-new" onClick={() => setEditing(null)}>
+          <Button
+            variant="outline"
+            disabled={library.isError}
+            data-testid="sourcing-new"
+            onClick={() => setEditing(null)}
+          >
             {t("sourcing.new")}
           </Button>
         )}
@@ -127,22 +132,34 @@ export function SourcingPage({
       )}
       <section className="bg-card shadow-card grid gap-3 rounded-xl border p-5">
         <h2 className="font-display font-semibold">{t("sourcing.sequences")}</h2>
-        {library.data.items.length === 0 && <p className="text-muted-foreground">{t("sourcing.noSequences")}</p>}
-        {library.data.items.map((sequence) => (
-          <div
-            key={sequence.id}
-            className="flex flex-wrap items-center gap-3 border-t pt-3"
-            data-testid={`sourcing-sequence-${sequence.id}`}
-          >
-            <span className="wrap-anywhere">{sequence.name}</span>
-            <Badge variant="outline">{t(`sourcing.${sequence.status}`)}</Badge>
-            {manage && sequence.status !== "archived" && (
-              <Button size="xs" variant="outline" data-testid="sourcing-edit" onClick={() => setEditing(sequence)}>
-                {t("sourcing.edit")}
-              </Button>
-            )}
-          </div>
-        ))}
+        {library.isError && (
+          <QueryError
+            testId="sourcing-library-error"
+            error={library.error}
+            message={t("sourcing.loadFailed")}
+            retryLabel={t("jobs.retry")}
+            onRetry={() => void library.refetch()}
+          />
+        )}
+        {!library.isError && library.data.items.length === 0 && (
+          <p className="text-muted-foreground">{t("sourcing.noSequences")}</p>
+        )}
+        {!library.isError &&
+          library.data.items.map((sequence) => (
+            <div
+              key={sequence.id}
+              className="flex flex-wrap items-center gap-3 border-t pt-3"
+              data-testid={`sourcing-sequence-${sequence.id}`}
+            >
+              <span className="wrap-anywhere">{sequence.name}</span>
+              <Badge variant="outline">{t(`sourcing.${sequence.status}`)}</Badge>
+              {manage && sequence.status !== "archived" && (
+                <Button size="xs" variant="outline" data-testid="sourcing-edit" onClick={() => setEditing(sequence)}>
+                  {t("sourcing.edit")}
+                </Button>
+              )}
+            </div>
+          ))}
       </section>
       {importing && canImport && (
         <ImportDialog

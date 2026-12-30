@@ -1,5 +1,6 @@
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
+import { holdRequest } from "./support/held-request";
 import { chooseLocale } from "./support/locale";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs } from "./support/team-api";
@@ -142,14 +143,6 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await expect(phoneRow.getByTestId("candidate-notice-due")).toContainText(app.t("candidates.notice.overdue"));
     await expect(byId(`row-${alex.id}`).getByTestId("candidate-notice")).toHaveCount(0);
     await page.unroute(isProspectList);
-    const row = byId(`row-${another.id}`);
-    await expect(row.getByTestId("candidate-notice-reason")).toHaveText(app.t("candidates.notice.reasons.no_address"));
-    await expect(row.getByTestId("candidate-notice-record")).toBeVisible();
-    await row.getByTestId("candidate-notice-record").click();
-    await page.getByTestId("field-candidate-notice-method").click();
-    await page.getByTestId("candidate-notice-method-in_person").click();
-    await page.getByTestId("candidate-notice-submit").click();
-    await expect(row.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
     const library = `${job.url}/outreach-sequences`;
     const dropAfterCommit = async (endpoint: string, status: number) => {
       app.monitor.expectFailedRequest(endpoint);
@@ -164,6 +157,37 @@ test("source prospects, explain substitutions and activate a sequence", async ({
         { times: 1 },
       );
     };
+    const row = byId(`row-${another.id}`);
+    await expect(row.getByTestId("candidate-notice-reason")).toHaveText(app.t("candidates.notice.reasons.no_address"));
+    await expect(row.getByTestId("candidate-notice-record")).toBeVisible();
+    await row.getByTestId("candidate-notice-record").click();
+    await page.getByTestId("field-candidate-notice-method").click();
+    await page.getByTestId("candidate-notice-method-in_person").click();
+    const detail = `${candidates}/${another.candidate.id}`;
+    const date = page.getByTestId("field-candidate-notice-date");
+    const givenOn = await date.inputValue();
+    const submitNotice = page.getByTestId("candidate-notice-submit");
+    const reread = await holdRequest(page, detail, (_, method) => method === "GET");
+    await dropAfterCommit(`${detail}/privacy-notice`, 200);
+    await submitNotice.click();
+    await reread.answered;
+    try {
+      await expect(submitNotice).toBeDisabled();
+      await expect(date).toHaveValue(givenOn);
+      await expect(page.getByTestId("field-candidate-notice-method")).toHaveText(
+        app.t("candidates.notice.methods.in_person"),
+      );
+    } finally {
+      await reread.release();
+    }
+    await expect(row.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
+    await expect(page.getByTestId("candidate-notice-error")).toHaveText(app.t("candidates.writeOutcomeUnknown"));
+    await expect(page.getByTestId("candidate-notice-recovery-status")).toHaveText(
+      app.t("candidates.notice.statuses.recorded"),
+    );
+    await expect(submitNotice).toBeDisabled();
+    await page.getByTestId("candidate-notice-cancel").click();
+    await expect(row.getByTestId("candidate-notice-record")).toHaveCount(0);
     await click("new");
     await fill("name", "Unconfirmed");
     await fill("subject-0", "Hello");
@@ -191,9 +215,25 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await fill("subject-1", "Follow up");
     await fill("body-1", "About {job_title}");
     await capture("editor");
+    const failLibraryRead = async () => {
+      app.monitor.expectFailedRequest(library);
+      await page.route(library, (route) => route.abort("connectionclosed"), { times: 1 });
+    };
+    await failLibraryRead();
     await dropAfterCommit(library, 201);
     await click("save");
-    await expect(byId("write-error")).toHaveText(app.t("sourcing.reconciled"));
+    await expect(byId("write-error")).toHaveText(app.t("sourcing.checkLibrary"));
+    await expect(byId("save")).toBeDisabled();
+    await failLibraryRead();
+    await click("check-library");
+    await expect(byId("check-failed")).toBeVisible();
+    await expect(byId("write-error")).toHaveText(app.t("sourcing.checkLibrary"));
+    await expect(byId("save")).toBeDisabled();
+    await click("check-library");
+    await expect(byId("editor")).toHaveCount(0);
+    await expect(byId("edit")).toHaveCount(1);
+    await click("edit");
+    await expect(byId("name")).toHaveValue("Engineering");
     await expect(byId("save")).toBeDisabled();
     await expect(byId("activate")).toBeVisible();
     await click("prospect");

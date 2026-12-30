@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient, isWriteOutcomeUnknown } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
@@ -87,6 +87,21 @@ export function preview(scope: Scope, id: string, prospect_id: string, signal: A
   });
 }
 
+export async function refreshLibrary(client: QueryClient, scope: Scope) {
+  const current = bindToIdentity();
+  const key = sequencesKey(scope);
+  await current(() => client.cancelQueries({ queryKey: key }));
+  return current(() =>
+    client.fetchQuery({
+      queryKey: key,
+      queryFn: ({ signal }) => sequences(scope, signal),
+      staleTime: 0,
+      networkMode: "always",
+      retry: false,
+    }),
+  );
+}
+
 export function useSourcingWrite<T, R>(
   scope: Scope,
   send: (input: T) => Promise<R>,
@@ -103,25 +118,14 @@ export function useSourcingWrite<T, R>(
         current(() => onSaved(result));
       } catch (error) {
         if (onUnknown && isWriteOutcomeUnknown(error)) {
-          const key = sequencesKey(scope);
-          await current(() => client.cancelQueries({ queryKey: key }));
-          const library = await current(() =>
-            client
-              .fetchQuery({
-                queryKey: key,
-                queryFn: ({ signal }) => sequences(scope, signal),
-                staleTime: 0,
-                networkMode: "always",
-                retry: false,
-              })
-              .catch(() => undefined),
-          );
+          const library = await current(() => refreshLibrary(client, scope).catch(() => undefined));
           if (library) current(() => onUnknown(library.items));
+        } else {
+          current(() => void client.invalidateQueries({ queryKey: sourcingKey(scope) }));
         }
         throw error;
-      } finally {
-        current(() => void client.invalidateQueries({ queryKey: sourcingKey(scope) }));
       }
+      current(() => void client.invalidateQueries({ queryKey: sourcingKey(scope) }));
     },
   });
 }
