@@ -216,6 +216,7 @@ pub struct Sequence {
     pub name: String,
     pub locale: String,
     pub steps: Vec<Step>,
+    pub findings: Vec<serde_json::Value>,
     pub status: SequenceStatus,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -228,6 +229,9 @@ fn read_sequence(row: PgRow) -> Result<Sequence, DbError> {
         name: row.try_get("name")?,
         locale: row.try_get("locale")?,
         steps: row.try_get::<Json<Vec<Step>>, _>("steps")?.0,
+        findings: row
+            .try_get::<Json<Vec<serde_json::Value>>, _>("findings")?
+            .0,
         status: serde_json::from_value(row.try_get("status")?)
             .map_err(|e| DbError::Query(Box::new(e)))?,
         created_at: from_micros(row.try_get("created_at")?),
@@ -242,11 +246,11 @@ pub async fn sequence(
     lock: bool,
 ) -> Result<Option<Sequence>, DbError> {
     let sql = if lock {
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+        "SELECT id, job_id, name, locale, steps, findings, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
                 (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 FOR UPDATE"
     } else {
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+        "SELECT id, job_id, name, locale, steps, findings, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
                 (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3"
     };
@@ -266,7 +270,7 @@ pub async fn sequences(
     job: JobId,
 ) -> Result<Vec<Sequence>, DbError> {
     sqlx::query(&tenant_sql(
-        "SELECT id, job_id, name, locale, steps, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
+        "SELECT id, job_id, name, locale, steps, findings, to_jsonb(status) AS status, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at,
                 (extract(epoch FROM updated_at) * 1000000)::bigint AS updated_at
          FROM outreach_sequences WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3
          ORDER BY created_at DESC, id DESC"))
@@ -281,10 +285,10 @@ pub async fn create_sequence(
     by: CreatedBy,
 ) -> Result<(), DbError> {
     sqlx::query(
-        "INSERT INTO outreach_sequences (organization_id, business_unit_id, job_id, id, name, locale, steps, status, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8::jsonb, to_timestamp($9::float8 / 1000000), to_timestamp($9::float8 / 1000000))")
+        "INSERT INTO outreach_sequences (organization_id, business_unit_id, job_id, id, name, locale, steps, findings, status, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9::jsonb, to_timestamp($10::float8 / 1000000), to_timestamp($10::float8 / 1000000))")
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(sequence.job.as_uuid()).bind(sequence.id.as_uuid())
-        .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(by.to_json()).bind(micros(sequence.created_at))
+        .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(Json(&sequence.findings)).bind(by.to_json()).bind(micros(sequence.created_at))
         .execute(tx.conn()).await?;
     Ok(())
 }
@@ -295,11 +299,11 @@ pub async fn save_sequence(
     sequence: &Sequence,
 ) -> Result<(), DbError> {
     let result = sqlx::query(&tenant_sql(
-        "UPDATE outreach_sequences SET name = $4, locale = $5, steps = $6, status = $7,
-                updated_at = to_timestamp($8::float8 / 1000000)
+        "UPDATE outreach_sequences SET name = $4, locale = $5, steps = $6, findings = $7, status = $8,
+                updated_at = to_timestamp($9::float8 / 1000000)
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status <> 'archived'"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(sequence.id.as_uuid())
-        .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(sequence.status.as_str()).bind(micros(sequence.updated_at))
+        .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(Json(&sequence.findings)).bind(sequence.status.as_str()).bind(micros(sequence.updated_at))
         .execute(tx.conn()).await?;
     if result.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound.into());

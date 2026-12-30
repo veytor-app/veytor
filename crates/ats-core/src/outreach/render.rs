@@ -1,34 +1,3 @@
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    proptest! {
-        #[test]
-        fn outreach_facts_are_literal_and_never_reparsed(name in ".{1,200}") {
-            let facts = Facts { full_name: &name, ..Default::default() };
-            let rendered = render("Hello {full_name}", &facts).unwrap();
-            prop_assert_eq!(rendered.text, format!("Hello {name}"));
-            prop_assert_eq!(rendered.facts_used, ["full_name"]);
-        }
-    }
-
-    #[test]
-    fn outreach_fallback_and_missing_facts_are_distinct() {
-        let rendered = render(
-            "{first_name} at {current_company|your team}: {skill}",
-            &Facts {
-                full_name: "Ada Lovelace",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(rendered.text, "Ada at your team: {skill}");
-        assert_eq!(rendered.facts_used, ["first_name", "fallback"]);
-        assert_eq!(rendered.missing_facts, ["skill"]);
-    }
-}
-
 /// A single pass over the original template. Inserted values are never parsed.
 #[derive(Default)]
 pub struct Facts<'a> {
@@ -42,10 +11,16 @@ pub struct Facts<'a> {
     pub sender_name: &'a str,
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FactUse {
+    pub placeholder: String,
+    pub fact: String,
+}
+
 #[derive(Default)]
 pub struct Rendered {
-    pub text: String,
-    pub facts_used: Vec<String>,
+    pub text: Option<String>,
+    pub facts_used: Vec<FactUse>,
     pub missing_facts: Vec<String>,
 }
 
@@ -54,7 +29,8 @@ fn maximum(name: &str) -> Option<usize> {
         "first_name" | "full_name" | "headline" | "job_title" => 200,
         "current_title" | "current_company" => 120,
         "skill" => 60,
-        "organization_name" | "sender_name" => 200,
+        "organization_name" => 120,
+        "sender_name" => 200,
         _ => return None,
     })
 }
@@ -118,21 +94,42 @@ pub fn max_length(text: &str) -> Option<usize> {
 }
 
 /// Include the longest locale, the two display names, the privacy mailbox and the public link.
-pub fn sms_footer_bound() -> usize {
+pub fn sms_footer_bound(origin: &str) -> usize {
+    let notice = origin.chars().count() + "/outreach/notice#token=".len() + 66;
     crate::country_packs::outreach::PACKS
         .iter()
         .flat_map(|p| p.sms)
-        .map(|footer| footer.chars().count() + 200 + 200 + 40 + 254 + 256 + 2)
+        .map(|footer| {
+            let mut length = 2; // Blank line between the body and footer.
+            for part in footer.split_inclusive('}') {
+                match part.split_once('{') {
+                    Some((literal, slot)) => {
+                        length += literal.chars().count()
+                            + match slot {
+                                "organization_name}" => 120,
+                                "job_title}" => 200,
+                                "source_label}" => 40,
+                                "privacy_contact}" => 254,
+                                "notice_link}" => notice,
+                                _ => unreachable!("unknown SMS footer placeholder"),
+                            };
+                    }
+                    None => length += part.chars().count(),
+                }
+            }
+            length
+        })
         .max()
         .unwrap_or_default()
 }
 
 pub fn render(text: &str, facts: &Facts<'_>) -> Option<Rendered> {
     let mut result = Rendered::default();
+    let mut output = String::new();
     visit(text, |token| {
         let (name, fallback) = match token {
             Token::Literal(s) => {
-                result.text.push_str(s);
+                output.push_str(s);
                 return;
             }
             Token::Fact(name, fallback) => (name, fallback),
@@ -153,18 +150,92 @@ pub fn render(text: &str, facts: &Facts<'_>) -> Option<Rendered> {
             "sender_name" => facts.sender_name,
             _ => unreachable!("validated placeholder"),
         };
-        if !value.trim().is_empty() {
-            result.text.push_str(value);
-            result.facts_used.push(name.to_owned());
+        let fact = if !value.trim().is_empty() {
+            output.push_str(value);
+            match name {
+                "first_name" => "full_name",
+                "skill" => "skills",
+                _ => name,
+            }
         } else if let Some(fallback) = fallback {
-            result.text.push_str(fallback);
-            result.facts_used.push("fallback".to_owned());
+            output.push_str(fallback);
+            "fallback"
         } else {
             result.missing_facts.push(name.to_owned());
-            result.text.push('{');
-            result.text.push_str(name);
-            result.text.push('}');
-        }
+            return;
+        };
+        result.facts_used.push(FactUse {
+            placeholder: name.to_owned(),
+            fact: fact.to_owned(),
+        });
     })?;
+    result.text = result.missing_facts.is_empty().then_some(output);
     Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn outreach_facts_are_literal_and_never_reparsed(
+            name in prop_oneof![Just(String::new()), Just("{skill}".to_owned()), ".{1,200}"],
+            skill in prop_oneof![Just(String::new()), Just("{full_name}".to_owned()), ".{1,60}"],
+            parts in prop::collection::vec(("[a-z ]{0,12}", 0..4u8), 1..12),
+        ) {
+            let facts = Facts { full_name: &name, skill: &skill, ..Default::default() };
+            let mut template = String::new();
+            let mut expected = String::new();
+            let mut missing = Vec::new();
+            for (literal, slot) in parts {
+                template.push_str(&literal);
+                expected.push_str(&literal);
+                let (key, value) = match slot {
+                    0 => ("full_name", name.as_str()),
+                    1 => ("skill", skill.as_str()),
+                    2 => ("first_name", name.split_whitespace().next().unwrap_or_default()),
+                    _ => ("headline", ""),
+                };
+                template.push_str(&format!("{{{key}}}"));
+                if value.trim().is_empty() {
+                    missing.push(key);
+                } else {
+                    expected.push_str(value);
+                }
+            }
+            let rendered = render(&template, &facts).unwrap();
+            prop_assert_eq!(rendered.missing_facts, missing.clone());
+            prop_assert_eq!(rendered.text, missing.is_empty().then_some(expected));
+        }
+    }
+
+    #[test]
+    fn outreach_fallback_and_missing_facts_are_distinct() {
+        let rendered = render(
+            "{first_name} at {current_company|your team}: {skill}",
+            &Facts {
+                full_name: "Ada Lovelace",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rendered.text, None);
+        assert_eq!(
+            serde_json::to_value(rendered.facts_used).unwrap(),
+            serde_json::json!([
+                {"placeholder":"first_name","fact":"full_name"},
+                {"placeholder":"current_company","fact":"fallback"}
+            ])
+        );
+        assert_eq!(rendered.missing_facts, ["skill"]);
+    }
+
+    #[test]
+    fn outreach_sms_bounds_count_the_origin_and_substitutions_once() {
+        let origin = "https://ats.example.com";
+        assert_eq!(sms_footer_bound(origin), 806);
+        assert_eq!(sms_footer_bound("https://ats.example.com:8443"), 811);
+    }
 }

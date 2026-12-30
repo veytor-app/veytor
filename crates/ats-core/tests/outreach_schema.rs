@@ -1,6 +1,39 @@
 use ats_core::{db, testing::TestDatabase};
 
 #[tokio::test]
+async fn outreach_whatsapp_steps_require_a_readable_template() {
+    use serde_json::json;
+
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let valid = json!({"name":"intro","language":"en_US","parameters":["{first_name}"]});
+    for (template, expected) in [
+        (json!({}), false),
+        (json!({"name":"intro","language":"en_US"}), false),
+        (
+            json!({"name":"intro","language":"en_US","parameters":[42]}),
+            false,
+        ),
+        (json!({"name":"","language":"en_US","parameters":[]}), false),
+        (
+            json!({"name":"intro","language":"en_US","parameters":[],"extra":true}),
+            false,
+        ),
+        (valid, true),
+    ] {
+        let steps = json!([{"id":uuid::Uuid::new_v4(),"wait_days":0,"channel":"whatsapp",
+            "whatsapp_template":template}]);
+        let accepted: bool = sqlx::query_scalar("SELECT outreach_steps_valid($1)")
+            .bind(&steps)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(accepted, expected, "{template}");
+    }
+}
+
+#[tokio::test]
 async fn outreach_tables_force_tenant_isolation() {
     let db = TestDatabase::create().await;
     let pool = db::connect(&db.settings()).await.unwrap();

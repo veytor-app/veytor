@@ -1018,6 +1018,62 @@ fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
 
 /// One previewed batch with a row in every unit. The row of the first unit merges into the
 /// pipeline candidate, so the batch also holds its `import_batch_candidates` entry.
+// Use the pipeline fixture's stable IDs in these separate tables so the request
+// builder can address real rows even when the generated candidate list is empty.
+async fn seed_outreach(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    let unit = tenant.open_job.unit;
+    let candidate = tenant.pipeline.candidate_id;
+    let job = tenant.open_job.id;
+    let actor = ats_core::repo::candidates::CreatedBy::User(tenant.users[0].id);
+    let now = jiff::Timestamp::now();
+    ats_core::repo::outreach::save_profile(
+        &mut tx,
+        unit,
+        candidate,
+        ats_core::repo::outreach::ProfileWrite {
+            facts: &ats_core::repo::outreach::Facts::default(),
+            basis: None,
+            due_at: None,
+            by: actor,
+            at: now,
+        },
+    )
+    .await
+    .unwrap();
+    ats_core::testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO job_prospects (organization_id, business_unit_id, id, job_id, candidate_id, status, created_by, created_at, updated_at)
+         VALUES ('{}','{unit}','{}','{job}','{candidate}','sourced','{}',now(),now())",
+        tenant.id, tenant.pipeline.application_id, json!({"kind":"user","id":tenant.users[0].id})
+    )).await;
+    ats_core::repo::outreach::create_sequence(
+        &mut tx,
+        unit,
+        &ats_core::repo::outreach::Sequence {
+            id: ats_core::ids::OutreachSequenceId::from_uuid(tenant.pipeline.transition_id),
+            job,
+            name: "Introduction".into(),
+            locale: "en-US".into(),
+            status: ats_core::outreach::SequenceStatus::Draft,
+            steps: vec![ats_core::outreach::Step {
+                id: ats_core::ids::OutreachStepId::new(),
+                channel: ats_core::outreach::Channel::Email,
+                wait_days: 0,
+                subject: Some("Hello".into()),
+                body: Some("Hello".into()),
+                whatsapp_template: None,
+            }],
+            findings: vec![],
+            created_at: now,
+            updated_at: now,
+        },
+        actor,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn seed_imports(pool: &sqlx::PgPool, tenant: &Tenant) {
     let now = jiff::Timestamp::now();
     for (index, unit) in tenant.units.iter().enumerate() {
@@ -1569,40 +1625,56 @@ fn plans(
         ),
         ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => outreach_foreign(
             "POST",
-            &"/crm/import-profile"
-                .replace("{prospect_id}", &target.id.to_string())
-                .replace("{sequence_id}", &target.id.to_string()),
+            "/crm/import-profile",
             Some(
                 json!({"job_id":target.open_job.id.to_string(),"full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
             ),
         ),
-        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => per_job(
-            "POST",
-            "/prospects",
-            Some(json!({"candidate_id":target.id.to_string()})),
-        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => {
+            let body = Some(json!({"candidate_id":target.pipeline.candidate_id}));
+            let mut probes = per_job("POST", "/prospects", body.clone());
+            if readable_unit(own, caller) == Some(own.open_job.unit) {
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/prospects",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    body,
+                ));
+            }
+            probes
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => {
             per_job("GET", "/prospects", None)
         }
         ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss") => {
             outreach_foreign(
                 "POST",
-                &"/prospects/{prospect_id}/dismiss"
-                    .replace("{prospect_id}", &target.id.to_string())
-                    .replace("{sequence_id}", &target.id.to_string()),
+                &format!("/prospects/{}/dismiss", target.pipeline.application_id),
                 None,
             )
         }
         (
             "get",
             "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
-        ) => per_candidate("GET", "/sourcing-profile", None),
+        ) => outreach_foreign(
+            "GET",
+            &format!(
+                "/candidates/{}/sourcing-profile",
+                target.pipeline.candidate_id
+            ),
+            None,
+        ),
         (
             "put",
             "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
-        ) => per_candidate(
+        ) => outreach_foreign(
             "PUT",
-            "/sourcing-profile",
+            &format!(
+                "/candidates/{}/sourcing-profile",
+                target.pipeline.candidate_id
+            ),
             Some(json!({"headline":"Engineer"})),
         ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => {
@@ -1620,18 +1692,14 @@ fn plans(
         ("get", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
             outreach_foreign(
                 "GET",
-                &"/outreach-sequences/{sequence_id}"
-                    .replace("{prospect_id}", &target.id.to_string())
-                    .replace("{sequence_id}", &target.id.to_string()),
+                &format!("/outreach-sequences/{}", target.pipeline.transition_id),
                 None,
             )
         }
         ("patch", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
             outreach_foreign(
                 "PATCH",
-                &"/outreach-sequences/{sequence_id}"
-                    .replace("{prospect_id}", &target.id.to_string())
-                    .replace("{sequence_id}", &target.id.to_string()),
+                &format!("/outreach-sequences/{}", target.pipeline.transition_id),
                 Some(json!({"name":"Updated"})),
             )
         }
@@ -1640,9 +1708,10 @@ fn plans(
             "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate",
         ) => outreach_foreign(
             "POST",
-            &"/outreach-sequences/{sequence_id}/activate"
-                .replace("{prospect_id}", &target.id.to_string())
-                .replace("{sequence_id}", &target.id.to_string()),
+            &format!(
+                "/outreach-sequences/{}/activate",
+                target.pipeline.transition_id
+            ),
             None,
         ),
         (
@@ -1650,21 +1719,45 @@ fn plans(
             "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive",
         ) => outreach_foreign(
             "POST",
-            &"/outreach-sequences/{sequence_id}/archive"
-                .replace("{prospect_id}", &target.id.to_string())
-                .replace("{sequence_id}", &target.id.to_string()),
+            &format!(
+                "/outreach-sequences/{}/archive",
+                target.pipeline.transition_id
+            ),
             None,
         ),
         (
             "post",
             "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview",
-        ) => outreach_foreign(
-            "POST",
-            &"/outreach-sequences/{sequence_id}/preview"
-                .replace("{prospect_id}", &target.id.to_string())
-                .replace("{sequence_id}", &target.id.to_string()),
-            Some(json!({"prospect_id":target.id.to_string()})),
-        ),
+        ) => {
+            let body = Some(json!({"prospect_id":target.pipeline.application_id}));
+            let mut probes = outreach_foreign(
+                "POST",
+                &format!(
+                    "/outreach-sequences/{}/preview",
+                    target.pipeline.transition_id
+                ),
+                body.clone(),
+            );
+            if readable_unit(own, caller) == Some(own.open_job.unit) {
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/outreach-sequences/{}/preview",
+                        own.open_job.unit, own.pipeline.transition_id
+                    ),
+                    body,
+                ));
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/outreach-sequences/{}/preview",
+                        own.open_job.unit, target.pipeline.transition_id
+                    ),
+                    Some(json!({"prospect_id":own.pipeline.application_id})),
+                ));
+            }
+            probes
+        }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
         }
@@ -3015,6 +3108,7 @@ async fn run_case(
         .await;
         store_webhooks(&app.pool, tenant).await;
         seed_imports(&app.pool, tenant).await;
+        seed_outreach(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {

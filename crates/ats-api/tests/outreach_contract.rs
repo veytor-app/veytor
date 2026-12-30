@@ -32,6 +32,489 @@ use fast_apply::open_job;
 use serde_json::json;
 
 #[tokio::test]
+async fn outreach_never_crosses_tenants_with_a_valid_local_job_or_sequence() {
+    let app = AuthApp::new().await;
+    let own = open_job(&app, "own-outreach").await;
+    let other = open_job(&app, "foreign-outreach").await;
+    let mut ids = Vec::new();
+    for opened in [&own, &other] {
+        let root = format!("/v1/business-units/{}", opened.unit);
+        let profile = call(&app.router, "POST", &format!("{root}/crm/import-profile"), &opened.owner,
+            Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com","headline":"Private headline"}))).await;
+        assert_eq!(profile.status, 201, "{}", profile.text);
+        let sequence = call(&app.router, "POST", &format!("{root}/jobs/{}/outreach-sequences", opened.job), &opened.owner,
+            Some(json!({"name":"Introduction","locale":"en-US","steps":[{"channel":"email","subject":"Hello","body":"Hello {first_name}","wait_days":0}]}))).await;
+        assert_eq!(sequence.status, 201, "{}", sequence.text);
+        let profile = profile.json();
+        ids.push((
+            profile["candidate_id"].as_str().unwrap().to_owned(),
+            profile["prospect"]["id"].as_str().unwrap().to_owned(),
+            sequence.json()["id"].as_str().unwrap().to_owned(),
+        ));
+    }
+    let root = format!("/v1/business-units/{}", own.unit);
+    let (candidate, prospect, sequence) = &ids[1];
+    let digest = ats_core::testing::TenantDigest::new(&app.pool).await;
+    let before = digest.read(&app.pool).await;
+    for (method, path, body) in [
+        (
+            "POST",
+            format!("{root}/jobs/{}/prospects", own.job),
+            Some(json!({"candidate_id":candidate})),
+        ),
+        (
+            "PUT",
+            format!("{root}/candidates/{candidate}/sourcing-profile"),
+            Some(json!({"headline":"Changed"})),
+        ),
+        ("POST", format!("{root}/prospects/{prospect}/dismiss"), None),
+        (
+            "PATCH",
+            format!("{root}/outreach-sequences/{sequence}"),
+            Some(json!({"name":"Changed"})),
+        ),
+        (
+            "POST",
+            format!("{root}/outreach-sequences/{}/preview", ids[0].2),
+            Some(json!({"prospect_id":prospect})),
+        ),
+        (
+            "POST",
+            format!("{root}/outreach-sequences/{sequence}/preview"),
+            Some(json!({"prospect_id":ids[0].1})),
+        ),
+    ] {
+        let result = call(&app.router, method, &path, &own.owner, body).await;
+        assert_eq!(result.status, 404, "{} {}", path, result.text);
+        assert!(!result.text.contains("Private headline"));
+    }
+    assert_eq!(digest.read(&app.pool).await, before);
+}
+
+#[tokio::test]
+async fn outreach_sms_limit_and_missing_fields_in_preview() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sourcing-sms").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/jobs/{}/outreach-sequences", opened.job);
+    let limit = 1600 - 806 - (common::ORIGIN.len() - "https://ats.example.com".len());
+    for (size, expected) in [(600, 201), (limit, 201), (limit + 1, 422)] {
+        let response = call(&app.router, "POST", &path, &opened.owner, Some(json!({
+            "name":"SMS","locale":"en-US","steps":[{"channel":"sms","wait_days":0,"body":"a".repeat(size)}]
+        }))).await;
+        assert_eq!(response.status, expected, "{}", response.text);
+        if expected == 422 {
+            assert_eq!(response.json()["errors"][0]["pointer"], "/steps/0/body");
+        }
+    }
+    let sequence = call(&app.router, "POST", &path, &opened.owner, Some(json!({
+        "name":"Missing","locale":"pt-BR","steps":[
+            {"channel":"email","wait_days":0,"subject":"Hello {first_name}","body":"About {skill}"},
+            {"channel":"sms","wait_days":1,"body":"Hello {first_name}"}
+        ]
+    }))).await;
+    assert_eq!(sequence.status, 201, "{}", sequence.text);
+    let id = sequence.json()["id"].as_str().unwrap().to_owned();
+    let prospect = call(&app.router,"POST",&format!("{root}/crm/import-profile"),&opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada","email":"ada@example.com","source_label":"event"}))).await;
+    assert_eq!(prospect.status, 201, "{}", prospect.text);
+    let before = ats_core::testing::snapshot(&app.pool, "audit_logs").await;
+    let response = call(
+        &app.router,
+        "POST",
+        &format!("{root}/outreach-sequences/{id}/preview"),
+        &opened.owner,
+        Some(json!({"prospect_id":prospect.json()["prospect"]["id"]})),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let preview = response.json();
+    let step = &preview["steps"][0];
+    assert_eq!(step["subject"], "Hello Ada");
+    assert!(step["body"].is_null());
+    assert_eq!(step["missing_facts"], json!(["skill"]));
+    assert_eq!(step["footer_included"], false);
+    let sms = preview["steps"][1]["body"].as_str().unwrap();
+    assert!(sms.contains("Fonte: evento."));
+    assert!(sms.contains(&format!("{}/privacy/sourcing-sms", common::ORIGIN)));
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "audit_logs").await,
+        before
+    );
+}
+
+#[tokio::test]
+async fn outreach_pages_tied_prospects_and_dismisses_only_the_selected_row() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sourcing-pagination").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/jobs/{}/prospects", opened.job);
+    for n in 0..51 {
+        let candidate = ats_core::testing::insert_candidate(
+            &app.pool,
+            opened.organization,
+            opened.unit,
+            ats_core::ids::UserId::new(),
+            "Ada Lovelace",
+            &format!("ada{n}@example.com"),
+            common::start_time(),
+        )
+        .await;
+        let added = call(
+            &app.router,
+            "POST",
+            &path,
+            &opened.owner,
+            Some(json!({"candidate_id":candidate})),
+        )
+        .await;
+        assert_eq!(added.status, 201, "{}", added.text);
+    }
+    let page = call(&app.router, "GET", &path, &opened.owner, None)
+        .await
+        .json();
+    let first = page["items"].as_array().unwrap();
+    assert_eq!(first.len(), 50);
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = call(
+        &app.router,
+        "GET",
+        &format!("{path}?cursor={cursor}"),
+        &opened.owner,
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(next["items"].as_array().unwrap().len(), 1);
+    let last = &next["items"][0];
+    assert_eq!(first[0]["created_at"], last["created_at"]);
+    assert!(first.iter().all(|row| row["id"] != last["id"]));
+    assert!(next["next_cursor"].is_null());
+    let dismiss = format!("{root}/prospects/{}/dismiss", last["id"].as_str().unwrap());
+    let dismissed = call(&app.router, "POST", &dismiss, &opened.owner, None).await;
+    assert_eq!(dismissed.status, 200);
+    assert_eq!(dismissed.json()["status"], "dismissed");
+    let sourced = call(
+        &app.router,
+        "GET",
+        &format!("{path}?status=sourced"),
+        &opened.owner,
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(sourced["items"], page["items"]);
+    assert!(sourced["next_cursor"].is_null());
+}
+
+#[tokio::test]
+async fn outreach_guardrail_keeps_the_warning_snapshot_across_job_language_changes() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sourcing-warning").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let uri = format!("{root}/jobs/{}/outreach-sequences", opened.job);
+    for (language, blocked, warning) in [
+        ("en-US", "men only", "young, energetic digital natives"),
+        ("pt-BR", "somente homens", "nativos digitais"),
+    ] {
+        let set_language = |value: &str| {
+            format!(
+                "UPDATE jobs SET language = '{value}' WHERE organization_id = '{}' AND id = '{}'",
+                opened.organization, opened.job
+            )
+        };
+        ats_core::testing::system_execute(&app.pool, &set_language(language)).await;
+        let request = |body: &str| {
+            json!({"name":"Introduction","locale":language,
+            "steps":[{"channel":"email","subject":"Hello","body":body,"wait_days":0}]})
+        };
+        let before = ats_core::testing::snapshot(&app.pool, "outreach_sequences").await;
+        let blocked = call(
+            &app.router,
+            "POST",
+            &uri,
+            &opened.owner,
+            Some(request(blocked)),
+        )
+        .await;
+        assert_eq!(blocked.status, 422, "{}", blocked.text);
+        assert_eq!(blocked.json()["errors"][0]["pointer"], "/steps/0/body");
+        assert_eq!(
+            blocked.json()["errors"][0]["code"],
+            "compliance.generic.sex.preference"
+        );
+        assert_eq!(
+            ats_core::testing::snapshot(&app.pool, "outreach_sequences").await,
+            before
+        );
+        let saved = call(
+            &app.router,
+            "POST",
+            &uri,
+            &opened.owner,
+            Some(request(warning)),
+        )
+        .await;
+        assert_eq!(saved.status, 201, "{}", saved.text);
+        let saved = saved.json();
+        assert!(
+            saved["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["rule_id"] == "generic.age.digital_native")
+        );
+        let path = format!(
+            "{root}/outreach-sequences/{}",
+            saved["id"].as_str().unwrap()
+        );
+        ats_core::testing::system_execute(
+            &app.pool,
+            &set_language(if language == "en-US" {
+                "pt-BR"
+            } else {
+                "en-US"
+            }),
+        )
+        .await;
+        let reread = call(&app.router, "GET", &path, &opened.owner, None).await;
+        assert_eq!(reread.json()["findings"], saved["findings"]);
+        let active = call(
+            &app.router,
+            "POST",
+            &format!("{path}/activate"),
+            &opened.owner,
+            None,
+        )
+        .await;
+        assert_eq!(active.status, 200, "{}", active.text);
+        assert_eq!(active.json()["findings"], json!([]));
+        let archive = call(
+            &app.router,
+            "POST",
+            &format!("{path}/archive"),
+            &opened.owner,
+            None,
+        )
+        .await;
+        assert_eq!(archive.status, 200, "{}", archive.text);
+        let edit = call(
+            &app.router,
+            "PATCH",
+            &path,
+            &opened.owner,
+            Some(json!({"name":"Changed"})),
+        )
+        .await;
+        assert_eq!(edit.status, 409);
+    }
+}
+
+#[tokio::test]
+async fn outreach_import_reconciles_a_stored_resume_when_adding_a_phone() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "sourcing-resume").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let (_files, router) = common::router_with_stored_files(&app).await;
+    let created = call(
+        &router,
+        "POST",
+        &format!("{root}/candidates"),
+        &opened.owner,
+        Some(json!({"full_name":"Ada Lovelace","email":"ada@example.com"})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let candidate = created.json()["id"].as_str().unwrap().to_owned();
+    let uri = format!("{root}/candidates/{candidate}/documents");
+    let mut upload = common::session_request("POST", &uri, Some(&opened.owner), None);
+    upload.headers_mut().insert(
+        "content-type",
+        "multipart/form-data; boundary=test".parse().unwrap(),
+    );
+    *upload.body_mut() = axum::body::Body::from(concat!(
+        "--test\r\nContent-Disposition: form-data; name=\"resume\"; filename=\"cv.pdf\"\r\n",
+        "Content-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\n\r\n--test--\r\n"
+    ));
+    let document = common::send(&router, upload).await;
+    assert_eq!(document.status, 201, "{}", document.text);
+    let imported = call(&router, "POST", &format!("{root}/crm/import-profile"), &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Other name","email":"ada@example.com","phone":"+14155550123"}))).await;
+    assert_eq!(imported.status, 200, "{}", imported.text);
+    let imported = imported.json();
+    assert_eq!(imported["candidate_id"], candidate);
+    assert_eq!(imported["prospect"]["candidate"]["phone"], "+14155550123");
+    assert_eq!(
+        imported["prospect"]["candidate"]["full_name"],
+        "Ada Lovelace"
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "job_prospects")
+            .await
+            .len(),
+        1
+    );
+    let parses = call(
+        &router,
+        "GET",
+        &format!("{root}/candidates/{candidate}/resume-parses"),
+        &opened.owner,
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(parses["items"][0]["document_id"], document.json()["id"]);
+    assert_eq!(parses["items"][0]["status"], "pending");
+}
+
+#[tokio::test]
+async fn outreach_rejects_nul_and_explicit_null_before_writing() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "invalid-sourcing").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let imported = call(
+        &app.router,
+        "POST",
+        &format!("{root}/crm/import-profile"),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com"})),
+    )
+    .await;
+    assert_eq!(imported.status, 201);
+    let profile = format!(
+        "{root}/candidates/{}/sourcing-profile",
+        imported.json()["candidate_id"].as_str().unwrap()
+    );
+    let sequence = call(&app.router, "POST", &format!("{root}/jobs/{}/outreach-sequences", opened.job), &opened.owner,
+        Some(json!({"name":"Introduction","locale":"en-US","steps":[{"channel":"email","subject":"Hello","body":"Hello","wait_days":0}]}))).await;
+    assert_eq!(sequence.status, 201);
+    let uri = format!(
+        "{root}/outreach-sequences/{}",
+        sequence.json()["id"].as_str().unwrap()
+    );
+    let before = ats_core::testing::snapshot(&app.pool, "audit_logs").await;
+    let profiles = ats_core::testing::snapshot(&app.pool, "candidate_sourcing_profiles").await;
+    let sequences = ats_core::testing::snapshot(&app.pool, "outreach_sequences").await;
+    for (method, path, body, pointer) in [
+        ("PUT", &profile, json!({"headline":"A\u{0}B"}), "/headline"),
+        ("PUT", &profile, json!({"skills":["A\u{0}B"]}), "/skills/0"),
+        ("PATCH", &uri, json!({"name":null}), "/name"),
+        ("PATCH", &uri, json!({"locale":null}), "/locale"),
+        ("PATCH", &uri, json!({"steps":null}), "/steps"),
+        ("PATCH", &uri, json!({"name":"A\u{0}B"}), "/name"),
+        (
+            "PATCH",
+            &uri,
+            json!({"steps":[{"channel":"email","subject":"Hello","body":"A\u{0}B","wait_days":0}]}),
+            "/steps/0/body",
+        ),
+        (
+            "PATCH",
+            &uri,
+            json!({"steps":[{"channel":"whatsapp","wait_days":0,"whatsapp_template":{"name":"A\u{0}B","language":"en","parameters":[]}}]}),
+            "/steps/0/whatsapp_template/name",
+        ),
+    ] {
+        let response = call(&app.router, method, path, &opened.owner, Some(body)).await;
+        assert_eq!(response.status, 422, "{pointer} {}", response.text);
+        assert_eq!(response.json()["errors"][0]["pointer"], pointer);
+    }
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "audit_logs").await,
+        before
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "candidate_sourcing_profiles").await,
+        profiles
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "outreach_sequences").await,
+        sequences
+    );
+}
+
+#[derive(Debug)]
+struct MaskEverything;
+
+impl ats_core::extensions::pii::PiiMasker for MaskEverything {
+    fn mask(
+        &self,
+        _: ats_core::extensions::pii::Viewer<'_>,
+        _: ats_core::ids::BusinessUnitId,
+        _: ats_core::extensions::pii::PiiField,
+        _: &str,
+    ) -> ats_core::extensions::pii::FieldView {
+        ats_core::extensions::pii::FieldView::Masked
+    }
+}
+
+#[tokio::test]
+async fn outreach_masks_profile_and_notice_for_the_same_viewer_on_every_path() {
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "masked-sourcing").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let imported = call(&app.router, "POST", &format!("{root}/crm/import-profile"), &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com",
+        "headline":"Private headline","profile_url":"https://example.com/private-profile","skills":["Rust"]}))).await;
+    assert_eq!(imported.status, 201, "{}", imported.text);
+    let imported = imported.json();
+    let profile = format!(
+        "{root}/candidates/{}/sourcing-profile",
+        imported["candidate_id"].as_str().unwrap()
+    );
+    let masked = app.router_with_masker(std::sync::Arc::new(MaskEverything));
+    for (method, body) in [
+        ("GET", None),
+        ("PUT", Some(json!({"current_title":"Private title"}))),
+    ] {
+        let result = call(&masked, method, &profile, &opened.owner, body).await;
+        assert_eq!(result.status, 200, "{}", result.text);
+        let value = result.json();
+        for field in [
+            "headline",
+            "profile_url",
+            "current_title",
+            "lawful_basis",
+            "privacy_notice_due_at",
+        ] {
+            assert!(value[field].is_null(), "{method} {field}");
+        }
+        assert_eq!(value["skills"], json!([]));
+    }
+    let list = call(
+        &masked,
+        "GET",
+        &format!("{root}/jobs/{}/prospects", opened.job),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(list.status, 200);
+    let list = list.json();
+    let item = &list["items"][0];
+    assert!(item["sourcing_profile"].is_null());
+    assert!(item["candidate"]["privacy_notice"].is_null());
+    let sequence = call(&app.router, "POST", &format!("{root}/jobs/{}/outreach-sequences", opened.job), &opened.owner,
+        Some(json!({"name":"Introduction","locale":"en-US","steps":[{"channel":"sms","body":"Hello {first_name}","wait_days":0}]}))).await;
+    assert_eq!(sequence.status, 201, "{}", sequence.text);
+    let id = sequence.json()["id"].as_str().unwrap().to_owned();
+    let preview = call(
+        &masked,
+        "POST",
+        &format!("{root}/outreach-sequences/{id}/preview"),
+        &opened.owner,
+        Some(json!({"prospect_id":imported["prospect"]["id"]})),
+    )
+    .await;
+    assert_eq!(preview.status, 404);
+    let visible = call(&app.router, "GET", &profile, &opened.owner, None)
+        .await
+        .json();
+    assert_eq!(visible["headline"], "Private headline");
+    assert_eq!(visible["current_title"], "Private title");
+}
+
+#[tokio::test]
 async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
     let app = AuthApp::new().await;
     let opened = open_job(&app, "sourcing").await;
@@ -87,6 +570,19 @@ async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
         "{root}/candidates/{}/sourcing-profile",
         first["candidate_id"].as_str().unwrap()
     );
+    let api = call(
+        &app.router,
+        "POST",
+        "/v1/api-keys",
+        &opened.owner,
+        Some(json!({"name":"Sourcing","grant":{"role":"admin"}})),
+    )
+    .await;
+    assert_eq!(api.status, 201, "{}", api.text);
+    let auth = format!("Bearer {}", api.json()["key"].as_str().unwrap());
+    let before = ats_core::testing::snapshot(&app.pool, "candidate_sourcing_profiles").await;
+    let prospects = ats_core::testing::snapshot(&app.pool, "job_prospects").await;
+    let people = ats_core::testing::snapshot(&app.pool, "candidates").await;
     for key in [
         "lawful_basis",
         "privacy_notice_due_at",
@@ -104,11 +600,31 @@ async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
             ("PUT", &profile, json!({(key): null})),
             ("POST", &uri, attempted_import),
         ] {
-            let denied = call(&app.router, method, path, &opened.owner, Some(body)).await;
-            assert_eq!(denied.status, 422, "{method} {key}: {}", denied.text);
-            assert_eq!(denied.json()["errors"][0]["pointer"], format!("/{key}"));
+            let mut request = common::session_request(method, path, None, Some(&body));
+            request
+                .headers_mut()
+                .insert("authorization", auth.parse().unwrap());
+            for denied in [
+                call(&app.router, method, path, &opened.owner, Some(body)).await,
+                common::send(&app.router, request).await,
+            ] {
+                assert_eq!(denied.status, 422, "{method} {key}: {}", denied.text);
+                assert_eq!(denied.json()["errors"][0]["pointer"], format!("/{key}"));
+            }
         }
     }
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "candidate_sourcing_profiles").await,
+        before
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "job_prospects").await,
+        prospects
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "candidates").await,
+        people
+    );
     let got = call(&app.router, "GET", &profile, &opened.owner, None).await;
     assert_eq!(got.status, 200, "{}", got.text);
     assert_eq!(
@@ -178,7 +694,7 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
     .await;
     assert_eq!(denied.status, 422, "{}", denied.text);
     assert_eq!(denied.json()["errors"][0]["pointer"], "/steps/0/body");
-    request["steps"][0]["body"] = json!("Hello from {current_company|our team}");
+    request["steps"][0]["body"] = json!("Hello from {current_company|our team} about {skill}");
     let created = call(&app.router, "POST", &uri, &opened.owner, Some(request)).await;
     assert_eq!(created.status, 201, "{}", created.text);
     let created = created.json();
@@ -188,10 +704,11 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
         "POST",
         &format!("{root}/crm/import-profile"),
         &opened.owner,
-        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com"})),
+        Some(json!({"job_id":opened.job,"full_name":"Ada Lovelace","email":"ada@example.com","skills":["Design","rust"]})),
     )
     .await;
     assert_eq!(prospect.status, 201, "{}", prospect.text);
+    let before = ats_core::testing::snapshot(&app.pool, "audit_logs").await;
     let preview = call(
         &app.router,
         "POST",
@@ -204,7 +721,24 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
     let preview = preview.json();
     let step = &preview["steps"][0];
     assert_eq!(step["subject"], "Hello Ada");
-    assert_eq!(step["facts_used"], json!(["first_name", "fallback"]));
+    assert_eq!(
+        step["facts_used"],
+        json!([
+            {"placeholder":"first_name","fact":"full_name"},
+            {"placeholder":"current_company","fact":"fallback"},
+            {"placeholder":"skill","fact":"skills"}
+        ])
+    );
+    assert!(
+        step["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("Hello from our team about rust")
+    );
+    assert_eq!(
+        ats_core::testing::snapshot(&app.pool, "audit_logs").await,
+        before
+    );
     assert!(
         step["body"]
             .as_str()
@@ -212,6 +746,12 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
             .contains("https://example.invalid/notice")
     );
     assert_eq!(step["footer_included"], true);
+    assert!(
+        step["body"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{}/privacy/sequence", common::ORIGIN))
+    );
     let audit = ats_core::testing::snapshot(&app.pool, "audit_logs").await;
     assert!(
         audit

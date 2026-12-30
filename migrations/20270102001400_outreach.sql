@@ -103,6 +103,13 @@ RETURN CASE WHEN jsonb_typeof(steps) <> 'array' THEN false ELSE
                     AND step ->> 'whatsapp_template' IS NULL
                 WHEN 'whatsapp' THEN step ->> 'subject' IS NULL AND step ->> 'body' IS NULL
                     AND jsonb_typeof(step -> 'whatsapp_template') = 'object'
+                    AND jsonb_typeof(step -> 'whatsapp_template' -> 'name') = 'string'
+                    AND btrim(step -> 'whatsapp_template' ->> 'name') <> ''
+                    AND jsonb_typeof(step -> 'whatsapp_template' -> 'language') = 'string'
+                    AND btrim(step -> 'whatsapp_template' ->> 'language') <> ''
+                    AND jsonb_typeof(step -> 'whatsapp_template' -> 'parameters') = 'array'
+                    AND NOT jsonb_path_exists(step, '$.whatsapp_template.parameters[*] ? (@.type() != "string")')
+                    AND (step -> 'whatsapp_template') - ARRAY['name','language','parameters'] = '{}'::jsonb
                 ELSE false END
         ) IS TRUE) AND count(DISTINCT lower(step ->> 'id')) = count(*)
         FROM jsonb_array_elements(steps) WITH ORDINALITY AS entries(step, position)
@@ -117,6 +124,7 @@ CREATE TABLE outreach_sequences (
     locale text NOT NULL CHECK (locale IN ('en-US', 'pt-BR')),
     status text NOT NULL CHECK (status IN ('draft', 'active', 'archived')),
     steps jsonb NOT NULL CHECK (outreach_steps_valid(steps)),
+    findings jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(findings) = 'array'),
     created_by jsonb NOT NULL CHECK (jsonb_typeof(created_by) = 'object'),
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,

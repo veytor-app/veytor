@@ -310,7 +310,7 @@ api_enum! {
 
 /// One rule of the legal guardrail that the job breaks.
 // `Debug` leaves the excerpt, staff free text, out (spec §4).
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 pub struct FindingBody {
     /// Stable, such as `us.citizenship.requirement`.
     pub rule_id: String,

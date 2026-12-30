@@ -187,12 +187,15 @@ pub struct CreateSequence {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSequence {
-    #[schema(min_length = 1, max_length = 120, nullable = false)]
-    pub name: Option<String>,
-    #[schema(nullable = false)]
-    pub locale: Option<CandidateLocale>,
-    #[schema(min_items = 1, max_items = 5, nullable = false)]
-    pub steps: Option<Vec<Step>>,
+    #[schema(value_type = Option<String>, min_length = 1, max_length = 120, nullable = false)]
+    #[serde(default, deserialize_with = "present")]
+    pub name: Option<Option<String>>,
+    #[schema(value_type = Option<CandidateLocale>, nullable = false)]
+    #[serde(default, deserialize_with = "present")]
+    pub locale: Option<Option<CandidateLocale>>,
+    #[schema(value_type = Option<Vec<Step>>, min_items = 1, max_items = 5, nullable = false)]
+    #[serde(default, deserialize_with = "present")]
+    pub steps: Option<Option<Vec<Step>>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -233,8 +236,8 @@ pub struct PreviewStep {
     pub subject: Option<String>,
     #[schema(required = true)]
     pub body: Option<String>,
-    pub whatsapp_parameters: Vec<String>,
-    pub facts_used: Vec<String>,
+    pub whatsapp_parameters: Vec<Option<String>>,
+    pub facts_used: Vec<ats_core::outreach::render::FactUse>,
     pub missing_facts: Vec<String>,
     pub footer_included: bool,
 }
@@ -261,6 +264,7 @@ use ats_core::{
     ids::{BusinessUnitId, CandidateId, JobId, JobProspectId, OutreachSequenceId},
     jobs::{self, guardrail::JobGuardrail},
     privacy::audit::{AuditEvent, NewAuditEntry, Subject},
+    queue::ResumeQueue,
     repo::{
         self,
         outreach::{self, Facts, Prospect, Sequence},
@@ -316,7 +320,7 @@ fn check_profile(facts: &Facts) -> Result<(), ApiError> {
     ] {
         if value
             .as_ref()
-            .is_some_and(|s| s.trim().is_empty() || s.chars().count() > max)
+            .is_some_and(|s| s.trim().is_empty() || s.contains('\0') || s.chars().count() > max)
         {
             return Err(invalid(pointer));
         }
@@ -375,7 +379,7 @@ impl UpdateSourcingProfile {
             facts.skills.clear();
             for (i, skill) in skills.unwrap_or_default().into_iter().enumerate() {
                 let skill = skill.trim();
-                if skill.is_empty() || skill.chars().count() > 60 {
+                if skill.is_empty() || skill.contains('\0') || skill.chars().count() > 60 {
                     return Err(invalid(&format!("/skills/{i}")));
                 }
                 if seen.insert(skill.to_lowercase()) {
@@ -429,6 +433,33 @@ fn masker<'a>(state: &'a AppState, scope: &'a BusinessUnitScope) -> PersonMasker
     }
 }
 
+// A free-text fact may contain any PII field, including one masked elsewhere.
+fn sees_facts(mask: &PersonMasker<'_>) -> bool {
+    mask.masker
+        .reveals(mask.viewer, mask.business_unit, &PiiField::ALL)
+}
+
+fn profile_body(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    profile: outreach::Profile,
+) -> SourcingProfile {
+    if sees_facts(&masker(state, scope)) {
+        return profile.into();
+    }
+    SourcingProfile {
+        facts: Facts::default().into(),
+        lawful_basis: None,
+        privacy_notice_due_at: None,
+        privacy_notice_given_at: None,
+        privacy_notice_via: None,
+        privacy_notice_version: None,
+        privacy_notice_message_id: None,
+        privacy_notice_address_kind: None,
+        privacy_notice_address_hash: None,
+    }
+}
+
 async fn prospect_body(
     tx: &mut TenantTx,
     state: &AppState,
@@ -440,7 +471,7 @@ async fn prospect_body(
         .await?
         .ok_or(ApiError::NotFound)?;
     let mask = masker(state, scope);
-    let visible = mask.reveals(PiiField::ProfileUrl) && mask.reveals(PiiField::FullName);
+    let visible = sees_facts(&mask);
     let sourcing_profile = if visible {
         outreach::profile(tx, unit, candidate.id)
             .await?
@@ -482,12 +513,14 @@ async fn prospect_body(
                 .country
                 .filter(|_| visible)
                 .map(|code| code.as_str().to_owned()),
-            privacy_notice: candidate.privacy_notice.map(|notice| PrivacyNoticeBody {
-                status: notice.status.as_str().to_owned(),
-                outcome: notice.outcome.map(|outcome| outcome.as_str().to_owned()),
-                due_at: notice.due_at.map(|t| t.to_string()),
-                at: notice.at.map(|t| t.to_string()),
-                overdue: notice.is_overdue(state.clock.now()),
+            privacy_notice: candidate.privacy_notice.filter(|_| visible).map(|notice| {
+                PrivacyNoticeBody {
+                    status: notice.status.as_str().to_owned(),
+                    outcome: notice.outcome.map(|outcome| outcome.as_str().to_owned()),
+                    due_at: notice.due_at.map(|t| t.to_string()),
+                    at: notice.at.map(|t| t.to_string()),
+                    overdue: notice.is_overdue(state.clock.now()),
+                }
             }),
         },
     })
@@ -547,6 +580,7 @@ pub struct ProspectQuery {
     )
 )]
 pub async fn get_sourcing_profile(
+    State(state): State<AppState>,
     scope: BusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
 ) -> Result<Json<SourcingProfile>, ApiError> {
@@ -557,7 +591,7 @@ pub async fn get_sourcing_profile(
     let profile = outreach::profile(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(profile.into()))
+    Ok(Json(profile_body(&state, &scope, profile)))
 }
 
 /// Update the supplied sourcing facts. Requires outreach.manage.
@@ -611,7 +645,7 @@ pub async fn put_sourcing_profile(
         .await?
         .ok_or(ApiError::NotFound)?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok(Json(profile.into()))
+    Ok(Json(profile_body(&state, &scope, profile)))
 }
 
 /// Read a job's Sourced list, newest first. Requires outreach.read.
@@ -809,6 +843,13 @@ pub async fn import_profile(
     scope.ctx.require_in(unit, UnitPermission::OutreachManage)?;
     let now = state.clock.now();
     let job = JobId::from_uuid(request.job_id);
+    // Register the producer before taking tenant locks. A résumé can arrive
+    // between a preflight read and the locked contact change.
+    let resumes = if request.phone.is_some() || request.email.is_some() {
+        Some(state.resume_queue().await? as &dyn ResumeQueue)
+    } else {
+        None
+    };
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     if let Some(retry_after) =
         outreach::import_retry_after(&mut tx, scope.ctx.created_by(), now).await?
@@ -901,7 +942,7 @@ pub async fn import_profile(
                 preferences: None,
                 controller,
                 activity: Activity::Now,
-                resumes: None,
+                resumes,
             },
         )
         .await
@@ -1015,13 +1056,13 @@ pub async fn import_profile(
         }),
     ))
 }
-fn sequence_body(
-    row: &Sequence,
+fn validate_sequence(
+    row: &mut Sequence,
     job: &repo::jobs::Job,
-    validate: bool,
-) -> Result<OutreachSequence, ApiError> {
+    origin: &str,
+) -> Result<(), ApiError> {
     let mut findings = Vec::new();
-    if row.name.trim().is_empty() || row.name.chars().count() > 120 {
+    if row.name.trim().is_empty() || row.name.contains('\0') || row.name.chars().count() > 120 {
         return Err(invalid("/name"));
     }
     if !(1..=5).contains(&row.steps.len()) {
@@ -1037,8 +1078,9 @@ fn sequence_body(
             return Err(invalid(&format!("{pointer}/wait_days")));
         }
         let has_text = |s: &Option<String>, max| {
-            s.as_ref()
-                .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= max)
+            s.as_ref().is_some_and(|s| {
+                !s.trim().is_empty() && !s.contains('\0') && s.chars().count() <= max
+            })
         };
         match step.channel {
             Channel::Email => {
@@ -1059,8 +1101,10 @@ fn sequence_body(
                     .whatsapp_template
                     .as_ref()
                     .ok_or_else(|| invalid(&format!("{pointer}/whatsapp_template")))?;
-                if template.name.trim().is_empty() || template.language.trim().is_empty() {
-                    return Err(invalid(&format!("{pointer}/whatsapp_template")));
+                for (field, value) in [("name", &template.name), ("language", &template.language)] {
+                    if value.trim().is_empty() || value.contains('\0') {
+                        return Err(invalid(&format!("{pointer}/whatsapp_template/{field}")));
+                    }
                 }
                 for (i, parameter) in template.parameters.iter().enumerate() {
                     if !ats_core::outreach::render::is_parameter(parameter) {
@@ -1085,7 +1129,7 @@ fn sequence_body(
             let path = format!("{pointer}/{field}");
             let max = ats_core::outreach::render::max_length(text).ok_or_else(|| invalid(&path))?;
             if step.channel == Channel::Sms
-                && max + ats_core::outreach::render::sms_footer_bound() > 1600
+                && max + ats_core::outreach::render::sms_footer_bound(origin) > 1600
             {
                 return Err(invalid(&path));
             }
@@ -1095,7 +1139,7 @@ fn sequence_body(
                 FieldKind::Text,
                 job.content.language,
             ) {
-                if validate && finding.severity == Severity::Block {
+                if finding.severity == Severity::Block {
                     return Err(ApiError::Validation(vec![FieldError::with_code(
                         path,
                         finding.code(),
@@ -1103,19 +1147,33 @@ fn sequence_body(
                     )]));
                 }
                 finding.pointer = path.clone();
-                findings.push(super::jobs::finding_body(finding));
+                findings.push(
+                    serde_json::to_value(super::jobs::finding_body(finding))
+                        .map_err(ApiError::internal)?,
+                );
             }
         }
     }
-    let locale = NoticeLocale::parse(&row.locale).ok_or_else(|| invalid("/locale"))?;
+    row.findings = findings;
+    Ok(())
+}
+
+fn sequence_body(row: Sequence) -> Result<OutreachSequence, ApiError> {
+    let locale = NoticeLocale::parse(&row.locale)
+        .ok_or_else(|| ApiError::internal("Invalid sequence locale"))?;
     Ok(OutreachSequence {
         id: row.id.as_uuid(),
         job_id: row.job.as_uuid(),
-        name: row.name.clone(),
+        name: row.name,
         locale: locale.into(),
         status: row.status,
-        steps: row.steps.clone(),
-        findings,
+        steps: row.steps,
+        findings: row
+            .findings
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<_, _>>()
+            .map_err(ApiError::internal)?,
         created_at: row.created_at.to_string(),
         updated_at: row.updated_at.to_string(),
     })
@@ -1131,9 +1189,12 @@ async fn load_sequence(
     let row = outreach::sequence(tx, unit, id, lock)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let job = repo::jobs::get(tx, unit, row.job)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let job = if lock {
+        repo::jobs::get_for_share(tx, unit, row.job).await?
+    } else {
+        repo::jobs::get(tx, unit, row.job).await?
+    }
+    .ok_or(ApiError::NotFound)?;
     Ok((row, job))
 }
 
@@ -1159,13 +1220,13 @@ pub async fn list_sequences(
     scope.ctx.require_in(unit, UnitPermission::OutreachRead)?;
     let id = super::jobs::job_id(&raw)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let job = repo::jobs::get(&mut tx, unit, id)
+    repo::jobs::get(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let items = outreach::sequences(&mut tx, unit, id)
         .await?
         .into_iter()
-        .map(|row| sequence_body(&row, &job, false))
+        .map(sequence_body)
         .collect::<Result<_, _>>()?;
     Ok(Json(SequenceList { items }))
 }
@@ -1191,8 +1252,15 @@ pub async fn get_sequence(
     let unit = scope.business_unit.id;
     scope.ctx.require_in(unit, UnitPermission::OutreachRead)?;
     let mut tx = scope.ctx.tenant_read_snapshot().await?;
-    let (row, job) = load_sequence(&mut tx, unit, &raw, false).await?;
-    Ok(Json(sequence_body(&row, &job, false)?))
+    let row = outreach::sequence(
+        &mut tx,
+        unit,
+        OutreachSequenceId::from_uuid(parse_id(&raw)?),
+        false,
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(sequence_body(row)?))
 }
 
 /// Create a draft outreach sequence. Requires outreach.manage.
@@ -1226,12 +1294,13 @@ pub async fn create_sequence(
         .await?
         .ok_or(ApiError::NotFound)?;
     let now = state.clock.now();
-    let row = Sequence {
+    let mut row = Sequence {
         id: OutreachSequenceId::new(),
         job: id,
         name: request.name.trim().to_owned(),
         locale: NoticeLocale::from(request.locale).as_str().to_owned(),
         steps: request.steps,
+        findings: Vec::new(),
         status: SequenceStatus::Draft,
         created_at: now,
         updated_at: now,
@@ -1242,11 +1311,15 @@ pub async fn create_sequence(
         job_id: id,
         fields: vec!["name", "locale", "steps"],
     };
-    let body = sequence_body(&row, &job, true)?;
+    validate_sequence(
+        &mut row,
+        &job,
+        state.auth.public_origin.as_deref().unwrap_or_default(),
+    )?;
     outreach::create_sequence(&mut tx, unit, &row, scope.ctx.created_by()).await?;
     audit(&mut tx, &scope, Subject::Job(id), event, now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok((StatusCode::CREATED, Json(body)))
+    Ok((StatusCode::CREATED, Json(sequence_body(row)?)))
 }
 enum SequenceChange {
     Edit(UpdateSequence),
@@ -1270,14 +1343,17 @@ async fn change_sequence(
         SequenceChange::Edit(request) if row.status != SequenceStatus::Archived => {
             let mut fields = Vec::new();
             if let Some(name) = request.name {
+                let name = name.ok_or_else(|| invalid("/name"))?;
                 row.name = name.trim().to_owned();
                 fields.push("name");
             }
             if let Some(locale) = request.locale {
+                let locale = locale.ok_or_else(|| invalid("/locale"))?;
                 row.locale = NoticeLocale::from(locale).as_str().to_owned();
                 fields.push("locale");
             }
             if let Some(steps) = request.steps {
+                let steps = steps.ok_or_else(|| invalid("/steps"))?;
                 row.steps = steps;
                 fields.push("steps");
             }
@@ -1288,7 +1364,9 @@ async fn change_sequence(
             }
         }
         SequenceChange::Activate if row.status == SequenceStatus::Draft => {
-            open_job(&mut tx, unit, job_id).await?;
+            if !jobs::accepts_applications(&job) {
+                return Err(ApiError::JobStateConflict { status: job.status });
+            }
             row.status = SequenceStatus::Active;
             AuditEvent::OutreachSequenceActivated {
                 sequence_id,
@@ -1307,12 +1385,17 @@ async fn change_sequence(
         _ => return Err(ApiError::OutreachSequenceState),
     };
     row.updated_at = now;
-    let validate = row.status != SequenceStatus::Archived;
-    let body = sequence_body(&row, &job, validate)?;
+    if row.status != SequenceStatus::Archived {
+        validate_sequence(
+            &mut row,
+            &job,
+            state.auth.public_origin.as_deref().unwrap_or_default(),
+        )?;
+    }
     outreach::save_sequence(&mut tx, unit, &row).await?;
     audit(&mut tx, scope, Subject::Job(job_id), event, now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok(Json(body))
+    Ok(Json(sequence_body(row)?))
 }
 
 /// Edit a draft or active sequence. Requires outreach.manage.
@@ -1432,7 +1515,7 @@ pub async fn preview_sequence(
         .await?
         .ok_or(ApiError::NotFound)?;
     let mask = masker(&state, &scope);
-    if !mask.reveals(PiiField::FullName) || !mask.reveals(PiiField::ProfileUrl) {
+    if !sees_facts(&mask) {
         return Err(ApiError::NotFound);
     }
     let profile = outreach::profile(&mut tx, unit, candidate.id)
@@ -1463,9 +1546,27 @@ pub async fn preview_sequence(
         organization_name: &scope.business_unit.name,
         sender_name: &sender.display_name,
     };
-    let country = CountryCode::parse(&scope.business_unit.country_code)
-        .ok_or_else(|| ApiError::internal("Unknown unit country"))?;
-    let pack = ats_core::country_packs::outreach::resolve(candidate.country, country);
+    let pack = ats_core::country_packs::outreach::recipient_pack(
+        candidate.country,
+        job.content.location.country,
+    );
+    let portal_url;
+    let contact = if let Some(email) = scope.business_unit.privacy_contact_email.as_deref() {
+        email
+    } else {
+        let organization = repo::organizations::current(&mut tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let origin = state.auth.public_origin.as_deref().ok_or_else(|| {
+            ApiError::service_unavailable("PUBLIC_ORIGIN is required for the privacy portal")
+        })?;
+        portal_url = format!(
+            "{}{}",
+            origin,
+            ats_core::portal::portal_path(&organization.slug)
+        );
+        &portal_url
+    };
     let locale = NoticeLocale::parse(&sequence.locale)
         .ok_or_else(|| ApiError::internal("Unknown sequence locale"))?;
     let mut steps = Vec::with_capacity(sequence.steps.len());
@@ -1479,8 +1580,13 @@ pub async fn preview_sequence(
             missing_facts.extend(rendered.missing_facts);
             Ok::<_, ApiError>(rendered.text)
         };
-        let subject = step.subject.as_deref().map(&mut fill).transpose()?;
-        let mut body = step.body.as_deref().map(&mut fill).transpose()?;
+        let subject = step
+            .subject
+            .as_deref()
+            .map(&mut fill)
+            .transpose()?
+            .flatten();
+        let mut body = step.body.as_deref().map(&mut fill).transpose()?.flatten();
         let whatsapp_parameters = step
             .whatsapp_template
             .into_iter()
@@ -1489,15 +1595,7 @@ pub async fn preview_sequence(
             .collect::<Result<_, _>>()?;
         if let Some(text) = &mut body {
             let footer = pack.footer(locale, step.channel == Channel::Sms);
-            let source = profile
-                .source_label
-                .as_deref()
-                .unwrap_or(pack.source(locale));
-            let contact = scope
-                .business_unit
-                .privacy_contact_email
-                .as_deref()
-                .unwrap_or("privacy@example.invalid");
+            let source = pack.source(locale, profile.source_label.as_deref());
             text.push_str("\n\n");
             for part in footer.split_inclusive('}') {
                 if let Some((literal, name)) = part.split_once('{') {
@@ -1516,6 +1614,7 @@ pub async fn preview_sequence(
                 }
             }
         }
+        let footer_included = body.is_some();
         steps.push(PreviewStep {
             step_id: step.id.as_uuid(),
             channel: step.channel,
@@ -1524,7 +1623,7 @@ pub async fn preview_sequence(
             whatsapp_parameters,
             facts_used,
             missing_facts,
-            footer_included: step.channel != Channel::Whatsapp,
+            footer_included,
         });
     }
     Ok(Json(SequencePreview { steps }))
