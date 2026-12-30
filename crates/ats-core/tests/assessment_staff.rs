@@ -258,6 +258,10 @@ async fn exports_recheck_the_recipient_and_keep_only_the_authorized_candidates_s
     )
     .await;
     let mut tx = fixture.transaction().await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE jobs SET location_country_code = 'BR' WHERE organization_id = '{}' AND id = '{}'",
+        fixture.org, app.job_id
+    )).await;
     let other_id = fixture
         .staff()
         .send(
