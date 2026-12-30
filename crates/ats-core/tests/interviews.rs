@@ -905,6 +905,8 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     let mut forbidden = answer.clone();
     forbidden["attributes"][0]["tone"] = serde_json::json!("calm");
     assert!(synthesis::validate(&[attribute], &[], &forbidden).is_err());
+    let schema = ats_core::ai::JsonSchema::new(fake.requests()[0].schema.clone()).unwrap();
+    assert!(!schema.is_valid(&forbidden));
     let unknown = uuid::Uuid::new_v4();
     let mut mixed = answer.clone();
     mixed["attributes"][0]["attribute_id"] = serde_json::json!(unknown);
@@ -958,6 +960,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     result.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
+    assert_eq!(fake.requests().len(), 2, "one dispatch per draft before withdrawal");
     assert_eq!(draft.id, corrected);
     assert!(draft.items.is_none());
     tx.commit().await.unwrap();
@@ -989,6 +992,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         }
     );
     result.unwrap();
+    assert_eq!(fake.requests().len(), 3, "one dispatch during withdrawal");
     synthesis::run(&pool, &gateway, clock.as_ref(), input(corrected))
         .await
         .unwrap();
