@@ -20,6 +20,7 @@ import { Route as AppPipelineRouteImport } from './routes/_app/pipeline'
 import { Route as AppReferralsRouteImport } from './routes/_app/referrals'
 import { Route as AppSettingsRouteRouteImport } from './routes/_app/settings/route'
 import { Route as AppTalentPoolRouteImport } from './routes/_app/talent-pool'
+import { Route as AssessmentsOpenRouteImport } from './routes/assessments/open'
 import { Route as AuthIndexRouteImport } from './routes/auth/index'
 import { Route as AuthAcceptInvitationRouteImport } from './routes/auth/accept-invitation'
 import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
@@ -122,6 +123,11 @@ const AppTalentPoolRoute = AppTalentPoolRouteImport.update({
   id: '/talent-pool',
   path: '/talent-pool',
   getParentRoute: () => AppRoute,
+} as any)
+const AssessmentsOpenRoute = AssessmentsOpenRouteImport.update({
+  id: '/assessments/open',
+  path: '/assessments/open',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthIndexRoute = AuthIndexRouteImport.update({
   id: '/',
@@ -396,6 +402,7 @@ export interface FileRoutesByFullPath {
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/talent-pool': typeof AppTalentPoolRoute
+  '/assessments/open': typeof AssessmentsOpenRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -453,6 +460,7 @@ export interface FileRoutesByTo {
   '/pipeline': typeof AppPipelineRoute
   '/referrals': typeof AppReferralsRoute
   '/talent-pool': typeof AppTalentPoolRoute
+  '/assessments/open': typeof AssessmentsOpenRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -513,6 +521,7 @@ export interface FileRoutesById {
   '/_app/pipeline': typeof AppPipelineRoute
   '/_app/referrals': typeof AppReferralsRoute
   '/_app/talent-pool': typeof AppTalentPoolRoute
+  '/assessments/open': typeof AssessmentsOpenRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
@@ -576,6 +585,7 @@ export interface FileRouteTypes {
     | '/pipeline'
     | '/referrals'
     | '/talent-pool'
+    | '/assessments/open'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -633,6 +643,7 @@ export interface FileRouteTypes {
     | '/pipeline'
     | '/referrals'
     | '/talent-pool'
+    | '/assessments/open'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -692,6 +703,7 @@ export interface FileRouteTypes {
     | '/_app/pipeline'
     | '/_app/referrals'
     | '/_app/talent-pool'
+    | '/assessments/open'
     | '/auth/accept-invitation'
     | '/auth/forgot-password'
     | '/auth/reset-password'
@@ -746,6 +758,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
+  AssessmentsOpenRoute: typeof AssessmentsOpenRoute
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
   OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
@@ -831,6 +844,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/talent-pool'
       preLoaderRoute: typeof AppTalentPoolRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/assessments/open': {
+      id: '/assessments/open'
+      path: '/assessments/open'
+      fullPath: '/assessments/open'
+      preLoaderRoute: typeof AssessmentsOpenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/auth/': {
       id: '/auth/'
@@ -1334,6 +1354,7 @@ const PrivacyOrganizationSlugRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
+  AssessmentsOpenRoute: AssessmentsOpenRoute,
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
   OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
