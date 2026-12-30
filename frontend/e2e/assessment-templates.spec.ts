@@ -92,7 +92,7 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("question-0-knockout").check();
     const blocked = "  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ";
     await control("question-0-prompt").fill(blocked);
-    await control("question-0-option-0").fill("Yes");
+    await control("question-0-option-0").fill("  🧩 Are you pregnant?");
     await control("question-0-option-1").fill("No");
     await control("question-0-option-1-answer").check();
     const url = new URL(`v1/business-units/${unit}/assessment-templates`, app.monitor.apiBase).toString();
@@ -101,16 +101,36 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("template-save").click();
     expect(await (await refusal).json()).toMatchObject({
       errors: [
-        { pointer: "/questions/0/prompt", code: "assessment.compliance.generic.knockout.pregnancy", start: 8, end: 24 },
+        {
+          pointer: "/questions/0/prompt",
+          code: "assessment.compliance.generic.knockout.pregnancy",
+          start: 10,
+          end: 26,
+        },
+        {
+          pointer: "/questions/0/options/0/label",
+          code: "assessment.compliance.generic.knockout.pregnancy",
+          start: 5,
+          end: 21,
+        },
       ],
     });
     await expect(control("template-error")).toBeVisible();
     await expect(control("question-0-prompt")).toHaveValue(blocked);
     await expect(page.locator("#question-0-prompt-feedback mark")).toHaveText("Are you pregnant");
+    await expect(page.locator("#question-0-option-0-feedback mark")).toHaveText("Are you pregnant");
     await control("template-title").fill("Availability revised");
     await expect(page.locator("#question-0-prompt-feedback mark")).toHaveText("Are you pregnant");
     await control("template-title").fill("Availability");
+    await control("template-add-question").click();
+    await control("question-0-down").click();
+    for (const field of ["prompt", "option-0"]) {
+      await expect(page.locator(`#question-0-${field}-feedback mark`)).toHaveCount(0);
+      await expect(page.locator(`#question-1-${field}-feedback mark`)).toHaveText("Are you pregnant");
+    }
+    await control("question-0-remove").click();
     await control("question-0-prompt").fill("Can you work on weekends?");
+    await control("question-0-option-0").fill("Yes");
     await save("Availability");
 
     await control("template-new").click();
