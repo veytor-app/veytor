@@ -16,7 +16,7 @@ const revision = z.int().positive();
 const answer = z.union([
   z.strictObject({ revision, option_id: id }),
   z.strictObject({ revision, option_ids: z.array(id).min(1).max(10) }),
-  z.strictObject({ revision, text: z.string() }),
+  z.strictObject({ revision, text: z.string().refine((text) => [...text].length <= 5000) }),
   z.strictObject({ revision, most: id, least: id }).refine((pair) => pair.most !== pair.least),
 ]);
 const notice = z.object({ version: z.int(), sha256: id, text: z.string() });
@@ -29,10 +29,25 @@ const item = z.union([
   }),
   z.object({ id, statements: z.array(id).length(4) }),
 ]);
+function matches(question: Item, response: Answer) {
+  if ("statements" in question) {
+    return (
+      "most" in response && question.statements.includes(response.most) && question.statements.includes(response.least)
+    );
+  }
+  if (question.type === "free_text") return "text" in response;
+  const ids = question.options.map((option) => option.id);
+  if (question.type === "single_choice") return "option_id" in response && ids.includes(response.option_id);
+  return (
+    "option_ids" in response &&
+    new Set(response.option_ids).size === response.option_ids.length &&
+    response.option_ids.every((id) => ids.includes(id))
+  );
+}
 const clock = { deadline_at: timestamp.nullable(), server_now: timestamp };
 const status = z
   .object({ ...clock, status: z.enum(["started", "submitted", "timed_out"]) })
-  .refine((s) => s.status !== "started" || s.deadline_at !== null);
+  .refine((s) => s.deadline_at !== null);
 const state = z
   .object({
     ...clock,
@@ -47,7 +62,7 @@ const state = z
     assessment: z.object({
       title: id,
       instructions: z.string(),
-      kind: id,
+      kind: z.enum(["technical", "questionnaire", "disc"]),
       time_limit_minutes: z.int().nullable(),
       item_count: z.int(),
       instrument: z.string().nullable(),
@@ -55,14 +70,29 @@ const state = z
     items: z.array(item).nullish(),
     answers: z.record(id, answer).nullish(),
   })
-  .refine(
-    (s) =>
-      s.status !== "started" ||
-      (s.deadline_at !== null &&
-        s.items?.length === s.assessment.item_count &&
-        s.items.length > 0 &&
-        s.answers != null),
-  );
+  .refine((s) => {
+    if (s.status === "invited") return !s.started_at && !s.deadline_at && !s.items && !s.answers;
+    if (
+      !s.started_at ||
+      !s.deadline_at ||
+      Date.parse(s.started_at) > Date.parse(s.server_now) ||
+      Date.parse(s.started_at) > Date.parse(s.deadline_at)
+    )
+      return false;
+    if (s.status !== "started") return !s.items && !s.answers;
+    if (!s.items?.length || s.items.length !== s.assessment.item_count || !s.answers) return false;
+    const questions = new Map(s.items.map((item) => [item.id, item]));
+    if (questions.size !== s.items.length) return false;
+    for (const item of s.items) {
+      if ("statements" in item !== (s.assessment.kind === "disc")) return false;
+      const ids = "statements" in item ? item.statements : item.options.map((option) => option.id);
+      if (new Set(ids).size !== ids.length) return false;
+    }
+    return Object.entries(s.answers).every(([id, response]) => {
+      const question = questions.get(id);
+      return question !== undefined && matches(question, response);
+    });
+  });
 const saved = z.object({ revision, deadline_at: timestamp, server_now: timestamp, saved_at: timestamp });
 const problem = z.object({
   type: z.string(),

@@ -5134,6 +5134,7 @@
   },
   "assessments": {
     "runner": {
+      "storage": "Permita o armazenamento de sessão no navegador e abra o link novamente.",
       "title": "Avaliação",
       "loading": "Abrindo sua avaliação",
       "invalid": "Este link é inválido ou expirou.",

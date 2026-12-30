@@ -26,12 +26,17 @@ type Props = { state: RunnerState; view: View; runner: Runner; position: string 
 export function Questions({ state, view, runner, position }: Props) {
   const { t } = useTranslation();
   const items = state.items ?? [];
-  const [index, setIndex] = useState(() =>
-    Math.max(
-      0,
-      items.findIndex((item) => item.id === sessionStorage.getItem(position)),
-    ),
-  );
+  const [index, setIndex] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(position);
+      return Math.max(
+        0,
+        items.findIndex((item) => item.id === saved),
+      );
+    } catch {
+      return 0;
+    }
+  });
   const item = items[index];
   if (!item) return null;
   const answers = state.answers ?? {};
@@ -39,8 +44,12 @@ export function Questions({ state, view, runner, position }: Props) {
   const go = (i: number) => {
     const next = items[i];
     if (!next) return;
-    sessionStorage.setItem(position, next.id);
     setIndex(i);
+    try {
+      sessionStorage.setItem(position, next.id);
+    } catch {
+      // The position is optional. Navigation still works within this page.
+    }
   };
   const save = view.saves?.[item.id] ?? (answers[item.id] ? "saved" : undefined);
   return (

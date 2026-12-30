@@ -16,7 +16,7 @@ const STATUS_LIMIT = 5_000;
 const now = () => performance.now();
 const cutoff = (sample: Status, started: number) =>
   started + Date.parse(sample.deadline_at ?? "") - Date.parse(sample.server_now) + GRACE;
-type Phase = "loading" | "invalid" | "invited" | "started" | "pending" | "submitted" | "timed_out";
+type Phase = "storage" | "loading" | "invalid" | "invited" | "started" | "pending" | "submitted" | "timed_out";
 type Save = "saving" | "saved" | "failed";
 export type View = {
   phase: Phase;
@@ -44,6 +44,9 @@ export class Runner {
   private cutoff = Infinity;
   private readNumber = 0;
   private applied = 0;
+  private starting = false;
+  private attemptDeadline?: string;
+  private readonly saving = new Set<string>();
   private readonly revisions = new Map<string, number>();
   private readonly saves = new Map<string, Save>();
   private pending?: { body: string; expires: number };
@@ -54,6 +57,7 @@ export class Runner {
   private readAfter = 0;
   private failures = 0;
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly saveAfter = new Map<string, number>();
 
   constructor(
     token: string,
@@ -84,11 +88,13 @@ export class Runner {
     clearTimeout(this.responseTimer);
     this.dropPayload();
     this.clearEdits();
+    this.saveAfter.clear();
     this.view = { phase: "loading" };
   }
   private clearEdits() {
     for (const timer of this.retries.values()) clearTimeout(timer);
     this.retries.clear();
+    this.saving.clear();
     this.revisions.clear();
     this.saves.clear();
   }
@@ -124,6 +130,7 @@ export class Runner {
     if (!this.active() || now() < this.authorizedUntil) return;
     this.display.abort();
     this.display = new AbortController();
+    this.starting = false;
     clearTimeout(this.tick);
     clearTimeout(this.expiryTimer);
     this.clearEdits();
@@ -143,23 +150,47 @@ export class Runner {
   private reading() {
     return this.active() && this.view.phase !== "pending";
   }
+  private sample(value: Pick<Status, "deadline_at" | "server_now">, sent: number) {
+    if (!value.deadline_at || (this.attemptDeadline && this.attemptDeadline !== value.deadline_at)) {
+      throw new Error("Inconsistent attempt deadline");
+    }
+    this.attemptDeadline = value.deadline_at;
+    this.cutoff = Math.min(this.cutoff, cutoff(value, sent));
+    if (this.pending) {
+      this.pending.expires = Math.min(this.pending.expires, this.cutoff);
+      this.armPayloadExpiry();
+    }
+  }
   private async read(start = false) {
     if (!this.reading()) return;
+    if (this.authorizedUntil && !this.authorized()) return;
+    if (now() < this.readAfter) {
+      this.scheduleRead(this.readAfter);
+      return;
+    }
     const seen = this.view.state?.notice;
     const signal = this.display.signal;
     const index = ++this.readNumber;
     const sent = now();
-    if (start) this.show({ ...this.view, starting: true });
+    if (start) {
+      this.starting = true;
+      this.show({ ...this.view, starting: true });
+    }
     try {
       const state = start && seen ? await this.api.start(seen, signal) : await this.api.read(signal);
       if (!this.active() || signal.aborted) return;
-      if (this.terminal(state.status)) return;
-      if (this.view.phase === "pending" || index < this.applied) return;
       if (this.authorizedUntil && !this.authorized()) return;
-      if (now() >= sent + DISPLAY) {
+      if (state.status !== "invited") this.sample(state, sent);
+      if (this.terminal(state.status)) return;
+      if (this.view.phase === "pending") return;
+      if (start) this.starting = false;
+      if (index < this.applied && !start) return;
+      if (now() < this.readAfter || index < this.applied || now() >= sent + DISPLAY) {
+        if (start && this.view.phase === "invited") this.show({ ...this.view, unavailable: true, starting: false });
         this.scheduleRead(now());
         return;
       }
+      if (state.status === "invited" && this.attemptDeadline) throw new Error("Attempt already started");
       this.applied = index;
       this.failures = 0;
       this.authorizedUntil = sent + DISPLAY;
@@ -167,18 +198,19 @@ export class Runner {
       this.expiryTimer = setTimeout(() => this.expire(), this.authorizedUntil - now());
       this.scheduleRead(sent + RECHECK);
       if (state.status === "invited") {
-        this.show({ phase: "invited", state });
+        this.show({ phase: "invited", state, starting: this.starting });
         return;
       }
       if (state.status !== "started") return;
       const answers = { ...state.answers };
       for (const [id, value] of Object.entries(this.view.state?.answers ?? {})) {
         if (value.revision > (answers[id]?.revision ?? 0)) answers[id] = value;
+        else if (answers[id]) this.saves.set(id, "saved");
       }
       for (const [id, value] of Object.entries(answers)) {
         this.revisions.set(id, Math.max(value.revision, this.revisions.get(id) ?? 0));
       }
-      this.cutoff = Math.min(this.cutoff, cutoff(state, sent));
+
       this.deadline = now() + Date.parse(state.deadline_at ?? "") - Date.parse(state.server_now);
       this.show({
         phase: "started",
@@ -188,32 +220,49 @@ export class Runner {
         announcement: this.view.announcement,
       });
       this.countdown();
+      for (const [id, status] of this.saves) {
+        if (status === "saving") this.sendLatest(id);
+      }
     } catch (error) {
-      if (
-        !this.active() ||
-        signal.aborted ||
-        this.invalid(error) ||
-        this.view.phase === "pending" ||
-        index < this.applied
-      )
+      if (!this.active() || signal.aborted || this.invalid(error)) return;
+      if (start) this.starting = false;
+      if (error instanceof Refusal && error.delay) {
+        this.readAfter = Math.max(this.readAfter, now() + error.delay);
+        if (this.view.phase === "pending") {
+          this.recover(this.readAfter - now());
+          return;
+        }
+      }
+      if (this.authorizedUntil && !this.authorized()) return;
+      if (this.view.phase === "pending") return;
+      if (index < this.applied && !start) {
+        if (now() < this.readAfter) this.scheduleRead(this.readAfter);
         return;
-      const delay = this.backoff(error);
-      this.readAfter = now() + delay;
-      if (start && error instanceof Refusal && error.notice && this.view.state && this.authorized()) {
+      }
+      if (start && error instanceof Refusal && error.notice && this.view.phase === "invited" && this.view.state) {
+        this.applied = ++this.readNumber;
         this.show({
           ...this.view,
           starting: false,
           noticeChanged: true,
           state: { ...this.view.state, notice: error.notice },
         });
-      } else {
-        this.show({ ...this.view, starting: false, unavailable: true });
+        return;
       }
+      if (start && this.view.phase === "started") return;
+      this.readAfter = Math.max(this.readAfter, now() + this.backoff(error));
+      this.show({ ...this.view, starting: this.starting, unavailable: true });
       this.scheduleRead(this.readAfter);
     }
   }
   start() {
-    if (this.authorized() && this.view.phase === "invited" && !this.view.starting && !this.view.unavailable)
+    if (
+      this.authorized() &&
+      this.view.phase === "invited" &&
+      !this.starting &&
+      !this.view.unavailable &&
+      now() >= this.readAfter
+    )
       void this.read(true);
   }
   private countdown() {
@@ -232,7 +281,13 @@ export class Runner {
     this.tick = setTimeout(() => this.countdown(), remaining - (seconds - 1) * 1000);
   }
   private editable() {
-    return this.authorized() && this.view.phase === "started" && !this.view.unavailable && now() < this.deadline;
+    return (
+      this.authorized() &&
+      this.view.phase === "started" &&
+      !this.view.unavailable &&
+      now() >= this.readAfter &&
+      now() < this.deadline
+    );
   }
   edit(id: string, value: AnswerValue) {
     if (!this.editable() || !this.view.state) return;
@@ -241,47 +296,73 @@ export class Runner {
     const answer: Answer = { ...value, revision };
     const answers = { ...this.view.state.answers, [id]: answer };
     this.show({ ...this.view, state: { ...this.view.state, answers } });
-    void this.save(id, answer);
+    this.mark(id, "saving");
+    this.sendLatest(id);
   }
   retry(id: string) {
     const answer = this.view.state?.answers?.[id];
-    if (answer && this.editable() && this.saves.get(id) === "failed") void this.save(id, answer);
+    if (answer && this.editable() && this.saves.get(id) === "failed") {
+      this.mark(id, "saving");
+      this.sendLatest(id);
+    }
+  }
+  private mark(id: string, status: Save) {
+    if (!this.authorized() || this.view.phase !== "started") return;
+    this.saves.set(id, status);
+    this.show({ ...this.view, saves: Object.fromEntries(this.saves) });
+  }
+  private sendLatest(id: string) {
+    if (this.saving.has(id) || this.retries.has(id) || !this.editable()) return;
+    const wait = (this.saveAfter.get(id) ?? 0) - now();
+    if (wait > 0) {
+      this.retries.set(
+        id,
+        setTimeout(() => {
+          this.retries.delete(id);
+          this.sendLatest(id);
+        }, wait),
+      );
+      return;
+    }
+    this.saveAfter.delete(id);
+    const answer = this.view.state?.answers?.[id];
+    if (answer) void this.save(id, answer);
   }
   private async save(id: string, answer: Answer) {
-    clearTimeout(this.retries.get(id));
-    this.retries.delete(id);
     const signal = this.display.signal;
-    const current = () => !signal.aborted && this.editable() && this.revisions.get(id) === answer.revision;
-    const mark = (status: Save) => {
-      this.saves.set(id, status);
-      this.show({ ...this.view, saves: Object.fromEntries(this.saves) });
-    };
-    mark("saving");
+    this.saving.add(id);
+    const sent = now();
     try {
       const result = await this.api.save(id, answer, signal);
-      if (!current()) return;
+      if (!this.active() || signal.aborted) return;
+      this.sample(result, sent);
+      if (!this.authorized() || this.revisions.get(id) !== answer.revision) return;
       if (result.revision > answer.revision) {
         this.revisions.set(id, result.revision);
-        mark("failed");
+        this.mark(id, "failed");
         this.scheduleRead(now());
-      } else mark(result.revision === answer.revision ? "saved" : "failed");
+      } else this.mark(id, result.revision === answer.revision ? "saved" : "failed");
     } catch (error) {
-      if (!this.active() || signal.aborted || this.invalid(error) || !current()) return;
+      if (!this.active() || signal.aborted || this.invalid(error)) return;
+      if (error instanceof Refusal && (error.status === 429 || error.status === 503)) {
+        if (this.view.phase === "started") this.saveAfter.set(id, now() + retryDelay(error));
+        return;
+      }
+      if (!this.authorized() || this.view.phase !== "started") return;
       if (error instanceof Refusal && error.status === 409) {
         this.show({ ...this.view, unavailable: true });
         this.scheduleRead(now());
-      } else if (error instanceof Refusal && (error.status === 429 || error.status === 503)) {
-        this.retries.set(
-          id,
-          setTimeout(() => {
-            if (current()) void this.save(id, answer);
-          }, retryDelay(error)),
-        );
-      } else mark("failed");
+      } else if (this.revisions.get(id) === answer.revision) this.mark(id, "failed");
+    } finally {
+      if (!signal.aborted) {
+        this.saving.delete(id);
+        if (this.saves.get(id) === "saving") this.sendLatest(id);
+      }
     }
   }
   submit() {
     if (!this.authorized() || this.view.phase !== "started" || !this.view.state) return;
+    if (this.view.unavailable && now() < this.deadline) return;
     clearTimeout(this.tick);
     clearTimeout(this.readTimer);
     const body = submitBody(this.view.state.answers ?? {});
@@ -289,6 +370,7 @@ export class Runner {
     this.pending = { body, expires: Math.min(sent + GRACE, this.cutoff) };
     this.show({ phase: "pending" });
     this.clearEdits();
+    this.saveAfter.clear();
     this.failures = 0;
     this.armPayloadExpiry();
     void this.dispatch();
@@ -307,11 +389,15 @@ export class Runner {
     this.operation?.abort();
     clearTimeout(this.responseTimer);
     clearTimeout(this.recoveryTimer);
-    this.recoveryTimer = setTimeout(() => void this.dispatch(true), delay);
+    this.recoveryTimer = setTimeout(() => void this.dispatch(true), Math.max(delay, this.readAfter - now()));
   }
   private async dispatch(check = false) {
     if (!this.active() || this.view.phase !== "pending") return;
     this.armPayloadExpiry();
+    if (now() < this.readAfter) {
+      this.recover(this.readAfter - now());
+      return;
+    }
     if (!check && !this.pending) {
       this.recover(0);
       return;
@@ -334,14 +420,14 @@ export class Runner {
         this.recover(1000);
         return;
       }
+      this.sample(result, sent);
       if (this.terminal(result.status)) return;
       if (!check || result.status !== "started" || !this.pending) {
         this.recover(1000);
         return;
       }
       this.failures = 0;
-      this.pending.expires = Math.min(this.pending.expires, cutoff(result, sent));
-      this.armPayloadExpiry();
+
       // A status read grants one dispatch. Recheck both bounds at the actual send.
       clearTimeout(this.responseTimer);
       this.recoveryTimer = setTimeout(() => {
@@ -351,10 +437,17 @@ export class Runner {
         else void this.dispatch();
       }, 0);
     } catch (error) {
-      if (!valid()) return;
+      if (!valid()) {
+        // A delayed refusal can still impose a wait on this interval's next recovery request.
+        if (this.active() && this.view.phase === "pending" && error instanceof Refusal && error.delay) {
+          this.readAfter = Math.max(this.readAfter, now() + error.delay);
+          this.recover(this.readAfter - now());
+        }
+        return;
+      }
       this.armPayloadExpiry();
       if (now() - sent >= limit) {
-        this.recover(1000);
+        this.recover(Math.max(1000, retryDelay(error)));
         return;
       }
       if (this.invalid(error)) return;

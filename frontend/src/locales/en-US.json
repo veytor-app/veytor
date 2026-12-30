@@ -5134,6 +5134,7 @@
   },
   "assessments": {
     "runner": {
+      "storage": "Allow session storage in your browser, then open the link again.",
       "title": "Assessment",
       "loading": "Opening your assessment",
       "invalid": "This link is invalid or has expired.",

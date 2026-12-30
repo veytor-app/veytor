@@ -25,53 +25,91 @@ function useRunner() {
   const [view, setView] = useState<View>({ phase: "loading" });
   const runner = useRef<Runner>(null);
   useLayoutEffect(() => {
-    const storage = window.sessionStorage;
-    const clear = () => {
-      storage.removeItem(credential);
-      storage.removeItem(position);
-    };
+    let blocked = false;
     const hide = () => {
       runner.current?.close();
       runner.current = null;
       setView({ phase: "loading" });
     };
+    const leave = () => flushSync(hide);
+    const storageError = () => {
+      blocked = true;
+      runner.current?.close();
+      runner.current = null;
+      setView({ phase: "storage" });
+    };
+    const clear = () => {
+      window.sessionStorage.removeItem(credential);
+      window.sessionStorage.removeItem(position);
+    };
     const open = () => {
       if (runner.current || document.hidden) return;
-      const token = storage.getItem(credential);
-      if (!token) {
-        setView({ phase: "invalid" });
+      if (blocked) {
+        storageError();
         return;
       }
-      runner.current = new Runner(
-        token,
-        () => !document.hidden && storage.getItem(credential) === token,
-        clear,
-        setView,
-      );
-      runner.current.open();
+      try {
+        const token = window.sessionStorage.getItem(credential);
+        if (!token) {
+          setView({ phase: "invalid" });
+          return;
+        }
+        runner.current = new Runner(
+          token,
+          () => {
+            if (document.hidden || window.location.hash) return false;
+            try {
+              if (window.sessionStorage.getItem(credential) === token) return true;
+              hide();
+            } catch {
+              storageError();
+            }
+            return false;
+          },
+          () => {
+            try {
+              clear();
+            } catch {
+              storageError();
+            }
+          },
+          setView,
+        );
+        runner.current.open();
+      } catch {
+        storageError();
+      }
     };
-    const link = () => {
-      if (window.location.hash) {
-        hide();
-        clear();
-        const token = readLinkToken(window.location.hash);
-        if (token && /^[A-Za-z0-9_-]+$/.test(token)) storage.setItem(credential, token);
+    const link = (replacement: boolean) => {
+      const hash = window.location.hash;
+      if (hash) {
         window.history.replaceState(window.history.state, "", window.location.pathname);
+        if (replacement) leave();
+        else hide();
         void navigate({ to: "/assessments/open", replace: true, resetScroll: false });
+        try {
+          clear();
+          const token = readLinkToken(hash);
+          if (token && /^[A-Za-z0-9_-]+$/.test(token)) window.sessionStorage.setItem(credential, token);
+          blocked = false;
+        } catch {
+          storageError();
+          return;
+        }
       }
       open();
     };
-    const leave = () => flushSync(hide);
+    const replace = () => link(true);
     const visibility = () => (document.hidden ? leave() : open());
     window.addEventListener("pagehide", leave);
     window.addEventListener("pageshow", open);
-    window.addEventListener("hashchange", link);
+    window.addEventListener("hashchange", replace);
     document.addEventListener("visibilitychange", visibility);
-    link();
+    link(false);
     return () => {
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("pageshow", open);
-      window.removeEventListener("hashchange", link);
+      window.removeEventListener("hashchange", replace);
       document.removeEventListener("visibilitychange", visibility);
       runner.current?.close();
       runner.current = null;
