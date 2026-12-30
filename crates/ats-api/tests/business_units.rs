@@ -659,6 +659,8 @@ async fn the_organization_rejects_invalid_patches_atomically() {
     for body in [
         json!(null),
         json!({}),
+        json!({"name": "A\0B", "outreach_daily_cap": 10}),
+        json!(["New name", 10]),
         json!({"name": null, "outreach_daily_cap": 10}),
         json!({"name": "  ", "outreach_daily_cap": 10}),
         json!({"name": "New", "outreach_daily_cap": null}),
@@ -677,6 +679,9 @@ async fn the_organization_rejects_invalid_patches_atomically() {
             response.json()["type"],
             "urn:talvoro:problem:validation-failed"
         );
+        if body["name"] == "A\0B" {
+            assert_eq!(response.json()["errors"][0]["pointer"], "/name");
+        }
         assert_eq!(
             org.call(&org.owner, "GET", path, None).await.json(),
             before,

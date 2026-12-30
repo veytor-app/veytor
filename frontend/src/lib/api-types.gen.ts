@@ -11305,7 +11305,7 @@ export interface components {
         };
         /** @description Supply one or both settings. Omitted fields keep their current values. The slug never changes. */
         UpdateOrganization: {
-            /** @description 1 to 120 characters after trimming. */
+            /** @description 1 to 120 characters after trimming, without a null character. */
             name?: string;
             /**
              * Format: int32
@@ -26987,7 +26987,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: empty patch, null, unknown field, wrong type, invalid name (`name.invalid_length`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
+            /** @description Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;

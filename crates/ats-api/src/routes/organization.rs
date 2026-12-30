@@ -1,5 +1,7 @@
 //! The caller's organization (spec §7.6).
 
+use std::fmt;
+
 use ats_core::auth::permissions::OrgPermission;
 use ats_core::business_units::{name_issue, valid_name};
 use ats_core::{outreach, repo};
@@ -32,9 +34,9 @@ pub struct Organization {
 
 /// Supply one or both settings. Omitted fields keep their current values. The slug never changes.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct UpdateOrganization {
-    /// 1 to 120 characters after trimming.
+    /// 1 to 120 characters after trimming, without a null character.
     #[serde(default, deserialize_with = "non_null")]
     #[schema(nullable = false)]
     pub name: Option<String>,
@@ -42,6 +44,31 @@ pub struct UpdateOrganization {
     #[serde(default, deserialize_with = "non_null")]
     #[schema(nullable = false, minimum = 1, maximum = 200)]
     pub outreach_daily_cap: Option<i16>,
+}
+
+// Serde's derived struct visitor also accepts positional arrays. Require an object
+// and let the derived map visitor reject duplicate, unknown and null fields.
+impl<'de> Deserialize<'de> for UpdateOrganization {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = UpdateOrganization;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object with organization settings")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                UpdateOrganization::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(Object)
+    }
 }
 
 fn body(organization: repo::organizations::Organization, can_manage: bool) -> Organization {
@@ -94,7 +121,7 @@ pub async fn get_organization(ctx: AuthContext) -> Result<Json<Organization>, Ap
         (status = 200, description = "The organization after the change, including the sender cap.", body = Organization),
         (status = 401, description = "Unauthenticated: no session, or it expired or ended.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden: the role lacks `organization.manage`; or CSRF Rejected: `Origin` is missing or not the public origin.", body = ProblemDetails, content_type = "application/problem+json"),
-        (status = 422, description = "Validation Failed: empty patch, null, unknown field, wrong type, invalid name (`name.invalid_length`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`).", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`).", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 503, description = "Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying.", body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -114,6 +141,13 @@ pub async fn update_organization(
         .name
         .as_deref()
         .map(|value| {
+            if value.contains('\0') {
+                return Err(ApiError::Validation(vec![FieldError::with_code(
+                    "/name",
+                    "name.control_characters",
+                    "Remove the null character from the organization name.",
+                )]));
+            }
             valid_name(value)
                 .ok_or_else(|| ApiError::Validation(vec![FieldError::from(name_issue("/name"))]))
         })

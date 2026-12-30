@@ -20765,7 +20765,7 @@
         "minProperties": 1,
         "properties": {
           "name": {
-            "description": "1 to 120 characters after trimming.",
+            "description": "1 to 120 characters after trimming, without a null character.",
             "type": "string"
           },
           "outreach_daily_cap": {
@@ -42603,7 +42603,7 @@
                 }
               }
             },
-            "description": "Validation Failed: empty patch, null, unknown field, wrong type, invalid name (`name.invalid_length`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`)."
+            "description": "Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`)."
           },
           "500": {
             "content": {

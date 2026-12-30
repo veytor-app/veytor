@@ -338,7 +338,7 @@ For an active user with that slug and email, an email goes through the shared `E
 | `PATCH /v1/business-units/{id}` | `business_units.manage` | Any field above. |
 | `POST /v1/business-units/{id}/archive` and `/unarchive` | `business_units.manage` | `409 conflict` when archiving the last active unit. |
 
-An organization patch must contain one or both fields. The server applies them together and preserves omitted fields. The name must contain 1 to 120 characters after trimming. The integer `outreach_daily_cap` defaults to 40 and accepts 1 through 200. It limits outbound claims per sender in a rolling 24-hour window (outbound sourcing sequences §6.4). An empty object, a null value, an unknown field or an invalid value returns `422 validation-failed` and leaves both settings intact.
+An organization patch must be a JSON object with one or both fields. The server applies them together and preserves omitted fields. The name must contain 1 to 120 characters after trimming and cannot contain a null character (U+0000). The integer `outreach_daily_cap` defaults to 40 and accepts 1 through 200. It limits outbound claims per sender in a rolling 24-hour window (outbound sourcing sequences §6.4). A non-object body, an empty object, a duplicate or unknown field, a null value or an invalid value returns `422 validation-failed` and leaves both settings intact.
 
 `tax_id` errors are `422 validation-failed` with pointer `/tax_id` and codes `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, or `tax_id.invalid_value` (§8).
 
