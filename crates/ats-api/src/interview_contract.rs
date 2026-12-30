@@ -60,13 +60,7 @@ pub struct Recording {
     pub size_bytes: u64,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct InterviewAttempts {
-    pub practice_used: u16,
-    pub official_used: u16,
-    pub max_practice: u16,
-    pub max_official: u16,
-}
+pub use ats_core::extensions::interviewer::InterviewAttempts;
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

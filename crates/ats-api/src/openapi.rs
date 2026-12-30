@@ -202,6 +202,20 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             routes!(interviews::create_copilot_interview)
                 .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
         )
+        .routes(routes!(interviews::room::invite))
+        .routes(routes!(interviews::room::resend))
+        .routes(routes!(interviews::room::cancel))
+        .routes(routes!(interviews::room::attempts))
+        .routes(routes!(interviews::room::open))
+        .routes(routes!(interviews::room::consent))
+        .routes(routes!(interviews::room::opt_out))
+        .routes(routes!(interviews::room::start))
+        .routes(
+            routes!(interviews::room::answer)
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024 + 64 * 1024)),
+        )
+        .routes(routes!(interviews::room::end))
+        .routes(routes!(interviews::room::recording))
         .routes(routes!(interviews::list_recorded_interviews))
         .routes(routes!(
             interviews::get_recorded_interview,
@@ -524,6 +538,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
             add_internal_error(operation);
         }
     }
+    use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+    document
+        .components
+        .get_or_insert_with(Default::default)
+        .add_security_scheme(
+            "interviewLink",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "Authorization",
+                "Interview <token> from the invitation fragment",
+            ))),
+        );
     state_membership_cap(&mut document);
     document
 }
