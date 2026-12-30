@@ -54,6 +54,30 @@ impl Producer {
 }
 
 impl AssessmentQueue for Producer {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        job: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            const AVAILABLE: &str = "SELECT NOT EXISTS (
+                SELECT 1 FROM underway.task t WHERE t.task_queue_name = $1
+                    AND t.input -> 'step_input' = $2::jsonb
+                    AND (t.state = 'pending' OR (t.state = 'in_progress'
+                        AND t.last_heartbeat_at IS NOT NULL
+                        AND (t.last_heartbeat_at + t.heartbeat > clock_timestamp()
+                            OR (SELECT count(*) FROM underway.task_attempt a
+                                WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id)
+                                < (t.retry_policy).max_attempts))))";
+            let available: bool = sqlx::query_scalar(AVAILABLE)
+                .bind(INVITATION)
+                .bind(sqlx::types::Json(job))
+                .fetch_one(connection)
+                .await?;
+            Ok(available)
+        })
+    }
+
     fn invite<'a>(
         &'a self,
         connection: &'a mut PgConnection,
