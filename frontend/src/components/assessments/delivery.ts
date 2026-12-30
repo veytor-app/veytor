@@ -28,7 +28,7 @@ export function useSubmissions(read: StaffAssessmentsProps["read"]) {
       const controller = new AbortController();
       request = controller;
       const dispatched = performance.now();
-      nextRead = window.setTimeout(check, lifetime);
+      nextRead = window.setTimeout(check, recheck);
       void read(controller.signal).then(
         ({ items }) => {
           if (controller.signal.aborted || document.hidden) return;
@@ -39,11 +39,9 @@ export function useSubmissions(read: StaffAssessmentsProps["read"]) {
           }
           setItems(items);
           setError(undefined);
-          clearTimeout(nextRead);
           clearTimeout(expiry);
           setExpiresAt(dispatched + lifetime);
           expiry = window.setTimeout(() => setExpiresAt(0), lifetime - age);
-          nextRead = window.setTimeout(check, Math.max(0, recheck - age));
         },
         (failure: unknown) => {
           if (!controller.signal.aborted) setError(failure);
