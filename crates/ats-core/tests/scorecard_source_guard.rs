@@ -490,7 +490,9 @@ impl<'ast> Visit<'ast> for InterviewCalls<'_> {
     }
 
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
-        if let Some(method) = expression.path.segments.last() {
+        if let Some(method) = expression.path.segments.last()
+            && (expression.path.segments.len() > 1 || expression.qself.is_some())
+        {
             let path = &expression.path;
             if method.ident == "get" && expression.qself.is_none() {
                 let names: Vec<_> = path
