@@ -1,5 +1,7 @@
 //! Wire types and OpenAPI operations for the pipeline contract (ATS-004 §§7.2–7.4 and 7.11).
 
+use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::ids::BusinessUnitId;
 use ats_core::repo::applications::ScorecardStatus;
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::openapi::RefOr;
@@ -338,6 +340,8 @@ pub struct PipelineBoard {
 pub enum PipelinePrincipalKind {
     User,
     ApiKey,
+    Assessment,
+    Automated,
     /// The candidate, for an application that a Fast Apply confirmation created.
     Candidate,
 }
@@ -345,8 +349,26 @@ pub enum PipelinePrincipalKind {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct PipelinePrincipal {
     pub kind: PipelinePrincipalKind,
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub id: Option<Uuid>,
+}
+
+impl PipelinePrincipal {
+    /// Both automated sources have the same wire representation without unit-level
+    /// assessment access. The board stream carries only stage and application IDs.
+    pub fn for_reader(self, permissions: &Permissions, unit: BusinessUnitId) -> Self {
+        if matches!(
+            self.kind,
+            PipelinePrincipalKind::Assessment | PipelinePrincipalKind::ApiKey
+        ) && !permissions.has_in(unit, UnitPermission::AssessmentsRead)
+        {
+            return Self {
+                kind: PipelinePrincipalKind::Automated,
+                id: None,
+            };
+        }
+        self
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]

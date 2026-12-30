@@ -356,3 +356,122 @@ async fn search_is_unavailable_to_the_client_reviewer_and_never_depends_on_a_val
     assert_eq!(response.status, 200, "{}", response.text);
     assert_eq!(response.json["stages"][0]["matched_count"], 1);
 }
+
+#[tokio::test]
+async fn assessment_and_api_key_history_share_one_masked_projection() {
+    use ats_core::ids::{ApiKeyId, ApplicationId, AssessmentSubmissionId, PipelineStageId};
+    use ats_core::pipeline::applications::{Move, MoveItem, MovePrincipal, move_stage};
+    use ats_core::repo::candidates::CreatedBy;
+
+    let app = EnterpriseApp::new().await;
+    testing::set_business_unit_state(&app.pool, app.unit, false, true).await;
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        app.organization,
+        app.unit,
+        app.owner,
+        "Casey Pipeline",
+        "casey@example.com",
+        app.clock.now(),
+    )
+    .await;
+    let fixture = testing::pipeline::insert_application(
+        &app.pool,
+        app.organization,
+        app.unit,
+        candidate,
+        app.owner,
+        app.clock.now(),
+    )
+    .await;
+    let queue = testing::pipeline::stage_entry_queue(&app.pool).await;
+    let submission = AssessmentSubmissionId::new();
+    let key = ApiKeyId::new();
+    let applied = PipelineStageId::from_uuid(fixture.applied_stage_id);
+    let interview = PipelineStageId::from_uuid(fixture.interview_stage_id);
+    for (from, to, revision, principal) in [
+        (applied, interview, 0, MovePrincipal::Assessment(submission)),
+        (interview, applied, 1, CreatedBy::ApiKey(key).into()),
+    ] {
+        let mut tx = testing::guarded_tenant_tx(
+            &app.pool,
+            app.organization,
+            std::time::Duration::from_secs(5),
+        )
+        .await;
+        move_stage(
+            &mut tx,
+            app.unit,
+            Move {
+                job: None,
+                to_stage: to,
+                items: vec![MoveItem {
+                    application: ApplicationId::from_uuid(fixture.application_id),
+                    from_stage: from,
+                    expected_revision: revision,
+                }],
+                moved_by: principal,
+                trace_id: None,
+                at: app.clock.now(),
+                candidate_message_provenance: None,
+            },
+            &queue,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let events = ats_core::pipeline::events::poll_after(
+        &app.pool,
+        ats_core::pipeline::events::Position::at_horizon(0),
+    )
+    .await
+    .unwrap();
+    let moves: Vec<_> = events
+        .events
+        .iter()
+        .filter(|event| event.kind == ats_core::pipeline::events::EventKind::ApplicationsMoved)
+        .collect();
+    assert_eq!(moves.len(), 2);
+    for event in moves {
+        assert_eq!(event.application_ids, [fixture.application_id]);
+        assert_eq!(event.stage_ids.len(), 2);
+        assert!(event.stage_ids.contains(&fixture.applied_stage_id));
+        assert!(event.stage_ids.contains(&fixture.interview_stage_id));
+    }
+    let path = format!(
+        "/v1/business-units/{}/applications/{}",
+        app.unit, fixture.application_id
+    );
+    for (email, role) in [
+        ("client@example.com", BusinessUnitRole::ClientReviewer),
+        ("recruiter@example.com", BusinessUnitRole::Recruiter),
+    ] {
+        let (user, session) = app.user(email, OrgRole::Member).await;
+        testing::insert_membership(&app.pool, app.organization, user, app.unit, role).await;
+        let response = app.send("GET", &path, Some(&session), Value::Null).await;
+        assert_eq!(response.status, 200);
+        let history = response.json["history"].as_array().unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0]["to_stage_id"], json!(applied));
+        assert_eq!(history[1]["to_stage_id"], json!(interview));
+        assert_eq!(
+            history[2]["moved_by"],
+            json!({"kind":"user","id":app.owner})
+        );
+        let api_key = &history[0]["moved_by"];
+        let assessment = &history[1]["moved_by"];
+        if role == BusinessUnitRole::Recruiter {
+            assert_eq!(api_key, &json!({"kind":"api_key","id":key}));
+            assert_eq!(assessment, &json!({"kind":"assessment","id":submission}));
+        } else {
+            assert_eq!(assessment, &json!({"kind":"automated","id":null}));
+            assert_eq!(
+                serde_json::to_vec(assessment).unwrap(),
+                serde_json::to_vec(api_key).unwrap()
+            );
+            assert!(!response.text.contains(&submission.to_string()));
+            assert!(!response.text.contains(&key.to_string()));
+        }
+    }
+}

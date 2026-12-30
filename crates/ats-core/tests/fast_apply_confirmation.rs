@@ -917,7 +917,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
                 from_stage: PipelineStageId::from_uuid(from),
                 expected_revision: revision,
             }],
-            moved_by: CreatedBy::User(fixture.actor),
+            moved_by: CreatedBy::User(fixture.actor).into(),
             trace_id: None,
             at: now(),
             candidate_message_provenance: None,
