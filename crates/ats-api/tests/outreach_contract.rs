@@ -862,13 +862,24 @@ async fn outreach_inbound_requires_a_signature_without_an_origin() {
         state.outreach_inbound = GenericJson::from_lookup(&|_| secret.map(str::to_owned)).unwrap();
         let router = router(state, LayerConfig::default());
         let mut error = None;
-        for signature in [None, Some(empty), Some("sha256=bad"), Some(valid)] {
+        let changed = format!("{}0", &valid[..valid.len() - 1]);
+        for (signature, payload) in [
+            (None, body),
+            (Some(empty), body),
+            (Some("sha256=bad"), "{"),
+            (Some(&changed), body),
+            (Some(&valid[..valid.len() - 1]), body),
+            (Some(&valid[7..]), body),
+            (Some(valid), "{}"),
+            (Some(valid), body),
+        ] {
             let mut request = Request::post("/v1/webhooks/email/inbound/generic_json");
             if let Some(signature) = signature {
                 request = request.header("X-Veytor-Signature", signature)
             }
-            let result = common::send(&router, request.body(Body::from(body)).unwrap()).await;
-            if secret.is_some_and(|s| !s.is_empty()) && signature == Some(valid) {
+            let result = common::send(&router, request.body(Body::from(payload)).unwrap()).await;
+            if secret.is_some_and(|s| !s.is_empty()) && signature == Some(valid) && payload == body
+            {
                 assert_eq!(result.status, StatusCode::OK);
                 assert!(result.text.is_empty());
             } else {
@@ -880,4 +891,117 @@ async fn outreach_inbound_requires_a_signature_without_an_origin() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_the_covered_address()
+{
+    use ats_core::{
+        email::RecordingEmailSender,
+        outreach::keys::LinkKeys,
+        privacy::notice::Dispatcher,
+        repo::outreach::notice::{Backstop, Input, QUEUE},
+        testing,
+    };
+    use std::sync::Arc;
+    let app = AuthApp::new().await;
+    let opened = open_job(&app, "notice-edits").await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let uri = format!("{root}/crm/import-profile");
+    let mut import = json!({"job_id":opened.job,"full_name":"Ada","phone":"+14155550123"});
+    let first = call(
+        &app.router,
+        "POST",
+        &uri,
+        &opened.owner,
+        Some(import.clone()),
+    )
+    .await;
+    assert_eq!(first.status, 201, "{}", first.text);
+    let first = first.json();
+    let candidate = first["candidate_id"].as_str().unwrap();
+    let path = format!("{root}/candidates/{candidate}");
+    let input = Input {
+        organization_id: opened.organization.as_uuid(),
+        candidate_id: candidate.parse().unwrap(),
+    };
+    let tasks = || async {
+        sqlx::query_scalar::<_,i64>("SELECT (extract(epoch FROM created_at+delay)*1000000)::bigint
+            FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2 ORDER BY created_at")
+            .bind(QUEUE).bind(serde_json::to_value(input).unwrap()).fetch_all(&app.pool).await.unwrap()
+    };
+    let original = tasks().await;
+    assert_eq!(original.len(), 1);
+    import["email"] = json!("ada@example.org");
+    let repeat = call(&app.router, "POST", &uri, &opened.owner, Some(import)).await;
+    assert_eq!(repeat.status, 200, "{}", repeat.text);
+    assert_eq!(repeat.json()["candidate_id"], candidate);
+    assert_eq!(
+        repeat.json()["prospect"]["candidate"]["privacy_notice"]["due_at"],
+        first["prospect"]["candidate"]["privacy_notice"]["due_at"]
+    );
+    assert_eq!(tasks().await, original);
+    let sender = Arc::new(RecordingEmailSender::new());
+    let worker = Backstop {
+        pool: app.pool.clone(),
+        clock: app.clock.clone(),
+        email: Some(Dispatcher {
+            pool: app.pool.clone(),
+            clock: app.clock.clone(),
+            sender: sender.clone(),
+            keys: testing::digest_keys(),
+            public_origin: common::ORIGIN.into(),
+            trusted_origins: vec![],
+            recovery_origin: None,
+        }),
+        links: LinkKeys::from_lookup(&|name| match name {
+            "OUTREACH_LINK_KEY_ID" => Some("k1".into()),
+            "OUTREACH_LINK_KEY" => Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
+            _ => None,
+        })
+        .unwrap(),
+        hash: Some(testing::screening_hash_key()),
+        domain: Some("example.org".into()),
+        phone: None,
+    };
+    worker.deliver(input).await.unwrap();
+    let profile = format!("{path}/sourcing-profile");
+    let read = || async {
+        call(&app.router, "GET", &profile, &opened.owner, None)
+            .await
+            .json()
+    };
+    let given = read().await;
+    assert_eq!(given["privacy_notice_via"], "notice_email");
+    assert_eq!(given["privacy_notice_address_kind"], "email");
+    for patch in [
+        json!({"phone":"+14155550199"}),
+        json!({"email":" ADA@EXAMPLE.ORG "}),
+    ] {
+        let edited = call(&app.router, "PATCH", &path, &opened.owner, Some(patch)).await;
+        assert_eq!(edited.status, 200, "{}", edited.text);
+        assert_eq!(
+            read().await["privacy_notice_address_hash"],
+            given["privacy_notice_address_hash"]
+        );
+    }
+    let edited = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &opened.owner,
+        Some(json!({"email":"new@example.org"})),
+    )
+    .await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    assert!(read().await["privacy_notice_given_at"].is_null());
+    worker.deliver(input).await.unwrap();
+    assert_ne!(
+        read().await["privacy_notice_address_hash"],
+        given["privacy_notice_address_hash"]
+    );
+    let sent = sender.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
+    assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
 }

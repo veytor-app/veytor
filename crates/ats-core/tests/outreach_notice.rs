@@ -299,3 +299,194 @@ async fn imported_notice_is_scheduled_and_sent_once_with_its_signed_message_id()
     );
     tx.commit().await.unwrap();
 }
+
+#[tokio::test]
+async fn gate_checks_the_covered_address_even_after_an_import_attaches() {
+    use ats_core::{candidates::identity::ProofKind, privacy::notice::NoticeOutcome};
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "notice-gate").await;
+    let user = UserId::new();
+    let now = Timestamp::now();
+    let candidate =
+        testing::insert_candidate(&pool, org, unit, user, "Ada", "ada@example.org", now).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let keys = testing::digest_keys();
+    let address = |email: &str| {
+        Some((
+            "email".into(),
+            keys.proof_key_digest(org, ProofKind::Email, email),
+        ))
+    };
+    for attached in [false, true] {
+        if attached {
+            outreach::save_profile(
+                &mut tx,
+                unit,
+                candidate,
+                ProfileWrite {
+                    facts: &Facts::default(),
+                    basis: None,
+                    due_at: None,
+                    by: CreatedBy::User(user),
+                    at: now,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        for (status, covered, expected) in [
+            (None, None, notice::Gate::Given),
+            (Some(NoticeStatus::Recorded), None, notice::Gate::Given),
+            (Some(NoticeStatus::Pending), None, notice::Gate::Pending),
+            (
+                Some(NoticeStatus::Sent),
+                address("old@example.org"),
+                notice::Gate::Pending,
+            ),
+            (
+                Some(NoticeStatus::Sent),
+                address("ada@example.org"),
+                notice::Gate::Given,
+            ),
+            (
+                Some(NoticeStatus::Undelivered),
+                None,
+                notice::Gate::NotGiven,
+            ),
+            (Some(NoticeStatus::Ambiguous), None, notice::Gate::NotGiven),
+        ] {
+            let state = NoticeState {
+                status,
+                outcome: match status {
+                    Some(NoticeStatus::Sent | NoticeStatus::Ambiguous) => {
+                        Some(NoticeOutcome::Email)
+                    }
+                    Some(NoticeStatus::Undelivered) => Some(NoticeOutcome::ChannelUnavailable),
+                    _ => None,
+                },
+                at: matches!(status, Some(NoticeStatus::Sent | NoticeStatus::Recorded))
+                    .then_some(now),
+                due_at: status.map(|_| outreach::notice_deadline(now)),
+                address: covered,
+                legacy_redelivery: status == Some(NoticeStatus::Pending),
+                ..Default::default()
+            };
+            privacy_notice::put(&mut tx, unit, candidate, &state)
+                .await
+                .unwrap();
+            assert_eq!(
+                notice::gate(&mut tx, candidate, &keys).await.unwrap(),
+                expected,
+                "{status:?}"
+            );
+        }
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejections() {
+    use ats_core::{
+        ai::clock::ManualClock,
+        email::{EmailError, RecordingEmailSender, RejectionCause},
+        privacy::notice::Dispatcher,
+    };
+    use std::sync::Arc;
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let sender = Arc::new(RecordingEmailSender::new());
+    let clock = Arc::new(ManualClock::new(Timestamp::now()));
+    let worker = notice::Backstop {
+        pool: pool.clone(),
+        clock: clock.clone(),
+        email: Some(Dispatcher {
+            pool: pool.clone(),
+            clock,
+            sender: sender.clone(),
+            keys: testing::digest_keys(),
+            public_origin: "https://ats.example.org".into(),
+            trusted_origins: vec![],
+            recovery_origin: None,
+        }),
+        hash: Some(testing::screening_hash_key()),
+        links: Some(keys("k1")),
+        domain: Some("example.org".into()),
+        phone: None,
+    };
+    for (slug, cause, expected) in [
+        ("retry", RejectionCause::Other, notice::Gate::Pending),
+        (
+            "recipient",
+            RejectionCause::Recipient,
+            notice::Gate::NotGiven,
+        ),
+    ] {
+        let (org, candidate) = import(&pool, slug).await;
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let unit = ats_core::ids::BusinessUnitId::from_uuid(
+            sqlx::query_scalar(
+                "SELECT business_unit_id FROM candidates WHERE organization_id=$1 AND id=$2",
+            )
+            .bind(org.as_uuid())
+            .bind(candidate.as_uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap(),
+        );
+        let due = Timestamp::now()
+            .checked_add(jiff::SignedDuration::from_minutes(30))
+            .unwrap();
+        sqlx::query("UPDATE candidate_sourcing_profiles SET privacy_notice_due_at=to_timestamp($3::float8/1000000)
+            WHERE organization_id=$1 AND candidate_id=$2")
+            .bind(org.as_uuid()).bind(candidate.as_uuid()).bind(due.as_microsecond()).execute(tx.conn()).await.unwrap();
+        privacy_notice::put(
+            &mut tx,
+            unit,
+            candidate,
+            &NoticeState {
+                due_at: Some(due),
+                status: Some(NoticeStatus::Pending),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let payload = serde_json::to_value(input).unwrap();
+        sqlx::query(
+            "DELETE FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2",
+        )
+        .bind(notice::QUEUE)
+        .bind(&payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+        worker.sweep().await.unwrap();
+        worker.sweep().await.unwrap();
+        let count:i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2")
+            .bind(notice::QUEUE).bind(&payload).fetch_one(&pool).await.unwrap();
+        assert_eq!(count, 1);
+        sender.fail_next(EmailError::Rejected {
+            permanent: true,
+            cause,
+        });
+        worker.deliver(input).await.unwrap();
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        assert_eq!(
+            notice::gate(&mut tx, candidate, &testing::digest_keys())
+                .await
+                .unwrap(),
+            expected
+        );
+        tx.commit().await.unwrap();
+        worker.deliver(input).await.unwrap();
+        assert_eq!(sender.sent().len(), 1);
+    }
+}
