@@ -251,6 +251,10 @@ pub enum ApiError {
     AttemptInProgress,
     #[error("attempt time over")]
     AttemptTimeOver,
+    #[error("interview turn already claimed")]
+    InterviewTurnClaimed { retry_after: Duration },
+    #[error("interview turn temporarily unavailable")]
+    InterviewTurnUnavailable { retry_after: Duration },
     #[error("interview state conflict")]
     InterviewStateConflict {
         status: Option<ats_core::interviews::InterviewStatus>,
@@ -590,7 +594,10 @@ impl ApiError {
             Self::AttemptsExhausted => &ATTEMPTS_EXHAUSTED,
             Self::AttemptInProgress => &ATTEMPT_IN_PROGRESS,
             Self::AttemptTimeOver => &ATTEMPT_TIME_OVER,
-            Self::InterviewStateConflict { .. } => &INTERVIEW_STATE_CONFLICT,
+            Self::InterviewStateConflict { .. } | Self::InterviewTurnClaimed { .. } => {
+                &INTERVIEW_STATE_CONFLICT
+            }
+            Self::InterviewTurnUnavailable { .. } => &SERVICE_UNAVAILABLE,
             Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
             Self::SlotUnavailable => &SLOT_UNAVAILABLE,
             Self::LinkAlreadyBooked => &LINK_ALREADY_BOOKED,
@@ -712,6 +719,8 @@ impl ApiError {
             | Self::BudgetExhausted { retry_after }
             | Self::TooManyStreams { retry_after }
             | Self::PlaybackBusy { retry_after }
+            | Self::InterviewTurnClaimed { retry_after }
+            | Self::InterviewTurnUnavailable { retry_after }
             | Self::LockTimeout { retry_after } => Some(*retry_after),
             Self::CalendarUnavailable => Some(CALENDAR_RETRY_AFTER),
             _ => None,
@@ -1287,7 +1296,7 @@ fn render(
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     }
     if let Some(retry_after) = error.retry_after() {
-        // Round up so a client never retries before the limit resets.
+        // Round up so a client never retries before the wait expires.
         let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
         headers.insert(RETRY_AFTER, HeaderValue::from(secs));
     }

@@ -2,12 +2,13 @@
 use super::{detail, invalid, reach};
 use crate::{
     app::AppState,
-    auth::scope::StaffBusinessUnitScope,
+    auth::{ClientIp, scope::StaffBusinessUnitScope},
     error::{ApiError, ApiJson, ProblemDetails},
     interview_contract::Interview,
     routes::team::path_id,
 };
 use ats_core::{
+    ai::Clock,
     auth::permissions::UnitPermission,
     country_packs::Purpose,
     extensions::interviewer::*,
@@ -20,7 +21,7 @@ use axum::{
     http::{StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use std::sync::Arc;
+use std::{net::IpAddr, sync::Arc};
 
 impl From<Error> for ApiError {
     fn from(error: Error) -> Self {
@@ -39,6 +40,10 @@ impl From<Error> for ApiError {
             Error::AttemptsExhausted => Self::AttemptsExhausted,
             Error::AttemptInProgress => Self::AttemptInProgress,
             Error::TimeOver => Self::AttemptTimeOver,
+            Error::TurnClaimed(retry_after) => Self::InterviewTurnClaimed { retry_after },
+            Error::RetryableUnavailable(retry_after) => {
+                Self::InterviewTurnUnavailable { retry_after }
+            }
             Error::RateLimited(retry_after) => Self::RateLimited { retry_after },
             Error::TooLarge => Self::PayloadTooLarge,
             Error::UnsupportedMedia => Self::UnsupportedMediaType,
@@ -52,6 +57,7 @@ impl From<Error> for ApiError {
 pub struct RoomAccess {
     service: Arc<dyn AiInterviewer>,
     authorization: String,
+    client_ip: IpAddr,
 }
 
 impl FromRequestParts<AppState> for RoomAccess {
@@ -75,6 +81,7 @@ impl FromRequestParts<AppState> for RoomAccess {
         Ok(Self {
             service,
             authorization: authorization.to_owned(),
+            client_ip: ClientIp::from_request_parts(parts, state).await.unwrap().0,
         })
     }
 }
@@ -85,7 +92,10 @@ impl RoomAccess {
         operation: RoomOperation,
         status: StatusCode,
     ) -> Result<Response, ApiError> {
-        let result = self.service.room(&self.authorization, operation).await?;
+        let result = self
+            .service
+            .room(&self.authorization, self.client_ip, operation)
+            .await?;
         Ok(match result {
             RoomResult::Open(room) => Json(room).into_response(),
             RoomResult::Granted => status.into_response(),
@@ -113,7 +123,7 @@ pub struct AnswerForm {
 #[schema(value_type=String, format=Binary)]
 pub struct RoomRecording(pub Vec<u8>);
 
-async fn clip(mut form: Multipart) -> Result<AnswerClip, ApiError> {
+async fn clip(mut form: Multipart, clock: &dyn Clock) -> Result<AnswerClip, ApiError> {
     let bad = || invalid("", "multipart.parts");
     let mut client = None;
     let mut question = None;
@@ -152,6 +162,7 @@ async fn clip(mut form: Multipart) -> Result<AnswerClip, ApiError> {
         }
     }
     Ok(AnswerClip {
+        received_at: clock.now(),
         client_turn_id: client.ok_or_else(bad)?,
         question_id: question.ok_or_else(bad)?,
         start_ms: start.ok_or_else(bad)?,
@@ -323,7 +334,7 @@ responses(
 (status = 200, description = "Open.", body = InterviewRoom, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 ))]
 pub async fn open(access: RoomAccess) -> Result<Response, ApiError> {
     access.call(RoomOperation::Open, StatusCode::OK).await
@@ -337,7 +348,7 @@ responses(
 (status = 200, description = "Consent.", ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "notice-changed or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
@@ -357,7 +368,7 @@ responses(
 (status = 200, description = "Opt out.", body = OptOut, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn opt_out(access: RoomAccess) -> Result<Response, ApiError> {
@@ -372,7 +383,7 @@ responses(
 (status = 201, description = "Start.", body = Attempt, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "consent-required, attempts-exhausted, attempt-in-progress or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
@@ -394,21 +405,23 @@ responses(
 (status = 200, description = "Answer.", body = Answer, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 409, description = "attempt-time-over or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
+(status = 409, description = "attempt-time-over or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the live claim expires. Present only for a live claim."))),
 (status = 413, description = "Too large.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 415, description = "Unsupported media type.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "media.*", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying after a provider failure or admission saturation."))),
 ))]
 pub async fn answer(
     access: RoomAccess,
     Path(id): Path<String>,
+    State(state): State<AppState>,
     form: Multipart,
 ) -> Result<Response, ApiError> {
     let id = InterviewAttemptId::from_uuid(path_id(&id)?);
+    let answer = clip(form, state.clock.as_ref()).await?;
     access
-        .call(RoomOperation::Answer(id, clip(form).await?), StatusCode::OK)
+        .call(RoomOperation::Answer(id, answer), StatusCode::OK)
         .await
 }
 
@@ -420,7 +433,7 @@ responses(
 (status = 200, description = "End.", body = Attempt, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn end(access: RoomAccess, Path(id): Path<String>) -> Result<Response, ApiError> {
@@ -437,7 +450,7 @@ responses(
 (status = 204, description = "Recording.", ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 413, description = "Too large.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 415, description = "Unsupported media type.", body = ProblemDetails, content_type = "application/problem+json"),

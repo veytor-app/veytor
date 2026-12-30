@@ -26126,6 +26126,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26204,6 +26206,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26266,6 +26270,8 @@ export interface operations {
             /** @description attempt-time-over or interview-state-conflict */
             409: {
                 headers: {
+                    /** @description Seconds until the live claim expires. Present only for a live claim. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26302,6 +26308,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26320,6 +26328,8 @@ export interface operations {
             /** @description Interview service unavailable. */
             503: {
                 headers: {
+                    /** @description Seconds before retrying after a provider failure or admission saturation. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26378,6 +26388,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26474,6 +26486,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26550,6 +26564,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -26615,6 +26631,8 @@ export interface operations {
             /** @description rate-limited */
             429: {
                 headers: {
+                    /** @description Seconds until the client may retry. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

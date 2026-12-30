@@ -41873,7 +41873,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -41969,7 +41979,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -42056,7 +42076,17 @@
                 }
               }
             },
-            "description": "attempt-time-over or interview-state-conflict"
+            "description": "attempt-time-over or interview-state-conflict",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the live claim expires. Present only for a live claim.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "413": {
             "content": {
@@ -42096,7 +42126,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -42116,7 +42156,17 @@
                 }
               }
             },
-            "description": "Interview service unavailable."
+            "description": "Interview service unavailable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying after a provider failure or admission saturation.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -42193,7 +42243,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -42313,7 +42373,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -42402,7 +42472,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -42478,7 +42558,17 @@
                 }
               }
             },
-            "description": "rate-limited"
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
