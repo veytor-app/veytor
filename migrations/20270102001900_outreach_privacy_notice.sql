@@ -17,4 +17,6 @@ ALTER TABLE stage_automation_runs
 
 ALTER TABLE candidate_sourcing_profiles
     ADD COLUMN privacy_notice_claimed_at timestamptz,
+    ADD COLUMN privacy_notice_scheduled_at timestamptz,
+    ADD COLUMN privacy_notice_redelivery boolean NOT NULL DEFAULT false,
     ADD COLUMN privacy_notice_failures integer NOT NULL DEFAULT 0 CHECK (privacy_notice_failures BETWEEN 0 AND 6);

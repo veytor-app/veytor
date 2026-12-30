@@ -208,15 +208,21 @@ async fn an_unreachable_smtp_server_definitively_rejects_the_send() {
 }
 
 #[tokio::test]
-async fn outreach_smtp_only_classifies_recipient_rejection_at_rcpt() {
+async fn outreach_smtp_treats_unstructured_replies_as_other() {
     use ats_core::email::RejectionCause;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     for (command, reply, cause) in [
         (
             "RCPT TO:",
             "550 5.1.1 Unknown mailbox\r\n",
-            RejectionCause::Recipient,
+            RejectionCause::Other,
         ),
+        (
+            "RCPT TO:",
+            "550 5.1.2 Unknown domain\r\n",
+            RejectionCause::Other,
+        ),
+        ("RCPT TO:", "550 No such mailbox\r\n", RejectionCause::Other),
         (
             "RCPT TO:",
             "550 5.7.1 Policy rejection\r\n",

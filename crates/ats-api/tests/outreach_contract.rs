@@ -850,6 +850,43 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
     }
 }
 
+#[test]
+fn outreach_inbound_schema_describes_both_signed_events() {
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("../../../openapi/openapi.json")).unwrap();
+    let schema = &doc["paths"]["/v1/webhooks/email/inbound/{adapter}"]["post"]["requestBody"]["content"]
+        ["application/json"]["schema"];
+    let variants = &doc["components"]["schemas"]["InboundEmailEvent"]["oneOf"];
+    assert_eq!(schema["$ref"], "#/components/schemas/InboundEmailEvent");
+    for (kind, fields) in [
+        (
+            "bounce",
+            &["original_message_id", "recipient", "permanent"][..],
+        ),
+        (
+            "message",
+            &["recipients", "from", "subject", "text", "message_id"][..],
+        ),
+    ] {
+        let variant = variants
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["properties"]["type"]["enum"] == json!([kind]))
+            .unwrap();
+        let required = variant["required"].as_array().unwrap();
+        for field in fields.iter().copied().chain(["type"]) {
+            assert!(required.contains(&json!(field)));
+        }
+        if kind == "message" {
+            for field in ["in_reply_to", "auto_submitted", "precedence"] {
+                assert!(variant["properties"][field].is_object());
+                assert!(!required.contains(&json!(field)));
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn outreach_inbound_requires_a_signature_without_an_origin() {
     use ats_api::app::{AppState, LayerConfig, router};
@@ -946,13 +983,18 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         first["prospect"]["candidate"]["privacy_notice"]["due_at"]
     );
     assert_eq!(tasks().await, original);
+    assert_eq!(
+        first["prospect"]["candidate"]["privacy_notice"]["due_at"],
+        ats_core::outreach::notice_deadline(common::start_time()).to_string()
+    );
     let sender = Arc::new(RecordingEmailSender::new());
+    let worker_clock = Arc::new(ats_core::ai::ManualClock::new(common::start_time()));
     let worker = Backstop {
         pool: app.pool.clone(),
-        clock: app.clock.clone(),
+        clock: worker_clock.clone(),
         email: Some(Dispatcher {
             pool: app.pool.clone(),
-            clock: app.clock.clone(),
+            clock: worker_clock.clone(),
             sender: sender.clone(),
             keys: testing::digest_keys(),
             public_origin: common::ORIGIN.into(),
@@ -969,6 +1011,9 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         domain: Some("example.org".into()),
         phone: None,
     };
+    worker.deliver(input).await.unwrap();
+    assert!(sender.sent().is_empty());
+    worker_clock.advance(std::time::Duration::from_secs(24 * 86400));
     worker.deliver(input).await.unwrap();
     let profile = format!("{path}/sourcing-profile");
     let read = || async {
@@ -1009,6 +1054,144 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
     assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
+
+    for staff in [true, false] {
+        let tenant = open_job(
+            &app,
+            if staff {
+                "staff-replacement"
+            } else {
+                "import-replacement"
+            },
+        )
+        .await;
+        let root = format!("/v1/business-units/{}", tenant.unit);
+        let uri = format!("{root}/crm/import-profile");
+        let mut draft = json!({"job_id":tenant.job,"full_name":"Ada","linkedin_url":"https://www.linkedin.com/in/ada-example"});
+        let created = call(
+            &app.router,
+            "POST",
+            &uri,
+            &tenant.owner,
+            Some(draft.clone()),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let candidate = created.json()["candidate_id"].as_str().unwrap().to_string();
+        let input = Input {
+            organization_id: tenant.organization.as_uuid(),
+            candidate_id: candidate.parse().unwrap(),
+        };
+        let path = format!("{root}/candidates/{candidate}");
+        worker.deliver(input).await.unwrap();
+        let get = || async {
+            call(&app.router, "GET", &path, &tenant.owner, None)
+                .await
+                .json()
+        };
+        let failed = get().await;
+        assert_eq!(failed["privacy_notice"]["outcome"], "no_address");
+        let due = failed["privacy_notice"]["due_at"].clone();
+        let replacement = if staff {
+            call(
+                &app.router,
+                "PATCH",
+                &path,
+                &tenant.owner,
+                Some(json!({"email":"recovered@example.org"})),
+            )
+            .await
+        } else {
+            draft["email"] = json!("recovered@example.org");
+            call(&app.router, "POST", &uri, &tenant.owner, Some(draft)).await
+        };
+        assert_eq!(replacement.status, 200, "{}", replacement.text);
+        let pending = get().await;
+        assert_eq!(pending["privacy_notice"]["status"], "pending");
+        assert_eq!(pending["privacy_notice"]["due_at"], due);
+        let before = sender.sent().len();
+        worker.deliver(input).await.unwrap();
+        worker.deliver(input).await.unwrap();
+        assert_eq!(sender.sent().len(), before + 1);
+        assert_eq!(
+            sender.sent().last().unwrap().email.to()[0].address(),
+            "recovered@example.org"
+        );
+        assert_eq!(get().await["privacy_notice"]["status"], "sent");
+    }
+
+    let other = open_job(&app, "other-tenant").await;
+    let other_uri = format!("/v1/business-units/{}/crm/import-profile", other.unit);
+    let imported = call(
+        &app.router,
+        "POST",
+        &other_uri,
+        &other.owner,
+        Some(json!({"job_id":other.job,"full_name":"Ada","email":"new@example.org"})),
+    )
+    .await;
+    assert_eq!(imported.status, 201, "{}", imported.text);
+    let other_id = imported.json()["candidate_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    worker
+        .deliver(Input {
+            organization_id: other.organization.as_uuid(),
+            candidate_id: other_id,
+        })
+        .await
+        .unwrap();
+    let other_profile = format!(
+        "/v1/business-units/{}/candidates/{other_id}/sourcing-profile",
+        other.unit
+    );
+    let other_read = || async {
+        call(&app.router, "GET", &other_profile, &other.owner, None)
+            .await
+            .json()
+    };
+    let other_marker = other_read().await;
+    assert_eq!(other_marker["privacy_notice_via"], "notice_email");
+
+    let mut state = ats_api::app::AppState::new(app.pool.clone(), testing::digest_keys());
+    state.outreach_keys = worker.links.clone();
+    state.screening_hash_key = worker.hash.clone();
+    let secret = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    state.outreach_inbound =
+        ats_core::outreach::inbound_email::GenericJson::from_lookup(&|_| Some(secret.into()))
+            .unwrap();
+    let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+    let bounce = json!({"type":"bounce","original_message_id":sent[1].message_id,"recipient":"new@example.org","permanent":true});
+    let message = json!({"type":"message","recipients":["inbound@example.org"],"from":"new@example.org","subject":"reply","text":"hello","message_id":"reply@example.org","in_reply_to":sent[1].message_id});
+    let before = read().await;
+    for (event, signed, status) in [
+        (bounce.clone(), false, 401),
+        (message, true, 200),
+        (
+            json!({"recipient":"wrong@example.org", "type":"bounce","original_message_id":sent[1].message_id,"permanent":true}),
+            true,
+            200,
+        ),
+        (bounce.clone(), true, 200),
+        (bounce, true, 200),
+    ] {
+        let raw = event.to_string();
+        let signature = testing::relay_signature(if signed { secret } else { "" }, raw.as_bytes());
+        let request = axum::http::Request::post("/v1/webhooks/email/inbound/generic_json")
+            .header("X-Veytor-Signature", signature)
+            .body(axum::body::Body::from(raw))
+            .unwrap();
+        assert_eq!(common::send(&router, request).await.status, status);
+        if signed && event["recipient"] == "new@example.org" {
+            assert!(read().await["privacy_notice_given_at"].is_null());
+        } else {
+            assert_eq!(read().await, before);
+        }
+        assert_eq!(other_read().await, other_marker);
+    }
 }
 
 #[tokio::test]

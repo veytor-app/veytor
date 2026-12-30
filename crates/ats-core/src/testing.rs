@@ -387,6 +387,14 @@ pub async fn explain_candidate_read(
         .to_string()
 }
 
+/// Sign exact relay bytes using a test credential.
+pub fn relay_signature(secret: &str, body: &[u8]) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
 /// A deterministic relay for tests that need to deliver a specific event without an HTTP adapter.
 pub struct FakeInboundEmail {
     pub events: Vec<crate::outreach::inbound_email::InboundEmailEvent>,

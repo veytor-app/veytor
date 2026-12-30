@@ -117,20 +117,6 @@ impl ResendSender {
                 }
             })?;
         let status = response.status().as_u16();
-        if matches!(status, 400 | 422)
-            && response.content_length().is_some_and(|len| len <= 8192)
-            && response
-                .bytes()
-                .await
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .is_some_and(|body| body["name"] == "invalid_recipient")
-        {
-            return Err(EmailError::Rejected {
-                permanent: true,
-                cause: crate::email::RejectionCause::Recipient,
-            });
-        }
         map_status(status)
     }
 }

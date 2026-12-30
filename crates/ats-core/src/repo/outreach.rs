@@ -28,6 +28,8 @@ pub struct Profile {
     pub basis: Option<LawfulBasis>,
     pub due_at: Option<Timestamp>,
     pub given_at: Option<Timestamp>,
+    pub scheduled_at: Option<Timestamp>,
+    pub redelivery: bool,
     pub via: Option<String>,
     pub version: Option<i32>,
     pub message_id: Option<uuid::Uuid>,
@@ -43,6 +45,8 @@ pub async fn profile(
     let row = sqlx::query(&tenant_sql(
         "SELECT headline, current_title, current_company, skills, profile_url, timezone, source_label,
                 lawful_basis, (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS due_at,
+                (extract(epoch FROM privacy_notice_scheduled_at) * 1000000)::bigint AS scheduled_at,
+                privacy_notice_redelivery,
                 (extract(epoch FROM privacy_notice_given_at) * 1000000)::bigint AS given_at, privacy_notice_via,
                 privacy_notice_version, privacy_notice_message_id, privacy_notice_address_kind,
                 encode(privacy_notice_address_hash, 'hex') AS privacy_notice_address_hash
@@ -65,6 +69,10 @@ pub async fn profile(
                 .try_get::<Option<Json<LawfulBasis>>, _>("lawful_basis")?
                 .map(|v| v.0),
             due_at: row.try_get::<Option<i64>, _>("due_at")?.map(from_micros),
+            scheduled_at: row
+                .try_get::<Option<i64>, _>("scheduled_at")?
+                .map(from_micros),
+            redelivery: row.try_get("privacy_notice_redelivery")?,
             given_at: row.try_get::<Option<i64>, _>("given_at")?.map(from_micros),
             via: row.try_get("privacy_notice_via")?,
             version: row.try_get("privacy_notice_version")?,
@@ -117,7 +125,7 @@ pub async fn save_profile(
         return Err(sqlx::Error::RowNotFound.into());
     }
     if write.due_at.is_some() {
-        notice::reschedule(tx, candidate).await?;
+        notice::reschedule(tx, candidate, write.at).await?;
     }
     Ok(())
 }

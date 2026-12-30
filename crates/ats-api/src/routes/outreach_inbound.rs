@@ -17,7 +17,7 @@ use axum::{
     operation_id = "receiveOutreachEmail",
     params(("adapter" = String, Path, description = "generic_json"),
         ("X-Veytor-Signature" = String, Header, description = "sha256= followed by the hex HMAC-SHA256 of the raw body.")),
-    request_body(content = Object, content_type = "application/json"),
+    request_body(content = InboundEmailEvent, content_type = "application/json"),
     responses(
         (status = 200, description = "Accepted."),
         (status = 401, description = "webhook-signature-invalid", body = ProblemDetails, content_type = "application/problem+json"),

@@ -88,7 +88,7 @@ ON CONFLICT (organization_id, candidate_id) WHERE outcome = 'pending' DO NOTHING
     let mut due = now.checked_add(CLAIM_WINDOW).unwrap_or(Timestamp::MAX);
     if let Some(deadline) = repo::outreach::profile(tx, unit, candidate)
         .await?
-        .and_then(|p| p.due_at)
+        .and_then(|p| p.due_at.filter(|deadline| *deadline > now))
     {
         due = deadline;
     }
