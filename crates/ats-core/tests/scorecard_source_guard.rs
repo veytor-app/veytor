@@ -384,6 +384,88 @@ fn sha256(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
+// ADR 0026 A1 and A3. Scheduling and analytics also use the word "interviews"
+// in routes and labels, so recognize the table in SQL rather than matching prose.
+const INTERVIEW_FILES: &[&str] = &[
+    "crates/ats-core/src/interviews/transcripts.rs",
+    "crates/ats-core/src/interviews/privacy.rs",
+    "crates/ats-core/src/interviews/export_link.rs",
+    "crates/ats-core/src/interviews/recording.rs",
+    "crates/ats-core/src/repo/object_deletions.rs",
+    "crates/ats-core/tests/interviews.rs",
+    "crates/ats-core/tests/tenancy.rs",
+    "crates/ats-core/tests/llm_pg_usage.rs",
+    "crates/ats-api/tests/interview_recordings.rs",
+    "crates/ats-api/tests/isolation/switches.rs",
+    "crates/ats-api/tests/isolation/operations.rs",
+    "migrations/20270102001500_interviews.sql",
+];
+
+fn interview_table(sql: &str) -> bool {
+    if !sql.contains("interview") {
+        return false;
+    }
+    let tokens = words(sql).unwrap_or_else(|_| {
+        sql.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .collect()
+    });
+    tokens.iter().any(|word| {
+        matches!(
+            *word,
+            "interview_transcript_segments"
+                | "interview_turns"
+                | "interview_attempts"
+                | "interview_pending_uploads"
+        )
+    }) || tokens.windows(2).any(|pair| {
+        pair[1] == "interviews"
+            && matches!(
+                pair[0],
+                "from"
+                    | "join"
+                    | "update"
+                    | "into"
+                    | "table"
+                    | "references"
+                    | "truncate"
+                    | "public"
+            )
+    }) || (tokens.contains(&"interviews") && tokens.contains(&"select"))
+}
+
+struct InterviewCalls<'a> {
+    path: &'a str,
+    errors: &'a mut Vec<&'static str>,
+}
+
+impl<'ast> Visit<'ast> for InterviewCalls<'_> {
+    fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+        let name = expression.method.to_string();
+        let receiver = &*expression.receiver;
+        let store = matches!(receiver, Expr::Path(path) if path.path.segments.last().is_some_and(|s| s.ident == "store" || s.ident == "storage"));
+        match name.as_str() {
+            "complete"
+            | "complete_tracked"
+            | "embed"
+            | "embed_for_candidate"
+            | "transcribe_for_candidate"
+            | "embedding_support" => self.errors.push("unreviewed interview gateway method"),
+            "complete_for_candidate"
+                if !self.path.starts_with("crates/ats-core/src/interviews/") =>
+            {
+                self.errors
+                    .push("gateway completion outside core interviews")
+            }
+            "get_range" if self.path != "crates/ats-api/src/routes/interviews/media.rs" => {
+                self.errors.push("recording range outside playback")
+            }
+            "head" | "get" if store => self.errors.push("unreviewed recording read"),
+            _ => {}
+        }
+        visit::visit_expr_method_call(self, expression);
+    }
+}
+
 fn inspect(path: &str, source: &str) -> Vec<&'static str> {
     let source_lower = source.to_ascii_lowercase();
     let mut strings = Strings::default();
@@ -401,10 +483,42 @@ fn inspect(path: &str, source: &str) -> Vec<&'static str> {
             .literals
             .iter()
             .any(|literal| literal.contains(TABLE));
-    if !references || FIXTURES.contains(&path) {
-        return Vec::new();
-    }
     let mut errors = Vec::new();
+    if path.ends_with(".rs")
+        && (path.starts_with("crates/ats-core/src/interviews/")
+            || path.starts_with("crates/ats-api/src/routes/interviews"))
+    {
+        if forbidden_decision(source) || strings.literals.iter().any(|sql| forbidden_decision(sql))
+        {
+            errors.push("interview module can change an application decision");
+        }
+        let mut calls = InterviewCalls {
+            path,
+            errors: &mut errors,
+        };
+        calls.visit_file(&syn::parse_file(source).unwrap());
+    }
+    if path != "crates/ats-core/tests/scorecard_source_guard.rs"
+        && (path.ends_with(".rs") || path.ends_with(".sql"))
+    {
+        if !INTERVIEW_FILES.contains(&path)
+            && strings.literals.iter().any(|sql| interview_table(sql))
+        {
+            errors.push("interview table outside reviewed files");
+        }
+        if (path.contains("/src/interviews/")
+            || strings.literals.iter().any(|sql| interview_table(sql)))
+            && strings
+                .literals
+                .iter()
+                .any(|sql| sql.contains("to_tsquery") || sql.contains("plainto_tsquery"))
+        {
+            errors.push("PostgreSQL parser instead of interview word splitting");
+        }
+    }
+    if !references || FIXTURES.contains(&path) {
+        return errors;
+    }
     if path.starts_with("migrations/") {
         let tokens = match words(&source_lower) {
             Ok(tokens) => tokens,
@@ -781,6 +895,51 @@ fn the_guard_rejects_bypasses_of_each_rule() {
     for statement in APPROVED_STATUS_SQL {
         let source = format!("const Q: &str = {statement:?};");
         assert!(inspect(STATUS, &source).is_empty());
+    }
+}
+
+#[test]
+fn interview_source_guard_rejects_gateway_and_recording_bypasses() {
+    for file in [
+        "crates/ats-core/src/interviews/search.rs",
+        "crates/ats-api/src/routes/interviews.rs",
+    ] {
+        for call in [
+            "gateway.complete(input)",
+            "gateway.complete_tracked(input)",
+            "gateway.embed_for_candidate(input)",
+            "gateway.embed(input)",
+            "gateway.transcribe_for_candidate(input)",
+            "store.get_range(key, 0, 1)",
+            "store.get(key)",
+            "store.head(key)",
+            "move_stage()",
+        ] {
+            let source = format!("fn bypass() {{ {call}; }}");
+            assert!(!inspect(file, &source).is_empty(), "{file}: {call}");
+        }
+    }
+}
+
+#[test]
+fn interview_source_guard_rejects_unreviewed_readers_and_database_parsers() {
+    let outside = "crates/ats-core/src/other.rs";
+    for table in [
+        "interviews",
+        "interview_transcript_segments",
+        "interview_attempts",
+        "interview_turns",
+        "interview_pending_uploads",
+    ] {
+        let source = format!(r#"fn read() {{ sqlx::query!("SELECT * FROM {table}"); }}"#);
+        assert!(!inspect(outside, &source).is_empty(), "{table}");
+    }
+    for parser in ["to_tsquery", "plainto_tsquery"] {
+        let source = format!(r#"fn read() {{ sqlx::query!("SELECT {parser}('simple', $1)"); }}"#);
+        assert!(
+            !inspect("crates/ats-core/src/interviews/search.rs", &source).is_empty(),
+            "{parser}"
+        );
     }
 }
 

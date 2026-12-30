@@ -10,33 +10,77 @@ const MAX_SPEAKERS: usize = 10;
 const MAX_MS: u32 = 4 * 60 * 60 * 1000;
 
 /// A cue before staff assign roles. A leading cue may have no preceding speaker.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cue {
     pub start_ms: u32,
     pub end_ms: u32,
-    #[serde(default, with = "label")]
     pub label: Option<Arc<str>>,
     pub text: String,
 }
 
-// Keep inherited labels shared in memory while storing plain strings in JSON.
-mod label {
-    use super::Arc;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+// Keep the original array shape. Only a label's first cue carries its text.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct StoredCue {
+    start_ms: u32,
+    end_ms: u32,
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label_ref: Option<usize>,
+    text: String,
+}
 
-    pub fn serialize<S: Serializer>(
-        label: &Option<Arc<str>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        label.as_deref().serialize(serializer)
-    }
+pub(super) fn encode(cues: &[Cue]) -> Vec<StoredCue> {
+    let mut first = std::collections::HashMap::new();
+    cues.iter()
+        .enumerate()
+        .map(|(index, cue)| {
+            let (label, label_ref) = match cue.label.as_deref() {
+                None => (None, None),
+                Some(name) => match first.entry(name) {
+                    std::collections::hash_map::Entry::Occupied(entry) => {
+                        (None, Some(*entry.get()))
+                    }
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(index);
+                        (Some(name.to_owned()), None)
+                    }
+                },
+            };
+            StoredCue {
+                start_ms: cue.start_ms,
+                end_ms: cue.end_ms,
+                label,
+                label_ref,
+                text: cue.text.clone(),
+            }
+        })
+        .collect()
+}
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Arc<str>>, D::Error> {
-        Ok(Option::<String>::deserialize(deserializer)?.map(Arc::from))
+pub(super) fn decode(stored: Vec<StoredCue>) -> Result<Vec<Cue>, crate::db::DbError> {
+    let mut cues: Vec<Cue> = Vec::with_capacity(stored.len());
+    for cue in stored {
+        let label = match cue.label_ref {
+            None => cue.label.map(Arc::from),
+            Some(index) => Some(
+                cues.get(index)
+                    .and_then(|first| first.label.clone())
+                    .ok_or_else(|| {
+                        crate::db::DbError::Query(Box::new(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "invalid speaker reference",
+                        )))
+                    })?,
+            ),
+        };
+        cues.push(Cue {
+            start_ms: cue.start_ms,
+            end_ms: cue.end_ms,
+            label,
+            text: cue.text,
+        });
     }
+    Ok(cues)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -208,6 +252,19 @@ fn speaker_and_text(payload: &str) -> (Option<Arc<str>>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_labels_are_stored_once() {
+        let label = "a".repeat(300 * 1024);
+        let input = format!(
+            "WEBVTT\n\n00:00.000 --> 00:01.000\n<v {label}>First</v>\n{}",
+            "\n00:01.000 --> 00:02.000\nNext\n".repeat(4999)
+        );
+        let cues = parse(input.as_bytes()).unwrap();
+        let json = serde_json::to_vec(&encode(&cues)).unwrap();
+        assert!(json.len() < 1024 * 1024);
+        assert!(decode(serde_json::from_slice(&json).unwrap()).unwrap() == cues);
+    }
 
     #[test]
     fn voice_and_inherited_labels_preserve_cue_order() {

@@ -23,9 +23,14 @@ pub struct Pending {
     id: InterviewId,
     grant: ConsentId,
     key: ObjectKey,
+    first_cleanup: Timestamp,
 }
 
 impl Pending {
+    pub fn first_cleanup(&self) -> Timestamp {
+        self.first_cleanup
+    }
+
     pub fn key(&self) -> &ObjectKey {
         &self.key
     }
@@ -108,10 +113,12 @@ pub async fn reserve(
     .bind(repo::micros(now))
     .execute(tx.conn())
     .await?;
-    for hours in [24, 25] {
-        let due = now
-            .checked_add(SignedDuration::from_hours(hours))
-            .map_err(|error| DbError::Query(Box::new(error)))?;
+    let deadline = |hours| {
+        now.checked_add(SignedDuration::from_hours(hours))
+            .map_err(|error| DbError::Query(Box::new(error)))
+    };
+    let first_cleanup = deadline(24)?;
+    for due in [first_cleanup, deadline(25)?] {
         object_deletions::schedule(
             tx,
             &NewDeletion {
@@ -125,7 +132,34 @@ pub async fn reserve(
         .await
         .map_err(|error| DbError::Query(Box::new(error)))?;
     }
-    Ok(Pending { id, grant, key })
+    Ok(Pending {
+        id,
+        grant,
+        key,
+        first_cleanup,
+    })
+}
+
+/// A store that completes after the reconciliation sweeps needs a fresh intent.
+/// The key is unique to this reservation and has never been attached.
+pub async fn reconcile_late_upload(
+    tx: &mut TenantTx,
+    pending: &Pending,
+    now: Timestamp,
+) -> Result<(), Error> {
+    object_deletions::schedule(
+        tx,
+        &NewDeletion {
+            object_key: pending.key(),
+            erasure_request_id: None,
+            reason: DeletionReason::Disposed,
+            due: Due::AtOnce,
+        },
+        now,
+    )
+    .await
+    .map_err(|error| DbError::Query(Box::new(error)))?;
+    Ok(())
 }
 
 pub async fn attach(
@@ -135,7 +169,15 @@ pub async fn attach(
     file: &Recording,
     clock: &(dyn Fn() -> Timestamp + Sync),
 ) -> Result<(), Error> {
-    let (candidate, grant, attached) = lock(tx, access, pending.id, clock).await?;
+    let (candidate, grant, attached) = match lock(tx, access, pending.id, clock).await {
+        Err(Error::NotFound) => {
+            return Err(ConsentError::NoActiveConsent {
+                purpose: Purpose::InterviewRecording,
+            }
+            .into());
+        }
+        result => result?,
+    };
     if grant != pending.grant {
         return Err(ConsentError::NoActiveConsent {
             purpose: Purpose::InterviewRecording,

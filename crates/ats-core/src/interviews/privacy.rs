@@ -32,7 +32,21 @@ use crate::tenancy::TenantTx;
 pub(crate) struct RecordedInterviews;
 pub(crate) static PROVIDER: RecordedInterviews = RecordedInterviews;
 
-const EXPORT: &str = "
+// A withdrawal permanently cuts off the preceding grants. Invitations may predate
+// consent, so their boundary is their creation time until a room binds a grant.
+macro_rules! before_withdrawal {
+    ($query:literal) => {
+        concat!($query, " AND NOT EXISTS (
+            SELECT 1 FROM privacy_consents w
+            WHERE w.organization_id = i.organization_id AND w.business_unit_id = i.business_unit_id
+              AND w.candidate_id = i.candidate_id AND w.purpose = 'interview_recording'
+              AND w.action = 'withdrawn' AND w.occurred_at >= COALESCE(i.creation_grant_at, i.created_at)
+        )")
+    };
+}
+pub(super) use before_withdrawal;
+
+const EXPORT: &str = concat!(before_withdrawal!("
 SELECT jsonb_build_object(
     'id', i.id, 'kind', i.kind, 'status', i.status, 'created_at', i.created_at,
     'completed_at', i.completed_at, 'transcript', i.transcript_segments_json,
@@ -48,12 +62,12 @@ SELECT jsonb_build_object(
     ), '[]'::jsonb))
 FROM interviews i
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.candidate_id = $3
-ORDER BY i.created_at, i.id";
+"), " ORDER BY i.created_at, i.id");
 
 const LOCK: &str = "
 SELECT id, recording_object_key FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND status <> 'purged' AND ($4::float8 IS NULL OR created_at <= to_timestamp($4::float8 / 1000000))
+  AND status <> 'purged' AND ($4::float8 IS NULL OR COALESCE(creation_grant_at, created_at) <= to_timestamp($4::float8 / 1000000))
 ORDER BY id FOR UPDATE";
 
 const PURGE: &str = "
@@ -63,7 +77,7 @@ UPDATE interviews SET status = 'purged', purged_at = $4::text::timestamptz,
     recording_content_kind = NULL, recording_size_bytes = NULL, recording_sha256 = NULL,
     recording_uploaded_at = NULL
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND status <> 'purged' AND ($5::float8 IS NULL OR created_at <= to_timestamp($5::float8 / 1000000))";
+  AND status <> 'purged' AND ($5::float8 IS NULL OR COALESCE(creation_grant_at, created_at) <= to_timestamp($5::float8 / 1000000))";
 
 /// The caller holds the candidate lock. Return the keys to the erasure outbox while
 /// preserving the interview rows for counts.

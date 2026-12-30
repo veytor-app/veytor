@@ -24,6 +24,8 @@ pub enum Error {
     Forbidden,
     #[error("interview-state-conflict")]
     State,
+    #[error("interview-state-conflict")]
+    NoTranscript(InterviewStatus),
     #[error(transparent)]
     Consent(#[from] ConsentError),
     #[error(transparent)]
@@ -109,7 +111,7 @@ pub async fn create(
     let stage = upload.stage.as_uuid();
     let interviewer = upload.interviewer.as_uuid();
     authorize(tx, access, application, stage, Some(interviewer), true).await?;
-    let (candidate, job, _) = guard_write(tx, access, application, clock).await?;
+    let (candidate, job, grant) = guard_write(tx, access, application, clock).await?;
     authorize(tx, access, application, stage, Some(interviewer), true).await?;
     if repo::pipeline::get_stage(tx, access.unit, job, stage)
         .await?
@@ -134,9 +136,11 @@ pub async fn create(
         "INSERT INTO interviews
         (organization_id, business_unit_id, id, job_id, application_id, candidate_id, stage_id,
          kind, status, locale, interviewer_user_id, created_by, uploaded_cues_json,
-         duration_ms, created_at)
+         duration_ms, created_at, creation_grant_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, 'human_with_ai_copilot', 'awaiting_speakers',
-                $8, $9, $10, $11, $12, to_timestamp($13::float8 / 1000000))",
+                $8, $9, $10, $11, $12, to_timestamp($13::float8 / 1000000),
+                (SELECT occurred_at FROM privacy_consents WHERE organization_id = $1
+                 AND business_unit_id = $2 AND candidate_id = $6 AND id = $14))",
     )
     .bind(tx.organization_id().as_uuid())
     .bind(access.unit.as_uuid())
@@ -148,9 +152,10 @@ pub async fn create(
     .bind(locale.as_str())
     .bind(interviewer)
     .bind(access.user.as_uuid())
-    .bind(Json(&upload.cues))
+    .bind(Json(super::webvtt::encode(&upload.cues)))
     .bind(duration as i32)
     .bind(repo::micros(now))
+    .bind(grant.as_uuid())
     .execute(tx.conn())
     .await?;
     audit(
@@ -171,11 +176,13 @@ pub(super) struct InterviewRow {
     interviewer_user_id: Option<Uuid>,
 }
 
-const INTERVIEW: &str = "
+const INTERVIEW: &str = super::privacy::before_withdrawal!(
+    "
 SELECT application_id, stage_id, interviewer_user_id
-FROM interviews
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-  AND status <> 'purged'";
+FROM interviews i
+WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.id = $3
+  AND i.status <> 'purged'"
+);
 
 pub(super) struct AuthorizedInterview {
     pub(super) row: InterviewRow,
@@ -257,7 +264,7 @@ pub struct Label {
 }
 
 // Only individual reads need labels. Do not fetch the transcript for the application list.
-const METADATA: &str = "
+const METADATA: &str = concat!(super::privacy::before_withdrawal!("
 SELECT i.id, i.application_id, i.stage_id, to_jsonb(i.kind) AS kind, to_jsonb(i.status) AS status,
        i.locale, i.interviewer_user_id, u.display_name AS interviewer_name, i.duration_ms,
        i.transcript_segments_json IS NOT NULL AS has_transcript, i.recording_content_kind,
@@ -277,7 +284,7 @@ FROM interviews i
 LEFT JOIN users u ON u.organization_id = i.organization_id AND u.id = i.interviewer_user_id
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.status <> 'purged'
   AND ($3::uuid IS NULL OR i.id = $3) AND ($4::uuid IS NULL OR i.application_id = $4)
-ORDER BY i.created_at DESC, i.id DESC";
+"), " ORDER BY i.created_at DESC, i.id DESC");
 
 async fn metadata(
     tx: &mut TenantTx,
@@ -377,23 +384,17 @@ pub async fn set_roles(
 ) -> Result<(), Error> {
     let row = load(tx, access, id, true).await?.row;
     let (candidate, _, _) = guard_write(tx, access, row.application_id, clock).await?;
-    authorize(
-        tx,
-        access,
-        row.application_id,
-        row.stage_id,
-        row.interviewer_user_id,
-        true,
-    )
-    .await?;
-    let Json(cues): Json<Vec<Cue>> = sqlx::query_scalar(&tenant_sql(LOCK_CUES))
-        .bind(tx.organization_id().as_uuid())
-        .bind(access.unit.as_uuid())
-        .bind(id.as_uuid())
-        .fetch_optional(tx.conn())
-        .await?
-        .ok_or(Error::State)?;
-    let segments = speakers::assign(&cues, roles)?;
+    // A withdrawal may have committed while we waited for the candidate lock.
+    load(tx, access, id, true).await?;
+    let Json(cues): Json<Vec<super::webvtt::StoredCue>> =
+        sqlx::query_scalar(&tenant_sql(LOCK_CUES))
+            .bind(tx.organization_id().as_uuid())
+            .bind(access.unit.as_uuid())
+            .bind(id.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?
+            .ok_or(Error::State)?;
+    let segments = speakers::assign(&super::webvtt::decode(cues)?, roles)?;
     let assignments: Vec<_> = roles
         .iter()
         .map(|&(label, role)| Assignment { label, role })
@@ -562,7 +563,7 @@ pub async fn read(
 }
 
 const TRANSCRIPT: &str = "
-SELECT transcript_segments_json FROM interviews
+SELECT transcript_segments_json, to_jsonb(status) FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
   AND status <> 'purged'";
 
@@ -572,15 +573,15 @@ async fn read_content(
     query: Option<&str>,
 ) -> Result<(Vec<Segment>, Vec<u32>), Error> {
     let AuthorizedInterview { access, id, .. } = authorized;
-    let segments = sqlx::query_scalar::<_, Option<Json<Vec<Segment>>>>(&tenant_sql(TRANSCRIPT))
-        .bind(tx.organization_id().as_uuid())
-        .bind(access.unit.as_uuid())
-        .bind(id.as_uuid())
-        .fetch_optional(tx.conn())
-        .await?
-        .ok_or(Error::NotFound)?
-        .ok_or(Error::State)?
-        .0;
+    let (segments, Json(status)): (Option<Json<Vec<Segment>>>, Json<InterviewStatus>) =
+        sqlx::query_as(&tenant_sql(TRANSCRIPT))
+            .bind(tx.organization_id().as_uuid())
+            .bind(access.unit.as_uuid())
+            .bind(id.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?
+            .ok_or(Error::NotFound)?;
+    let segments = segments.ok_or(Error::NoTranscript(status))?.0;
     let Some(query) = query else {
         return Ok((segments, Vec::new()));
     };

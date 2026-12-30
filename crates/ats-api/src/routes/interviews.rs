@@ -61,7 +61,10 @@ fn interview_error(error: transcripts::Error, state: &AppState) -> ApiError {
             ApiError::NotFound
         }
         transcripts::Error::Forbidden => ApiError::Forbidden,
-        transcripts::Error::State => ApiError::InterviewStateConflict,
+        transcripts::Error::State => ApiError::InterviewStateConflict { status: None },
+        transcripts::Error::NoTranscript(status) => ApiError::InterviewStateConflict {
+            status: Some(status),
+        },
         transcripts::Error::Speakers(error) => invalid("/roles", error),
         transcripts::Error::Search(error) => invalid("/q", error),
         transcripts::Error::Consent(ConsentError::CandidateAnonymized) => {
@@ -523,7 +526,17 @@ pub async fn put_interview_recording(
         .await
         .map_err(|error| interview_error(error, &state));
     let pending = end_guarded(tx, result, state.lock_timeout).await?;
-    let file = media::upload(&state, &pending, request).await?;
+    let upload = media::upload(&state, &pending, request).await;
+    let now = state.clock.now();
+    if now >= pending.first_cleanup() {
+        let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+        let result = recording::reconcile_late_upload(&mut tx, &pending, now)
+            .await
+            .map_err(|error| interview_error(error, &state));
+        end_guarded(tx, result, state.lock_timeout).await?;
+        return Err(ApiError::service_unavailable("Recording upload expired"));
+    }
+    let file = upload?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let result = async {
         recording::attach(&mut tx, access, &pending, &file, &|| state.clock.now()).await?;

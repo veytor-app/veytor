@@ -52,18 +52,19 @@ pub(crate) async fn add_links(
         return Ok(());
     }
     let org = tx.organization_id();
-    let files: std::collections::HashMap<Uuid, String> = sqlx::query_as(&tenant_sql(
-        "SELECT id, recording_object_key FROM interviews
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-           AND recording_object_key IS NOT NULL AND status <> 'purged'",
-    ))
-    .bind(org.as_uuid())
-    .bind(unit.as_uuid())
-    .bind(candidate.as_uuid())
-    .fetch_all(tx.conn())
-    .await?
-    .into_iter()
-    .collect();
+    let files: std::collections::HashMap<Uuid, String> =
+        sqlx::query_as(&tenant_sql(super::privacy::before_withdrawal!(
+            "SELECT id, recording_object_key FROM interviews i
+         WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.candidate_id = $3
+           AND i.recording_object_key IS NOT NULL AND i.status <> 'purged'"
+        )))
+        .bind(org.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?
+        .into_iter()
+        .collect();
     for entry in entries {
         let Some(id) = entry["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) else {
             continue;
@@ -99,7 +100,7 @@ pub async fn resolve(
         interview: id(32)?,
     };
     let mut tx = TenantTx::begin_read_snapshot(pool, &TenantScope::new(link.org)).await?;
-    let row: Option<(Uuid,Uuid,String,String,i64)> = sqlx::query_as(&tenant_sql(
+    let row: Option<(Uuid,Uuid,String,String,i64)> = sqlx::query_as(&tenant_sql(super::privacy::before_withdrawal!(
         "SELECT i.business_unit_id, i.candidate_id, i.recording_object_key, i.recording_content_kind, i.recording_size_bytes
          FROM interviews i JOIN privacy_requests r
            ON r.organization_id = i.organization_id AND r.business_unit_id = i.business_unit_id
@@ -108,8 +109,8 @@ pub async fn resolve(
            AND r.kind = 'export' AND r.status = 'completed'
            AND r.completed_at <= statement_timestamp()
            AND r.completed_at > statement_timestamp() - interval '1 hour'
-           AND i.status <> 'purged' AND i.recording_object_key IS NOT NULL",
-    )).bind(link.org.as_uuid()).bind(link.request).bind(link.interview)
+           AND i.status <> 'purged' AND i.recording_object_key IS NOT NULL"
+    ))).bind(link.org.as_uuid()).bind(link.request).bind(link.interview)
         .fetch_optional(tx.conn()).await?;
     let Some((unit, candidate, key, media, size)) = row else {
         return Err(Error::NotFound);

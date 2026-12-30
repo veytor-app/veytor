@@ -189,7 +189,24 @@ use ats_core::storage::{ContentKind, StorageError, webm_tracks};
 use axum::extract::Request;
 use futures_util::StreamExt;
 
+// Leave a full hour for cancellation and backend cleanup before the first sweep.
+async fn bounded_upload<T>(
+    operation: impl std::future::Future<Output = Result<T, ApiError>>,
+) -> Result<T, ApiError> {
+    tokio::time::timeout(std::time::Duration::from_secs(23 * 3600), operation)
+        .await
+        .map_err(|_| ApiError::service_unavailable("Recording upload timed out"))?
+}
+
 pub(super) async fn upload(
+    state: &AppState,
+    pending: &Pending,
+    request: Request,
+) -> Result<Recording, ApiError> {
+    bounded_upload(stream_recording(state, pending, request)).await
+}
+
+async fn stream_recording(
     state: &AppState,
     pending: &Pending,
     request: Request,
@@ -272,6 +289,14 @@ pub(super) async fn upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_upload_is_cancelled_before_cleanup() {
+        let start = tokio::time::Instant::now();
+        let result = bounded_upload(std::future::pending::<Result<(), ApiError>>()).await;
+        assert!(result.is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(24 * 3600));
+    }
 
     #[test]
     fn playback_is_bounded_across_organizations_and_releases_on_drop() {
