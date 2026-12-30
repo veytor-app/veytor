@@ -6134,6 +6134,20 @@
         ],
         "type": "string"
       },
+      "EndReason": {
+        "enum": [
+          "all_steps_sent",
+          "cancelled",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "opted_out_elsewhere",
+          "link_key_revoked",
+          "candidate_erased"
+        ],
+        "type": "string"
+      },
       "EnrollPhone": {
         "additionalProperties": false,
         "description": "The identity statement of a user who checked the person and their phone.",
@@ -6870,6 +6884,71 @@
         ],
         "type": "object"
       },
+      "ExportEnrollment": {
+        "properties": {
+          "end_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EndReason"
+              }
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enrolled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ExportOutreachMessage"
+            },
+            "type": "array"
+          },
+          "replied_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_channel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageChannel"
+              }
+            ]
+          },
+          "sequence": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EnrollmentStatus"
+          }
+        },
+        "required": [
+          "sequence",
+          "status",
+          "end_reason",
+          "reply_channel",
+          "replied_at",
+          "enrolled_at",
+          "ended_at",
+          "messages"
+        ],
+        "type": "object"
+      },
       "ExportEvaluation": {
         "properties": {
           "consent_id": {
@@ -7429,6 +7508,12 @@
       "ExportOutreach": {
         "description": "Sourcing facts and the jobs for which the person was sourced.",
         "properties": {
+          "enrollments": {
+            "items": {
+              "$ref": "#/components/schemas/ExportEnrollment"
+            },
+            "type": "array"
+          },
           "lawful_basis": {
             "oneOf": [
               {
@@ -7490,7 +7575,78 @@
           "privacy_notice_given_at",
           "privacy_notice_via",
           "privacy_notice_version",
-          "prospects"
+          "prospects",
+          "enrollments"
+        ],
+        "type": "object"
+      },
+      "ExportOutreachMessage": {
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "$ref": "#/components/schemas/MessageChannel"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/MessageDirection"
+          },
+          "facts_used": {
+            "items": {
+              "$ref": "#/components/schemas/FactUse"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "outcome_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OutcomeCode"
+              }
+            ]
+          },
+          "received_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/MessageStatus"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "direction",
+          "status",
+          "outcome_code",
+          "subject",
+          "body",
+          "facts_used",
+          "sent_at",
+          "received_at"
         ],
         "type": "object"
       },
@@ -13585,6 +13741,32 @@
         ],
         "type": "object"
       },
+      "OutcomeCode": {
+        "enum": [
+          "send_failed",
+          "hard_bounce",
+          "missing_fact",
+          "no_channel_account",
+          "suppressed",
+          "opted_out",
+          "opted_out_elsewhere",
+          "address_busy",
+          "replied",
+          "bounced",
+          "unsubscribed",
+          "cancelled_by_staff",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "guardrail_block",
+          "notice_not_given",
+          "template_unchecked",
+          "link_key_revoked",
+          "candidate_erased"
+        ],
+        "type": "string"
+      },
       "OutreachEnrollment": {
         "properties": {
           "candidate_id": {
@@ -16141,16 +16323,20 @@
             ]
           },
           "reply_channel": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MessageChannel"
+              }
             ]
           },
           "sequence_name": {
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "$ref": "#/components/schemas/EnrollmentStatus"
           }
         },
         "required": [
