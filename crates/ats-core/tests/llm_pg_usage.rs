@@ -627,6 +627,7 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         // The recording paths of ADR 0026 A2 contain IDs only.
         "interviews.recording_object_key",
         "interview_attempts.recording_object_key",
+        "interview_pending_uploads.object_key",
     ];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";

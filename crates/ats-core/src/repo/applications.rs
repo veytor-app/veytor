@@ -615,6 +615,15 @@ pub(crate) async fn move_rows(
         .await?)
 }
 
+/// Serialize interview content changes with panel edits without changing the application.
+pub(crate) async fn lock_for_interview(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+) -> Result<Option<MoveRow>, DbError> {
+    Ok(move_rows(tx, unit, &[id], true).await?.pop())
+}
+
 /// The caller must hold the application locks before reading the latest transition timestamps.
 pub(crate) async fn latest_transition_micros(
     tx: &mut TenantTx,
