@@ -2,39 +2,48 @@ import { useEffect, useRef, useState } from "react";
 
 import type { StaffAssessmentsProps, Submission } from "./contract";
 
+const recheck = 20_000;
 const lifetime = 30_000;
 
 export function useSubmissions(read: StaffAssessmentsProps["read"]) {
   const [items, setItems] = useState<Submission[]>();
   const [error, setError] = useState<unknown>();
-  const [fresh, setFresh] = useState(false);
+  const [expiresAt, setExpiresAt] = useState(0);
   const reload = useRef<() => void>(undefined);
 
   useEffect(() => {
     let request: AbortController | undefined;
-    let timer: number;
+    let nextRead: number;
+    let expiry: number;
     function invalidate() {
-      clearTimeout(timer);
+      clearTimeout(nextRead);
+      clearTimeout(expiry);
       request?.abort();
-      setFresh(false);
+      setExpiresAt(0);
     }
-    function refresh() {
-      invalidate();
+    function check() {
+      clearTimeout(nextRead);
+      request?.abort();
       if (document.hidden) return;
       const controller = new AbortController();
       request = controller;
       const dispatched = performance.now();
-      timer = window.setTimeout(refresh, lifetime);
+      nextRead = window.setTimeout(check, lifetime);
       void read(controller.signal).then(
         ({ items }) => {
           if (controller.signal.aborted || document.hidden) return;
-          if (performance.now() - dispatched >= lifetime) {
-            refresh();
+          const age = performance.now() - dispatched;
+          if (age >= lifetime) {
+            check();
             return;
           }
           setItems(items);
           setError(undefined);
-          setFresh(true);
+          clearTimeout(nextRead);
+          clearTimeout(expiry);
+          setExpiresAt(dispatched + lifetime);
+          expiry = window.setTimeout(() => setExpiresAt(0), lifetime - age);
+          nextRead = window.setTimeout(check, Math.max(0, recheck - age));
         },
         (failure: unknown) => {
           if (!controller.signal.aborted) setError(failure);
@@ -42,6 +51,10 @@ export function useSubmissions(read: StaffAssessmentsProps["read"]) {
       );
     }
 
+    function refresh() {
+      invalidate();
+      check();
+    }
     reload.current = refresh;
     refresh();
     document.addEventListener("visibilitychange", refresh);
@@ -59,5 +72,15 @@ export function useSubmissions(read: StaffAssessmentsProps["read"]) {
     };
   }, [read]);
 
-  return { items, error, fresh, reload: () => reload.current?.() };
+  return {
+    items,
+    error,
+    fresh: performance.now() < expiresAt,
+    reload: (voided?: Submission) => {
+      if (voided) {
+        setItems((current) => current?.map((item) => (item.id === voided.id ? voided : item)));
+      }
+      reload.current?.();
+    },
+  };
 }

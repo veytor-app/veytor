@@ -123,16 +123,27 @@ test("delivery expires from dispatch and an older read cannot restore it", async
   await expect.poll(() => reads.length).toBe(1);
   resolve(0, "sent");
   await expect(label).toHaveText(labels().delivery.sent);
-  await page.clock.fastForward(29_999);
+  await page.clock.fastForward(19_999);
+  expect(reads).toHaveLength(1);
+  await page.clock.fastForward(1);
+  await expect.poll(() => reads.length).toBe(2);
+  await expect(label).toHaveText(labels().delivery.sent);
+  await page.clock.fastForward(9_999);
   await expect(label).toHaveText(labels().delivery.sent);
   await page.clock.fastForward(1);
   await expect(label).toHaveText(unavailable);
-  await expect.poll(() => reads.length).toBe(2);
-  await page.clock.fastForward(30_000);
+  await page.clock.fastForward(1_000);
+  resolve(1, "sending");
+  await expect(label).toHaveText(labels().delivery.sending);
+  await page.clock.fastForward(9_000);
   await expect.poll(() => reads.length).toBe(3);
-  resolve(1, "sent");
+  await page.clock.fastForward(10_000);
   await expect(label).toHaveText(unavailable);
-  resolve(2, "shared");
+  await page.clock.fastForward(20_000);
+  await expect.poll(() => reads.length).toBe(4);
+  resolve(2, "sent");
+  await expect(label).toHaveText(unavailable);
+  resolve(3, "shared");
   await expect(label).toHaveText(labels().delivery.shared);
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
@@ -143,26 +154,26 @@ test("delivery expires from dispatch and an older read cannot restore it", async
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect.poll(() => reads.length).toBe(4);
+  await expect.poll(() => reads.length).toBe(5);
   await expect(label).toHaveText(unavailable);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-  await expect.poll(() => reads.length).toBe(5);
-  resolve(4, "failed");
+  await expect.poll(() => reads.length).toBe(6);
+  resolve(5, "failed");
   await expect(label).toHaveText(labels().delivery.failed);
-  resolve(3, "sent");
+  resolve(4, "sent");
   await expect(label).toHaveText(labels().delivery.failed);
 
   // The response can run before the timer callback when the event loop is busy.
-  await page.clock.fastForward(30_000);
-  await expect.poll(() => reads.length).toBe(6);
+  await page.clock.fastForward(20_000);
+  await expect.poll(() => reads.length).toBe(7);
   await page.evaluate(() => {
     const now = performance.now();
     Object.defineProperty(performance, "now", { value: () => now + 30_000 });
   });
-  resolve(5, "sent");
-  await expect.poll(() => reads.length).toBe(7);
+  resolve(6, "sent");
+  await expect.poll(() => reads.length).toBe(8);
   await expect(label).toHaveText(unavailable);
-  resolve(6, "shared");
+  resolve(7, "shared");
   await expect(label).toHaveText(labels().delivery.shared);
 });
 
@@ -173,8 +184,9 @@ test("share requires confirmation and a link belongs only to its own dialog", as
   let calls = 0;
   await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
   await page.route("**/share/one", async (route) => {
-    if (++calls === 2) await delayed.promise;
-    await route.fulfill({ json: { url } });
+    const call = ++calls;
+    if (call === 2) await delayed.promise;
+    await route.fulfill({ json: { url: call === 1 ? url : "https://example.test/assessment#second" } });
   });
   await open(page);
   const share = page.getByTestId("share-one");
@@ -208,11 +220,11 @@ test("send uses only forward active stages and clears progression for DISC", asy
   });
   await open(page);
   await page.getByTestId("assessment-send").click();
-  const choose = async (id: string, name: string) => {
+  const choose = async (id: string, optionId: string) => {
     await page.getByTestId(id).click();
-    await page.getByRole("option", { name }).click();
+    await page.getByTestId(`${id}-${optionId}`).click();
   };
-  await choose("assessment-template", "Technical");
+  await choose("assessment-template", "test");
   await page.getByTestId("assessment-time").fill("15");
   await page.getByTestId("assessment-passing").fill("0");
   await page.getByTestId("assessment-target").click();
@@ -224,10 +236,10 @@ test("send uses only forward active stages and clears progression for DISC", asy
     { template_id: "test", time_limit_minutes: 35, passing_score: 0, advance_to_stage_id: "next", expires_in_days: 7 },
   ]);
   await page.getByTestId("assessment-send").click();
-  await choose("assessment-template", "Technical");
+  await choose("assessment-template", "test");
   await page.getByTestId("assessment-passing").fill("75");
-  await choose("assessment-target", "Next");
-  await choose("assessment-template", "DISC");
+  await choose("assessment-target", "next");
+  await choose("assessment-template", "disc");
   await expect(page.getByTestId("assessment-passing")).toHaveCount(0);
   await expect(page.getByTestId("assessment-target")).toHaveCount(0);
   await page.getByTestId("assessment-confirm").click();
@@ -236,7 +248,15 @@ test("send uses only forward active stages and clears progression for DISC", asy
 });
 
 test("held and duplicate conflicts give translated next steps", async ({ page }) => {
-  await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
+  const winner = deferred<void>();
+  let refreshPending = false;
+  let duplicate = false;
+  await page.route("**/list", async (route) => {
+    if (!duplicate) return route.fulfill({ json: { items: [] } });
+    refreshPending = true;
+    await winner.promise;
+    return route.fulfill({ json: { items: [submission] } });
+  });
   let held = true;
   await page.route("**/send", (route) => {
     const conflict: components["schemas"]["SendConflict"] = {
@@ -246,6 +266,7 @@ test("held and duplicate conflicts give translated next steps", async ({ page })
       type: `urn:talvoro:problem:${held ? "application-held" : "assessment-already-sent"}`,
       submission_id: held ? undefined : "one",
     };
+    duplicate = !held;
     held = false;
     return route.fulfill({ status: 409, json: conflict });
   });
@@ -257,9 +278,43 @@ test("held and duplicate conflicts give translated next steps", async ({ page })
   await expect(page.getByRole("alert")).toContainText(labels().error.held);
   await page.getByTestId("assessment-confirm").click();
   await expect(page.getByRole("alert")).toContainText(labels().error.duplicate);
+  await expect.poll(() => refreshPending).toBe(true);
   await page.getByTestId("assessment-existing").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("assessment-one")).toHaveCount(0);
+  winner.resolve();
   await expect(page.getByTestId("assessment-one")).toBeFocused();
 });
+
+test("a late resend cannot close a newer shared link", async ({ page }) => {
+  const resend = deferred<void>();
+  const url = "https://example.test/assessment#replacement";
+  let pending = false;
+  let reads = 0;
+  await page.route("**/list", (route) => {
+    reads++;
+    return route.fulfill({ json: { items: [submission] } });
+  });
+  await page.route("**/resend/one", async (route) => {
+    pending = true;
+    await resend.promise;
+    return route.fulfill({ json: { ...submission, link_version: 2 } });
+  });
+  await page.route("**/share/one", (route) => route.fulfill({ json: { url } }));
+  await open(page);
+  await page.getByTestId("resend-one").click();
+  await page.getByTestId("assessment-confirm").click();
+  await expect.poll(() => pending).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("share-one").click();
+  await page.getByTestId("assessment-confirm").click();
+  await expect(page.getByTestId("assessment-url")).toHaveText(url);
+  await expect.poll(() => reads).toBe(2);
+  resend.resolve();
+  await expect.poll(() => reads).toBe(3);
+  await expect(page.getByTestId("assessment-url")).toHaveText(url);
+});
+
 test("resend, cancel and void require separate confirmations", async ({ page }) => {
   const items = [
     submission,
@@ -291,7 +346,7 @@ test("resend, cancel and void require separate confirmations", async ({ page }) 
   await page.getByTestId("void-final").click();
   await expect(page.getByTestId("assessment-confirm")).toBeDisabled();
   await page.getByTestId("assessment-reason").click();
-  await page.getByRole("option").first().click();
+  await page.getByTestId("assessment-reason-wrong_recipient").click();
   await page.getByTestId("assessment-confirm").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(writes).toEqual([
@@ -382,6 +437,40 @@ test("results use the server decision, withhold erased or voided data and show a
   await page.getByTestId("detail-disc").click();
   await expect(page.getByTestId("answers-disc")).toContainText(`${labels().most} · ${ptOrEnDisc().b01s1} (S)`);
   await expect(page.getByTestId("answers-disc")).toContainText(`${labels().least} · ${ptOrEnDisc().b01s3} (D)`);
+
+  const older = deferred<void>();
+  const refresh = deferred<void>();
+  let pendingReads = 0;
+  const voided: Submission = {
+    ...submission,
+    status: "cancelled",
+    cancel_reason: "staff_voided",
+    results_voided: true,
+    progression: { outcome: "voided", transition_id: null },
+  };
+  await page.route("**/list", async (route) => {
+    const stale = ++pendingReads === 1;
+    await (stale ? older : refresh).promise;
+    await route.fulfill({ json: { items: stale ? items : [voided, ...items.slice(1)] } });
+  });
+  await page.route("**/void/one", (route) => route.fulfill({ json: voided }));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect.poll(() => pendingReads).toBe(1);
+  await page.getByTestId("void-one").click();
+  await page.getByTestId("assessment-reason").click();
+  await page.getByTestId("assessment-reason-sent_in_error").click();
+  await page.getByTestId("assessment-confirm").click();
+  await expect.poll(() => pendingReads).toBe(2);
+  await expect(page.getByTestId("assessment-one")).toContainText(labels().voided);
+  await expect(score).toHaveCount(0);
+  await expect(answers).toHaveCount(0);
+  await expect(page.getByTestId("void-one")).toHaveCount(0);
+  const staleResponse = page.waitForResponse("**/list");
+  older.resolve();
+  await (await staleResponse).finished();
+  await expect(page.getByTestId("assessment-one")).toContainText(labels().voided);
+  await expect(answers).toHaveCount(0);
+  refresh.resolve();
 });
 
 test("the section and send dialog fit the drawer at each viewport", async ({ page }, info) => {
