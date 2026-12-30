@@ -988,6 +988,8 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     let repeat = call(&app.router, "POST", &uri, &opened.owner, Some(import)).await;
     assert_eq!(repeat.status, 200, "{}", repeat.text);
     assert_eq!(repeat.json()["candidate_id"], candidate);
+    assert_eq!(repeat.json()["prospect"]["status"], "dismissed");
+    assert_eq!(repeat.json()["prospect"]["id"], first["prospect"]["id"]);
     assert_eq!(
         repeat.json()["prospect"]["candidate"]["privacy_notice"]["due_at"],
         first["prospect"]["candidate"]["privacy_notice"]["due_at"]
@@ -998,6 +1000,12 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         ats_core::outreach::notice_deadline(common::start_time()).to_string()
     );
     let sender = Arc::new(RecordingEmailSender::new());
+    let mailpit = testing::mailpit::Mailpit::from_env();
+    let smtp = ats_core::email::SmtpSender::new(
+        &mailpit.smtp_settings(),
+        ats_core::email::Mailbox::new("notices@example.org").unwrap(),
+    )
+    .unwrap();
     let worker_clock = Arc::new(ats_core::ai::ManualClock::new(common::start_time()));
     let worker = Backstop {
         pool: app.pool.clone(),
@@ -1005,7 +1013,10 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         email: Some(Dispatcher {
             pool: app.pool.clone(),
             clock: worker_clock.clone(),
-            sender: sender.clone(),
+            sender: Arc::new(NoticeMail {
+                smtp,
+                recording: sender.clone(),
+            }),
             keys: testing::digest_keys(),
             public_origin: common::ORIGIN.into(),
             trusted_origins: vec![],
@@ -1023,8 +1034,21 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     };
     worker.deliver(input).await.unwrap();
     assert!(sender.sent().is_empty());
-    worker_clock.advance(std::time::Duration::from_secs(24 * 86400));
+    let due = ats_core::outreach::notice_deadline(common::start_time());
+    let window = due
+        .checked_sub(jiff::SignedDuration::from_hours(168))
+        .unwrap();
+    worker_clock.set(
+        window
+            .checked_sub(jiff::SignedDuration::from_secs(1))
+            .unwrap(),
+    );
     worker.deliver(input).await.unwrap();
+    assert!(sender.sent().is_empty());
+    worker_clock.set(window);
+    worker.deliver(input).await.unwrap();
+    worker.deliver(input).await.unwrap();
+    assert_eq!(sender.sent().len(), 1);
     let profile = format!("{path}/sourcing-profile");
     let read = || async {
         call(&app.router, "GET", &profile, &opened.owner, None)
@@ -1034,6 +1058,16 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     let given = read().await;
     assert_eq!(given["privacy_notice_via"], "notice_email");
     assert_eq!(given["privacy_notice_address_kind"], "email");
+    let first_id = sender.sent()[0].message_id.clone();
+    check_notice_delivery(
+        &mailpit,
+        &worker,
+        opened.organization,
+        &first_id,
+        "ada@example.org",
+        &given,
+    )
+    .await;
     for patch in [
         json!({"phone":"+14155550199"}),
         json!({"email":" ADA@EXAMPLE.ORG "}),
@@ -1082,14 +1116,26 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     .unwrap();
     assert!(stage_sender.sent().is_empty());
     worker.deliver(input).await.unwrap();
+    worker.deliver(input).await.unwrap();
+    let replacement = read().await;
     assert_ne!(
-        read().await["privacy_notice_address_hash"],
+        replacement["privacy_notice_address_hash"],
         given["privacy_notice_address_hash"]
     );
     let sent = sender.sent();
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
     assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
+    assert_ne!(first_id, sent[1].message_id);
+    check_notice_delivery(
+        &mailpit,
+        &worker,
+        opened.organization,
+        &sent[1].message_id,
+        "new@example.org",
+        &replacement,
+    )
+    .await;
 
     Box::pin(check_replacement_tasks(&app, &worker)).await;
 
@@ -1210,6 +1256,52 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
             assert_eq!(delivered.len(), 1);
             assert_eq!(delivered[0].email.to()[0].address(), "new@example.org");
         }
+    }
+}
+
+async fn check_notice_delivery(
+    mailpit: &ats_core::testing::mailpit::Mailpit,
+    worker: &ats_core::repo::outreach::notice::Backstop,
+    org: ats_core::ids::OrganizationId,
+    id: &str,
+    address: &str,
+    profile: &Value,
+) {
+    let received = mailpit
+        .find_by_message_id(id, std::time::Duration::from_secs(10))
+        .await;
+    assert_eq!(received.header("Message-ID"), [format!("<{id}>")]);
+    assert!(received.header("List-Unsubscribe").is_empty());
+    assert_eq!(received.to.len(), 1);
+    assert_eq!(received.to[0].address, address);
+    let digest = worker.hash.as_ref().unwrap().address_digest(
+        org,
+        ats_core::messaging::ChannelKind::Email,
+        &received.to[0].address,
+    );
+    assert_eq!(profile["privacy_notice_via"], "notice_email");
+    assert_eq!(profile["privacy_notice_address_kind"], "email");
+    assert_eq!(profile["privacy_notice_address_hash"], hex::encode(digest));
+}
+
+struct NoticeMail {
+    smtp: ats_core::email::SmtpSender,
+    recording: std::sync::Arc<ats_core::email::RecordingEmailSender>,
+}
+
+impl ats_core::email::EmailSender for NoticeMail {
+    fn send(
+        &self,
+        email: ats_core::email::OutboundEmail,
+    ) -> ats_core::email::BoxFuture<
+        '_,
+        Result<ats_core::email::SentEmail, ats_core::email::EmailError>,
+    > {
+        Box::pin(async move {
+            let sent = self.smtp.send(email.clone()).await?;
+            self.recording.send(email).await?;
+            Ok(sent)
+        })
     }
 }
 
