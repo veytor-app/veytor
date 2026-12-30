@@ -298,6 +298,7 @@ test("send uses only forward active stages and clears progression for DISC", asy
 });
 
 test("held and duplicate conflicts give translated next steps", async ({ page, open, assessments }) => {
+  const id = "86dd55e9-a7d4-43de-b9f5-efca2b5e884e";
   const winner = deferred<void>();
   let refreshPending = false;
   let duplicate = false;
@@ -305,7 +306,7 @@ test("held and duplicate conflicts give translated next steps", async ({ page, o
     if (!duplicate) return route.fulfill({ json: { items: [] } });
     refreshPending = true;
     await winner.promise;
-    return route.fulfill({ json: { items: [submission] } });
+    return route.fulfill({ json: { items: [{ ...submission, id }] } });
   });
   let held = true;
   await page.route("**/send", (route) => {
@@ -314,11 +315,11 @@ test("held and duplicate conflicts give translated next steps", async ({ page, o
       detail: "",
       title: "",
       type: `urn:talvoro:problem:${held ? "application-held" : "assessment-already-sent"}`,
-      submission_id: held ? undefined : "one",
+      submission_id: held ? undefined : id,
     };
     duplicate = !held;
     held = false;
-    return route.fulfill({ status: 409, json: conflict });
+    return route.fulfill({ status: 409, contentType: "application/problem+json", json: conflict });
   });
   await open();
   await page.getByTestId("assessment-send").click();
@@ -331,9 +332,9 @@ test("held and duplicate conflicts give translated next steps", async ({ page, o
   await expect.poll(() => refreshPending).toBe(true);
   await page.getByTestId("assessment-existing").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTestId("assessment-one")).toHaveCount(0);
+  await expect(page.getByTestId(`assessment-${id}`)).toHaveCount(0);
   winner.resolve();
-  await expect(page.getByTestId("assessment-one")).toBeFocused();
+  await expect(page.getByTestId(`assessment-${id}`)).toBeFocused();
 });
 
 test("a late resend cannot close a newer shared link", async ({ page, open }) => {
