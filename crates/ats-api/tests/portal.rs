@@ -1192,7 +1192,10 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 41] = [
+const PUBLIC: [(&str, &str); 44] = [
+    ("post", "/v1/assessments/current/start"),
+    ("put", "/v1/assessments/current/answers/{item_id}"),
+    ("post", "/v1/assessments/current/submit"),
     ("get", "/v1/assessments/current"),
     ("get", "/v1/assessments/current/submit-status"),
     // Authenticated by the token of the screening link (screening spec §7.13).

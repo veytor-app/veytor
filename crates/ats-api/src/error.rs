@@ -209,6 +209,8 @@ pub enum ApiError {
     AssessmentNotStarted,
     #[error("assessment time over")]
     AssessmentTimeOver,
+    #[error("assessment notice changed")]
+    AssessmentNoticeChanged(ats_core::assessments::runner::RunnerNotice),
     /// A rediscovery add whose confirmed plan is no longer what the add would do.
     #[error("add plan changed")]
     AddPlanChanged {
@@ -556,7 +558,7 @@ impl ApiError {
             Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
             Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
-            Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::AssessmentNoticeChanged(_) | Self::NoticeChanged => &NOTICE_CHANGED,
             Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge | Self::UnsupportedImportFile { .. } => {
@@ -1161,10 +1163,16 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 application_id: Some(*application_id),
             })
         }
-        ApiError::AssessmentAlreadySent { submission_id } => {
-            serde_json::to_vec(&crate::routes::assessment_submissions::AlreadySent {
+        ApiError::AssessmentNoticeChanged(notice) => {
+            serde_json::to_vec(&crate::assessment_contract::StartConflict {
                 problem: body,
-                submission_id: *submission_id,
+                notice: Some(notice.clone()),
+            })
+        }
+        ApiError::AssessmentAlreadySent { submission_id } => {
+            serde_json::to_vec(&crate::assessment_contract::SendConflict {
+                problem: body,
+                submission_id: Some(*submission_id),
             })
         }
         ApiError::AddPlanChanged { plan } => {
@@ -1286,6 +1294,13 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned());
     let mut response = next.run(request).await;
+    if instance.starts_with("/v1/assessments/")
+        || (response.status() == StatusCode::SERVICE_UNAVAILABLE
+            && (instance.contains("/assessment-submissions/")
+                || instance.ends_with("/assessments")))
+    {
+        response = crate::routes::assessment_runner::no_store(response);
+    }
     if response.extensions_mut().remove::<PageResponse>().is_some() {
         return response;
     }

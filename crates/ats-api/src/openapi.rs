@@ -438,6 +438,14 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(screening_page::get_current_screening))
         .routes(routes!(assessment_runner::current))
         .routes(routes!(assessment_runner::submit_status))
+        .routes(routes!(assessment_runner::start))
+        .routes(routes!(assessment_runner::save))
+        .routes(routes!(assessment_runner::submit))
+        .routes(routes!(crate::routes::assessment_submissions::detail))
+        .routes(routes!(crate::routes::assessment_submissions::resend))
+        .routes(routes!(crate::routes::assessment_submissions::share))
+        .routes(routes!(crate::routes::assessment_submissions::cancel))
+        .routes(routes!(crate::routes::assessment_submissions::void))
         .routes(routes!(
             crate::routes::assessment_submissions::list,
             crate::routes::assessment_submissions::send
@@ -469,6 +477,7 @@ pub fn served_document() -> utoipa::openapi::OpenApi {
 /// The OpenAPI document of [`routes`].
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = served_document();
+    crate::assessment_contract::cache_headers(&mut document);
     ats_core::career_site::document::close_block_variants(
         document
             .components

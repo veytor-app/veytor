@@ -128,6 +128,18 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
         lock_timeout,
     });
+    settings.assessment_mail = Some(ats_workers::assessments::Mail {
+        key: ats_core::assessments::credential::AssessmentLinkKey::parse(
+            ats_core::testing::TEST_OFFER_LINK_KEY,
+        )
+        .unwrap(),
+        origin: "https://example.test".to_owned(),
+        route: ats_core::assessments::delivery::Route::for_test(
+            "test",
+            "sender@example.test",
+            email.clone(),
+        ),
+    });
     settings.offer_mail = Some(ats_core::offers::delivery::Settings {
         sender: email,
         public_origin: ORIGIN.to_owned(),

@@ -1495,6 +1495,7 @@ async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
+    assessment_mail: Option<ats_workers::assessments::Mail>,
     state: AppState,
     layers: LayerConfig,
     retention_sweep_schedule: String,
@@ -1693,7 +1694,21 @@ impl PreparedApi {
         state.careers_shell = careers_shell.map(Arc::new);
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
+        let assessment_mail = match (
+            &config.assessment_link_key,
+            &config.email,
+            &state.auth.public_origin,
+        ) {
+            (Some(key), Some(email), Some(origin)) => Some(ats_workers::assessments::Mail {
+                key: key.clone(),
+                origin: origin.clone(),
+                route: ats_core::assessments::delivery::Route::new(email.from.address(), email)
+                    .map_err(StartupError::Email)?,
+            }),
+            _ => None,
+        };
         Ok(Self {
+            assessment_mail,
             talent,
             state,
             layers: config.layers,
@@ -1751,6 +1766,8 @@ impl PreparedApi {
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
+            assessment_mail: self.assessment_mail.take(),
+            assessment_lock_timeout: self.state.lock_timeout,
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),
             calendar_sync: Some(self.state.calendar_sync_settings()),

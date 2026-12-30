@@ -82,6 +82,61 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     let invitation = serde_json::to_value(current(&token).await.unwrap()).unwrap();
     assert!(invitation.get("items").is_none() && invitation.get("answers").is_none());
     assert!(status(&token).await.unwrap().status == Status::Invited);
+    let token = key.issue(final_id, 1);
+    let queue = ats_core::assessments::jobs::Producer::build(pool.clone())
+        .await
+        .unwrap();
+    let runner = runner::Runner {
+        pool: &pool,
+        key: &key,
+        token: &token,
+        ip,
+        lock_timeout: timeout,
+        origin: "https://example.test",
+    };
+    let notice = current(&token).await.unwrap().notice;
+    assert!(matches!(
+        runner.start(&queue, notice.version, "stale").await,
+        Err(RunnerError::NoticeChanged(_))
+    ));
+    let first = runner
+        .start(&queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    let resumed = runner
+        .start(&queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    assert_eq!(first.started_at, resumed.started_at);
+    assert_eq!(first.deadline_at.as_ref(), Some(&first.expires_at));
+    assert_eq!(first.deadline_at, resumed.deadline_at);
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task WHERE task_queue_name='assessments.finalize'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 1);
+    let answer = serde_json::from_value(json!({"revision":2,"option_id":option})).unwrap();
+    let saved = runner.save(&question.to_string(), answer).await.unwrap();
+    assert_eq!(saved.revision, 2);
+    let older = serde_json::from_value(json!({"revision":1,"option_id":option})).unwrap();
+    assert_eq!(
+        runner
+            .save(&question.to_string(), older)
+            .await
+            .unwrap()
+            .revision,
+        2
+    );
+    let final_state = runner.submit(None).await.unwrap();
+    assert!(final_state.status == Status::Submitted);
+    assert!(final_state.answers.is_none() && final_state.items.is_none());
+    assert!(matches!(
+        runner.submit(None).await,
+        Err(RunnerError::Finalized)
+    ));
+    let token = key.issue(submission, 1);
     let update = |id: Uuid, sql: &'static str| {
         let pool = &pool;
         async move {
@@ -150,6 +205,36 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     changed_clock.server_now = at.to_string();
     assert_eq!(serde_json::to_vec(&changed).unwrap(), started_bytes);
     assert_eq!(serde_json::to_vec(&changed_clock).unwrap(), clock_bytes);
+    let job = ats_core::queue::AssessmentFinalization {
+        organization_id: org.as_uuid(),
+        submission_id: submission,
+    };
+    let early = runner::finalize_due(&pool, job, timeout).await.unwrap();
+    assert!(matches!(early, runner::Due::Defer(_)));
+    update(
+        submission,
+        "UPDATE assessment_submissions SET deadline_at=clock_timestamp()-interval '31 seconds'
+        WHERE organization_id=$1 AND id=$2",
+    )
+    .await;
+    let candidate_runner = runner::Runner {
+        pool: &pool,
+        key: &key,
+        token: &token,
+        ip,
+        lock_timeout: timeout,
+        origin: "https://example.test",
+    };
+    let late = serde_json::from_value(json!({"revision":5,"option_id":option})).unwrap();
+    assert!(matches!(
+        candidate_runner.save(&question.to_string(), late).await,
+        Err(RunnerError::TimeOver)
+    ));
+    assert!(matches!(
+        runner::finalize_due(&pool, job, timeout).await.unwrap(),
+        runner::Due::Done
+    ));
+    assert!(status(&token).await.unwrap().status == Status::TimedOut);
     update(
         submission,
         "UPDATE assessment_submissions SET link_version=2 WHERE organization_id=$1 AND id=$2",
@@ -193,14 +278,6 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
             jsonb_build_object('revision',1,'option_id',template_snapshot #>> '{questions,0,options,0,id}')),
         answers_saved_at=now() WHERE organization_id=$1 AND id=$2").await;
     assert!(current(&replacement).await.is_ok());
-    update(final_id,
-        "UPDATE assessment_submissions SET status='submitted', started_at=now(), deadline_at=expires_at,
-         notice_version=1, notice_sha256=repeat('a',64), finalized_at=now(),
-         answers=jsonb_build_object(template_snapshot #>> '{questions,0,id}',
-            jsonb_build_object('revision',1,'option_id',template_snapshot #>> '{questions,0,options,0,id}')),
-         answers_saved_at=now(), earned_points=10, total_points=10, knockout_flagged=false
-         WHERE organization_id=$1 AND id=$2",
-    ).await;
     let final_token = key.issue(final_id, 1);
     for response in [
         serde_json::to_value(current(&final_token).await.unwrap()).unwrap(),
@@ -231,6 +308,14 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
             status(&final_token).await.unwrap()
         )
     );
+    for _ in 0..12 {
+        let _ = current(&final_token).await;
+    }
+    assert!(matches!(
+        current(&final_token).await,
+        Err(RunnerError::Limited(_))
+    ));
+    assert!(status(&final_token).await.unwrap().status == Status::Submitted);
     let mut tx = testing::tenant_tx(&pool, org).await;
     provider.erase(&mut tx, &reference, &keys).await.unwrap();
     tx.commit().await.unwrap();
@@ -245,7 +330,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         .await
         .unwrap();
     let erased: bool = sqlx::query_scalar(
-        "SELECT status='cancelled' AND cancel_reason='candidate_erased'
+        "SELECT status='timed_out' AND cancel_reason IS NULL AND earned_points IS NULL AND progression='erased'
         AND answers='{}' AND answers_saved_at IS NULL AND results_erased_at IS NOT NULL
         FROM assessment_submissions WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3",
     )

@@ -11,8 +11,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use crate::app::AppState;
+use crate::assessment_contract::{StartAssessment, StartConflict, SubmitAssessment};
 use crate::auth::ClientIp;
-use crate::error::{ApiError, ProblemDetails};
+use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
+use ats_core::assessments::runner::SavedAnswer;
+use ats_core::assessments::scoring::Answer;
+use axum::extract::Path;
 
 fn credentials<'a>(
     state: &'a AppState,
@@ -34,6 +38,19 @@ fn credentials<'a>(
 fn response<T: Serialize>(state: &AppState, result: Result<T, RunnerError>) -> Response {
     let response = match result {
         Ok(body) => Json(body).into_response(),
+        Err(RunnerError::Finalized) => ApiError::AssessmentFinalized.into_response(),
+        Err(RunnerError::NotStarted) => ApiError::AssessmentNotStarted.into_response(),
+        Err(RunnerError::TimeOver) => ApiError::AssessmentTimeOver.into_response(),
+        Err(RunnerError::InvalidAnswer) => ApiError::Validation(vec![FieldError::with_code(
+            "",
+            "assessment.invalid_answer",
+            "Check the answer.",
+        )])
+        .into_response(),
+        Err(RunnerError::Busy) => ApiError::lock_timeout(state.lock_timeout).into_response(),
+        Err(RunnerError::NoticeChanged(notice)) => {
+            ApiError::AssessmentNoticeChanged(notice).into_response()
+        }
         Err(RunnerError::Invalid) => ApiError::SchedulingLinkInvalid.into_response(),
         Err(RunnerError::Limited(retry_after)) => {
             ApiError::RateLimited { retry_after }.into_response()
@@ -45,7 +62,7 @@ fn response<T: Serialize>(state: &AppState, result: Result<T, RunnerError>) -> R
     no_store(response)
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(crate) fn no_store(mut response: Response) -> Response {
     if response.status() == StatusCode::SERVICE_UNAVAILABLE {
         response
             .headers_mut()
@@ -114,4 +131,118 @@ pub async fn submit_status(
     headers: HeaderMap,
 ) -> Response {
     read(state, ip, headers, true).await
+}
+
+fn runner<'a>(
+    state: &'a AppState,
+    headers: &'a HeaderMap,
+    ip: IpAddr,
+) -> Result<runner::Runner<'a>, ApiError> {
+    let (key, token) = credentials(state, headers)?;
+    Ok(runner::Runner {
+        pool: &state.pool,
+        key,
+        token,
+        ip,
+        lock_timeout: state.lock_timeout,
+        origin: state.auth.public_origin.as_deref().unwrap_or_default(),
+    })
+}
+#[utoipa::path(
+    post, path = "/v1/assessments/current/start", tag = "assessments", operation_id = "startAssessment",
+    params(("Authorization" = String, Header, description = "Assessment token from the link.")),
+    request_body = StartAssessment,
+    responses(
+        (status = 200, description = "Assessment operation successful.", body = RunnerState),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "notice-changed or assessment-finalized.", body = StartConflict, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+    security(()),
+)]
+
+pub async fn start(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+
+    input: Result<ApiJson<StartAssessment>, ApiError>,
+) -> Response {
+    let result = async {
+        let runner = runner(&state, &headers, ip)?;
+        let ApiJson(input) = input?;
+        let queue = state.assessment_jobs().await?;
+        Ok::<_, ApiError>(response(
+            &state,
+            runner
+                .start(queue, input.notice_version, &input.notice_sha256)
+                .await,
+        ))
+    }
+    .await;
+    result.unwrap_or_else(|error| no_store(error.into_response()))
+}
+#[utoipa::path(
+    put, path = "/v1/assessments/current/answers/{item_id}", tag = "assessments", operation_id = "saveAssessmentAnswer",
+    params(("Authorization" = String, Header, description = "Assessment token from the link."), ("item_id" = String, Path)),
+    request_body = Answer,
+    responses(
+        (status = 200, description = "Assessment operation successful.", body = SavedAnswer),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "assessment-not-started, assessment-time-over or assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+    security(()),
+)]
+
+pub async fn save(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Path(item): Path<String>,
+    input: Result<ApiJson<Answer>, ApiError>,
+) -> Response {
+    let result = async {
+        let runner = runner(&state, &headers, ip)?;
+        let ApiJson(input) = input?;
+
+        Ok::<_, ApiError>(response(&state, runner.save(&item, input).await))
+    }
+    .await;
+    result.unwrap_or_else(|error| no_store(error.into_response()))
+}
+#[utoipa::path(
+    post, path = "/v1/assessments/current/submit", tag = "assessments", operation_id = "submitAssessment",
+    params(("Authorization" = String, Header, description = "Assessment token from the link.")),
+    request_body = SubmitAssessment,
+    responses(
+        (status = 200, description = "Assessment operation successful.", body = RunnerState),
+        (status = 401, description = "invalid-token.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "rate-limited.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 503, description = "service-unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = String, description = "Whole seconds before retry."))),
+        (status = 409, description = "assessment-not-started, assessment-time-over or assessment-finalized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid assessment input.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+    security(()),
+)]
+
+pub async fn submit(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+
+    input: Result<ApiJson<SubmitAssessment>, ApiError>,
+) -> Response {
+    let result = async {
+        let runner = runner(&state, &headers, ip)?;
+        let ApiJson(input) = input?;
+
+        Ok::<_, ApiError>(response(&state, runner.submit(input.answers).await))
+    }
+    .await;
+    result.unwrap_or_else(|error| no_store(error.into_response()))
 }

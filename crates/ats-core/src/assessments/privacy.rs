@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use sqlx::types::Json;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{disc::DiscVector, runner::recipient_digest, scoring::Answers, templates::Content};
@@ -41,30 +42,36 @@ struct ExportRow {
     disc: Option<Json<DiscVector>>,
 }
 
-#[derive(Serialize)]
-struct ExportQuestion {
+#[derive(Serialize, ToSchema)]
+pub struct ExportQuestion {
     id: String,
     prompt: String,
     options: Vec<ExportOption>,
 }
 
-#[derive(Serialize)]
-struct ExportOption {
+#[derive(Serialize, ToSchema)]
+pub struct ExportOption {
+    #[schema(value_type = String, format = "uuid")]
     id: Uuid,
     label: String,
 }
 
-#[derive(Serialize)]
-struct ExportAssessment {
+#[derive(Serialize, ToSchema)]
+pub struct ExportAssessment {
+    #[schema(value_type = String, format = "uuid")]
     id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
     job_id: Uuid,
     kind: String,
     title: String,
     status: String,
     invited_at: i64,
     expires_at: i64,
+    #[schema(required = true)]
     started_at: Option<i64>,
+    #[schema(required = true)]
     deadline_at: Option<i64>,
+    #[schema(required = true)]
     finalized_at: Option<i64>,
     questions: Vec<ExportQuestion>,
     answers: Answers,
@@ -79,7 +86,15 @@ struct ExportAssessment {
     #[serde(skip_serializing_if = "Option::is_none")]
     progression: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    disc: Option<DiscVector>,
+    disc: Option<ExportDisc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ExportDisc {
+    pub d: u16,
+    pub i: u16,
+    pub s: u16,
+    pub c: u16,
 }
 
 impl From<ExportRow> for ExportAssessment {
@@ -131,7 +146,12 @@ impl From<ExportRow> for ExportAssessment {
             passed: row.passed.filter(|_| scored != 1),
             knockout_flagged: row.knockout_flagged.filter(|_| knockouts != 1),
             progression,
-            disc: row.disc.map(|vector| vector.0),
+            disc: row.disc.map(|Json(vector)| ExportDisc {
+                d: vector.d,
+                i: vector.i,
+                s: vector.s,
+                c: vector.c,
+            }),
         }
     }
 }
@@ -241,11 +261,6 @@ impl CandidateDataProvider for Assessments {
                 .fetch_all(tx.conn())
                 .await
                 .map_err(DbError::from)?;
-            // The live portal has a strict document schema. Until activation, an
-            // installation without issued assessments keeps its existing envelope.
-            if rows.is_empty() {
-                return Ok(ExportSection::new());
-            }
             let entries = rows
                 .into_iter()
                 .map(ExportAssessment::from)

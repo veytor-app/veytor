@@ -180,6 +180,24 @@ impl Fixture {
         )
     }
 
+    async fn staff_audience(&self) -> ExportAudience {
+        let at = jiff::Timestamp::now();
+        let owner = testing::insert_user(
+            &self.pool,
+            self.org,
+            "owner@example.test",
+            ats_core::auth::OrgRole::Owner,
+            None,
+        )
+        .await;
+        let token = testing::insert_session(&self.pool, self.org, owner, at).await;
+        let (_, staff) = ats_core::auth::sessions::resolve(&self.pool, &token, at)
+            .await
+            .unwrap()
+            .unwrap();
+        ExportAudience::Staff(staff.unwrap())
+    }
+
     async fn export(
         &self,
         audience: &ExportAudience,
@@ -216,8 +234,8 @@ impl Fixture {
         tx.commit().await.unwrap();
         Ok(document
             .get("assessments")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!([])))
+            .expect("required assessments array")
+            .clone())
     }
 }
 
@@ -229,20 +247,7 @@ async fn exports_recheck_the_recipient_and_keep_only_the_authorized_candidates_s
     tx.commit().await.unwrap();
     let old_portal = fixture.portal().await;
     let at = jiff::Timestamp::now();
-    let owner = testing::insert_user(
-        &fixture.pool,
-        fixture.org,
-        "owner@example.test",
-        ats_core::auth::OrgRole::Owner,
-        None,
-    )
-    .await;
-    let token = testing::insert_session(&fixture.pool, fixture.org, owner, at).await;
-    let (_, staff) = ats_core::auth::sessions::resolve(&fixture.pool, &token, at)
-        .await
-        .unwrap()
-        .unwrap();
-    let staff = ExportAudience::Staff(staff.unwrap());
+    let staff = fixture.staff_audience().await;
     let other = testing::insert_candidate(
         &fixture.pool,
         fixture.org,
@@ -319,6 +324,14 @@ async fn exports_recheck_the_recipient_and_keep_only_the_authorized_candidates_s
 async fn export_counts_answered_questions_and_never_exposes_the_key() {
     use templates::{ChoiceInput, QuestionInput, QuestionType};
     let fixture = Fixture::new().await;
+    let portal = fixture.portal().await;
+    let staff = fixture.staff_audience().await;
+    for audience in [&portal, &staff] {
+        assert_eq!(
+            fixture.export(audience).await.unwrap(),
+            serde_json::json!([])
+        );
+    }
     let mut tx = fixture.transaction().await;
     let questions = (0..5)
         .map(|index| {
@@ -377,7 +390,6 @@ async fn export_counts_answered_questions_and_never_exposes_the_key() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let portal = fixture.portal().await;
     for (scored, knockouts) in [(1, 2), (2, 1), (2, 2)] {
         let answers = template
             .content
@@ -408,6 +420,7 @@ async fn export_counts_answered_questions_and_never_exposes_the_key() {
         )).await;
         tx.commit().await.unwrap();
         let entries = fixture.export(&portal).await.unwrap();
+        assert_eq!(fixture.export(&staff).await.unwrap(), entries);
         let entry = &entries[0];
         assert_eq!(entry["answers"], serde_json::Value::Object(answers));
         assert_eq!(entry["questions"][0]["prompt"], "Question 0");

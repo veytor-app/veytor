@@ -317,37 +317,37 @@ fn body(template: Template, country: CountryCode) -> AssessmentTemplateBody {
         instructions: content.instructions,
         time_limit_minutes: content.time_limit_minutes,
         instrument: (template.kind == TemplateKind::Disc).then_some(templates::DISC_INSTRUMENT),
-        questions: content
-            .questions
-            .into_iter()
-            .map(|q| AssessmentQuestionBody {
-                id: q.id.as_uuid(),
-                kind: q.kind,
-                prompt: q.prompt,
-                options: q
-                    .options
-                    .into_iter()
-                    .map(|o| AssessmentOptionBody {
-                        id: o.id.as_uuid(),
-                        label: o.label,
-                        correct: o.correct,
-                    })
-                    .collect(),
-                points: q.points,
-                knockout: q.knockout.map(|k| AssessmentKnockoutBody {
-                    disqualifying_option_ids: k
-                        .disqualifying_option_ids
-                        .into_iter()
-                        .map(|id| id.as_uuid())
-                        .collect(),
-                }),
-            })
-            .collect(),
+        questions: content.questions.into_iter().map(question_body).collect(),
         compliance,
         archived_at: template.archived_at.map(|at| at.to_string()),
         created_by: created_by_body(template.created_by),
         created_at: template.created_at.to_string(),
         updated_at: template.updated_at.to_string(),
+    }
+}
+
+pub(super) fn question_body(q: templates::Question) -> AssessmentQuestionBody {
+    AssessmentQuestionBody {
+        id: q.id.as_uuid(),
+        kind: q.kind,
+        prompt: q.prompt,
+        options: q
+            .options
+            .into_iter()
+            .map(|o| AssessmentOptionBody {
+                id: o.id.as_uuid(),
+                label: o.label,
+                correct: o.correct,
+            })
+            .collect(),
+        points: q.points,
+        knockout: q.knockout.map(|k| AssessmentKnockoutBody {
+            disqualifying_option_ids: k
+                .disqualifying_option_ids
+                .into_iter()
+                .map(|id| id.as_uuid())
+                .collect(),
+        }),
     }
 }
 
@@ -748,28 +748,32 @@ pub async fn get_disc_instrument(
         .require_in(scope.business_unit.id, UnitPermission::AssessmentsRead)?;
     Ok(Json(DiscInstrumentBody {
         id: INSTRUMENT_V1.id,
-        blocks: INSTRUMENT_V1
-            .blocks
-            .iter()
-            .map(|block| DiscBlockBody {
-                id: block.id,
-                statements: block
-                    .statement_ids
-                    .iter()
-                    .zip(block.dimensions)
-                    .map(|(id, dimension)| DiscStatementBody {
-                        id,
-                        dimension: match dimension {
-                            Dimension::D => "D",
-                            Dimension::I => "I",
-                            Dimension::S => "S",
-                            Dimension::C => "C",
-                        },
-                    })
-                    .collect(),
-            })
-            .collect(),
+        blocks: disc_blocks(),
     }))
+}
+
+pub(super) fn disc_blocks() -> Vec<DiscBlockBody> {
+    INSTRUMENT_V1
+        .blocks
+        .iter()
+        .map(|block| DiscBlockBody {
+            id: block.id,
+            statements: block
+                .statement_ids
+                .iter()
+                .zip(block.dimensions)
+                .map(|(id, dimension)| DiscStatementBody {
+                    id,
+                    dimension: match dimension {
+                        Dimension::D => "D",
+                        Dimension::I => "I",
+                        Dimension::S => "S",
+                        Dimension::C => "C",
+                    },
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 fn weights(input: &IdealDiscProfileRequest) -> Result<DiscVector, ApiError> {

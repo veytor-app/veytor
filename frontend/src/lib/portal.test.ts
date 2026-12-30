@@ -216,6 +216,7 @@ describe("email-link confirmation", () => {
     offers: [],
     offers_status: "complete",
     screenings: [],
+    assessments: [],
     application_submissions: [{ reference: "A1B2C3" }],
     import_rows: [{ line: 2 }],
     interviews: [{ job_title: "Engineer", events: [] }],

@@ -1,4 +1,4 @@
-//! The consumer contract is separate from the served OpenAPI until the runner is enabled.
+//! The live routes must preserve the assessment consumer contract.
 
 use ats_api::assessment_contract;
 use serde_json::Value;
@@ -75,7 +75,7 @@ fn progression_contract_preserves_the_send_target_and_all_staff_outcomes() {
 }
 
 #[tokio::test]
-async fn a_configured_key_does_not_mount_the_preview() {
+async fn a_configured_key_requires_a_runner_credential() {
     use ats_api::app::{AppState, LayerConfig, router};
     use ats_core::assessments::credential::AssessmentLinkKey;
     use ats_core::testing;
@@ -95,21 +95,35 @@ async fn a_configured_key_does_not_mount_the_preview() {
         .unwrap();
     assert_eq!(
         app.oneshot(request).await.unwrap().status(),
-        StatusCode::NOT_FOUND
+        StatusCode::UNAUTHORIZED
     );
 }
 
 #[test]
-fn every_assessment_operation_is_dormant_and_has_a_typed_contract() {
-    let live = serde_json::to_value(ats_api::openapi::served_document()).unwrap();
+fn every_assessment_operation_is_live_and_has_a_typed_contract() {
+    let live = serde_json::to_value(ats_api::openapi::document()).unwrap();
     let preview = serde_json::to_value(assessment_contract::document()).unwrap();
     let paths = preview["paths"].as_object().unwrap();
     assert_eq!(paths.len(), 11);
     for (path, item) in paths {
-        assert!(live["paths"].get(path).is_none(), "{path}");
+        assert!(live["paths"].get(path).is_some(), "{path}");
         for (method, operation) in item.as_object().unwrap() {
             assert!(operation["operationId"].is_string(), "{method} {path}");
             assert_eq!(operation["x-contract-only"], true);
+            let served = &live["paths"][path][method];
+            assert_eq!(served["operationId"], operation["operationId"]);
+            assert!(served.get("x-contract-only").is_none());
+            for (status, expected) in operation["responses"].as_object().unwrap() {
+                let response = &served["responses"][status];
+                assert_eq!(
+                    response["content"], expected["content"],
+                    "{method} {path} {status}"
+                );
+                assert_eq!(
+                    response["headers"], expected["headers"],
+                    "{method} {path} {status}"
+                );
+            }
             let responses = operation["responses"].as_object().unwrap();
             for (status, response) in responses {
                 let policy = match (operation["operationId"].as_str().unwrap(), status.as_str()) {
@@ -170,7 +184,12 @@ fn save_and_start_conflict_expose_only_public_fields() {
         ),
         ("StartConflict", &["problem", "notice"][..]),
     ] {
-        let declaration = preview.split_once(&format!("pub struct {name}")).unwrap().1;
+        let source = if name == "SavedAnswer" {
+            include_str!("../../ats-core/src/assessments/runner.rs")
+        } else {
+            preview
+        };
+        let declaration = source.split_once(&format!("pub struct {name}")).unwrap().1;
         let fields: Vec<_> = declaration
             .split_once("\n}")
             .unwrap()

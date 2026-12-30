@@ -69,7 +69,7 @@ pub struct AssessmentScore {
 }
 
 /// Staff view of automatic progression, including results withheld after a void.
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressionOutcome {
     Advanced,
@@ -91,7 +91,7 @@ pub struct AssessmentProgression {
     pub transition_id: Option<Uuid>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentCancellation {
     Staff,
@@ -170,16 +170,7 @@ pub struct SubmitAssessment {
     pub answers: Option<Answers>,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct SavedAnswer {
-    #[schema(format = "date-time")]
-    pub saved_at: String,
-    #[schema(format = "date-time")]
-    pub deadline_at: String,
-    #[schema(format = "date-time")]
-    pub server_now: String,
-    pub revision: u64,
-}
+pub use ats_core::assessments::runner::SavedAnswer;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -464,7 +455,30 @@ struct AssessmentContract;
 
 pub fn document() -> utoipa::openapi::OpenApi {
     let mut preview = AssessmentContract::openapi();
-    for (route, path) in &mut preview.paths.paths {
+    cache_headers(&mut preview);
+    for path in preview.paths.paths.values_mut() {
+        for operation in [&mut path.get, &mut path.post, &mut path.put]
+            .into_iter()
+            .flatten()
+        {
+            operation.extensions = Some(
+                [("x-contract-only", serde_json::Value::Bool(true))]
+                    .into_iter()
+                    .collect(),
+            );
+        }
+    }
+    preview
+}
+
+pub(crate) fn cache_headers(document: &mut utoipa::openapi::OpenApi) {
+    for (route, path) in &mut document.paths.paths {
+        if !route.starts_with("/v1/assessments/")
+            && !route.contains("/assessment-submissions/")
+            && !route.ends_with("/assessments")
+        {
+            continue;
+        }
         for operation in [&mut path.get, &mut path.post, &mut path.put]
             .into_iter()
             .flatten()
@@ -490,12 +504,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
                     );
                 }
             }
-            operation.extensions = Some(
-                [("x-contract-only", serde_json::Value::Bool(true))]
-                    .into_iter()
-                    .collect(),
-            );
         }
     }
-    preview
 }

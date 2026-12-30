@@ -46,7 +46,23 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 129] = [
+const KEY_ROUTES: [(&str, &str); 133] = [
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void",
+    ),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
@@ -432,7 +448,10 @@ const KEY_ROUTES: [(&str, &str); 129] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 29] = [
+const NON_KEY_ROUTES: [(&str, &str); 32] = [
+    ("POST", "/v1/assessments/current/start"),
+    ("PUT", "/v1/assessments/current/answers/{item_id}"),
+    ("POST", "/v1/assessments/current/submit"),
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("POST", "/v1/scheduling/current/book"),
     ("POST", "/v1/scheduling/current/reschedule"),

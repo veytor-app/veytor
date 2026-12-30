@@ -123,6 +123,14 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/RediscoveryAddConflict");
                     &doc["components"]["schemas"]["RediscoveryAddConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("sendAssessment"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/SendConflict");
+                    &doc["components"]["schemas"]["SendConflict"]["allOf"][0]["$ref"]
+                }
+                (Some("startAssessment"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/StartConflict");
+                    &doc["components"]["schemas"]["StartConflict"]["allOf"][0]["$ref"]
+                }
                 (Some("createSchedulingLink"), "409") => {
                     assert_eq!(schema, "#/components/schemas/SchedulingLinkCreateConflict");
                     &doc["components"]["schemas"]["SchedulingLinkCreateConflict"]["allOf"][0]["$ref"]

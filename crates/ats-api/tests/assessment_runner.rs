@@ -84,9 +84,26 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     let before = runner("GET", "", token, None).await.json();
     assert!(before.get("items").is_none() && before.get("answers").is_none());
     let notice = json!({"notice_version": before["notice"]["version"], "notice_sha256": before["notice"]["sha256"]});
+    let stale = runner(
+        "POST",
+        "/start",
+        token,
+        Some(&json!({"notice_version":1,"notice_sha256":"0".repeat(64)})),
+    )
+    .await;
+    assert_eq!(stale.status, 409);
+    assert_eq!(stale.json()["notice"], before["notice"]);
     let started = runner("POST", "/start", token, Some(&notice)).await;
     assert_eq!(started.status, 200);
     assert_eq!(started.json()["items"].as_array().unwrap().len(), 24);
+    let start_body = started.json();
+    let block = &start_body["items"][0];
+    let answer_path = format!("/answers/{}", block["id"].as_str().unwrap());
+    let answer =
+        json!({"revision": 2, "most": block["statements"][0], "least": block["statements"][1]});
+    let saved = runner("PUT", &answer_path, token, Some(&answer)).await;
+    assert_eq!(saved.status, 200);
+    assert_eq!(saved.json()["revision"], 2);
     let second = share().await.json();
     let next = second["url"]
         .as_str()
@@ -100,6 +117,11 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     assert_eq!(resumed.json()["deadline_at"], started.json()["deadline_at"]);
     let detail = staff("GET", format!("/assessment-submissions/{id}"), None).await;
     assert_eq!(detail.status, 200);
+    assert_eq!(detail.json()["questions"][0]["answer"], answer);
+    assert_eq!(
+        resumed.json()["answers"][block["id"].as_str().unwrap()],
+        answer
+    );
     assert!(!detail.text.contains(token) && !detail.text.contains(next));
     let archive = format!(
         "/assessment-templates/{}/archive",

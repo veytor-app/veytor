@@ -74,6 +74,7 @@ pub struct CandidateExport {
     #[schema(nullable = false)]
     pub offers_note: Option<String>,
     pub screenings: Vec<ExportScreening>,
+    pub assessments: Vec<ats_core::assessments::ExportAssessment>,
     pub resume_parses: Vec<ExportResumeParse>,
     pub inbound_email_receipts: Vec<ExportInboundEmail>,
     /// The match scores of the candidate's applications.

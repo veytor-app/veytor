@@ -91,3 +91,127 @@ impl AssessmentQueue for Producer {
         })
     }
 }
+
+use super::runner::{Due, finalize_due};
+use crate::ids::OrganizationId;
+use crate::repo::tenant_sql;
+use crate::tenancy::{SystemTx, TenantScope, TenantTx};
+use std::time::Duration;
+use uuid::Uuid;
+
+pub async fn organizations(pool: &PgPool) -> Result<Vec<OrganizationId>, DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM organizations ORDER BY id")
+        .fetch_all(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(ids.into_iter().map(OrganizationId::from_uuid).collect())
+}
+
+pub async fn sweep(pool: &PgPool, org: OrganizationId, timeout: Duration) -> Result<(), DbError> {
+    let scope = TenantScope::new(org);
+    let mut tx = TenantTx::begin_guarded(pool, &scope, timeout).await?;
+    const DUE: &str =
+        "SELECT id, status FROM assessment_submissions WHERE /*tenant*/organization_id=$1
+        AND ((status='invited' AND expires_at<=clock_timestamp())
+          OR (status='started' AND deadline_at+interval '30 seconds'<clock_timestamp()))
+        ORDER BY id";
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(&tenant_sql(DUE))
+        .bind(org.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+    tx.commit().await?;
+    let mut failed = false;
+    for (submission_id, status) in rows {
+        let job = AssessmentFinalization {
+            organization_id: org.as_uuid(),
+            submission_id,
+        };
+        let result = if status == "invited" {
+            expire(pool, &scope, submission_id, timeout).await
+        } else {
+            finalize_due(pool, job, timeout).await.map(|_| ())
+        };
+        match result {
+            Ok(()) | Err(DbError::LockTimeout) => {}
+            Err(_) => failed = true,
+        }
+    }
+    if failed {
+        return Err(DbError::Query("assessment sweep needs retry".into()));
+    }
+    Ok(())
+}
+
+async fn expire(
+    pool: &PgPool,
+    scope: &TenantScope,
+    submission: Uuid,
+    timeout: Duration,
+) -> Result<(), DbError> {
+    let mut tx = TenantTx::begin_guarded(pool, scope, timeout).await?;
+    const LOCK: &str = "SELECT c.id FROM assessment_submissions s JOIN candidates c
+        ON c.organization_id=s.organization_id AND c.business_unit_id=s.business_unit_id AND c.id=s.candidate_id
+        WHERE /*tenant*/s.organization_id=$1 AND s.id=$2 FOR UPDATE OF c";
+    sqlx::query(&tenant_sql(LOCK))
+        .bind(scope.organization_id().as_uuid())
+        .bind(submission)
+        .fetch_optional(tx.conn())
+        .await?;
+    const EXPIRE: &str = "UPDATE assessment_submissions SET status='expired', finalized_at=clock_timestamp(),
+        updated_at=clock_timestamp(), claimed_until=NULL, claim_token=NULL, frozen_delivery=NULL,
+        invitation_email=CASE WHEN invitation_email IN ('pending','sending') THEN 'failed' ELSE invitation_email END
+        WHERE /*tenant*/organization_id=$1 AND id=$2 AND status='invited' AND expires_at<=clock_timestamp()";
+    sqlx::query(&tenant_sql(EXPIRE))
+        .bind(scope.organization_id().as_uuid())
+        .bind(submission)
+        .execute(tx.conn())
+        .await?;
+    tx.commit().await
+}
+
+/// Capture one database timestamp for the entire observation, independent of the sweep.
+pub async fn overdue(pool: &PgPool) -> Result<(Timestamp, i64), DbError> {
+    let mut tx = SystemTx::begin(pool).await?;
+    let now: i64 =
+        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint")
+            .fetch_one(tx.conn())
+            .await?;
+    tx.commit().await?;
+    let observed_at = crate::repo::from_micros(now);
+    let mut count = 0;
+    for org in organizations(pool).await? {
+        let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(org)).await?;
+        const COUNT: &str = "SELECT count(*) FROM assessment_submissions WHERE /*tenant*/organization_id=$1
+            AND ((status='invited' AND expires_at<$2::text::timestamptz-interval '15 minutes')
+              OR (status='started' AND deadline_at<$2::text::timestamptz-interval '15 minutes 30 seconds'))";
+        count += sqlx::query_scalar::<_, i64>(&tenant_sql(COUNT))
+            .bind(org.as_uuid())
+            .bind(observed_at.to_string())
+            .fetch_one(tx.conn())
+            .await?;
+        tx.commit().await?;
+    }
+    Ok((observed_at, count))
+}
+
+impl Producer {
+    pub async fn run_finalization(
+        &self,
+        pool: &PgPool,
+        job: AssessmentFinalization,
+        timeout: Duration,
+    ) -> Result<(), DbError> {
+        if let Due::Defer(at) = finalize_due(pool, job, timeout).await? {
+            let mut tx = TenantTx::begin_guarded(
+                pool,
+                &TenantScope::new(OrganizationId::from_uuid(job.organization_id)),
+                timeout,
+            )
+            .await?;
+            self.finalize(tx.conn(), job, at).await?;
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+}
