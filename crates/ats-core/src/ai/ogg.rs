@@ -181,6 +181,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chained_or_incomplete_streams_cannot_hide_duration() {
+        let mut chained = opus_fixture(1, &[]);
+        chained.extend(opus_fixture(601, &[]));
+        assert_eq!(opus_seconds(&chained), None);
+        let mut partial = opus_fixture(601, &[]);
+        partial.truncate(partial.len() - 31);
+        assert_eq!(opus_seconds(&partial), None);
+        let mut unknown = opus_fixture(601, &[]);
+        let offset = unknown.len() - 31;
+        unknown[offset + 6..offset + 14].fill(255);
+        assert_eq!(opus_seconds(&unknown), None);
+        assert_eq!(opus_seconds(&opus_fixture(600, &[])), Some(600));
+        assert_eq!(opus_seconds(&opus_fixture(601, &[])), Some(601));
+    }
+
+    #[test]
     fn a_truncated_final_page_cannot_turn_long_audio_into_zero_seconds() {
         let mut file = opus_fixture(601, &[]);
         file.pop();

@@ -1,6 +1,8 @@
 {
   "status": 200,
   "body": {
-    "text": "I led the migration."
+    "text": "I led the migration.",
+    "language": "LanguageCanary",
+    "model": "ModelCanary"
   }
 }

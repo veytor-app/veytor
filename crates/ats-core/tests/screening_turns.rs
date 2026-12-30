@@ -129,6 +129,27 @@ impl World {
         tx.commit().await.unwrap();
     }
 
+    async fn voice(&self, seconds: u32) {
+        let bytes = ats_core::ai::ogg::opus_fixture(
+            seconds,
+            &[("VEYTOR_FAKE_TRANSCRIPT", "private-canary")],
+        );
+        self.channel.serve_media(
+            "voice",
+            ats_core::messaging::AudioMedia {
+                size: bytes.len() as u64,
+                bytes,
+                media_type: "audio/ogg".to_owned(),
+            },
+        );
+        self.send(
+            "voice",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    }
+
     async fn reply(&self, id: &str, text: &str, button: Option<Digit>) {
         self.send(id, Content::Text(Secret::new(text.to_owned())), button)
             .await;
@@ -354,6 +375,42 @@ async fn a_window_that_closes_before_the_turn_runs_gives_a_resume() {
             .count(
                 "SELECT count(*) FROM messaging_messages
                  WHERE role = 'question' AND outcome_code = 'window_closed'"
+            )
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_voice_note_without_storage_advances_without_an_upload_intent() {
+    let world = World::in_loop().await;
+    world.voice(4).await;
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let audio = ats_core::messaging::audio::Settings {
+        store: None,
+        channels: &channels,
+        gateway: None,
+        upload: Default::default(),
+    };
+    assert!(
+        ats_core::messaging::turns::handle_audio(
+            &world.fixture.pool,
+            &world.services(),
+            LOCK,
+            world.job(0),
+            &audio
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(world.state().await, "in_question_loop 1");
+    assert_eq!(
+        world
+            .fixture
+            .count(
+                "SELECT count(*) FROM messaging_messages
+        WHERE content_kind = 'audio' AND media_ref IS NULL AND media_object_key IS NULL
+        AND media_upload_state IS NULL"
             )
             .await,
         1

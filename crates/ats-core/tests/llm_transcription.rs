@@ -413,6 +413,9 @@ async fn the_openai_compatible_adapter_posts_the_audio_as_multipart() {
         .unwrap();
 
     assert_eq!(heard.value.text, "I led the migration.");
+    assert_eq!(heard.value.language.as_deref(), Some("pt"));
+    assert_eq!(heard.model, "whisper-1");
+    assert!(!format!("{:?}", heard.value).contains("Canary"));
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
