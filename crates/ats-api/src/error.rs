@@ -927,7 +927,7 @@ kinds! {
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
         "The link or its interview can no longer change.";
     SYNTHESIS_UNAVAILABLE: "synthesis-unavailable", CONFLICT, "Synthesis Unavailable",
-        "The interview needs a scorecard template and a candidate segment.",
+        "The interview needs a scorecard template and a candidate segment.";
     INTERVIEW_STATE_CONFLICT: "interview-state-conflict", CONFLICT, "Interview State Conflict",
         "This operation is unavailable in the current interview state.";
     CALENDAR_UNAVAILABLE: "calendar-unavailable", SERVICE_UNAVAILABLE, "Calendar Unavailable",
