@@ -212,12 +212,7 @@ pub trait CountryPack: Send + Sync {
     }
 
     fn assessment_timing(&self, locale: NoticeLocale, minutes: Option<u16>) -> String {
-        match (locale, minutes) {
-            (NoticeLocale::EnUs, Some(limit)) => format!("You have {limit} minutes."),
-            (NoticeLocale::EnUs, None) => "You can answer until the invitation expires.".to_owned(),
-            (NoticeLocale::PtBr, Some(limit)) => format!("Você tem {limit} minutos."),
-            (NoticeLocale::PtBr, None) => "Você pode responder até o convite expirar.".to_owned(),
-        }
+        generic::assessment_timing(locale, minutes)
     }
 
     /// The countries this pack covers. Every assigned code is covered by exactly one pack.

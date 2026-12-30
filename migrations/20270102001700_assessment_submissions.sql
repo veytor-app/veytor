@@ -1,4 +1,8 @@
 -- Invitations and results share the application and template scope (§5.2).
+-- A run can issue only for its own stage entry, even across RLS boundaries.
+ALTER TABLE stage_automation_runs ADD CONSTRAINT stage_automation_runs_invitation_key
+    UNIQUE (organization_id, business_unit_id, application_id, transition_id, id);
+
 CREATE TABLE assessment_submissions (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations (id),
@@ -46,7 +50,7 @@ CREATE TABLE assessment_submissions (
         'target_unavailable', 'job_not_open', 'held', 'erased'
     )),
     progression_transition_id uuid,
-    automation_run_id uuid UNIQUE REFERENCES stage_automation_runs (id),
+    automation_run_id uuid UNIQUE,
     results_erased_at timestamptz,
     invitation_email text NOT NULL CHECK (invitation_email IN (
         'pending', 'sending', 'sent', 'failed', 'recipient_changed', 'no_email', 'shared'
@@ -60,6 +64,8 @@ CREATE TABLE assessment_submissions (
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
 
+    FOREIGN KEY (organization_id, business_unit_id, application_id, invited_transition_id, automation_run_id)
+        REFERENCES stage_automation_runs (organization_id, business_unit_id, application_id, transition_id, id),
     FOREIGN KEY (organization_id, business_unit_id, job_id, application_id)
         REFERENCES applications (organization_id, business_unit_id, job_id, id),
     FOREIGN KEY (organization_id, business_unit_id, candidate_id, application_id)
