@@ -561,6 +561,80 @@ async fn resolving_a_withheld_request_sends_no_message() {
 }
 
 #[tokio::test]
+async fn restored_email_cannot_revive_an_export_proof() {
+    let w = World::new("export-restore").await;
+    let session = w.sign_in().await;
+    let review = w.answered_request(&session, None, "MARKER-review").await;
+    let export = bound_export(&w).await;
+    let original = request_row(&w, &export).await;
+    assert_eq!(original["proof_kind"], "email");
+    assert!(original["proof_key_digest"].is_string());
+
+    w.correct(json!({ "phone": "+5511912345678" })).await;
+    assert_eq!(request_row(&w, &export).await, original);
+    for address in [NEW, OLD] {
+        w.correct_email(address).await;
+        assert_revoked(&w, &export).await;
+    }
+    assert_eq!(request_row(&w, &review).await["proof_kind"], "email");
+
+    let fresh = bound_export(&w).await;
+    assert_eq!(
+        request_row(&w, &fresh).await["proof_key_digest"],
+        original["proof_key_digest"]
+    );
+    assert_revoked(&w, &export).await;
+    w.correct(json!({ "email": null })).await;
+    assert_revoked(&w, &fresh).await;
+}
+
+// S3 will bind the completing session. Seed that binding on a real completed export here.
+async fn bound_export(w: &World) -> String {
+    let (session, token) = common::portal::insert_portal_session(
+        &w.app.pool,
+        w.org.id,
+        w.org.unit,
+        w.candidate,
+        "export@ats.veytor.test",
+        w.app.clock.now(),
+    )
+    .await;
+    let response = w.get(token.cookie_value(), "/v1/portal/export").await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let row = testing::snapshot(&w.app.pool, "privacy_requests")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .find(|row| row["export_session_id"] == json!(session))
+        .unwrap();
+    assert_eq!(row["kind"], "export");
+    assert_eq!(row["status"], "completed");
+    let id = row["id"].as_str().unwrap();
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    ats_core::repo::privacy_requests::bind_proof(&mut tx, w.org.unit, id.parse().unwrap(), session)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id.to_owned()
+}
+
+async fn request_row(w: &World, id: &str) -> Value {
+    testing::snapshot(&w.app.pool, "privacy_requests")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .find(|row| row["id"] == id)
+        .unwrap()
+}
+
+async fn assert_revoked(w: &World, id: &str) {
+    let row = request_row(w, id).await;
+    assert_eq!(row["status"], "completed");
+    assert!(row["proof_kind"].is_null());
+    assert!(row["proof_key_digest"].is_null());
+}
+
+#[tokio::test]
 async fn erasure_clears_the_key_stored_with_a_request() {
     let w = World::new("previous-erased").await;
     let session = w.sign_in().await;
