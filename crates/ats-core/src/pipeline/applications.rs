@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::candidates::{self, Activity};
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
-use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
+use crate::ids::{AssessmentSubmissionId, ReferralLinkId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
@@ -286,12 +286,42 @@ pub struct MoveItem {
     pub expected_revision: i64,
 }
 
+/// Transition provenance is distinct from the compliance audit actor.
+/// An assessment move records its submission ID only in the transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovePrincipal {
+    Existing(CreatedBy),
+    Assessment(AssessmentSubmissionId),
+}
+
+impl From<CreatedBy> for MovePrincipal {
+    fn from(principal: CreatedBy) -> Self {
+        Self::Existing(principal)
+    }
+}
+
+impl MovePrincipal {
+    fn audit_actor(self) -> Actor {
+        match self {
+            Self::Existing(principal) => principal.actor(),
+            Self::Assessment(_) => Actor::System,
+        }
+    }
+
+    fn transition_json(self) -> serde_json::Value {
+        match self {
+            Self::Existing(principal) => principal.actor().to_json(),
+            Self::Assessment(id) => serde_json::json!({"kind": "assessment", "id": id}),
+        }
+    }
+}
+
 pub struct Move {
     /// Supplied by the bulk route. A single move derives the job from the application.
     pub job: Option<JobId>,
     pub to_stage: PipelineStageId,
     pub items: Vec<MoveItem>,
-    pub moved_by: CreatedBy,
+    pub moved_by: MovePrincipal,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
     /// Set only by the accept of an offer: the link provenance of the answer. When it is a
@@ -319,7 +349,7 @@ pub async fn move_stage(
     input: Move,
     queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
-    let audit_actor = input.moved_by.actor();
+    let audit_actor = input.moved_by.audit_actor();
     move_stage_audited(tx, unit, input, audit_actor, queue).await
 }
 
@@ -450,8 +480,7 @@ pub async fn move_stage_with(
     let latest = repo::applications::latest_transition_micros(tx, unit, job, &ids).await?;
     let at = move_timestamp(input.at, latest)?;
     let bulk_move = input.job.map(|_| Uuid::new_v4());
-    let actor = input.moved_by.actor();
-    let principal = actor.to_json();
+    let principal = input.moved_by.transition_json();
     let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
     for row in &applications {
         if !moved_stage_ids.contains(&row.current_stage_id) {
