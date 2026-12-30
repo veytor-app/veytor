@@ -441,14 +441,29 @@ struct InterviewCalls<'a> {
     errors: &'a mut Vec<&'static str>,
 }
 
-impl<'ast> Visit<'ast> for InterviewCalls<'_> {
-    fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
-        let name = expression.method.to_string();
-        let receiver = &*expression.receiver;
-        let store = matches!(receiver, Expr::Path(path) if path.path.segments.last().is_some_and(|s| s.ident == "store" || s.ident == "storage"));
-        match name.as_str() {
+impl InterviewCalls<'_> {
+    fn reviewed_lookup(&self, receiver: &Expr) -> bool {
+        match (self.path, receiver) {
+            ("crates/ats-api/src/routes/interviews/media.rs", Expr::MethodCall(call)) => {
+                call.method == "headers"
+                    && call.args.is_empty()
+                    && matches!(&*call.receiver, Expr::Path(path) if path.path.is_ident("request"))
+            }
+            ("crates/ats-core/src/interviews/webvtt.rs", Expr::Path(path)) => {
+                path.path.is_ident("entry") || path.path.is_ident("cues")
+            }
+            ("crates/ats-core/src/interviews/export_link.rs", Expr::Path(path)) => {
+                path.path.is_ident("files")
+            }
+            _ => false,
+        }
+    }
+
+    fn check(&mut self, method: &syn::Ident, receiver: Option<&Expr>) {
+        match method.to_string().as_str() {
             "complete"
             | "complete_tracked"
+            | "meter_completion"
             | "embed"
             | "embed_for_candidate"
             | "transcribe_for_candidate"
@@ -462,13 +477,57 @@ impl<'ast> Visit<'ast> for InterviewCalls<'_> {
             "get_range" if self.path != "crates/ats-api/src/routes/interviews/media.rs" => {
                 self.errors.push("recording range outside playback")
             }
-            "head" | "get" if store => self.errors.push("unreviewed recording read"),
+            "head" => self.errors.push("unreviewed recording read"),
+            "get" if !receiver.is_some_and(|expr| self.reviewed_lookup(expr)) => {
+                self.errors.push("unreviewed recording read")
+            }
             _ => {}
         }
-        visit::visit_expr_method_call(self, expression);
     }
 }
 
+impl<'ast> Visit<'ast> for InterviewCalls<'_> {
+    fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+        self.check(&expression.method, Some(&expression.receiver));
+        visit::visit_expr_method_call(self, expression);
+    }
+
+    fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
+        if let Some(method) = expression.path.segments.last()
+            && (expression.path.segments.len() > 1 || expression.qself.is_some())
+        {
+            let path = &expression.path;
+            if method.ident == "get" && expression.qself.is_none() {
+                let names: Vec<_> = path
+                    .segments
+                    .iter()
+                    .map(|part| part.ident.to_string())
+                    .collect();
+                let allowed = matches!(
+                    (self.path, names.join("::").as_str()),
+                    (
+                        "crates/ats-api/src/routes/interviews.rs",
+                        "transcripts::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/transcripts.rs",
+                        "repo::users::get" | "repo::candidates::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/recording.rs",
+                        "repo::candidates::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/privacy.rs",
+                        "repo::privacy_consents::get"
+                    )
+                );
+                if allowed {
+                    return;
+                }
+            }
+            self.check(&method.ident, None);
+        }
+        visit::visit_expr_path(self, expression);
+    }
+}
 fn inspect(path: &str, source: &str) -> Vec<&'static str> {
     let source_lower = source.to_ascii_lowercase();
     let mut strings = Strings::default();
@@ -906,10 +965,21 @@ fn interview_source_guard_rejects_gateway_and_recording_bypasses() {
     for file in [
         "crates/ats-core/src/interviews/search.rs",
         "crates/ats-api/src/routes/interviews.rs",
+        "crates/ats-core/src/interviews/webvtt.rs",
+        "crates/ats-core/src/interviews/export_link.rs",
     ] {
         for call in [
             "gateway.complete(input)",
             "gateway.complete_tracked(input)",
+            "gateway.meter_completion(ctx, request, id)",
+            "LlmGateway::meter_completion(&gateway, ctx, request, id)",
+            "objects.get(&key)",
+            "self.storage.get(&key)",
+            "storage().get(&key)",
+            "objects.head(&key)",
+            "ObjectStore::get(&objects, &key)",
+            "<Store as ObjectStore>::head(&objects, &key)",
+            "ObjectStore::get_range(&objects, &key, 0, 1)",
             "gateway.embed_for_candidate(input)",
             "gateway.embed(input)",
             "gateway.transcribe_for_candidate(input)",
