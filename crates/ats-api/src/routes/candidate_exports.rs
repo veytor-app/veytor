@@ -460,7 +460,7 @@ pub struct ExportNoticeIdentity {
 #[derive(ToSchema)]
 #[serde(untagged)]
 pub enum ExportEvaluation {
-    Visible(VisibleExportEvaluation),
+    Visible(Box<VisibleExportEvaluation>),
     RecipientUnverified(RecipientUnverifiedEvaluation),
 }
 
