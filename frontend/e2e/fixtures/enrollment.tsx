@@ -125,7 +125,7 @@ const scenario = params.get("case");
 const client = new QueryClient();
 let current = active;
 function Fixture() {
-  const [open, setOpen] = useState(!["timeline", "projected", "lost-response"].includes(scenario));
+  const [open, setOpen] = useState(scenario !== "timeline" && scenario !== "projected" && scenario !== "lost-response");
   const [scope, setScope] = useState({ identity: "first", prospect: "ada", sequence: "sequence" });
   const [candidateLocale, setCandidateLocale] = useState<Schema["CandidateLocale"]>(
     params.get("viewer") === "pt-BR" ? "en-US" : "pt-BR",

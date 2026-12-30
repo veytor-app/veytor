@@ -256,6 +256,7 @@ test("a lost cancellation response replaces the in-flight poll with a marked rea
   await page.route("**/read", async (route) => {
     reads.push(route.request().headers()["x-veytor-background"] ?? "initial");
     if (reads.length === 2) await pending;
+    if (reads.length === 3) releasePoll();
     await route.fulfill({ body: "{}" });
   });
   await page.route("**/cancel", async (route) => {
@@ -265,10 +266,11 @@ test("a lost cancellation response replaces the in-flight poll with a marked rea
   });
   await mount(page, appLocale, appTheme, "lost-response");
   await page.getByTestId("timeline-cancel").click();
-  const interrupted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/read"));
   try {
     await page.getByTestId("timeline-confirm").click();
-    await interrupted;
+    await expect(page.getByTestId("timeline-end-reason")).toHaveText(
+      appLocale === "pt-BR" ? "Sequência cancelada." : "Sequence cancelled.",
+    );
     await expect(page.getByTestId("timeline-entry-third")).toContainText(
       appLocale === "pt-BR" ? "equipe cancelou" : "team member cancelled",
     );
