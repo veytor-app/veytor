@@ -368,6 +368,39 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     inputs
 }
 
+/// Protected assessment workers opt in separately from the two-role startup inventory.
+#[test]
+fn protected_assessment_queue_inputs_hold_only_ids_and_issuance_numbers() {
+    use ats_core::queue::{AssessmentFinalization, AssessmentInvitation, OrdinaryQueue};
+    let organization_id = Uuid::new_v4();
+    let submission_id = Uuid::new_v4();
+    let inputs = [
+        (
+            "assessments.invitation_email",
+            json!(AssessmentInvitation {
+                organization_id,
+                submission_id,
+                signing_generation: 1,
+                link_version: 1,
+            }),
+        ),
+        (
+            "assessments.finalize",
+            json!(AssessmentFinalization {
+                organization_id,
+                submission_id
+            }),
+        ),
+        ("assessments.sweep", json!({})),
+        ("assessments.overdue", json!({})),
+    ];
+    for (queue, (name, input)) in OrdinaryQueue::ASSESSMENTS.into_iter().zip(inputs) {
+        assert_eq!(queue.name(), name);
+        assert!(ids_only(&input));
+        assert!(!OrdinaryQueue::ALL.contains(&queue));
+    }
+}
+
 /// Whether a queue input holds only IDs and numbers: no free text, so no personal data.
 fn ids_only(input: &Value) -> bool {
     match input {

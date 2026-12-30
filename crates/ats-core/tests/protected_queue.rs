@@ -1246,6 +1246,10 @@ async fn digest_of(owner: &PgPool, login: &str) -> Vec<u8> {
 }
 
 async fn provision() -> Provisioned {
+    provision_with(PROTECTED_QUEUE_SQL).await
+}
+
+async fn provision_with(schema: &str) -> Provisioned {
     use ats_core::ids::UserId;
     use ats_core::testing::{self, pipeline::insert_application};
     let login = Login::create().await;
@@ -1273,10 +1277,7 @@ async fn provision() -> Provisioned {
     let key: [u8; 32] = std::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(3));
 
     let mut tx = owner.begin().await.unwrap();
-    sqlx::raw_sql(PROTECTED_QUEUE_SQL)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
+    sqlx::raw_sql(schema).execute(&mut *tx).await.unwrap();
     sqlx::query(
         "INSERT INTO queue_runtime.installation (installation_id, cutover_revision) VALUES ($1, 1)",
     )
@@ -1933,4 +1934,458 @@ async fn an_expired_lease_refuses_fail_and_changes_neither_row() {
     assert_eq!(before, after);
     serving.close().await;
     owner.close().await;
+}
+
+struct ExpectAssessment(ats_core::queue::AssessmentWork, bool);
+
+impl ats_core::queue::AssessmentHandler for ExpectAssessment {
+    fn handle(&self, work: ats_core::queue::AssessmentWork) -> Boxed<'_, Result<bool, ()>> {
+        assert_eq!(work, self.0);
+        Box::pin(async move { Ok(self.1) })
+    }
+}
+
+async fn assessment_runtime(p: &Provisioned) -> ProtectedQueueRuntime {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            p.database
+                .connect_options()
+                .username(&p.login.name)
+                .password(&p.login.password),
+        )
+        .await
+        .unwrap();
+    ProtectedQueueRuntime::connect(pool, p.installation)
+        .await
+        .unwrap()
+}
+
+async fn enable_assessments(p: &Provisioned) {
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::query("SELECT queue_runtime.close_admission($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let mut authority = p.authority.connect().await;
+    sqlx::query("SELECT queue_approval.withdraw($1,$2::name)")
+        .bind(p.installation)
+        .bind(&p.login.name)
+        .execute(&mut authority)
+        .await
+        .unwrap();
+    authority.close().await.unwrap();
+    sqlx::raw_sql(&format!(
+        "GRANT EXECUTE ON FUNCTION queue_runtime.assessment_recovery_eligible(uuid,uuid,bigint,integer),
+         queue_runtime.enqueue_assessment_invitation(uuid,uuid,bigint,integer,uuid,bytea),
+         queue_runtime.enqueue_assessment_finalization(uuid,uuid,bigint,boolean,uuid,bytea),
+         queue_runtime.schedule_assessment(text) TO \"{}\"",
+        p.login.name
+    )).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO queue_runtime.binding (login_name,queue_name,operation,scope,organization_id)
+        SELECT $1::name, q, op, CASE WHEN tenant THEN 'organization' ELSE 'global' END,
+            CASE WHEN tenant THEN $2::uuid END
+        FROM (VALUES ('assessments.invitation_email',true), ('assessments.finalize',true),
+                     ('assessments.sweep',false), ('assessments.overdue',false)) queues(q,tenant)
+        CROSS JOIN unnest(ARRAY['claim','reclaim','renew','complete','defer','fail']) op
+        UNION ALL SELECT $1::name, q, 'register', 'global', NULL
+        FROM unnest(ARRAY['assessments.invitation_email','assessments.finalize','assessments.sweep','assessments.overdue']) q
+        UNION ALL SELECT $1::name, q, 'enqueue', 'organization', $2
+        FROM unnest(ARRAY['assessments.invitation_email','assessments.finalize']) q
+        UNION ALL SELECT $1::name, q, 'schedule', 'global', NULL
+        FROM unnest(ARRAY['assessments.sweep','assessments.overdue']) q
+        UNION ALL SELECT $1::name, 'assessments.invitation_email','recovery','organization',$2")
+        .bind(&p.login.name).bind(p.org).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    publish_and_reopen(p, 2).await;
+}
+
+#[tokio::test]
+async fn assessment_recovery_matches_only_the_exact_live_issuance() {
+    use ats_core::queue::{AssessmentInvitation, ProtectedAssessmentQueue};
+    let p = provision().await;
+    enable_assessments(&p).await;
+    let runtime = assessment_runtime(&p).await;
+    let queue = OrdinaryQueue::AssessmentInvitation;
+    runtime.register(queue).await.unwrap();
+    let mut serving = p.login.connect(&p.database).await;
+    let job = AssessmentInvitation {
+        organization_id: p.org,
+        submission_id: Uuid::new_v4(),
+        signing_generation: 7,
+        link_version: 3,
+    };
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO underway.task (id, task_queue_name, input, canonical_organization_id, canonical_input,
+        retry_policy) VALUES ($1, 'assessments.invitation_email', jsonb_build_object('job_id',$1::uuid,'step_index',0,'step_input',$3::jsonb),
+        $2, $3, ROW(1,30000,900000,2.0)::underway.task_retry_policy)")
+        .bind(id).bind(p.org).bind(json!(job)).execute(&p.owner).await.unwrap();
+    let adapter = ProtectedAssessmentQueue::new(p.installation, p.generation, p.key);
+    assert!(!adapter.recovery_eligible(&mut serving, job).await.unwrap());
+    let lease = runtime.claim(queue, Some(p.org)).await.unwrap().unwrap();
+    assert_eq!(lease.input(), &json!(job));
+    assert!(!adapter.recovery_eligible(&mut serving, job).await.unwrap());
+    for other in [
+        AssessmentInvitation {
+            signing_generation: 8,
+            ..job
+        },
+        AssessmentInvitation {
+            link_version: 4,
+            ..job
+        },
+        AssessmentInvitation {
+            submission_id: Uuid::new_v4(),
+            ..job
+        },
+    ] {
+        assert!(
+            adapter
+                .recovery_eligible(&mut serving, other)
+                .await
+                .unwrap()
+        );
+    }
+    assert!(
+        adapter
+            .recovery_eligible(
+                &mut serving,
+                AssessmentInvitation {
+                    organization_id: Uuid::new_v4(),
+                    ..job
+                }
+            )
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE underway.task SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(id).execute(&p.owner).await.unwrap();
+    assert!(adapter.recovery_eligible(&mut serving, job).await.unwrap());
+    assert!(!runtime.complete(&lease).await.unwrap());
+    assert!(runtime.reclaim(queue, Some(p.org)).await.unwrap().is_none());
+    serving.close().await.unwrap();
+}
+
+async fn assessment_submission(p: &Provisioned) -> ats_core::queue::AssessmentInvitation {
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id',$1,true)")
+        .bind(p.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let id: Uuid = sqlx::query_scalar("WITH template AS (
+        INSERT INTO assessment_templates
+         (id,organization_id,business_unit_id,kind,title,language,instructions,instrument,questions,created_by,created_at,updated_at)
+        SELECT gen_random_uuid(),organization_id,business_unit_id,'disc','DISC','en-US','','talvoro-disc-v1','[]',created_by,now(),now()
+        FROM applications WHERE organization_id=$1 RETURNING *
+    )
+    INSERT INTO assessment_submissions
+        (id,organization_id,business_unit_id,job_id,application_id,candidate_id,template_id,kind,
+         template_snapshot,invited_stage_id,invited_transition_id,expires_at,recipient_email_sha256,
+         invitation_email,invited_by,created_at,updated_at)
+    SELECT gen_random_uuid(),a.organization_id,a.business_unit_id,a.job_id,a.id,a.candidate_id,t.id,t.kind,
+        to_jsonb(t),a.current_stage_id,$2,now()+interval '7 days',repeat('0',64),'pending',a.created_by,now(),now()
+    FROM applications a JOIN template t ON t.organization_id=a.organization_id AND t.business_unit_id=a.business_unit_id
+    WHERE a.organization_id=$1 RETURNING id")
+        .bind(p.org).bind(p.transition).fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    ats_core::queue::AssessmentInvitation {
+        organization_id: p.org,
+        submission_id: id,
+        signing_generation: 1,
+        link_version: 1,
+    }
+}
+
+#[tokio::test]
+async fn assessment_producers_and_workers_share_the_fenced_runtime() {
+    use ats_core::queue::{
+        AssessmentFinalization, AssessmentQueue, AssessmentWork, ProtectedAssessmentQueue,
+        run_assessment,
+    };
+    let p = provision().await;
+    let job = assessment_submission(&p).await;
+    let runtime = assessment_runtime(&p).await;
+    assert!(runtime.register_assessments().await.is_err());
+    enable_assessments(&p).await;
+    runtime.register_assessments().await.unwrap();
+    runtime.register_assessments().await.unwrap();
+    let mut serving = p.login.connect(&p.database).await;
+    for statement in [
+        "SELECT * FROM underway.task",
+        "SELECT * FROM queue_runtime.binding",
+        "SELECT * FROM queue_runtime.producer_key",
+    ] {
+        assert_eq!(
+            code(
+                &sqlx::query(statement)
+                    .execute(&mut serving)
+                    .await
+                    .unwrap_err()
+            )
+            .as_deref(),
+            Some("42501")
+        );
+    }
+    let producer = ProtectedAssessmentQueue::new(p.installation, p.generation, p.key);
+    let invitation = OrdinaryQueue::AssessmentInvitation;
+    let finalize = OrdinaryQueue::AssessmentFinalize;
+    assert!(
+        runtime
+            .claim(invitation, Some(Uuid::new_v4()))
+            .await
+            .is_err()
+    );
+    assert!(runtime.claim(invitation, None).await.is_err());
+    assert!(
+        runtime
+            .claim(OrdinaryQueue::AssessmentSweep, Some(p.org))
+            .await
+            .is_err()
+    );
+    let mut tx = serving.begin().await.unwrap();
+    let forged =
+        sqlx::query("SELECT queue_runtime.enqueue_assessment_invitation($1,$2,$3,$4,$5,$6)")
+            .bind(p.org)
+            .bind(job.submission_id)
+            .bind(job.signing_generation)
+            .bind(job.link_version)
+            .bind(p.generation)
+            .bind([0u8; 32].as_slice())
+            .execute(&mut *tx)
+            .await
+            .unwrap_err();
+    assert_eq!(code(&forged).as_deref(), Some("42501"));
+    tx.rollback().await.unwrap();
+    assert!(runtime.schedule_assessment(invitation).await.is_err());
+    assert!(
+        runtime
+            .schedule_assessment(OrdinaryQueue::StageEntry)
+            .await
+            .is_err()
+    );
+    runtime.register(OrdinaryQueue::StageEntry).await.unwrap();
+    let other = insert_task(&p.owner, p.org, p.transition).await;
+    let mut tx = serving.begin().await.unwrap();
+    producer.invite(&mut tx, job).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert!(
+        runtime
+            .claim(invitation, Some(p.org))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for stale in [
+        ats_core::queue::AssessmentInvitation {
+            link_version: 2,
+            ..job
+        },
+        ats_core::queue::AssessmentInvitation {
+            signing_generation: 2,
+            ..job
+        },
+        ats_core::queue::AssessmentInvitation {
+            organization_id: Uuid::new_v4(),
+            ..job
+        },
+    ] {
+        let mut tx = serving.begin().await.unwrap();
+        assert!(producer.invite(&mut tx, stale).await.is_err());
+        tx.rollback().await.unwrap();
+    }
+    let mut tx = serving.begin().await.unwrap();
+    producer.invite(&mut tx, job).await.unwrap();
+    tx.commit().await.unwrap();
+    let lease = runtime
+        .claim(invitation, Some(p.org))
+        .await
+        .unwrap()
+        .unwrap();
+    sqlx::query("UPDATE underway.task SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(lease.task_id()).execute(&p.owner).await.unwrap();
+    let replacement = runtime
+        .reclaim(invitation, Some(p.org))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!runtime.complete(&lease).await.unwrap());
+    assert!(!runtime.defer(&lease).await.unwrap());
+    assert!(runtime.complete(&replacement).await.unwrap());
+    let mut tx = serving.begin().await.unwrap();
+    producer.invite(&mut tx, job).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        run_assessment(
+            &runtime,
+            invitation,
+            Some(p.org),
+            &ExpectAssessment(AssessmentWork::Invitation(job), false)
+        )
+        .await
+        .unwrap(),
+        RunOutcome::Deferred
+    );
+    assert!(producer.recovery_eligible(&mut serving, job).await.unwrap());
+    let attempts: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task_attempt WHERE task_queue_name='assessments.invitation_email'")
+        .fetch_one(&p.owner).await.unwrap();
+    assert_eq!(attempts, 2);
+    assert_eq!(
+        runtime
+            .claim(OrdinaryQueue::StageEntry, Some(p.org))
+            .await
+            .unwrap()
+            .unwrap()
+            .task_id(),
+        other
+    );
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id',$1,true)")
+        .bind(p.org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let micros: i64 = sqlx::query_scalar("UPDATE assessment_submissions SET status='started',started_at=now(),
+        deadline_at=expires_at,notice_version=1,notice_sha256=repeat('0',64) WHERE organization_id=$1 AND id=$2
+        RETURNING (extract(epoch FROM deadline_at + interval '30 seconds')*1000000)::bigint")
+        .bind(p.org).bind(job.submission_id).fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let cutoff = jiff::Timestamp::from_microsecond(micros).unwrap();
+    let input = AssessmentFinalization {
+        organization_id: p.org,
+        submission_id: job.submission_id,
+    };
+    let mut tx = serving.begin().await.unwrap();
+    assert!(
+        producer
+            .finalize(&mut tx, input, jiff::Timestamp::UNIX_EPOCH)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+    let mut tx = serving.begin().await.unwrap();
+    producer.finalize(&mut tx, input, cutoff).await.unwrap();
+    producer
+        .defer_finalization(&mut tx, input, cutoff)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        runtime
+            .claim(finalize, Some(p.org))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let times: Vec<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM created_at+delay)*1000000)::bigint
+        FROM underway.task WHERE task_queue_name='assessments.finalize' ORDER BY delay",
+    )
+    .fetch_all(&p.owner)
+    .await
+    .unwrap();
+    assert_eq!(times, [micros, micros + 1_000_000]);
+    sqlx::query(
+        "UPDATE underway.task SET delay=interval '0' WHERE task_queue_name='assessments.finalize'",
+    )
+    .execute(&p.owner)
+    .await
+    .unwrap();
+    assert_eq!(
+        run_assessment(
+            &runtime,
+            finalize,
+            Some(p.org),
+            &ExpectAssessment(AssessmentWork::Finalize(input), true)
+        )
+        .await
+        .unwrap(),
+        RunOutcome::Completed
+    );
+    for (queue, work) in [
+        (OrdinaryQueue::AssessmentSweep, AssessmentWork::Sweep),
+        (OrdinaryQueue::AssessmentOverdue, AssessmentWork::Overdue),
+    ] {
+        assert!(runtime.schedule_assessment(queue).await.unwrap());
+        assert!(!runtime.schedule_assessment(queue).await.unwrap());
+        assert_eq!(
+            run_assessment(&runtime, queue, None, &ExpectAssessment(work, true))
+                .await
+                .unwrap(),
+            RunOutcome::Completed
+        );
+    }
+    serving.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn assessment_upgrade_keeps_existing_approvals_and_work() {
+    let (old, upgrade) = PROTECTED_QUEUE_SQL
+        .split_once("-- Assessment queue upgrade")
+        .unwrap();
+    let p = provision_with(old).await;
+    let runtime = assessment_runtime(&p).await;
+    runtime.register(OrdinaryQueue::StageEntry).await.unwrap();
+    let id = insert_task(&p.owner, p.org, p.transition).await;
+    let before = digest_of(&p.owner, &p.login.name).await;
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::raw_sql(upgrade).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(before, digest_of(&p.owner, &p.login.name).await);
+    assert!(ready(&p).await.unwrap());
+    assert!(runtime.register_assessments().await.is_err());
+    assert_eq!(
+        runtime
+            .claim(OrdinaryQueue::StageEntry, Some(p.org))
+            .await
+            .unwrap()
+            .unwrap()
+            .task_id(),
+        id
+    );
+}
+
+#[tokio::test]
+async fn assessment_cutover_preserves_due_times_and_quarantines_ambiguous_envelopes() {
+    use ats_core::queue::cutover::reconcile_legacy;
+    let p = provision().await;
+    sqlx::query("UPDATE queue_runtime.installation SET complete=false")
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let submission = Uuid::new_v4();
+    let issuance = json!({"organization_id": p.org, "submission_id": submission, "signing_generation":1, "link_version":2});
+    let mut extra = issuance.clone();
+    extra["address"] = json!("unexpected");
+    for (queue, step) in [
+        ("assessments.invitation_email", issuance),
+        (
+            "assessments.finalize",
+            json!({"organization_id":p.org, "submission_id": submission}),
+        ),
+        ("assessments.sweep", json!({})),
+        ("assessments.overdue", json!({})),
+        ("assessments.invitation_email", extra),
+        (
+            "assessments.invitation_email",
+            json!({"organization_id":p.org, "submission_id":submission,"signing_generation":1,"link_version":2147483648_i64}),
+        ),
+        ("assessments.overdue", json!({"organization_id":p.org})),
+    ] {
+        sqlx::query("INSERT INTO underway.task_queue(name) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(queue)
+            .execute(&p.owner)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO underway.task (id,task_queue_name,input,delay)
+            VALUES (gen_random_uuid(), $1,jsonb_build_object('job_id',gen_random_uuid(),'step_index',0,'step_input',$2::jsonb),interval '2 hours')")
+            .bind(queue).bind(step).execute(&p.owner).await.unwrap();
+    }
+    let report = reconcile_legacy(&p.owner, p.installation).await.unwrap();
+    assert_eq!((report.promoted, report.quarantined), (4, 3));
+    let count:i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE canonical_input IS NOT NULL AND delay=interval '2 hours'")
+        .fetch_one(&p.owner).await.unwrap();
+    assert_eq!(count, 4);
 }
