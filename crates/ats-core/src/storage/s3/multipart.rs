@@ -5,10 +5,13 @@ use std::sync::Arc;
 
 use super::{Method, S3Client, StatusCode, invalid_response, unexpected, xml};
 use crate::storage::streaming::Recording;
-use crate::storage::{ContentKind, ObjectKey, ObjectStream, StorageError, StoredObject};
+use crate::storage::{
+    BackendFailure, ContentKind, ObjectKey, ObjectStream, StorageError, StoredObject,
+};
 
 const PART_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PARTS: usize = 10_000;
+const ABORT_ATTEMPTS: usize = 3;
 
 struct Upload {
     client: Arc<S3Client>,
@@ -17,19 +20,36 @@ struct Upload {
     etags: Vec<String>,
 }
 
-async fn abort(client: Arc<S3Client>, key: ObjectKey, id: String) {
-    let response = client
-        .send(
-            Method::DELETE,
-            Some(key.as_str()),
-            &[("uploadId", &id)],
-            &[],
-            Vec::new(),
-        )
-        .await;
-    if !matches!(response, Ok(r) if matches!(r.status,StatusCode::NO_CONTENT | StatusCode::NOT_FOUND))
-    {
-        tracing::warn!(%key, "multipart abort failed");
+async fn abort(client: Arc<S3Client>, key: ObjectKey, id: String) -> Result<(), StorageError> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let response = client
+            .send(
+                Method::DELETE,
+                Some(key.as_str()),
+                &[("uploadId", &id)],
+                &[],
+                Vec::new(),
+            )
+            .await;
+        let error = match response {
+            Ok(r) if matches!(r.status, StatusCode::NO_CONTENT | StatusCode::NOT_FOUND) => {
+                return Ok(());
+            }
+            Ok(r) => unexpected(r.status),
+            Err(error) => error,
+        };
+        let transient = matches!(
+            error,
+            StorageError::Backend(BackendFailure::Unreachable)
+                | StorageError::Backend(BackendFailure::Status(408 | 429 | 500..=599))
+        );
+        if !transient || attempt >= ABORT_ATTEMPTS {
+            // The bucket lifecycle rule owns cleanup after process loss or exhaustion.
+            tracing::warn!(%key, attempt, %error, "multipart abort failed; bucket lifecycle cleanup required");
+            return Err(error);
+        }
     }
 }
 
@@ -191,7 +211,7 @@ pub(super) async fn put(
         if let Some(id) = upload.id.take() {
             tokio::spawn(abort(upload.client.clone(), key.clone(), id))
                 .await
-                .map_err(|_| invalid_response())?;
+                .map_err(|_| invalid_response())??;
         }
         return Err(error);
     }

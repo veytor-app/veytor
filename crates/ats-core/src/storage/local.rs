@@ -164,8 +164,8 @@ fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageErro
             .then(|| ContentKind::text(&bytes))
             .flatten()
     };
-    let content_kind = ContentKind::detect(&bytes)
-        .or_else(text)
+    let content_kind = text()
+        .or_else(|| ContentKind::detect(&bytes))
         .ok_or(StorageError::Backend(BackendFailure::InvalidResponse))?;
     Ok(ObjectContent {
         object: StoredObject {
@@ -198,7 +198,68 @@ impl Drop for Temporary {
     }
 }
 
+fn recording_path(path: &Path, key: &ObjectKey) -> PathBuf {
+    let digest = sha256_hex(key.as_str().as_bytes());
+    path.with_file_name(format!(".recording+{digest}.tmp"))
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 impl Temporary {
+    // Both writers and sweepers acquire the same lock, even when only the
+    // published name exists. The kernel releases it on process exit.
+    fn lock_recording(path: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        file.try_lock().map_err(io::Error::from)?;
+        // A previous holder may have unlinked and replaced the name between
+        // open and lock. Never write to a detached inode or unlink its successor.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let opened = file.metadata()?;
+            let current = fs::symlink_metadata(path).map_err(|err| {
+                if err.kind() == io::ErrorKind::NotFound {
+                    io::ErrorKind::WouldBlock.into()
+                } else {
+                    err
+                }
+            })?;
+            if (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+        }
+        Ok(file)
+    }
+
+    fn create_recording(path: &Path, temporary: PathBuf) -> io::Result<Self> {
+        fs::create_dir_all(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let file = Self::lock_recording(&temporary).map_err(|err| {
+            if err.kind() == io::ErrorKind::WouldBlock {
+                io::ErrorKind::AlreadyExists.into()
+            } else {
+                err
+            }
+        })?;
+        let upload = Self {
+            path: temporary,
+            file,
+        };
+        if path.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        upload.file.set_len(0)?;
+        Ok(upload)
+    }
+
     fn create(path: &Path) -> io::Result<Self> {
         let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(directory)?;
@@ -281,9 +342,11 @@ impl ObjectStore for LocalFsObjectStore {
             let (mut recording, initial) = Recording::start(stream, kind, limit).await?;
             let path = self.path_of(key);
             let target = path.clone();
+            let staging = recording_path(&path, key);
             let mut temporary = self
                 .blocking(move || {
-                    let mut temp = Temporary::create(&target).map_err(write_error)?;
+                    let mut temp =
+                        Temporary::create_recording(&target, staging).map_err(write_error)?;
                     for chunk in initial {
                         temp.file.write_all(&chunk).map_err(write_error)?;
                     }
@@ -378,10 +441,17 @@ impl ObjectStore for LocalFsObjectStore {
     ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
         Box::pin(async move {
             let path = self.path_of(key);
-            self.blocking(move || match fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(StorageError::Backend(BackendFailure::Io(err.kind()))),
+            let staging = recording_path(&path, key);
+            self.blocking(move || {
+                let _lock = match Temporary::lock_recording(&staging) {
+                    Ok(file) => file,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Err(err) => return Err(write_error(err)),
+                };
+                remove_if_present(&path).map_err(write_error)?;
+                // A successful erasure must account for both names, even if
+                // they were links to the same inode when the process died.
+                remove_if_present(&staging).map_err(write_error)
             })
             .await?;
             tracing::info!(key = %key, "object erased");

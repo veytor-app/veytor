@@ -100,7 +100,7 @@ Candidate import needs object storage and has no setting of its own.
 
 For interview recordings on S3, configure a bucket lifecycle rule to abort incomplete
 multipart uploads after one day. This removes parts left behind if the process crashes
-during an upload. The rule applies only to incomplete uploads.
+during an upload or all abort attempts fail. The rule applies only to incomplete uploads.
 
 | Variable | Required when | Value |
 | :--- | :--- | :--- |

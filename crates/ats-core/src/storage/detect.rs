@@ -28,6 +28,18 @@ const WORD_DOCUMENT: &[u8] = b"word/document.xml";
 const MACRO_PARTS: [&[u8]; 2] = [b"vbaproject.bin", b"vbadata.xml"];
 
 pub(super) fn detect(bytes: &[u8]) -> Option<ContentKind> {
+    detect_legacy(bytes).or_else(|| {
+        if bytes.get(4..8) == Some(b"ftyp") {
+            Some(ContentKind::Mp4)
+        } else {
+            super::webm::has_header(bytes).then_some(ContentKind::Webm)
+        }
+    })
+}
+
+/// The import path predates recordings. In particular, arbitrary text can
+/// contain the four letters of an MP4 box type at offset four.
+pub(super) fn detect_legacy(bytes: &[u8]) -> Option<ContentKind> {
     if bytes.starts_with(PDF) {
         Some(ContentKind::Pdf)
     } else if bytes.starts_with(PNG) {
@@ -39,10 +51,6 @@ pub(super) fn detect(bytes: &[u8]) -> Option<ContentKind> {
         (bytes.len() >= OGG_PAGE_HEADER && bytes[4] == 0).then_some(ContentKind::Ogg)
     } else if bytes.starts_with(ZIP_LOCAL_HEADER) {
         is_docx(bytes).then_some(ContentKind::Docx)
-    } else if bytes.get(4..8) == Some(b"ftyp") {
-        Some(ContentKind::Mp4)
-    } else if super::webm::has_header(bytes) {
-        Some(ContentKind::Webm)
     } else {
         None
     }

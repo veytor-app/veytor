@@ -58,14 +58,17 @@ struct Reader {
 
 impl Reader {
     fn element<'a>(&mut self, input: &mut &'a [u8]) -> Result<(u64, &'a [u8])> {
+        self.read(input, false)
+    }
+
+    fn read<'a>(&mut self, input: &mut &'a [u8], allow_segment: bool) -> Result<(u64, &'a [u8])> {
         self.remaining = self.remaining.checked_sub(1).ok_or(UnreadableWebm)?;
         let id = vint(input, true)?.ok_or(UnreadableWebm)?;
         let size = vint(input, false)?;
-        let length = match size {
-            Some(length) if id == SEGMENT => length.min(input.len() as u64),
-            Some(length) => length,
-            None if id == SEGMENT => input.len() as u64,
-            None => return Err(UnreadableWebm),
+        let length = if id == SEGMENT && allow_segment {
+            size.unwrap_or(u64::MAX).min(input.len() as u64)
+        } else {
+            size.ok_or(UnreadableWebm)?
         };
         let (body, rest) = input
             .split_at_checked(usize::try_from(length).map_err(|_| UnreadableWebm)?)
@@ -82,6 +85,9 @@ impl Reader {
         let mut found = false;
         while !body.is_empty() {
             let (id, value) = self.element(&mut body)?;
+            if matches!(id, HEADER | SEGMENT | TRACKS | ENTRY | TRACK_TYPE) {
+                return Err(UnreadableWebm);
+            }
             if id == DOC_TYPE {
                 if found || value != b"webm" {
                     return Err(UnreadableWebm);
@@ -96,6 +102,9 @@ impl Reader {
         let mut kind = None;
         while !entry.is_empty() {
             let (id, body) = self.element(&mut entry)?;
+            if matches!(id, HEADER | SEGMENT | TRACKS | ENTRY | DOC_TYPE) {
+                return Err(UnreadableWebm);
+            }
             if id == TRACK_TYPE {
                 if kind.is_some() || body.is_empty() || body.len() > 8 {
                     return Err(UnreadableWebm);
@@ -139,7 +148,7 @@ pub fn webm_tracks(bytes: &[u8]) -> Result<WebmTracks> {
     let mut reader = Reader { remaining: 64 };
     reader.header(&mut input)?;
     let mut segment = loop {
-        match reader.element(&mut input)? {
+        match reader.read(&mut input, true)? {
             (SEGMENT, body) => break body,
             (VOID | CRC, _) => continue,
             _ => return Err(UnreadableWebm),
@@ -150,7 +159,7 @@ pub fn webm_tracks(bytes: &[u8]) -> Result<WebmTracks> {
         if id == TRACKS {
             return reader.tracks(body);
         }
-        if matches!(id, HEADER | SEGMENT | ENTRY | TRACK_TYPE) {
+        if matches!(id, HEADER | SEGMENT | ENTRY | TRACK_TYPE | DOC_TYPE) {
             return Err(UnreadableWebm);
         }
     }

@@ -198,6 +198,8 @@ fn webm_track_types_and_bounds() {
     nested[23] = 0x88;
     nested.extend_from_slice(b"\x18\x53\x80\x67\xff");
     assert!(webm_tracks(&nested).is_err());
+    *nested.last_mut().unwrap() = 0x80;
+    assert!(webm_tracks(&nested).is_err());
     let mut mixed = WEBM.to_vec();
     mixed[21] = 0x8a;
     mixed.extend_from_slice(b"\xae\x83\x83\x81\x01");
@@ -321,13 +323,18 @@ async fn local_streaming_writers_and_recovery_exclude_one_another() {
     let first = store.put_stream(&key, ContentKind::Mp4, 8192, Box::pin(chunks));
     let race = async {
         started.notified().await;
-        assert!(second.delete_permanently(&key).await.is_err());
+        assert!(matches!(
+            second.delete_permanently(&key).await,
+            Err(StorageError::Backend(
+                ats_core::storage::BackendFailure::Io(std::io::ErrorKind::WouldBlock)
+            ))
+        ));
         let other = stream::iter([Ok(MP4.to_vec())]);
-        assert!(
+        assert_eq!(
             second
                 .put_stream(&key, ContentKind::Mp4, 8192, Box::pin(other))
-                .await
-                .is_err()
+                .await,
+            Err(StorageError::AlreadyExists)
         );
         resume.notify_one();
     };
@@ -337,6 +344,13 @@ async fn local_streaming_writers_and_recovery_exclude_one_another() {
     .await
     .unwrap();
     assert_eq!(stored.unwrap().size_bytes, 4113);
+    let replacement = stream::iter([Ok(MP4.to_vec())]);
+    assert_eq!(
+        second
+            .put_stream(&key, ContentKind::Mp4, 8192, Box::pin(replacement))
+            .await,
+        Err(StorageError::AlreadyExists)
+    );
     assert_eq!(store.get_range(&key, 4112, 4112).await.unwrap(), [42]);
     second.delete_permanently(&key).await.unwrap();
     assert!(backend.stored().await.is_empty());
@@ -351,7 +365,7 @@ async fn multipart_abort_retries_after_a_transient_failure_on_error_and_drop() {
         atomic::{AtomicUsize, Ordering},
     };
     use tokio::sync::Notify;
-    for cancel in [false, true] {
+    for (cancel, failures) in [(false, 1), (true, 1), (false, 3), (true, 3)] {
         let attempts = Arc::new(AtomicUsize::new(0));
         let done = Arc::new(Notify::new());
         let server = axum::Router::new().fallback({
@@ -364,7 +378,12 @@ async fn multipart_abort_retries_after_a_transient_failure_on_error_and_drop() {
                     match method {
                         Method::POST => "<InitiateMultipartUploadResult><UploadId>test</UploadId></InitiateMultipartUploadResult>".into_response(),
                         Method::PUT => ([("etag", "part")], "").into_response(),
-                        Method::DELETE if attempts.fetch_add(1, Ordering::SeqCst) == 0 => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                        Method::DELETE if attempts.fetch_add(1, Ordering::SeqCst) < failures => {
+                            if attempts.load(Ordering::SeqCst) == 3 {
+                                done.notify_one();
+                            }
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        }
                         Method::DELETE => {
                             done.notify_one();
                             StatusCode::NO_CONTENT.into_response()
@@ -399,12 +418,18 @@ async fn multipart_abort_retries_after_a_transient_failure_on_error_and_drop() {
         let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             tokio::select! {
                 _ = started.notified() => assert!(cancel),
-                error = upload => assert_eq!(error, Err(StorageError::TooLarge { limit: PART as u64 })),
+                error = upload => {
+                    if failures == 3 {
+                        assert_eq!(error, Err(StorageError::Backend(ats_core::storage::BackendFailure::Status(503))));
+                    } else {
+                        assert_eq!(error, Err(StorageError::TooLarge { limit: PART as u64 }));
+                    }
+                },
             }
             done.notified().await;
         }).await;
         server.abort();
         result.expect("abort finished after the transient error");
-        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(attempts.load(Ordering::SeqCst), (failures + 1).min(3));
     }
 }

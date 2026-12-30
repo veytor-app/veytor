@@ -107,7 +107,7 @@ impl ContentKind {
 
     /// The text kind of content that holds no `NUL` and no signature of another kind.
     fn text(bytes: &[u8]) -> Option<Self> {
-        if bytes.contains(&0) || Self::detect(bytes).is_some() {
+        if bytes.contains(&0) || detect::detect_legacy(bytes).is_some() {
             return None;
         }
         let first = bytes
