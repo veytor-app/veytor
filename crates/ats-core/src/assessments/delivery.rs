@@ -20,7 +20,8 @@ use crate::{
         EmailBackend, EmailError, EmailSender, EmailSettings, IdempotencyKey, Mailbox,
         OutboundEmail,
     },
-    ids::{BusinessUnitId, CandidateId, OrganizationId},
+    ids::{AssessmentSubmissionId, BusinessUnitId, CandidateId, OrganizationId},
+    privacy::audit::{Actor, AssessmentAction, AuditEvent, NewAuditEntry, Subject},
     queue::AssessmentInvitation,
     repo::{self, tenant_sql},
     tenancy::{TenantScope, TenantTx},
@@ -208,6 +209,24 @@ impl Locked {
             .bind(status)
             .execute(self.tx.conn())
             .await?;
+        if status == "sent" {
+            let at = repo::messaging_sessions::database_now(&mut self.tx).await?;
+            repo::audit_logs::append(
+                &mut self.tx,
+                &NewAuditEntry {
+                    business_unit_id: Some(self.unit),
+                    actor: Actor::System,
+                    subject: Subject::Candidate(self.candidate.id),
+                    event: AuditEvent::Assessment {
+                        action: AssessmentAction::InvitationEmailSent,
+                        submission: AssessmentSubmissionId::from_uuid(job.submission_id),
+                    },
+                    trace_id: None,
+                    occurred_at: at,
+                },
+            )
+            .await?;
+        }
         self.tx.commit().await
     }
 }
@@ -385,6 +404,7 @@ impl Delivery<'_> {
         )?
         .with_message_id(&frozen.message_id)?
         .with_frozen_date(date)
+        .with_provider_only_key()
         .without_delivery_id_logs())
     }
 }
