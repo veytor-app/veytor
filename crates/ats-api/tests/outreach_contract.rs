@@ -1538,6 +1538,108 @@ async fn outreach_enrollment_address_lock_timeout_rolls_back_correction_and_eras
 }
 
 #[tokio::test]
+async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_screening_jobs() {
+    use ats_core::privacy::jobs::SweepOrganization;
+    use ats_core::{repo, testing};
+    use ats_workers::{WorkerSettings, Workers};
+    use sqlx::postgres::{PgListener, PgPoolOptions};
+    use std::time::Duration;
+
+    let app = AuthApp::new().await;
+    let (opened, _, _, _) = seed_enrollment(&app).await;
+    let org = opened.organization;
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET last_activity_at = '2000-01-01', retention_until = '2001-01-01'
+         WHERE organization_id = '{org}'"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let key = testing::screening_hash_key();
+    let mut held = testing::tenant_tx(&app.pool, org).await;
+    repo::outreach::lock_addresses(&mut held, &key, Some("ada@example.com"), None)
+        .await
+        .unwrap();
+    let pid = testing::backend_pid(&mut held).await;
+    let options = app
+        .pool
+        .connect_options()
+        .as_ref()
+        .clone()
+        .options([("lock_timeout", "2s")]);
+    let pool = PgPoolOptions::new().connect_lazy_with(options);
+    let workers = Workers::start_with(
+        pool,
+        WorkerSettings {
+            clock: app.clock.clone(),
+            screening_hash_key: Some(key),
+            ..WorkerSettings::new(testing::digest_keys())
+        },
+    )
+    .await
+    .unwrap();
+
+    // The worker retries a failed attempt. Observe its committed result without polling.
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.test_sweep_result() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           PERFORM pg_notify('sweep_result', NEW.state::text);
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER test_sweep_result AFTER UPDATE OF state ON underway.task_attempt
+           FOR EACH ROW WHEN (NEW.task_queue_name = 'privacy.sweep_organization'
+                              AND NEW.state IN ('failed','succeeded'))
+           EXECUTE FUNCTION public.test_sweep_result();",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let mut listener = PgListener::connect_with(&app.pool).await.unwrap();
+    listener.listen("sweep_result").await.unwrap();
+    let tables = ["candidates", "outreach_enrollments", "outreach_messages"];
+    let mut before = Vec::new();
+    for table in tables {
+        before.push(testing::snapshot(&app.pool, table).await);
+    }
+    workers
+        .sweep_organization()
+        .enqueue(&SweepOrganization {
+            organization_id: org.as_uuid(),
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        testing::until_someone_waits_on(&app.pool, pid),
+    )
+    .await
+    .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(15), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.payload(), "failed");
+    for (table, expected) in tables.into_iter().zip(&before) {
+        assert_eq!(
+            &testing::snapshot(&app.pool, table).await,
+            expected,
+            "{table}"
+        );
+    }
+    held.rollback().await.unwrap();
+    workers.shutdown().await.unwrap();
+    // Other workers may audit their own jobs while the sweep is waiting.
+    let audit = testing::snapshot(&app.pool, "audit_logs").await;
+    assert!(!audit.iter().any(|row| row.contains("retention.anonymized")
+        || row.contains("erasure.completed")
+        || row.contains("outreach.status_changed")));
+}
+
+#[tokio::test]
 async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_step() {
     use ats_core::testing;
     let mut app = AuthApp::new().await;
@@ -1673,6 +1775,7 @@ async fn outreach_enrollment_hidden_stops_have_one_unit_scoped_projection() {
     tx.commit().await.unwrap();
 
     let mut unit_projection = None;
+    let mut owner_projection = None;
     for stored in ["scheduled", "cancelled", "skipped"] {
         if stored != "scheduled" {
             let mut tx = testing::tenant_tx(&app.pool, org).await;
@@ -1710,27 +1813,38 @@ async fn outreach_enrollment_hidden_stops_have_one_unit_scoped_projection() {
             assert_eq!(row["timeline"][1]["outcome_code"], reason);
             assert_eq!(row["timeline"][0]["status"], "sent");
             let history = call(&app.router, "GET", &list, session, None).await;
+            assert_eq!(history.status, 200, "{}", history.text);
             assert_eq!(history.json()["items"], json!([row]));
-            if session == &recruiter {
+            let prospects = call(
+                &app.router,
+                "GET",
+                &format!("{root}/jobs/{}/prospects", opened.job),
+                session,
+                None,
+            )
+            .await;
+            assert_eq!(prospects.status, 200, "{}", prospects.text);
+            let prospect = &prospects.json()["items"][0]["enrollment"];
+            assert_eq!(prospect["status"], "completed");
+            assert!(prospect["next_send_at"].is_null());
+            let expected = if session == &recruiter {
                 assert!(!read.text.contains("opted_out_elsewhere"));
-                if let Some(expected) = &unit_projection {
-                    assert_eq!(&row, expected);
-                } else {
-                    unit_projection = Some(row);
-                }
+                &mut unit_projection
+            } else {
+                &mut owner_projection
+            };
+            let mut responses = (row, history.json(), prospects.json());
+            // Only organization readers may distinguish a skipped claim from a cancellation.
+            if session == &opened.owner && stored == "skipped" {
+                responses.0["timeline"][1]["status"] = json!("cancelled");
+                responses.1["items"][0]["timeline"][1]["status"] = json!("cancelled");
+            }
+            if let Some(previous) = expected {
+                assert_eq!(&responses, previous);
+            } else {
+                *expected = Some(responses);
             }
         }
-        let prospects = call(
-            &app.router,
-            "GET",
-            &format!("{root}/jobs/{}/prospects", opened.job),
-            &recruiter,
-            None,
-        )
-        .await;
-        let prospect = &prospects.json()["items"][0]["enrollment"];
-        assert_eq!(prospect["status"], "completed");
-        assert!(prospect["next_send_at"].is_null());
         assert_eq!(
             testing::snapshot(&app.pool, "outreach_enrollments").await,
             before
