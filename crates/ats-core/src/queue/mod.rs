@@ -27,7 +27,8 @@ pub use resumes::{
     ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
 };
 pub use stage_entry::{
-    LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,
+    LegacyStageEntryRecovery, ProtectedAssessmentQueue, ProtectedStageEntryQueue,
+    StageEntryProducer, StageEntryPurpose,
 };
 
 /// Underway queue for ordinary stage-entry automation runs (ADR 0008 §2).
@@ -326,7 +327,10 @@ impl StageEntryPolicy {
 }
 
 pub use webhooks::ProtectedWebhookQueue;
-pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};
+pub use worker::{
+    AssessmentHandler, AssessmentWork, DeterministicQueue, QueueBackend, QueueHandler, RunOutcome,
+    run_assessment, run_one,
+};
 
 /// The reminder a `scheduling.reminder` job sends (ADR 0023 A6). IDs only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
