@@ -47,6 +47,22 @@ impl From<sqlx::Error> for StaffError {
     }
 }
 
+pub enum VoidReason {
+    WrongRecipient,
+    SentInError,
+    Other,
+}
+
+impl VoidReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::WrongRecipient => "wrong_recipient",
+            Self::SentInError => "sent_in_error",
+            Self::Other => "other",
+        }
+    }
+}
+
 pub struct SendSettings {
     pub template: AssessmentTemplateId,
     pub time_limit_minutes: Option<i64>,
@@ -373,6 +389,45 @@ impl Staff<'_> {
             submission.candidate.id,
             id,
             AssessmentAction::Cancelled,
+            now,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Keep the recorded result for retention while the staff projection withholds it.
+    pub async fn void(
+        &self,
+        tx: &mut TenantTx,
+        id: AssessmentSubmissionId,
+        reason: VoidReason,
+    ) -> Result<(), StaffError> {
+        let submission = self.lock_submission(tx, id).await?;
+        match submission.status.as_str() {
+            "submitted" | "timed_out" => {}
+            "invited" | "started" => return Err(StaffError::NotFinal),
+            _ => return Err(StaffError::Finalized),
+        }
+        let now = repo::messaging_sessions::database_now(tx).await?;
+        const VOID: &str = "UPDATE assessment_submissions
+            SET status = 'cancelled', cancel_reason = 'staff_voided',
+                voided_at = $4::text::timestamptz, updated_at = $4::text::timestamptz,
+                voided_by = $5::jsonb, void_reason = $6
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+        sqlx::query(&tenant_sql(VOID))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(now.to_string())
+            .bind(self.principal.to_json())
+            .bind(reason.as_str())
+            .execute(tx.conn())
+            .await?;
+        self.audit(
+            tx,
+            submission.candidate.id,
+            id,
+            AssessmentAction::Voided,
             now,
         )
         .await?;
