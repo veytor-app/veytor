@@ -281,24 +281,26 @@ pub(crate) async fn erase_identity_proofs(
 }
 
 /// The key a live portal session of `candidate` proved, and its digest. `None` when the session
-/// is gone or expired at `now`. The caller holds the candidate's row.
+/// is gone or expired. Sample once after the caller locks the candidate and session.
 pub(crate) async fn session_proof(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
     session: PortalSessionId,
-    now: Timestamp,
+    override_time: Option<Timestamp>,
 ) -> Result<Option<(ProofKind, Vec<u8>)>, DbError> {
-    const PROOF: &str = "SELECT proof_kind, proof_key_digest FROM portal_sessions
+    const PROOF: &str = "WITH instant AS MATERIALIZED (
+    SELECT coalesce(to_timestamp($5::float8 / 1000000), clock_timestamp()) AS at
+)
+SELECT proof_kind, proof_key_digest FROM portal_sessions CROSS JOIN instant
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4
-  AND idle_expires_at > to_timestamp($5::float8 / 1000000)
-  AND absolute_expires_at > to_timestamp($5::float8 / 1000000)";
+  AND idle_expires_at > instant.at AND absolute_expires_at > instant.at";
     let row = sqlx::query(&tenant_sql(PROOF))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
         .bind(session.as_uuid())
-        .bind(crate::repo::micros(now))
+        .bind(override_time.map(crate::repo::micros))
         .fetch_optional(tx.conn())
         .await?;
     let Some(row) = row else {
