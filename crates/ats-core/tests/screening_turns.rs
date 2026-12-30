@@ -1072,23 +1072,14 @@ async fn check_exports(world: &World, hidden: bool) {
             .await
             .unwrap()
             .unwrap();
-    let portal_tx = principal
-        .begin(&f.pool, ats_core::portal::PortalAccess::Write, &clock)
-        .await
-        .unwrap()
-        .unwrap();
-    for (mut tx, audience, actor) in [
-        (
-            tenant_tx(&f.pool, f.org).await,
-            ExportAudience::Staff(staff),
-            Actor::User(user),
-        ),
-        (
-            portal_tx,
-            ExportAudience::Candidate(principal),
-            Actor::Candidate(candidate),
-        ),
+    for (audience, actor) in [
+        (ExportAudience::Staff(staff), Actor::User(user)),
+        (ExportAudience::Candidate(principal), Actor::Candidate(candidate)),
     ] {
+        let mut tx = match &audience {
+            ExportAudience::Staff(_) => tenant_tx(&f.pool, f.org).await,
+            ExportAudience::Candidate(principal) => principal.begin(&f.pool, ats_core::portal::PortalAccess::Write, &clock).await.unwrap().unwrap(),
+        };
         let doc = testing::export_document(
             &mut tx,
             &CandidateRef {
