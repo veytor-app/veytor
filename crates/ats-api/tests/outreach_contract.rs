@@ -273,12 +273,21 @@ async fn outreach_guardrail_keeps_the_warning_snapshot_across_job_language_chang
     let root = format!("/v1/business-units/{}", opened.unit);
     let uri = format!("{root}/jobs/{}/outreach-sequences", opened.job);
     let phrases = include_str!("../../ats-core/src/country_packs/generic/job_phrases.pt-BR.tsv");
-    for (language, blocked, warning) in [
-        ("en-US", "men only", "young, energetic digital natives"),
+    let warnings: Vec<_> = phrases
+        .lines()
+        .filter_map(|row| row.strip_prefix("generic.age.digital_native\t"))
+        .collect();
+    assert_eq!(warnings.len(), 3);
+    for (language, blocked, messages) in [
+        (
+            "en-US",
+            "men only",
+            vec!["young, energetic digital natives"],
+        ),
         (
             "pt-BR",
             fixture_value(phrases, "generic.sex.preference"),
-            fixture_value(phrases, "generic.age.digital_native"),
+            warnings,
         ),
     ] {
         let set_language = |value: &str| {
@@ -311,66 +320,69 @@ async fn outreach_guardrail_keeps_the_warning_snapshot_across_job_language_chang
             ats_core::testing::snapshot(&app.pool, "outreach_sequences").await,
             before
         );
-        let saved = call(
-            &app.router,
-            "POST",
-            &uri,
-            &opened.owner,
-            Some(request(warning)),
-        )
-        .await;
-        assert_eq!(saved.status, 201, "{}", saved.text);
-        let saved = saved.json();
-        assert!(
-            saved["findings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["rule_id"] == "generic.age.digital_native")
-        );
-        let path = format!(
-            "{root}/outreach-sequences/{}",
-            saved["id"].as_str().unwrap()
-        );
-        ats_core::testing::system_execute(
-            &app.pool,
-            &set_language(if language == "en-US" {
-                "pt-BR"
-            } else {
-                "en-US"
-            }),
-        )
-        .await;
-        let reread = call(&app.router, "GET", &path, &opened.owner, None).await;
-        assert_eq!(reread.json()["findings"], saved["findings"]);
-        let active = call(
-            &app.router,
-            "POST",
-            &format!("{path}/activate"),
-            &opened.owner,
-            None,
-        )
-        .await;
-        assert_eq!(active.status, 200, "{}", active.text);
-        assert_eq!(active.json()["findings"], json!([]));
-        let archive = call(
-            &app.router,
-            "POST",
-            &format!("{path}/archive"),
-            &opened.owner,
-            None,
-        )
-        .await;
-        assert_eq!(archive.status, 200, "{}", archive.text);
-        let edit = call(
-            &app.router,
-            "PATCH",
-            &path,
-            &opened.owner,
-            Some(json!({"name":"Changed"})),
-        )
-        .await;
-        assert_eq!(edit.status, 409);
+        for warning in messages {
+            ats_core::testing::system_execute(&app.pool, &set_language(language)).await;
+            let saved = call(
+                &app.router,
+                "POST",
+                &uri,
+                &opened.owner,
+                Some(request(warning)),
+            )
+            .await;
+            assert_eq!(saved.status, 201, "{}", saved.text);
+            let saved = saved.json();
+            assert!(
+                saved["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["rule_id"] == "generic.age.digital_native")
+            );
+            let path = format!(
+                "{root}/outreach-sequences/{}",
+                saved["id"].as_str().unwrap()
+            );
+            ats_core::testing::system_execute(
+                &app.pool,
+                &set_language(if language == "en-US" {
+                    "pt-BR"
+                } else {
+                    "en-US"
+                }),
+            )
+            .await;
+            let reread = call(&app.router, "GET", &path, &opened.owner, None).await;
+            assert_eq!(reread.json()["findings"], saved["findings"]);
+            let active = call(
+                &app.router,
+                "POST",
+                &format!("{path}/activate"),
+                &opened.owner,
+                None,
+            )
+            .await;
+            assert_eq!(active.status, 200, "{}", active.text);
+            assert_eq!(active.json()["findings"], json!([]));
+            let archive = call(
+                &app.router,
+                "POST",
+                &format!("{path}/archive"),
+                &opened.owner,
+                None,
+            )
+            .await;
+            assert_eq!(archive.status, 200, "{}", archive.text);
+            let edit = call(
+                &app.router,
+                "PATCH",
+                &path,
+                &opened.owner,
+                Some(json!({"name":"Changed"})),
+            )
+            .await;
+            assert_eq!(edit.status, 409);
+        }
     }
 }
 
