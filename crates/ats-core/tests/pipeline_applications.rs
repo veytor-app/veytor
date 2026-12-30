@@ -2302,7 +2302,7 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
     for accepted in [true, false] {
         let world = World::new().await;
         let candidate = world.fixture.candidate_id;
-        let due = outreach::notice_deadline(Timestamp::now());
+        let due = ats_core::outreach::notice_deadline(Timestamp::now());
         let mut tx = testing::tenant_tx(&world.pool, world.org).await;
         repo::privacy_notice::put(
             &mut tx,
@@ -2347,11 +2347,9 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
         );
         let runs = world.runs(world.fixture.application_id).await;
         assert!(runs.iter().any(|r| r.status == "pending"));
-        let mut tx = testing::tenant_tx(&world.pool, world.org).await;
         let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM stage_automation_runs WHERE organization_id=$1 AND status='pending'")
-            .bind(world.org.as_uuid()).fetch_one(tx.conn()).await.unwrap();
+            .bind(world.org.as_uuid()).fetch_one(&world.pool).await.unwrap();
         assert_eq!(attempts, 0);
-        tx.commit().await.unwrap();
         let worker = notice::Backstop {
             pool: world.pool.clone(),
             clock: std::sync::Arc::new(ats_core::ai::ManualClock::new(Timestamp::now())),

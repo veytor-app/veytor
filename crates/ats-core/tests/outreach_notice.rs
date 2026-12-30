@@ -368,7 +368,7 @@ async fn gate_checks_the_covered_address_even_after_an_import_attaches() {
                 },
                 at: matches!(status, Some(NoticeStatus::Sent | NoticeStatus::Recorded))
                     .then_some(now),
-                due_at: status.map(|_| outreach::notice_deadline(now)),
+                due_at: status.map(|_| ats_core::outreach::notice_deadline(now)),
                 address: covered,
                 legacy_redelivery: status == Some(NoticeStatus::Pending),
                 ..Default::default()
@@ -436,16 +436,16 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
             )
             .bind(org.as_uuid())
             .bind(candidate.as_uuid())
-            .fetch_one(tx.conn())
+            .fetch_one(&pool)
             .await
             .unwrap(),
         );
         let due = Timestamp::now()
-            .checked_add(jiff::SignedDuration::from_minutes(30))
+            .checked_add(jiff::SignedDuration::from_mins(30))
             .unwrap();
         sqlx::query("UPDATE candidate_sourcing_profiles SET privacy_notice_due_at=to_timestamp($3::float8/1000000)
             WHERE organization_id=$1 AND candidate_id=$2")
-            .bind(org.as_uuid()).bind(candidate.as_uuid()).bind(due.as_microsecond()).execute(tx.conn()).await.unwrap();
+            .bind(org.as_uuid()).bind(candidate.as_uuid()).bind(due.as_microsecond()).execute(&pool).await.unwrap();
         privacy_notice::put(
             &mut tx,
             unit,
