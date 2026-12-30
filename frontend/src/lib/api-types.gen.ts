@@ -10921,7 +10921,7 @@ export interface components {
         SpamClusterReviewConflict: components["schemas"]["ProblemDetails"] & {
             /** @description For `stage-conflict`, each stale application. */
             items?: components["schemas"]["StalePipelineApplication"][];
-            /** @description For `offer-live`, each application a live offer holds. */
+            /** @description Each application held by a live offer, for `offer-live` or alongside stale items for `stage-conflict`. */
             offers?: components["schemas"]["LiveOfferApplication"][];
             /**
              * Format: int32
@@ -24064,7 +24064,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with each stale member, or offer-live with each held one. */
+            /** @description spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with all stale members in items and any live offer holds in offers, or offer-live with all holds when no member is stale. */
             409: {
                 headers: {
                     [name: string]: unknown;
