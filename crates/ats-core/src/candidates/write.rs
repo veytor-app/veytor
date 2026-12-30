@@ -275,6 +275,23 @@ pub async fn update(
     // the old address, in this transaction; the email is sent after the commit.
     let contact_changed = stored.email != fields.email || stored.phone != fields.phone;
     let attempt = if contact_changed {
+        let canonical = |phone: &str| {
+            crate::country_packs::CountryPackRegistry::packs()
+                .iter()
+                .find_map(|pack| pack.canonical_mobile(phone))
+                .unwrap_or_else(|| phone.to_owned())
+        };
+        let phone_changed =
+            stored.phone.as_deref().map(canonical) != fields.phone.as_deref().map(canonical);
+        repo::outreach::recipient_changed(
+            tx,
+            unit,
+            id,
+            stored.email != fields.email,
+            phone_changed,
+            writer.at,
+        )
+        .await?;
         notice_after_change(tx, writer, id, stored, fields).await?
     } else {
         None

@@ -140,6 +140,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         },
         ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
+            screening_hash_key: None,
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ManualClock::new(at),
@@ -179,6 +180,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         },
         ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
+            screening_hash_key: None,
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,
@@ -269,6 +271,7 @@ async fn panelist_cannot_read_peer_content_until_own_final_submission() {
         },
         ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
+            screening_hash_key: None,
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &ManualClock::new(at),

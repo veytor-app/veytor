@@ -1103,6 +1103,34 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
     assert_eq!(list.status, 200, "{}", list.text);
     assert_eq!(list.json()["items"], json!([active]));
     let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    let id = serde_json::from_value(active["candidate_id"].clone()).unwrap();
+    let at = jiff::Timestamp::now();
+    ats_core::repo::outreach::recipient_changed(&mut tx, opened.unit, id, false, true, at)
+        .await
+        .unwrap();
+    let history = ats_core::repo::outreach::enrollments(&mut tx, opened.unit, Some(id), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        history[0].status,
+        ats_core::outreach::EnrollmentStatus::Active
+    );
+    ats_core::repo::outreach::recipient_changed(&mut tx, opened.unit, id, true, false, at)
+        .await
+        .unwrap();
+    let history = ats_core::repo::outreach::enrollments(&mut tx, opened.unit, Some(id), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        history[0].end_reason,
+        Some(ats_core::outreach::EndReason::RecipientChanged)
+    );
+    assert_eq!(
+        history[0].timeline[1].outcome_code,
+        Some(ats_core::outreach::OutcomeCode::RecipientChanged)
+    );
+    tx.rollback().await.unwrap();
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
     for (table, change) in [
         ("outreach_enrollments", "status='unknown'"),
         ("outreach_enrollments", "end_reason='cancelled'"),
@@ -1158,6 +1186,47 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
     );
     let repeat = call(&app.router, "POST", &cancel_path, &opened.owner, None).await;
     assert_eq!(repeat.status, 409, "{}", repeat.text);
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE outreach_messages SET body = 'private canary' WHERE organization_id = '{}'",
+            opened.organization
+        ),
+    )
+    .await;
+    let reference = ats_core::privacy::registry::CandidateRef {
+        business_unit_id: opened.unit,
+        candidate_id: serde_json::from_value(active["candidate_id"].clone()).unwrap(),
+        at: jiff::Timestamp::now(),
+    };
+    let provider = ats_core::privacy::registry::PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"outreach_messages"))
+        .unwrap();
+    provider
+        .erase(&mut tx, &reference, &Default::default())
+        .await
+        .unwrap();
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "DO $$ BEGIN
+                IF NOT EXISTS (SELECT FROM outreach_enrollments WHERE organization_id = '{org}'
+                    AND id = '{enrollment}' AND email_hash IS NULL AND stop_email_hash IS NOT NULL
+                    AND stop_hashes_expire_at IS NOT NULL AND NOT (steps_snapshot->0 ? 'body'))
+                OR EXISTS (SELECT FROM outreach_messages WHERE organization_id = '{org}'
+                    AND (body IS NOT NULL OR provider_message_hash IS NOT NULL OR reply_sender_hash IS NOT NULL))
+                OR NOT EXISTS (SELECT FROM outreach_sequences WHERE organization_id = '{org}'
+                    AND id = '{sequence}' AND steps->0 ? 'body')
+                THEN RAISE EXCEPTION 'invalid outreach erasure'; END IF;
+             END $$",
+            org = opened.organization
+        ),
+    )
+    .await;
+    assert_eq!(testing::count_rows(&mut tx, "outreach_messages").await, 3);
+    tx.rollback().await.unwrap();
 }
 
 #[test]

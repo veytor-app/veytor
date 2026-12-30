@@ -192,6 +192,7 @@ async fn run_case(harness: &Harness, plans: Vec<Plan>, case: usize) {
             },
             ats_core::privacy::export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 keys: &ats_core::testing::digest_keys(),
                 store: None,
                 clock: &ats_core::ai::SystemClock,

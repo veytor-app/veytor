@@ -48,6 +48,20 @@ async fn outreach_stops_survive_contact_changes_and_deduplicate_only_keyword_rep
     )
     .await;
     assert_eq!(testing::count_rows(&mut tx, "outreach_opt_outs").await, 3);
+    let other_unit = testing::create_business_unit(&pool, org, "Other unit").await;
+    let hash = [0xaa; 32];
+    let stops = ats_core::repo::outreach::opt_outs(&mut tx, unit, candidate, None, Some(&hash))
+        .await
+        .unwrap();
+    assert!(stops.candidate.is_some());
+    assert!(stops.addresses.iter().all(|stop| stop.unit.is_none()));
+    assert_eq!(stops.addresses.len(), 1);
+    let other =
+        ats_core::repo::outreach::opt_outs(&mut tx, other_unit, candidate, None, Some(&hash))
+            .await
+            .unwrap();
+    assert!(other.candidate.is_none());
+    assert_eq!(other.addresses.len(), 1);
     assert_eq!(
         testing::count_rows(&mut tx, "outreach_candidate_opt_outs").await,
         1

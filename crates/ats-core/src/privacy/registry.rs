@@ -43,6 +43,8 @@ pub enum PrivacyError {
 pub struct CurrentKeys {
     pub email: Option<[u8; 32]>,
     pub phone: Option<[u8; 32]>,
+    pub(crate) outreach_email: Option<[u8; 32]>,
+    pub(crate) outreach_phone: Option<[u8; 32]>,
 }
 
 impl CurrentKeys {
@@ -57,6 +59,7 @@ impl CurrentKeys {
         Self {
             email: email.map(|email| digest(ProofKind::Email, email)),
             phone: phone.map(|phone| digest(ProofKind::Phone, phone)),
+            ..Self::default()
         }
     }
 
@@ -70,6 +73,7 @@ impl CurrentKeys {
 
 /// What an export needs beyond its transaction.
 pub struct ExportContext<'a> {
+    pub screening_hash_key: Option<&'a crate::messaging::hash_key::HashKey>,
     pub keys: &'a DigestKeys,
     /// Signs the download URLs of the candidate's files. `None` when storage is not
     /// configured, and then a candidate with a stored file cannot be exported.
@@ -298,7 +302,13 @@ struct Outreach;
 
 impl CandidateDataProvider for Outreach {
     fn tables(&self) -> &'static [&'static str] {
-        &["candidate_sourcing_profiles", "job_prospects"]
+        &[
+            "candidate_sourcing_profiles",
+            "job_prospects",
+            "outreach_enrollments",
+            "outreach_messages",
+            "outreach_candidate_opt_outs",
+        ]
     }
 
     fn export<'a>(
@@ -306,13 +316,23 @@ impl CandidateDataProvider for Outreach {
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
         _audience: &'a ExportAudience,
-        _current: &'a CurrentKeys,
+        current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
-            let data =
-                repo::outreach::export(tx, reference.business_unit_id, reference.candidate_id)
-                    .await?;
-            Ok(Map::from_iter([("outreach".into(), data)]))
+            let (data, omitted) = repo::outreach::export(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+                current,
+            )
+            .await?;
+            let mut section = Map::from_iter([("outreach".into(), data)]);
+            if omitted > 0 {
+                section.insert("omitted".into(), json!([{
+                    "section": "outreach_messages", "reason": "previous_address", "count": omitted
+                }]));
+            }
+            Ok(section)
         })
     }
 
@@ -323,7 +343,13 @@ impl CandidateDataProvider for Outreach {
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<Vec<ObjectKey>, PrivacyError>> {
         Box::pin(async move {
-            repo::outreach::erase(tx, reference.business_unit_id, reference.candidate_id).await?;
+            repo::outreach::erase(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
+                reference.at,
+            )
+            .await?;
             Ok(Vec::new())
         })
     }

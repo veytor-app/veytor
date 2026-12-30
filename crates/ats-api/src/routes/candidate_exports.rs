@@ -725,6 +725,7 @@ pub(crate) fn export_context<'a>(
     organization: OrganizationId,
 ) -> ExportContext<'a> {
     ExportContext {
+        screening_hash_key: state.screening_hash_key.as_ref(),
         keys: &state.digest_keys,
         store,
         clock: state.clock.as_ref(),

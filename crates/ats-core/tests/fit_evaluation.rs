@@ -983,6 +983,7 @@ impl Fixture {
             },
             export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 white_label_rpo: false,
                 share_grant: None,
                 keys: &testing::digest_keys(),

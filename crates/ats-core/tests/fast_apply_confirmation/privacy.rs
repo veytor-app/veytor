@@ -104,6 +104,7 @@ impl Fixture {
             },
             ExportFor::NewRequest,
             &ExportContext {
+                screening_hash_key: None,
                 keys: &self.keys,
                 store: Some(&store),
                 clock: &self.clock,

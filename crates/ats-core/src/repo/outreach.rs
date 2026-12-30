@@ -9,6 +9,100 @@ use crate::outreach::{LawfulBasis, ProspectStatus, SequenceStatus, Step};
 use crate::repo::{candidates::CreatedBy, from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
+pub struct AddressStop {
+    pub kind: crate::candidates::identity::ProofKind,
+    pub unit: Option<BusinessUnitId>,
+    pub at: Timestamp,
+}
+
+pub struct OptOuts {
+    pub candidate: Option<Timestamp>,
+    pub addresses: Vec<AddressStop>,
+}
+
+/// Read after the candidate and shared address locks. The caller decides which reasons
+/// it may disclose. An address stop applies across the organization, regardless of unit.
+pub async fn opt_outs(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email: Option<&[u8; 32]>,
+    phone: Option<&[u8; 32]>,
+) -> Result<OptOuts, DbError> {
+    use crate::candidates::identity::ProofKind;
+    let org = tx.organization_id().as_uuid();
+    let candidate = sqlx::query_scalar::<_, i64>(&tenant_sql(
+        "SELECT (extract(epoch FROM outreach_opted_out_at) * 1000000)::bigint
+         FROM outreach_candidate_opt_outs WHERE /*tenant*/organization_id = $1
+           AND business_unit_id = $2 AND candidate_id = $3",
+    ))
+    .bind(org)
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .fetch_optional(tx.conn())
+    .await?
+    .map(from_micros);
+    let rows = sqlx::query(&tenant_sql(
+        "SELECT address_kind, business_unit_id, (extract(epoch FROM created_at) * 1000000)::bigint AS at
+         FROM outreach_opt_outs WHERE /*tenant*/organization_id = $1
+           AND ((address_kind = 'email' AND address_hash = $2)
+             OR (address_kind = 'phone' AND address_hash = $3))
+         ORDER BY created_at DESC",
+    ))
+    .bind(org).bind(email.map(|hash| hash.as_slice())).bind(phone.map(|hash| hash.as_slice()))
+    .fetch_all(tx.conn()).await?;
+    let mut addresses = Vec::with_capacity(rows.len());
+    for row in rows {
+        addresses.push(AddressStop {
+            kind: ProofKind::parse(row.try_get("address_kind")?)
+                .ok_or_else(|| DbError::Query("invalid outreach address kind".into()))?,
+            unit: row
+                .try_get::<Option<uuid::Uuid>, _>("business_unit_id")?
+                .map(BusinessUnitId::from_uuid),
+            at: from_micros(row.try_get("at")?),
+        });
+    }
+    Ok(OptOuts {
+        candidate,
+        addresses,
+    })
+}
+
+/// Called under the candidate lock after normalization. A newly added address
+/// cannot invalidate an enrollment that never held that kind of address.
+pub async fn recipient_changed(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    email_changed: bool,
+    phone_changed: bool,
+    at: Timestamp,
+) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "WITH ended AS (
+            UPDATE outreach_enrollments SET status = 'completed', end_reason = 'recipient_changed',
+                ended_at = to_timestamp($4::float8 / 1000000)
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+                AND status = 'active'
+                AND (($5 AND email_hash IS NOT NULL) OR ($6 AND phone_hash IS NOT NULL))
+            RETURNING id
+        )
+        UPDATE outreach_messages SET status = 'cancelled', outcome_code = 'recipient_changed',
+            updated_at = to_timestamp($4::float8 / 1000000)
+        WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+            AND enrollment_id IN (SELECT id FROM ended) AND status = 'scheduled'",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(micros(at))
+    .bind(email_changed)
+    .bind(phone_changed)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 /// The caller holds the candidate lock. Only a successful transition cancels messages.
 pub async fn cancel_enrollment(
     tx: &mut TenantTx,
@@ -399,7 +493,8 @@ pub async fn export(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: CandidateId,
-) -> Result<serde_json::Value, DbError> {
+    current: &crate::privacy::registry::CurrentKeys,
+) -> Result<(serde_json::Value, i64), DbError> {
     let profile = profile(tx, unit, id).await?;
     let prospects = sqlx::query_scalar::<_, serde_json::Value>(&tenant_sql(
         "SELECT jsonb_build_object('job_id', p.job_id, 'job_title', j.title,
@@ -415,22 +510,115 @@ pub async fn export(
     .bind(id.as_uuid())
     .fetch_all(tx.conn())
     .await?;
-    Ok(serde_json::json!({
-        "sourcing_profile": profile.as_ref().map(|p| &p.facts),
-        "lawful_basis": profile.as_ref().and_then(|p| p.basis.as_ref()),
-        "privacy_notice_due_at": profile.as_ref().and_then(|p| p.due_at).map(|t| t.to_string()),
-        "privacy_notice_given_at": profile.as_ref().and_then(|p| p.given_at).map(|t| t.to_string()),
-        "privacy_notice_via": profile.as_ref().and_then(|p| p.via.as_ref()),
-        "privacy_notice_version": profile.as_ref().and_then(|p| p.version),
-        "prospects": prospects,
-    }))
+    let rows = sqlx::query(&tenant_sql(
+        "SELECT jsonb_build_object(
+            'sequence', s.name, 'status', e.status, 'end_reason', e.end_reason,
+            'reply_channel', e.reply_channel, 'replied_at', e.replied_at,
+            'enrolled_at', e.enrolled_at, 'ended_at', e.ended_at,
+            'messages', COALESCE(history.messages, '[]'::jsonb)
+         ) AS enrollment, history.omitted
+         FROM outreach_enrollments e
+         JOIN outreach_sequences s ON s.organization_id = e.organization_id
+            AND s.business_unit_id = e.business_unit_id AND s.id = e.sequence_id
+         CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE NOT visible) AS omitted,
+                jsonb_agg(jsonb_build_object(
+                    'channel', channel, 'direction', direction, 'status', status,
+                    'outcome_code', outcome_code, 'subject', subject, 'body', body,
+                    'facts_used', facts_used, 'sent_at', sent_at, 'received_at', received_at
+                ) ORDER BY created_at, id) FILTER (WHERE visible) AS messages
+            FROM (
+                SELECT m.*, CASE m.channel
+                    WHEN 'application' THEN true
+                    WHEN 'email' THEN COALESCE(e.email_hash = $4 AND
+                        (m.reply_sender_hash IS NULL OR m.reply_sender_hash = $4), false)
+                    ELSE COALESCE(e.phone_hash = $5, false)
+                END AS visible
+                FROM outreach_messages m
+                WHERE m.organization_id = e.organization_id AND m.business_unit_id = e.business_unit_id
+                  AND m.candidate_id = e.candidate_id AND m.enrollment_id = e.id
+            ) AS history_rows
+         ) AS history
+         WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
+         ORDER BY e.enrolled_at DESC, e.id DESC",
+    ))
+    .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid())
+    .bind(current.outreach_email.as_ref().map(|hash| hash.as_slice()))
+    .bind(current.outreach_phone.as_ref().map(|hash| hash.as_slice()))
+    .fetch_all(tx.conn()).await?;
+    let mut enrollments = Vec::with_capacity(rows.len());
+    let mut omitted = 0;
+    for row in rows {
+        enrollments.push(row.try_get::<serde_json::Value, _>("enrollment")?);
+        omitted += row.try_get::<i64, _>("omitted")?;
+    }
+    Ok((
+        serde_json::json!({
+            "enrollments": enrollments,
+            "sourcing_profile": profile.as_ref().map(|p| &p.facts),
+            "lawful_basis": profile.as_ref().and_then(|p| p.basis.as_ref()),
+            "privacy_notice_due_at": profile.as_ref().and_then(|p| p.due_at).map(|t| t.to_string()),
+            "privacy_notice_given_at": profile.as_ref().and_then(|p| p.given_at).map(|t| t.to_string()),
+            "privacy_notice_via": profile.as_ref().and_then(|p| p.via.as_ref()),
+            "privacy_notice_version": profile.as_ref().and_then(|p| p.version),
+            "prospects": prospects,
+        }),
+        omitted,
+    ))
 }
 
 pub async fn erase(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: CandidateId,
+    at: Timestamp,
 ) -> Result<(), DbError> {
+    let organization = tx.organization_id().as_uuid();
+    // Read the delivery states before removing the addresses and cancelling in-flight steps.
+    sqlx::query(&tenant_sql(
+        "WITH retained AS (
+            SELECT e.id,
+                CASE WHEN bool_or(m.channel = 'email') THEN e.email_hash END AS email,
+                CASE WHEN bool_or(m.channel = 'sms') THEN e.phone_hash END AS phone
+            FROM outreach_enrollments e
+            LEFT JOIN outreach_messages m ON m.organization_id = e.organization_id
+                AND m.business_unit_id = e.business_unit_id AND m.candidate_id = e.candidate_id
+                AND m.enrollment_id = e.id AND m.status IN ('sending', 'sent', 'delivered')
+            WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3
+            GROUP BY e.id
+        )
+        UPDATE outreach_enrollments e SET
+            status = CASE WHEN status = 'active' THEN 'completed' ELSE status END,
+            end_reason = CASE WHEN status = 'active' THEN 'candidate_erased' ELSE end_reason END,
+            ended_at = COALESCE(ended_at, to_timestamp($4::float8 / 1000000)),
+            stop_email_hash = r.email, stop_phone_hash = r.phone,
+            stop_hashes_expire_at = CASE WHEN r.email IS NOT NULL OR r.phone IS NOT NULL
+                THEN to_timestamp($4::float8 / 1000000) + interval '180 days' END,
+            email_address = NULL, phone_address = NULL, email_hash = NULL, phone_hash = NULL,
+            steps_snapshot = (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'id', step->'id', 'channel', step->'channel', 'wait_days', step->'wait_days'
+            ) ORDER BY position), '[]'::jsonb)
+            FROM jsonb_array_elements(e.steps_snapshot) WITH ORDINALITY AS steps(step, position))
+        FROM retained r
+        WHERE e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3 AND e.id = r.id",
+    ))
+    .bind(organization).bind(unit.as_uuid()).bind(id.as_uuid()).bind(micros(at))
+    .execute(tx.conn()).await?;
+    sqlx::query(&tenant_sql(
+        "UPDATE outreach_messages SET
+            status = CASE status WHEN 'scheduled' THEN 'cancelled' WHEN 'sending' THEN 'skipped' ELSE status END,
+            outcome_code = CASE WHEN status IN ('scheduled', 'sending') THEN 'candidate_erased' ELSE outcome_code END,
+            subject = NULL, body = NULL, facts_used = NULL, provider_message_hash = NULL, reply_sender_hash = NULL,
+            claim_token = NULL, claimed_until = NULL, updated_at = to_timestamp($4::float8 / 1000000)
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    ))
+    .bind(organization).bind(unit.as_uuid()).bind(id.as_uuid()).bind(micros(at))
+    .execute(tx.conn()).await?;
+    sqlx::query(&tenant_sql(
+        "DELETE FROM outreach_candidate_opt_outs WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+    ))
+    .bind(organization).bind(unit.as_uuid()).bind(id.as_uuid())
+    .execute(tx.conn()).await?;
     // Keep prospects for job counts. The candidate is anonymized in place.
     sqlx::query(&tenant_sql(
         "DELETE FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",

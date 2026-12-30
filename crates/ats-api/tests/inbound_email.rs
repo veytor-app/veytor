@@ -1010,6 +1010,7 @@ async fn exports(f: &Fixture, candidate: &str, email: Option<&str>) -> (Vec<Stri
             },
             export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 white_label_rpo: false,
                 keys: &keys,
                 store: Some(&store),

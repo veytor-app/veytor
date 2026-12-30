@@ -207,12 +207,25 @@ fn keys_of(
     context: &ExportContext<'_>,
     candidate: &repo::candidates::Candidate,
 ) -> CurrentKeys {
-    CurrentKeys::of(
+    let mut current = CurrentKeys::of(
         context.keys,
         tx.organization_id(),
         candidate.email.as_deref(),
         candidate.phone.as_deref(),
-    )
+    );
+    if let Some(key) = context.screening_hash_key {
+        use crate::messaging::ChannelKind;
+        let org = tx.organization_id();
+        current.outreach_email = candidate
+            .email
+            .as_deref()
+            .map(|value| key.address_digest(org, ChannelKind::Email, value));
+        current.outreach_phone = candidate
+            .phone
+            .as_deref()
+            .map(|value| key.address_digest(org, ChannelKind::Sms, value));
+    }
+    current
 }
 
 /// The locked transaction: builds every section but `ai_evaluations`, fixes the last entry the
