@@ -2611,11 +2611,17 @@ async fn cutoff_late_save_waits_for_timely_submit() {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CutoffRace {
+    LostJob,
     Submit,
     Finalizer,
     OrderingTimeout,
     Save,
     LateSave,
+}
+
+#[tokio::test]
+async fn cutoff_sweep_recovers_a_lost_job_and_clears_the_overdue_count() {
+    cutoff_race(CutoffRace::LostJob).await;
 }
 
 async fn cutoff_race(scenario: CutoffRace) {
@@ -2763,14 +2769,54 @@ async fn cutoff_race(scenario: CutoffRace) {
         runner::at_test_time(cutoff, session.save(&item, answer(2, 0)))
             .await
             .unwrap();
-        let ordering_timeout = scenario == CutoffRace::OrderingTimeout;
         let body = || {
             serde_json::from_value(
                 json!({(&item): {"revision": 3, "option_id": question.options[1].id}}),
             )
             .unwrap()
         };
-        if ordering_timeout {
+        if scenario == CutoffRace::LostJob {
+            use ats_core::assessments::jobs;
+            let mut tx = fixture.transaction().await;
+            let lost = testing::try_execute(
+                &mut tx,
+                "DELETE FROM underway.task WHERE task_queue_name='assessments.finalize'
+                 AND input #>> '{step_input,organization_id}' = $1::uuid::text
+                 AND input #>> '{step_input,submission_id}' = $2::uuid::text",
+                fixture.org.as_uuid(),
+                id.as_uuid(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(lost, 1);
+            testing::execute_plain(&mut tx, &format!(
+                "UPDATE assessment_submissions SET started_at=clock_timestamp()-interval '22 minutes',
+                 deadline_at=clock_timestamp()-interval '21 minutes'
+                 WHERE organization_id='{}' AND id='{id}'", fixture.org
+            )).await;
+            tx.commit().await.unwrap();
+            let (_, count, age) = jobs::overdue(pool).await.unwrap();
+            assert_eq!(count, 1);
+            assert!(age >= 20 * 60);
+            let mut held = fixture.transaction().await;
+            testing::execute_plain(
+                &mut held,
+                &format!(
+                    "SELECT id FROM candidates WHERE organization_id='{}' AND id='{}' FOR UPDATE",
+                    fixture.org, fixture.candidate
+                ),
+            )
+            .await;
+            for _ in 0..3 {
+                jobs::sweep(pool, fixture.org, Duration::from_millis(50))
+                    .await
+                    .unwrap();
+                assert_eq!(jobs::overdue(pool).await.unwrap().1, 1);
+            }
+            held.rollback().await.unwrap();
+            jobs::sweep(pool, fixture.org, timeout).await.unwrap();
+            assert_eq!(jobs::overdue(pool).await.unwrap().1, 0);
+        } else if scenario == CutoffRace::OrderingTimeout {
             let mut held = fixture.transaction().await;
             testing::execute_plain(&mut held, &format!(
                 "SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.order:{id}', 0))"
