@@ -1180,7 +1180,12 @@ async fn overlap_uploads(
             done[first].notified().await;
         }
         delete_due(&world, backend.store(), Timestamp::now()).await;
-        assert_deleted(backend, &key).await;
+        if first == 0 {
+            // The replacement still owns the pending key until its put settles.
+            assert!(backend.store().head(&key).await.is_ok());
+        } else {
+            assert_deleted(backend, &key).await;
+        }
         release[1 - first].notify_one();
         done[1 - first].notified().await;
         if confirmed.is_some() {

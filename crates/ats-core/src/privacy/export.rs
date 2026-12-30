@@ -469,41 +469,27 @@ pub async fn page(
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
-    let mut screening = Vec::new();
+    let hidden = super::ai_audit::hidden_transcriptions(
+        tx,
+        reference.business_unit_id,
+        reference.candidate_id,
+        rows.iter().map(|(row, _)| row),
+    )
+    .await?;
     for (row, outcome) in rows {
         if previous.contains(&row.id) {
             omitted += 1;
             continue;
         }
-        let value = evaluation(&row, outcome, audience)?;
-        if row.feature == "screening.transcription" {
-            let session = value["outcome"]["session_id"]
-                .as_str()
-                .and_then(|id| Uuid::parse_str(id).ok());
-            screening.push((evaluations.len(), session));
-        }
-        evaluations.push(value);
-    }
-    if !screening.is_empty() {
-        let ids: Vec<_> = screening.iter().filter_map(|(_, id)| *id).collect();
-        let verified = repo::messaging_sessions::verified_sessions(
-            tx,
-            reference.business_unit_id,
-            reference.candidate_id,
-            &ids,
-        )
-        .await?;
-        for (index, session) in screening {
-            // Missing or foreign references must not release the outcome either.
-            if !session.is_some_and(|id| verified.contains(&id)) {
-                let row = &evaluations[index];
-                evaluations[index] = json!({
-                    "id": row["id"],
-                    "feature": row["feature"],
-                    "occurred_at": row["occurred_at"],
-                    "recipient_unverified": true,
-                });
-            }
+        if hidden.contains(&row.id) {
+            evaluations.push(json!({
+                "id": row.id,
+                "feature": row.feature,
+                "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
+                "recipient_unverified": true,
+            }));
+        } else {
+            evaluations.push(evaluation(&row, outcome, audience)?);
         }
     }
     Ok(Page {

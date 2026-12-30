@@ -354,6 +354,32 @@ fn request_schema<'a>(doc: &'a Value, operation: &'a Value) -> &'a Value {
 }
 
 #[test]
+fn both_evaluation_schemas_allow_only_the_recipient_warning_for_hidden_transcriptions() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    for name in ["ExportEvaluation", "PortalAiEvaluation"] {
+        let variants = schemas[name]["oneOf"]
+            .as_array()
+            .expect("visible and hidden rows");
+        assert_eq!(variants.len(), 2);
+        let hidden = variants
+            .iter()
+            .map(|variant| resolve_schema(&doc, variant))
+            .find(|schema| schema["properties"].get("recipient_unverified").is_some())
+            .expect("recipient warning");
+        assert_eq!(
+            hidden["required"],
+            serde_json::json!(["id", "feature", "occurred_at", "recipient_unverified"])
+        );
+        assert_eq!(hidden["properties"].as_object().unwrap().len(), 4);
+        assert_eq!(
+            hidden["properties"]["recipient_unverified"]["enum"],
+            serde_json::json!([true])
+        );
+    }
+}
+
+#[test]
 fn portal_confirmation_returns_an_export_or_an_erasure_receipt() {
     let doc = document();
     let operation = &doc["paths"]["/v1/portal/requests/{id}/confirm"]["post"];

@@ -84,6 +84,12 @@ test.describe("Privacy portal overview and erasure", () => {
       provider: "fake",
       model: "fake-model-1",
     };
+    const hidden = {
+      id: randomUUID(),
+      occurred_at: "2026-11-29T14:03:00Z",
+      feature: "screening.transcription",
+      recipient_unverified: true,
+    };
     const request = {
       id: randomUUID(),
       kind: "human_review",
@@ -95,7 +101,7 @@ test.describe("Privacy portal overview and erasure", () => {
     const withMetadata = async (route: Route) => {
       const response = await route.fetch();
       const body = (await response.json()) as PortalMe;
-      await route.fulfill({ response, json: { ...body, ai_evaluations: [evaluation], requests: [request] } });
+      await route.fulfill({ response, json: { ...body, ai_evaluations: [evaluation, hidden], requests: [request] } });
     };
     await page.route(meUrl, withMetadata);
     await page.reload();
@@ -104,6 +110,11 @@ test.describe("Privacy portal overview and erasure", () => {
       app.t("privacy.purposes.ai_scoring.title"),
     );
     await expect(page.getByTestId(`privacy-evaluation-model-${evaluation.id}`)).toContainText("candidate_match");
+    await expect(page.getByTestId(`privacy-evaluation-warning-${hidden.id}`)).toHaveText(
+      app.t("privacy.evaluations.recipientUnverified"),
+    );
+    await expect(page.getByTestId(`privacy-evaluation-purpose-${hidden.id}`)).toHaveCount(0);
+    await expect(page.getByTestId(`privacy-evaluation-model-${hidden.id}`)).toHaveCount(0);
     const row = page.getByTestId(`privacy-request-${request.id}`);
     await expect(row).toHaveAttribute("data-kind", "human_review");
     await expect(row).toHaveAttribute("data-status", "open");

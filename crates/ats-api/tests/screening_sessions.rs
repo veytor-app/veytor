@@ -473,6 +473,168 @@ async fn stalled_audio_responses_leave_session_reads_available_and_reject_a_thir
     drop((second, replacement));
 }
 
+async fn record_transcription(world: &World, session: Uuid, candidate: ats_core::ids::CandidateId) {
+    use ats_core::ai::{
+        AiCallContext, AudioInput, AudioMediaType, Clock, FakeProvider, NoFurtherCheck,
+    };
+    use ats_core::country_packs::Purpose;
+    use ats_core::privacy::ai_audit::{self, NewAiAuditEntry, Weights};
+    use ats_core::privacy::consents::ConsentAction;
+    use ats_core::privacy::guard::require_active_consent;
+    use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+
+    let pool = &world.app.pool;
+    let now = world.app.clock.now();
+    let purpose = Purpose::InterviewRecording;
+    append_consent(
+        pool,
+        world.org,
+        world.unit,
+        candidate,
+        purpose,
+        ConsentAction::Granted,
+        1,
+        None,
+        now,
+    )
+    .await;
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let ticket = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap()
+        .ticket();
+    tx.commit().await.unwrap();
+    let gateway = fake_gateway(Arc::new(FakeProvider::new()), world.app.clock.clone())
+        .with_authorization_pool(pool.clone());
+    let completion = gateway
+        .transcribe_for_candidate(
+            &AiCallContext {
+                organization_id: world.org.as_uuid(),
+                purpose: "screening.transcription",
+                request_id: session.to_string(),
+            },
+            &ticket,
+            AudioInput {
+                organization_id: world.org,
+                candidate_id: candidate,
+                bytes: ats_core::ai::ogg::opus_fixture(
+                    3,
+                    &[(ats_core::ai::fake::FAKE_TRANSCRIPT_COMMENT, "Answer")],
+                )
+                .into(),
+                media_type: AudioMediaType::Ogg,
+                seconds: 3,
+                language_hint: Some("en-US".to_owned()),
+            },
+            &NoFurtherCheck,
+        )
+        .await
+        .unwrap();
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap();
+    ai_audit::append(
+        &mut tx,
+        &proof,
+        NewAiAuditEntry {
+            completion: &completion,
+            feature: "screening.transcription",
+            prompt_version: "1",
+            weights: &Weights::default(),
+            outcome: &json!({"session_id":session, "characters":6, "seconds":3}),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn transcription_visibility_follows_recipient_confirmation_on_every_candidate_read() {
+    use ats_core::ai::Clock;
+    use common::portal::{insert_portal_session, portal_call};
+
+    let world = World::new().await;
+    let (session, _, _) = insert_audio_answer(&world, None).await;
+    let candidate =
+        ats_core::ids::CandidateId::from_uuid(world.scalar("SELECT id FROM candidates").await);
+    record_transcription(&world, session, candidate).await;
+    let path = world.uri(&format!("candidates/{candidate}"));
+    let mut original = None;
+    for (email, hidden) in [
+        (None, false),
+        (Some("corrected@example.com"), true),
+        (Some("candidate@example.com"), true),
+        (None, false),
+    ] {
+        if let Some(email) = email {
+            let changed = call(
+                &world.router,
+                "PATCH",
+                &path,
+                &world.admin,
+                Some(json!({"email":email})),
+            )
+            .await;
+            assert_eq!(changed.status, 200, "{}", changed.text);
+        } else if original.is_some() {
+            let confirm = world.uri(&format!("screening-sessions/{session}/confirm-recipient"));
+            let response = world
+                .post(&world.admin, &confirm, Some(json!({"confirmation":true})))
+                .await;
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+        let (_, token) = insert_portal_session(
+            &world.app.pool,
+            world.org,
+            world.unit,
+            candidate,
+            "session@example.test",
+            world.app.clock.now(),
+        )
+        .await;
+        let get = |uri| portal_call(&world.router, "GET", uri, token.cookie_value(), None);
+        let overview = get("/v1/portal/me").await;
+        let page = get("/v1/portal/ai-evaluations?limit=1").await;
+        let portal = get("/v1/portal/export").await;
+        let staff = world
+            .post(&world.admin, &format!("{path}/export"), None)
+            .await;
+        for response in [&overview, &page, &portal, &staff] {
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+        let rows = [
+            overview.json()["ai_evaluations"][0].clone(),
+            page.json()["items"][0].clone(),
+            portal.json()["ai_evaluations"][0].clone(),
+            staff.json()["ai_evaluations"][0].clone(),
+        ];
+        let visible = original.get_or_insert_with(|| rows.clone());
+        assert_eq!(visible[0]["feature"], "screening.transcription");
+        assert_eq!(visible[2]["outcome"]["characters"], 6);
+        if hidden {
+            for row in rows {
+                assert_eq!(
+                    row,
+                    json!({
+                        "id":visible[0]["id"], "feature":"screening.transcription",
+                        "occurred_at":visible[0]["occurred_at"], "recipient_unverified":true
+                    })
+                );
+            }
+        } else {
+            assert_eq!(&rows, visible);
+        }
+        let report = world
+            .post(&world.admin, "/v1/ai-audit-logs/verify", None)
+            .await;
+        assert_eq!(report.status, 200, "{}", report.text);
+        assert_eq!(report.json()["verified"], true);
+    }
+}
+
 #[tokio::test]
 async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() {
     use http_body_util::BodyExt;

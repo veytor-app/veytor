@@ -6813,22 +6813,7 @@ export interface components {
             purpose: string;
             source: string;
         };
-        ExportEvaluation: {
-            /** Format: uuid */
-            consent_id: string;
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
-            outcome?: unknown;
-            prompt_version: string;
-            provider: string;
-            purpose: string;
-            weights: components["schemas"]["WeightsBody"];
-        };
+        ExportEvaluation: components["schemas"]["VisibleExportEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         ExportFile: {
             /** Format: date-time */
             expires_at: string;
@@ -9066,16 +9051,7 @@ export interface components {
             id: string;
         };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
-        PortalAiEvaluation: {
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            provider: string;
-            purpose: components["schemas"]["PurposeBody"];
-        };
+        PortalAiEvaluation: components["schemas"]["VisiblePortalAiEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         PortalAiEvaluationList: {
             /** @description Newest first. */
             items: components["schemas"]["PortalAiEvaluation"][];
@@ -9703,6 +9679,16 @@ export interface components {
             text?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A transcription from a previous contact. Only staff confirmation restores the details. */
+        RecipientUnverifiedEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @enum {boolean} */
+            recipient_unverified: true;
         };
         /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
         RecordPrivacyNotice: {
@@ -11392,6 +11378,32 @@ export interface components {
         UserStatusName: "active" | "deactivated";
         VerifyOfferProof: {
             code: string;
+        };
+        VisibleExportEvaluation: {
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
+            outcome?: unknown;
+            prompt_version: string;
+            provider: string;
+            purpose: string;
+            weights: components["schemas"]["WeightsBody"];
+        };
+        VisiblePortalAiEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            provider: string;
+            purpose: components["schemas"]["PurposeBody"];
         };
         /** @description Submitted content can be constructed only after the blind rule permits its reader. */
         VisibleSubmission: {

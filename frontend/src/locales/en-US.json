@@ -4019,6 +4019,7 @@
       "purpose": "Purpose",
       "occurredAt": "When",
       "model": "Feature, provider, and model",
+      "recipientUnverified": "This screening went to a previous contact. The details are hidden until staff confirm who answered.",
       "older": {
         "load": "Load older evaluations",
         "loading": "Loading older evaluations…",

@@ -275,7 +275,14 @@ pub struct PortalProfile {
 
 /// An AI evaluation of the candidate's data, from the AI audit log.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct PortalAiEvaluation {
+#[serde(untagged)]
+pub enum PortalAiEvaluation {
+    Visible(VisiblePortalAiEvaluation),
+    RecipientUnverified(super::candidate_exports::RecipientUnverifiedEvaluation),
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct VisiblePortalAiEvaluation {
     #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     #[schema(format = "date-time")]
@@ -961,14 +968,24 @@ pub async fn get_portal_me(
 }
 
 fn evaluation_body(evaluation: &AiEvaluationSummary) -> Option<PortalAiEvaluation> {
-    Some(PortalAiEvaluation {
+    if evaluation.recipient_unverified {
+        return Some(PortalAiEvaluation::RecipientUnverified(
+            super::candidate_exports::RecipientUnverifiedEvaluation {
+                id: evaluation.id.to_string(),
+                feature: evaluation.feature.clone(),
+                occurred_at: evaluation.occurred_at.to_string(),
+                recipient_unverified: true,
+            },
+        ));
+    }
+    Some(PortalAiEvaluation::Visible(VisiblePortalAiEvaluation {
         id: evaluation.id.as_uuid(),
         occurred_at: evaluation.occurred_at.to_string(),
         purpose: evaluation.purpose?.into(),
         feature: evaluation.feature.clone(),
         provider: evaluation.provider.clone(),
         model: evaluation.model.clone(),
-    })
+    }))
 }
 
 /// The most entries one page of AI evaluations holds.

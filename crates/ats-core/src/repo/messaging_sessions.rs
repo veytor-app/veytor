@@ -41,20 +41,28 @@ pub(crate) struct ExportedMessageRow {
 }
 
 /// Resolve just this page's audit references under the candidate lock.
-pub(crate) async fn verified_sessions(
+/// Only a transcription with a payload naming a verified session of this candidate
+/// may expose its details. Missing, malformed and foreign session IDs stay hidden.
+pub(crate) async fn verified_transcriptions(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
-    sessions: &[Uuid],
+    entries: &[Uuid],
 ) -> Result<std::collections::HashSet<Uuid>, DbError> {
-    const VERIFIED: &str = "SELECT id FROM messaging_sessions
-        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-        AND id = ANY($4) AND recipient_unverified_at IS NULL";
+    if entries.is_empty() {
+        return Ok(Default::default());
+    }
+    const VERIFIED: &str = "SELECT p.entry_id FROM ai_audit_payloads p
+        JOIN messaging_sessions s ON s.organization_id = p.organization_id
+        AND s.business_unit_id = p.business_unit_id AND s.candidate_id = p.candidate_id
+        AND s.id::text = p.outcome::jsonb ->> 'session_id'
+        WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
+        AND p.entry_id = ANY($4) AND s.recipient_unverified_at IS NULL";
     let ids: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(VERIFIED))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
-        .bind(sessions)
+        .bind(entries)
         .fetch_all(tx.conn())
         .await?;
     Ok(ids.into_iter().collect())
