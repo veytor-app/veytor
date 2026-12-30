@@ -875,7 +875,9 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     let decisions = interview_scorecard_fixture::decision_digest();
     let before = decisions.read(&pool).await;
     let fake = Arc::new(FakeProvider::new());
-    let clock = Arc::new(ManualClock::new(now));
+    let clock = Arc::new(
+        ManualClock::new(now).holding(ats_core::ai::GatewaySettings::default().request_timeout),
+    );
     let gateway = fake_gateway(fake.clone(), clock.clone()).with_authorization_pool(pool.clone());
     let input = |synthesis_id| Input {
         organization_id: org.as_uuid(),
@@ -960,7 +962,11 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     result.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
-    assert_eq!(fake.requests().len(), 2, "one dispatch per draft before withdrawal");
+    assert_eq!(
+        fake.requests().len(),
+        2,
+        "one dispatch per draft before withdrawal"
+    );
     assert_eq!(draft.id, corrected);
     assert!(draft.items.is_none());
     tx.commit().await.unwrap();
