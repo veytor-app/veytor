@@ -828,3 +828,81 @@ proptest! {
         prop_assert_eq!(serde_json::to_value(items).unwrap(),serde_json::to_value(validate(&[id], &segments, &answer).unwrap().0).unwrap());
     }
 }
+#[tokio::test]
+async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_content() {
+    use ats_core::ai::{ManualClock, fake::{FakeProvider, FakeStep}};
+    use ats_core::interviews::synthesis::{self, Input, SynthesisStatus};
+    use ats_core::jobs::drafts::AttributeInput;
+    use ats_core::scorecards::templates;
+    use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+    let (_db, pool, org, candidate, access, upload, now, job) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool,org).await;
+    let attribute = uuid::Uuid::new_v4();
+    templates::put(&mut tx, access.unit, job, upload.stage, vec![AttributeInput {
+        id:Some(attribute),name:"Design".into(),description:String::new(),criterion_id:None,
+    }], now).await.unwrap();
+    let id = transcripts::create(&mut tx,access,&upload,&|| now).await.unwrap();
+    let roles = [("Alex", SpeakerRole::Candidate), ("Lee", SpeakerRole::Interviewer)];
+    transcripts::set_roles(&mut tx,access,id,&roles,&||now).await.unwrap();
+    let first = synthesis::request(&mut tx,access,id,&||now).await.unwrap();
+    tx.commit().await.unwrap();
+    let fake = Arc::new(FakeProvider::new());
+    let clock = Arc::new(ManualClock::new(now));
+    let gateway = fake_gateway(fake.clone(),clock.clone()).with_authorization_pool(pool.clone());
+    let input = |synthesis_id| Input { organization_id:org.as_uuid(),business_unit_id:access.unit.as_uuid(),interview_id:id.as_uuid(),synthesis_id };
+    let answer = serde_json::json!({"attributes":[{"attribute_id":attribute,"suggested_rating":"yes","evidence":[
+        {"statement":"Valid","polarity":"supporting","citations":[{"segment_id":1,"quote":"First  point"}]},
+        {"statement":"Wrong speaker","polarity":"supporting","citations":[{"segment_id":2,"quote":"Second point"}]},
+        {"statement":"Missing","polarity":"supporting","citations":[{"segment_id":3,"quote":"First point"}]},
+        {"statement":"Invented","polarity":"supporting","citations":[{"segment_id":1,"quote":"Invented"}]}
+    ]}]});
+    fake.respond_for(synthesis::PURPOSE, answer.clone());
+    synthesis::run(&pool,&gateway,clock.as_ref(),input(first)).await.unwrap();
+    let mut tx = testing::tenant_tx(&pool,org).await;
+    let draft = synthesis::read(&mut tx,access,id).await.unwrap().unwrap();
+    assert!(matches!(draft.status,SynthesisStatus::Completed));
+    assert_eq!(draft.dropped_items,3);
+    assert_eq!(draft.items.unwrap()[0].evidence[0].citations[0].quote,"First point");
+    let next = synthesis::request(&mut tx,access,id,&||now).await.unwrap();
+    assert_ne!(first,next);
+    tx.commit().await.unwrap();
+    synthesis::run(&pool,&gateway,clock.as_ref(),input(first)).await.unwrap();
+    assert_eq!(fake.requests().len(),1);
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    fake.script(FakeStep::Gated{output:answer.to_string(),started:started.clone(),release:release.clone()});
+    let (result, corrected) = tokio::join!(synthesis::run(&pool,&gateway,clock.as_ref(),input(next)),async {
+        started.notified().await;
+        let mut tx = testing::tenant_tx(&pool,org).await;
+        transcripts::set_roles(&mut tx,access,id,&roles,&||now).await.unwrap();
+        let corrected = synthesis::request(&mut tx,access,id,&||now).await.unwrap();
+        tx.commit().await.unwrap();
+        release.notify_one();
+        corrected
+    });
+    result.unwrap();
+    let mut tx = testing::tenant_tx(&pool,org).await;
+    let draft = synthesis::read(&mut tx,access,id).await.unwrap().unwrap();
+    assert_eq!(draft.id,corrected);
+    assert!(draft.items.is_none());
+    tx.commit().await.unwrap();
+    fake.script(FakeStep::Gated{output:answer.to_string(),started:started.clone(),release:release.clone()});
+    let (result,()) = tokio::join!(synthesis::run(&pool,&gateway,clock.as_ref(),input(corrected)),async {
+        started.notified().await;
+        for (seconds,action) in [(1, ConsentAction::Withdrawn),(2, ConsentAction::Granted)] {
+            append_consent(&pool,org,access.unit,candidate,Purpose::InterviewRecording,action,1,None,now + jiff::Span::new().seconds(seconds)).await;
+        }
+        release.notify_one();
+    });
+    result.unwrap();
+    synthesis::run(&pool,&gateway,clock.as_ref(),input(corrected)).await.unwrap();
+    assert_eq!(fake.requests().len(),3);
+    let mut tx = testing::tenant_tx(&pool,org).await;
+    assert!(matches!(synthesis::read(&mut tx,access,id).await,Err(Error::NotFound)));
+    tx.commit().await.unwrap();
+    let status = testing::system_scalar(&pool,"SELECT status FROM interview_syntheses").await;
+    assert_eq!(status.as_deref(),Some("discarded_consent_changed"));
+    assert_eq!(testing::system_scalar(&pool,"SELECT count(*)::text FROM ai_scoring_audit_logs").await.as_deref(),Some("1"));
+}
