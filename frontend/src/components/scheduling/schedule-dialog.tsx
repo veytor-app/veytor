@@ -256,10 +256,7 @@ function ScheduleForm({ unit, applicationId, close, created }: Props) {
                 required
                 value={numbers[field]}
                 data-testid={`scheduling-${field}`}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  setNumbers((current) => ({ ...current, [field]: value }));
-                }}
+                onChange={(event) => setNumbers((current) => ({ ...current, [field]: event.target.value }))}
                 className="tabular-nums"
               />
             )}
