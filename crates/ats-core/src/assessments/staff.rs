@@ -155,6 +155,22 @@ async fn validate_target(
     Ok(())
 }
 
+struct LockedSubmission {
+    candidate: repo::candidates::Candidate,
+    job: JobId,
+    status: String,
+    snapshot: Content,
+}
+
+impl LockedSubmission {
+    fn require_open(&self) -> Result<(), StaffError> {
+        match self.status.as_str() {
+            "invited" | "started" => Ok(()),
+            _ => Err(StaffError::Finalized),
+        }
+    }
+}
+
 impl Staff<'_> {
     async fn audit(
         &self,
@@ -197,12 +213,11 @@ impl Staff<'_> {
         self.queue.invite(tx.conn(), input).await
     }
 
-    async fn template_for_send(
+    async fn locked_countries(
         &self,
         tx: &mut TenantTx,
         job: JobId,
-        template: AssessmentTemplateId,
-    ) -> Result<templates::Template, StaffError> {
+    ) -> Result<[CountryCode; 2], StaffError> {
         let job = repo::jobs::get_for_share(tx, self.unit, job)
             .await?
             .ok_or(StaffError::NotFound)?;
@@ -210,13 +225,158 @@ impl Staff<'_> {
             .await?
             .and_then(|code| CountryCode::parse(&code))
             .ok_or(StaffError::NotFound)?;
-        Ok(templates::for_send(
+        Ok([country, job.content.location.country])
+    }
+
+    async fn lock_submission(
+        &self,
+        tx: &mut TenantTx,
+        id: AssessmentSubmissionId,
+    ) -> Result<LockedSubmission, StaffError> {
+        const ROUTE: &str = "SELECT application_id FROM assessment_submissions
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+        let application = sqlx::query_scalar(&tenant_sql(ROUTE))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        let (candidate, job, _, _) = lock_application(tx, self.unit, application).await?;
+        const LOCK: &str = "SELECT status, template_snapshot FROM assessment_submissions
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+                AND application_id = $4 AND candidate_id = $5 AND job_id = $6 FOR UPDATE";
+        let (status, snapshot): (String, Json<Content>) = sqlx::query_as(&tenant_sql(LOCK))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(application)
+            .bind(candidate.id.as_uuid())
+            .bind(job.as_uuid())
+            .fetch_optional(tx.conn())
+            .await?
+            .ok_or(StaffError::NotFound)?;
+        Ok(LockedSubmission {
+            candidate,
+            job,
+            status,
+            snapshot: snapshot.0,
+        })
+    }
+
+    pub async fn resend(
+        &self,
+        tx: &mut TenantTx,
+        id: AssessmentSubmissionId,
+        expires_in_days: Option<i64>,
+    ) -> Result<i32, StaffError> {
+        let submission = self.lock_submission(tx, id).await?;
+        submission.require_open()?;
+        let countries = self.locked_countries(tx, submission.job).await?;
+        templates::check_snapshot(&submission.snapshot, &countries)?;
+        let days = expires_in_days
+            .map(|days| expires(Some(days)))
+            .transpose()?;
+        let recipient = submission.candidate.email.as_deref().map(recipient_digest);
+        let now = repo::messaging_sessions::database_now(tx).await?;
+        const RESEND: &str = "UPDATE assessment_submissions
+            SET link_version = link_version + 1, recipient_email_sha256 = $4,
+                invitation_email = CASE WHEN $4 IS NULL THEN 'no_email' ELSE 'pending' END,
+                attempts = 0, claimed_until = NULL, claim_token = NULL,
+                frozen_delivery = NULL, shared_at = NULL,
+                expires_at = CASE WHEN status = 'invited' AND $5::smallint IS NOT NULL
+                    THEN $6::text::timestamptz + $5::smallint * interval '1 day' ELSE expires_at END,
+                updated_at = $6::text::timestamptz
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+            RETURNING link_version";
+        let version = sqlx::query_scalar(&tenant_sql(RESEND))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(&recipient)
+            .bind(days)
+            .bind(now.to_string())
+            .fetch_one(tx.conn())
+            .await?;
+        self.audit(
             tx,
-            self.unit,
-            template,
-            &[country, job.content.location.country],
+            submission.candidate.id,
+            id,
+            AssessmentAction::Resent,
+            now,
         )
-        .await?)
+        .await?;
+        if recipient.is_some() {
+            self.enqueue(tx, id, version).await?;
+        }
+        Ok(version)
+    }
+
+    /// The caller derives the link from this version only after committing.
+    pub async fn share(
+        &self,
+        tx: &mut TenantTx,
+        id: AssessmentSubmissionId,
+    ) -> Result<i32, StaffError> {
+        let submission = self.lock_submission(tx, id).await?;
+        submission.require_open()?;
+        let now = repo::messaging_sessions::database_now(tx).await?;
+        const SHARE: &str = "UPDATE assessment_submissions
+            SET link_version = link_version + 1, recipient_email_sha256 = NULL,
+                invitation_email = 'shared', attempts = 0, claimed_until = NULL,
+                claim_token = NULL, frozen_delivery = NULL,
+                shared_at = $4::text::timestamptz, updated_at = $4::text::timestamptz
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+            RETURNING link_version";
+        let version = sqlx::query_scalar(&tenant_sql(SHARE))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(now.to_string())
+            .fetch_one(tx.conn())
+            .await?;
+        self.audit(
+            tx,
+            submission.candidate.id,
+            id,
+            AssessmentAction::LinkShared,
+            now,
+        )
+        .await?;
+        Ok(version)
+    }
+
+    pub async fn cancel(
+        &self,
+        tx: &mut TenantTx,
+        id: AssessmentSubmissionId,
+    ) -> Result<(), StaffError> {
+        let submission = self.lock_submission(tx, id).await?;
+        submission.require_open()?;
+        let now = repo::messaging_sessions::database_now(tx).await?;
+        const CANCEL: &str = "UPDATE assessment_submissions
+            SET status = 'cancelled', cancel_reason = 'staff', finalized_at = $4::text::timestamptz,
+                updated_at = $4::text::timestamptz,
+                invitation_email = CASE WHEN invitation_email IN ('pending', 'sending')
+                    THEN 'failed' ELSE invitation_email END,
+                claimed_until = NULL, claim_token = NULL, frozen_delivery = NULL
+            WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+        sqlx::query(&tenant_sql(CANCEL))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(now.to_string())
+            .execute(tx.conn())
+            .await?;
+        self.audit(
+            tx,
+            submission.candidate.id,
+            id,
+            AssessmentAction::Cancelled,
+            now,
+        )
+        .await?;
+        Ok(())
     }
 
     pub async fn send(
@@ -229,7 +389,8 @@ impl Staff<'_> {
         if held {
             return Err(StaffError::Held);
         }
-        let template = self.template_for_send(tx, job, input.template).await?;
+        let countries = self.locked_countries(tx, job).await?;
+        let template = templates::for_send(tx, self.unit, input.template, &countries).await?;
         let days = expires(input.expires_in_days)?;
         let minutes = input
             .time_limit_minutes
