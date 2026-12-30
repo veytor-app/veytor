@@ -102,6 +102,7 @@ async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
         "interview_attempts",
         "interview_turns",
         "interview_pending_uploads",
+        "interview_syntheses",
     ];
     let protected: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
@@ -731,22 +732,99 @@ async fn synthesis_enqueue_is_transactional_and_role_correction_replaces_pending
 
     let (_db, pool, org, _, access, upload, now, job) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
-    templates::put(&mut tx, access.unit, job, upload.stage, vec![AttributeInput {
-        id: None, name: "Design".into(), description: String::new(), criterion_id: None,
-    }], now).await.unwrap();
-    let id = transcripts::create(&mut tx, access, &upload, &|| now).await.unwrap();
-    let roles = [("Alex", SpeakerRole::Candidate), ("Lee", SpeakerRole::Interviewer)];
-    transcripts::set_roles(&mut tx, access, id, &roles, &|| now).await.unwrap();
-    let first = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
-    let repeated = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
+    templates::put(
+        &mut tx,
+        access.unit,
+        job,
+        upload.stage,
+        vec![AttributeInput {
+            id: None,
+            name: "Design".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let roles = [
+        ("Alex", SpeakerRole::Candidate),
+        ("Lee", SpeakerRole::Interviewer),
+    ];
+    transcripts::set_roles(&mut tx, access, id, &roles, &|| now)
+        .await
+        .unwrap();
+    let first = enqueue(&mut tx, access.unit, id, &|| now)
+        .await
+        .unwrap()
+        .unwrap();
+    let repeated = enqueue(&mut tx, access.unit, id, &|| now)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(first, repeated);
-    let corrected = [("Alex", SpeakerRole::Interviewer), ("Lee", SpeakerRole::Candidate)];
-    transcripts::set_roles(&mut tx, access, id, &corrected, &|| now).await.unwrap();
-    let next = enqueue(&mut tx, access.unit, id, &|| now).await.unwrap().unwrap();
+    let corrected = [
+        ("Alex", SpeakerRole::Interviewer),
+        ("Lee", SpeakerRole::Candidate),
+    ];
+    transcripts::set_roles(&mut tx, access, id, &corrected, &|| now)
+        .await
+        .unwrap();
+    let next = enqueue(&mut tx, access.unit, id, &|| now)
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(first, next);
     assert_eq!(testing::count_rows(&mut tx, "interview_syntheses").await, 1);
     tx.rollback().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(testing::count_rows(&mut tx, "interview_syntheses").await, 0);
-    assert_eq!(testing::system_scalar(&pool, "SELECT count(*)::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize'").await, "0");
+    assert_eq!(testing::system_scalar(&pool, "SELECT count(*)::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize'").await.as_deref(), Some("0"));
+}
+
+proptest! {
+    #[test]
+    fn synthesis_citations_reference_only_exact_candidate_text(
+        transcript in prop::collection::vec((0u8..4, "[a-zéã \t]{1,30}"), 1..=200),
+        samples in prop::collection::vec((any::<usize>(), 0u8..6), 1..=5),
+    ) {
+        use ats_core::interviews::{Segment, synthesis::validate};
+        let speakers = [Speaker::Candidate, Speaker::Interviewer, Speaker::InterviewerAi, Speaker::Other];
+        let segments: Vec<_> = transcript.iter().enumerate().map(|(i,(speaker, text))| Segment {
+            segment_id: i as u32 + 1, speaker: speakers[*speaker as usize],
+            start_ms: i as u32 * 100, end_ms: i as u32 * 100 + 90, text: format!("a  {text} b"),
+        }).collect();
+        let id = uuid::Uuid::new_v4();
+        let mut evidence = Vec::new();
+        let mut expected = Vec::new();
+        for (index, mode) in samples {
+            let segment = &segments[index % segments.len()];
+            let mut number = i64::from(segment.segment_id);
+            let quote = match mode {
+                0 => {number = -1; segment.text.clone()},
+                1 => {number = 201; segment.text.clone()},
+                2 => "invented".into(),
+                3 => segments[(index % segments.len() + 1) % segments.len()].text.clone(),
+                4 => segment.text.replace("  ", "\t"),
+                _ => segment.text.clone(),
+            };
+            if number > 0 && number <= 200 && segment.speaker == Speaker::Candidate
+                && quote.split_whitespace().eq(segment.text.split_whitespace()) {
+                expected.push(serde_json::json!({"segment_id":number, "quote":segment.text,
+                    "start_ms":segment.start_ms, "end_ms":segment.end_ms}));
+            }
+            evidence.push(serde_json::json!({"statement":"Example","polarity":"supporting",
+                "citations":[{"segment_id":number,"quote":quote}]}));
+        }
+        let answer = serde_json::json!({"attributes":[{"attribute_id":id,"evidence":evidence,"suggested_rating":"yes"}]});
+        let (items,dropped) = validate(&[id], &segments, &answer).unwrap();
+        prop_assert_eq!(dropped as usize, evidence.len()-expected.len());
+        prop_assert_eq!(items[0].suggested_rating.is_none(), expected.is_empty());
+        let citations: Vec<_> = items[0].evidence.iter().map(|item| serde_json::to_value(&item.citations[0]).unwrap()).collect();
+        prop_assert_eq!(citations,expected);
+        prop_assert_eq!(serde_json::to_value(items).unwrap(),serde_json::to_value(validate(&[id], &segments, &answer).unwrap().0).unwrap());
+    }
 }

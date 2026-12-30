@@ -8,7 +8,8 @@ fn reaches_content(document: &Value, value: &Value, visited: &mut BTreeSet<Strin
     match value {
         Value::Object(object) => {
             if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-                if reference.ends_with("/VisibleSubmission")
+                if reference.ends_with("/InterviewSynthesis")
+                    || reference.ends_with("/VisibleSubmission")
                     || reference.ends_with("/ExportedSubmission")
                 {
                     return true;
@@ -85,6 +86,7 @@ fn readers(document: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
 
 fn expected_readers() -> BTreeSet<String> {
     [
+        "get /v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
         "get /v1/business-units/{business_unit_id}/applications/{application_id}/scorecards",
         "post /v1/business-units/{business_unit_id}/applications/{application_id}/stages/{stage_id}/scorecard",
         "post /v1/business-units/{business_unit_id}/candidates/{candidate_id}/export",

@@ -1655,6 +1655,15 @@ fn requirement(
             None,
         ),
         (
+            "post" | "get",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
+        ) => (
+            Unit(UnitPermission::InterviewsFeedbackWrite),
+            if method == "post" { "POST" } else { "GET" },
+            "/v1/business-units/{u}/recorded-interviews/00000000-0000-4000-8000-000000000000/synthesis",
+            None,
+        ),
+        (
             "put",
             "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers",
         ) => (

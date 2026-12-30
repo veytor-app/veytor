@@ -388,6 +388,7 @@ fn sha256(text: &str) -> String {
 // in routes and labels, so recognize the table in SQL rather than matching prose.
 const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/transcripts.rs",
+    "crates/ats-core/src/interviews/synthesis/mod.rs",
     "crates/ats-core/src/interviews/privacy.rs",
     "crates/ats-core/src/interviews/export_link.rs",
     "crates/ats-core/src/interviews/recording.rs",
@@ -399,6 +400,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-api/tests/isolation/switches.rs",
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
+    "migrations/20270102002300_interview_syntheses.sql",
 ];
 
 fn interview_table(sql: &str) -> bool {
@@ -416,6 +418,7 @@ fn interview_table(sql: &str) -> bool {
                 | "interview_turns"
                 | "interview_attempts"
                 | "interview_pending_uploads"
+                | "interview_syntheses"
         )
     }) || tokens.windows(2).any(|pair| {
         pair[1] == "interviews"
@@ -930,6 +933,7 @@ fn interview_source_guard_rejects_unreviewed_readers_and_database_parsers() {
         "interview_attempts",
         "interview_turns",
         "interview_pending_uploads",
+        "interview_syntheses",
     ] {
         let source = format!(r#"fn read() {{ sqlx::query!("SELECT * FROM {table}"); }}"#);
         assert!(!inspect(outside, &source).is_empty(), "{table}");

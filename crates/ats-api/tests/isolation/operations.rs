@@ -1250,11 +1250,16 @@ fn recorded_interview_plans(
 
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
     let verb = match (method, suffix) {
-        ("post", "applications/{application_id}/recorded-interviews/copilot") => "POST",
+        (
+            "post",
+            "applications/{application_id}/recorded-interviews/copilot"
+            | "recorded-interviews/{interview_id}/synthesis",
+        ) => "POST",
         (
             "get",
             "applications/{application_id}/recorded-interviews"
             | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/synthesis"
             | "recorded-interviews/{interview_id}/transcript"
             | "recorded-interviews/{interview_id}/recording",
         ) => "GET",
