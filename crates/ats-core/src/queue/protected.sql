@@ -895,6 +895,15 @@ BEGIN
             CONTINUE;
         END IF;
         BEGIN
+            -- An assessment envelope cannot prove the individual dispatch, scope,
+            -- due time or retry history. Retire it and regenerate authorized work.
+            IF legacy.task_queue_name IN ('assessments.invitation_email', 'assessments.finalize',
+                'assessments.sweep', 'assessments.overdue') THEN
+                INSERT INTO queue_runtime.quarantine(task_id, reason)
+                    VALUES (legacy.id, 'legacy assessment dispatch lacks independent evidence');
+                quarantined := quarantined + 1;
+                CONTINUE;
+            END IF;
             IF NOT queue_runtime.is_known_queue(legacy.task_queue_name)
                OR jsonb_typeof(legacy.input -> 'step_input') IS DISTINCT FROM 'object' THEN
                 RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
