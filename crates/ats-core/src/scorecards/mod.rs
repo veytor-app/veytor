@@ -34,6 +34,7 @@ pub async fn panel_statuses(
         .collect()
 }
 pub(crate) use visibility::provider::PROVIDER;
+pub(crate) use visibility::user_permissions;
 pub use visibility::{
     ApplicationScorecards, ScorecardCandidate, ScorecardJob, StageScorecards, VisibleSubmission,
     panel, submission, view, visible_for,

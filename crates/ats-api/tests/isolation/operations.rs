@@ -3285,6 +3285,7 @@ async fn populated_foreign_interviews_are_invisible_and_unchanged() {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
     ] {
@@ -3361,6 +3362,21 @@ async fn seed_recorded_interviews(pool: &sqlx::PgPool, tenant: &mut Tenant) {
         cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Private response\n")
             .unwrap(),
     };
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        upload.stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Design".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
         .unwrap();
@@ -4433,6 +4449,7 @@ fn check(seed: u64, cases: u32) {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
         "jobs",

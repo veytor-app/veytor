@@ -1,10 +1,13 @@
 //! Cited drafts. The caller owns the transaction, including the transcript and its index.
+mod prompt;
 mod validation;
+mod worker;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use uuid::Uuid;
 pub use validation::{Item, validate};
+pub use worker::{job, run};
 
 use super::{
     access::{Access, Visibility},

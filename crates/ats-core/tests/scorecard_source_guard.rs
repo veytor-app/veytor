@@ -389,6 +389,7 @@ fn sha256(text: &str) -> String {
 const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/transcripts.rs",
     "crates/ats-core/src/interviews/synthesis/mod.rs",
+    "crates/ats-core/src/interviews/synthesis/worker.rs",
     "crates/ats-core/src/interviews/privacy.rs",
     "crates/ats-core/src/interviews/export_link.rs",
     "crates/ats-core/src/interviews/recording.rs",
