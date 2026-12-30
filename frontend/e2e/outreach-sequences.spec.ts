@@ -165,6 +165,19 @@ test("source prospects, explain substitutions and activate a sequence", async ({
       );
     };
     await click("new");
+    await fill("name", "Unconfirmed");
+    await fill("subject-0", "Hello");
+    await fill("body-0", "Welcome");
+    app.monitor.expectFailedRequest(library);
+    await page.route(library, (route) => route.abort("connectionclosed"), { times: 1 });
+    await click("save");
+    await expect(byId("write-error")).toHaveText(app.t("sourcing.checkLibrary"));
+    await expect(byId("save")).toBeDisabled();
+    await click("check-library");
+    await expect(byId("editor")).toHaveCount(0);
+    await expect(byId("edit")).toHaveCount(0);
+
+    await click("new");
     await fill("name", "Engineering");
     await fill("subject-0", "Hello {first_name}");
     await fill("body-0", "I saw your work at ");
@@ -191,6 +204,10 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await expect(byId("preview-0")).toContainText("your team");
     await expect(byId("preview-1")).toContainText("Pipeline test role");
     await expect(byId("preview-0").locator("mark")).toHaveCount(2);
+    await expect(byId("source-0")).toHaveText([
+      `${app.t("sourcing.first_name")} → ${app.t("sourcing.full_name")}`,
+      `${app.t("sourcing.current_company")} → ${app.t("sourcing.fallback")}`,
+    ]);
     await byId("preview-0").scrollIntoViewIfNeeded();
     await capture("preview");
     const readLibrary = async () => {
