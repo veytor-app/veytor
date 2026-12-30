@@ -114,14 +114,23 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await page.getByTestId("transcript-next").press("Enter");
   await expect(page.getByTestId("segment-4")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("seek-4").press("Enter");
-  await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBe(3);
+  await expect
+    .poll(() =>
+      player.evaluate((video: HTMLVideoElement) => ({
+        time: video.currentTime,
+        frameReady: !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+      })),
+    )
+    .toEqual({ time: 3, frameReady: true });
   await page.getByTestId("transcript-previous").press("Enter");
   await expect(page.getByTestId("segment-2")).toHaveAttribute("aria-current", "true");
+  const viewport = page.viewportSize();
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 720 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: info.outputPath(`interview-${width}.png`) });
   }
+  if (viewport) await page.setViewportSize(viewport);
 
   await signInAs(page, origin, outsider);
   const forbidden = await page.request.get(`/v1/business-units/${unit}${recordedPath}`);
