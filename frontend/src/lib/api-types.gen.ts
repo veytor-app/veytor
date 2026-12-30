@@ -6828,10 +6828,16 @@ export interface components {
             current_stage: components["schemas"]["DrilldownStage"];
             /**
              * Format: date-time
-             * @description The time the bar counts: the hire for hires, the creation otherwise.
+             * @description The time the bar counts: the hire for hires, the offer's step for the offer funnel,
+             *     the creation otherwise.
              */
             event_at: string;
             job: components["schemas"]["DrilldownJob"];
+            /**
+             * Format: uuid
+             * @description The offer the row counts, in the offer funnel only: an application can have more than one.
+             */
+            offer_id?: string | null;
             source: string;
         };
         DrilldownCandidate: {
@@ -12146,10 +12152,12 @@ export interface operations {
                 business_unit_id?: string[];
                 /** @description jobs_funnel only: show this job's funnel. */
                 job_id?: string;
+                /** @description interviews only: the hours within which feedback is on time, 1 to 336, default 48. */
+                feedback_sla_hours?: number;
             };
             header?: never;
             path: {
-                /** @description executive, jobs_funnel, sourcing, or talent_privacy */
+                /** @description executive, jobs_funnel, sourcing, talent_privacy, interviews, or offers */
                 dashboard: string;
             };
             cookie?: never;
@@ -12201,7 +12209,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description analytics-period-invalid. */
+            /** @description analytics-period-invalid, or feedback_sla_hours outside 1 to 336. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -12233,11 +12241,11 @@ export interface operations {
     getAnalyticsDrilldown: {
         parameters: {
             query: {
-                /** @description executive, jobs_funnel, or sourcing */
+                /** @description executive, jobs_funnel, sourcing, or offers */
                 dashboard: string;
-                /** @description The widget's key. */
+                /** @description The widget's key: a funnel (funnel, offer_funnel) or a drillable breakdown (jobs, sources, hires_by_source, job_boards). */
                 widget: string;
-                /** @description The bar's or row's key. */
+                /** @description The bar's or row's key; offer_funnel: created, approved, sent, or accepted. */
                 bar: string;
                 /** @description A funnel: reached (default), moved_on, or did_not_move_on. A breakdown: applications, reached_interview, or hires. */
                 measure?: string;
@@ -14784,7 +14792,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A required lock was unavailable; retry. */
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -14933,7 +14941,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A required lock was unavailable; retry. */
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15001,7 +15009,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A required lock was unavailable; retry. */
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19885,7 +19893,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A required lock was unavailable; retry. */
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -19960,7 +19968,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description A required lock was unavailable; retry. */
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
             503: {
                 headers: {
                     [name: string]: unknown;

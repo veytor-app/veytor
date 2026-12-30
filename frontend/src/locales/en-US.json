@@ -4358,6 +4358,8 @@
       "hires": "Hires",
       "time_to_hire": "Time to hire",
       "time_to_fill": "Time to fill",
+      "offer_acceptance_rate": "Offer acceptance",
+      "job_boards": "Job boards",
       "funnel": "Hiring funnel",
       "applications_per_week": "Applications per week",
       "hires_per_week": "Hires per week",
@@ -4403,7 +4405,8 @@
       "job_board": "Job board",
       "referral": "Referral",
       "email": "Email",
-      "talent_rediscovery": "Talent rediscovery"
+      "talent_rediscovery": "Talent rediscovery",
+      "(unknown)": "Unknown board"
     },
     "purposes": {
       "ai_scoring": "AI scoring",

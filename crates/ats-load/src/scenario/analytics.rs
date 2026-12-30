@@ -20,15 +20,24 @@ pub const ALONE: u64 = 100;
 /// The sessions that read dashboards while the board is measured.
 pub const READERS: usize = 5;
 const PERIOD: &str = "from=2025-12-01&to=2026-11-30";
-const DASHBOARDS: [&str; 4] = ["executive", "jobs_funnel", "sourcing", "talent_privacy"];
+const DASHBOARDS: [&str; 6] = [
+    "executive",
+    "jobs_funnel",
+    "sourcing",
+    "talent_privacy",
+    "interviews",
+    "offers",
+];
 
 /// The operations measured alone. The route is the operation's name: every dashboard is logged
 /// under one route template, so each is measured in a process of its own and relabelled.
-pub const OPERATIONS: [OperationSpec; 5] = [
+pub const OPERATIONS: [OperationSpec; 7] = [
     operation("executive"),
     operation("jobs_funnel"),
     operation("sourcing"),
     operation("talent_privacy"),
+    operation("interviews"),
+    operation("offers"),
     operation("drilldown"),
 ];
 
@@ -50,6 +59,10 @@ pub async fn seed(connection: &mut PgConnection) -> Result<(), String> {
         "stage_transitions",
         "job_approvals",
         "job_openings",
+        "job_offers",
+        "offer_approvals",
+        "scheduling_links",
+        "scheduled_events",
         "privacy_consents",
         "privacy_requests",
     ] {
@@ -73,6 +86,7 @@ pub fn urls(operation: &str, base_url: &str, large_job: uuid::Uuid) -> Vec<Strin
             format!(
                 "{drilldown}&dashboard=jobs_funnel&widget=funnel&bar=applied&job_id={large_job}"
             ),
+            format!("{drilldown}&dashboard=offers&widget=offer_funnel&bar=created"),
         ];
     }
     vec![format!("{analytics}/dashboards/{operation}?{PERIOD}")]
