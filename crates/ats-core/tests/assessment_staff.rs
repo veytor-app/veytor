@@ -125,6 +125,62 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn correction_back_never_restores_an_emailed_link_or_cancels_a_shared_one() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    let initial = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    let candidate = ats_core::ids::CandidateId::from_uuid(initial.candidate_id);
+    let mut fields = ats_core::repo::candidates::get_for_update(&mut tx, fixture.unit, candidate)
+        .await
+        .unwrap()
+        .unwrap()
+        .fields()
+        .unwrap();
+    for (email, version) in [("second@example.test", 2), ("first@example.test", 3)] {
+        fields.email = Some(email.into());
+        ats_core::repo::candidates::update_dated(
+            &mut tx,
+            &testing::digest_keys(),
+            fixture.unit,
+            candidate,
+            &fields,
+            None,
+            "2026-01-01T00:00:00Z".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        let changed = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+            .await
+            .unwrap();
+        assert_eq!(changed.link_version, version);
+        assert_eq!(changed.invitation_email, "recipient_changed");
+        assert_eq!(changed.status, "invited");
+    }
+    assert_eq!(fixture.staff().share(&mut tx, id).await.unwrap(), 4);
+    fields.email = Some("third@example.test".into());
+    ats_core::repo::candidates::update_dated(
+        &mut tx,
+        &testing::digest_keys(),
+        fixture.unit,
+        candidate,
+        &fields,
+        None,
+        "2026-01-01T00:00:00Z".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let shared = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(shared.link_version, 4);
+    assert_eq!(shared.invitation_email, "shared");
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
 async fn void_hides_results_preserves_the_record_and_releases_the_template() {
     let fixture = Fixture::new().await;
     let mut tx = fixture.transaction().await;
