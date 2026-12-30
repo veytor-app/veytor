@@ -206,3 +206,111 @@ async fn an_unreachable_smtp_server_definitively_rejects_the_send() {
     );
     drop(reserved);
 }
+
+#[tokio::test]
+async fn outreach_smtp_only_classifies_recipient_rejection_at_rcpt() {
+    use ats_core::email::RejectionCause;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    for (command, reply, cause) in [
+        (
+            "RCPT TO:",
+            "550 5.1.1 Unknown mailbox\r\n",
+            RejectionCause::Recipient,
+        ),
+        (
+            "RCPT TO:",
+            "550 5.7.1 Policy rejection\r\n",
+            RejectionCause::Other,
+        ),
+        (
+            "MAIL FROM:",
+            "550 5.1.1 Unknown sender\r\n",
+            RejectionCause::Other,
+        ),
+    ] {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            stream
+                .get_mut()
+                .write_all(b"220 test ESMTP\r\n")
+                .await
+                .unwrap();
+            let mut line = String::new();
+            for _ in 0..3 {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line.starts_with(command) {
+                    stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                    return;
+                }
+                stream.get_mut().write_all(b"250 OK\r\n").await.unwrap();
+            }
+            panic!("expected {command}");
+        });
+        let sender = SmtpSender::new(
+            &SmtpSettings {
+                host: "127.0.0.1".into(),
+                port,
+                tls: SmtpTls::None,
+                credentials: None,
+                timeout: WAIT,
+            },
+            from(),
+        )
+        .unwrap();
+        let message = OutboundEmail::new(
+            vec![Mailbox::new("ada@example.org").unwrap()],
+            "Notice",
+            "Privacy",
+            IdempotencyKey::new("notice").unwrap(),
+        )
+        .unwrap();
+        let error = sender.send(message).await.unwrap_err();
+        server.await.unwrap();
+        assert_eq!(
+            error,
+            EmailError::Rejected {
+                permanent: true,
+                cause
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn outreach_mailpit_preserves_the_signed_notice_message_id() {
+    use ats_core::outreach::{inbound_email, keys::LinkKeys};
+    let keys = LinkKeys::from_lookup(&|name| match name {
+        "OUTREACH_LINK_KEY_ID" => Some("k1".into()),
+        "OUTREACH_LINK_KEY" => Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
+        _ => None,
+    })
+    .unwrap()
+    .unwrap();
+    let send = Uuid::new_v4();
+    let id = inbound_email::notice_id(&keys.current, send, "veytor.test");
+    let mailpit = Mailpit::from_env();
+    let sender = SmtpSender::new(&mailpit.smtp_settings(), from()).unwrap();
+    let email = OutboundEmail::new(
+        vec![Mailbox::new("ada@example.org").unwrap()],
+        "Notice",
+        "Privacy",
+        IdempotencyKey::new(&send.to_string()).unwrap(),
+    )
+    .unwrap()
+    .with_message_id(&id)
+    .unwrap();
+    sender.send(email).await.unwrap();
+    let received = mailpit.find_by_message_id(&id, WAIT).await;
+    let header = received.header("Message-Id");
+    assert_eq!(header.len(), 1);
+    assert_eq!(
+        inbound_email::verify_notice_id(&keys, header[0]),
+        Some((send, "k1"))
+    );
+}

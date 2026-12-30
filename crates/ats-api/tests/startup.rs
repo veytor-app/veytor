@@ -854,3 +854,36 @@ async fn startup_refuses_a_web_app_shell_it_cannot_use() {
         assert!(error.to_string().starts_with("WEB_APP_SHELL_PATH: "));
     }
 }
+
+#[test]
+fn outreach_configuration_names_the_invalid_setting_without_printing_values() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let valid = STANDARD.encode([1; 32]);
+    let short = STANDARD.encode([2; 31]);
+    let previous = format!("k2:{short}");
+    let secret = "x".repeat(31);
+    for (key, id, retained, inbound, expected) in [
+        ("", "", "", secret.as_str(), "OUTREACH_INBOUND_SECRET"),
+        (&short, "k1", "", "", "OUTREACH_LINK_KEY"),
+        (&valid, "k1", &previous, "", "OUTREACH_LINK_KEYS_PREVIOUS"),
+        (&valid, "", "", "", "OUTREACH_LINK_KEY_ID"),
+        ("", "k1", "", "", "OUTREACH_LINK_KEY"),
+    ] {
+        let result = api_binary(
+            &[
+                ("DATABASE_URL", "postgres://127.0.0.1:1/test"),
+                ("OUTREACH_LINK_KEY", key),
+                ("OUTREACH_LINK_KEY_ID", id),
+                ("OUTREACH_LINK_KEYS_PREVIOUS", retained),
+                ("OUTREACH_INBOUND_SECRET", inbound),
+            ],
+            &["serve"],
+        );
+        assert_eq!(result.status.code(), Some(2));
+        let output = String::from_utf8(result.stderr).unwrap();
+        assert!(output.contains(expected), "{output}");
+        for value in [&valid, &short, &secret] {
+            assert!(!output.contains(value));
+        }
+    }
+}

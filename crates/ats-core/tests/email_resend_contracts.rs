@@ -213,3 +213,28 @@ async fn an_unreachable_api_definitively_rejects_the_send() {
     );
     drop(reserved);
 }
+
+#[tokio::test]
+async fn outreach_resend_distinguishes_recipient_and_request_rejections() {
+    use ats_core::email::RejectionCause;
+    for (name, cause) in [
+        ("invalid_recipient", RejectionCause::Recipient),
+        ("validation_error", RejectionCause::Other),
+        ("invalid_sender", RejectionCause::Other),
+    ] {
+        let mock = MockResend::start(Fixture {
+            status: 422,
+            headers: BTreeMap::new(),
+            body: serde_json::json!({"name": name, "message": "PROVIDER-MESSAGE"}),
+        })
+        .await;
+        let error = sender(&mock).send(email()).await.unwrap_err();
+        assert_eq!(
+            error,
+            EmailError::Rejected {
+                permanent: true,
+                cause
+            }
+        );
+    }
+}
