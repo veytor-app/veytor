@@ -205,7 +205,7 @@ impl Fixture {
             &ExportContext {
                 keys: &testing::digest_keys(),
                 store: None,
-                clock: &ats_core::ai::ManualClock::new(at),
+                clock: &ats_core::ai::SystemClock,
                 white_label_rpo: false,
                 share_grant: None,
             },
@@ -410,15 +410,63 @@ async fn export_counts_answered_questions_and_never_exposes_the_key() {
         for key in ["correct", "disqualifying_option_ids", "points", "knockout"] {
             assert!(!entry["questions"].to_string().contains(key));
         }
-        for key in ["earned_points", "total_points", "passed"] {
+        for key in ["earned_points", "total_points"] {
             assert_eq!(entry.get(key).is_some(), scored > 1, "{key}");
         }
+        assert_eq!(entry.get("passed").is_some(), scored > 1 && knockouts > 1);
         assert_eq!(entry.get("knockout_flagged").is_some(), knockouts > 1);
         if scored == 1 {
             assert!(entry.get("progression").is_none());
         } else {
             assert_eq!(entry["progression"], outcome);
         }
+    }
+}
+
+#[tokio::test]
+async fn portal_export_rechecks_both_expiries_after_the_candidate_lock() {
+    for column in ["idle_expires_at", "absolute_expires_at"] {
+        let fixture = Fixture::new().await;
+        let portal = fixture.portal().await;
+        let mut tx = fixture.transaction().await;
+        fixture.send(&mut tx).await.unwrap();
+        ats_core::repo::candidates::get_for_update(&mut tx, fixture.unit, fixture.candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        let pid = testing::backend_pid(&mut tx).await;
+        let before = testing::snapshot(&fixture.pool, "privacy_requests").await;
+        let audit = testing::snapshot(&fixture.pool, "audit_logs").await;
+        let export = fixture.export(&portal);
+        tokio::pin!(export);
+        tokio::select! {
+            _ = testing::until_someone_waits_on(&fixture.pool, pid) => (),
+            _ = &mut export => panic!("export bypassed the candidate lock"),
+        }
+        let expiry = if column == "absolute_expires_at" {
+            "idle_expires_at = clock_timestamp(), absolute_expires_at = clock_timestamp()"
+        } else {
+            "idle_expires_at = clock_timestamp()"
+        };
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE portal_sessions SET {expiry}
+             WHERE organization_id = '{}' AND candidate_id = '{}'",
+                fixture.org, fixture.candidate
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            export.await,
+            Err(export::ExportError::SessionEnded)
+        ));
+        assert_eq!(
+            testing::snapshot(&fixture.pool, "privacy_requests").await,
+            before
+        );
+        assert_eq!(testing::snapshot(&fixture.pool, "audit_logs").await, audit);
     }
 }
 
