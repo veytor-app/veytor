@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 
 import type { RunnerState } from "../src/lib/assessment-api";
 import { expect, test } from "./support/app-test";
+import { translate } from "./support/locale-bundles";
 
 const root = "/v1/assessments/current";
 const link = "/assessments/open#token=demo";
@@ -181,6 +182,7 @@ for (const code of [429, 503]) {
     let checks = 0;
     const bodies: string[] = [];
     await open(page, appLocale, async (route, path) => {
+      if (path === "/answers/one") return refusal(route, code, 15);
       if (path === "/submit") {
         bodies.push(route.request().postData() ?? "");
         if (bodies.length === 1) return refusal(route, code, 5);
@@ -193,16 +195,287 @@ for (const code of [429, 503]) {
       }
       return reply(route, state);
     });
+    await page.getByTestId("assessment-option-0").click();
+    await page.getByTestId("assessment-jump").click();
+    await page.getByTestId("assessment-jump-1").click();
     await page.getByTestId("assessment-submit").click();
+    await expect(page.getByTestId("assessment-unanswered")).toContainText("2");
     await page.getByTestId("assessment-confirm").click();
     await expect(page.getByTestId("assessment-pending")).toBeVisible();
     await expect(page.getByTestId("assessment-question")).toHaveCount(0);
     await expect.poll(() => bodies.length).toBe(1);
+    const statusResponse = page.waitForResponse((response) => response.url().endsWith("/submit-status"));
     await page.clock.fastForward(5000);
+    await statusResponse;
     await expect.poll(() => checks).toBe(1);
     await page.clock.fastForward(2000);
     await expect(page.getByTestId("assessment-submitted")).toBeVisible();
-    expect(bodies).toHaveLength(2);
-    expect(bodies[1]).toBe(bodies[0]);
+    const expected = '{"answers":{"one":{"option_id":"a","revision":1}}}';
+    expect(bodies).toEqual([expected, expected]);
+  });
+}
+
+for (const failure of ["getter", "setItem"]) {
+  test(`scrubs the link before a storage ${failure} failure`, async ({ page, appLocale }) => {
+    await page.addInitScript(
+      ({ failure, locale }) => {
+        localStorage.setItem("veytor.locale", locale);
+        if (failure === "getter") {
+          Object.defineProperty(window, "sessionStorage", {
+            get() {
+              throw new DOMException("Blocked");
+            },
+          });
+        } else {
+          const store = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (key === "veytor.assessment.token") throw new DOMException("Blocked");
+            store.call(this, key, value);
+          };
+        }
+      },
+      { failure, locale: appLocale },
+    );
+    const requests: string[] = [];
+    await page.route("**/v1/assessments/current**", (route) => {
+      requests.push(route.request().url());
+      return route.abort();
+    });
+    await page.goto(link);
+    await expect(page.getByTestId("assessment-storage")).toHaveText(translate(appLocale, "assessments.runner.storage"));
+    await expect(page).toHaveURL(/\/assessments\/open$/);
+    expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("demo");
+    await page.goto("about:blank");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/assessments\/open$/);
+    await expect(page.getByTestId("assessment-runner")).toBeVisible();
+    expect(requests).toEqual([]);
+  });
+}
+
+test("replacing a link removes the old answers before validating the new credential", async ({ page, appLocale }) => {
+  const state = { ...fixture(appLocale), answers: { two: { text: "Private", revision: 1 } } };
+  await open(page, appLocale, (route) => reply(route, state));
+  await page.getByTestId("assessment-next").click();
+  await expect(page.getByTestId("assessment-text")).toHaveValue("Private");
+  await page.route("**/v1/assessments/current", async (route) => {
+    expect(route.request().headers().authorization).toBe("Assessment replaced");
+    await expect(page.getByTestId("assessment-text")).toHaveCount(0);
+    await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+    await route.fulfill({ status: 401 });
+  });
+  await page.evaluate(() => {
+    location.hash = "token=replaced";
+  });
+  await expect(page.getByTestId("assessment-invalid")).toBeVisible();
+  await expect(page).toHaveURL(/\/assessments\/open$/);
+  expect(await page.evaluate(() => sessionStorage.getItem("veytor.assessment.token"))).toBeNull();
+});
+
+test("a corrected notice requires a new start and multiple answers keep their revisions", async ({
+  page,
+  appLocale,
+}) => {
+  const state = fixture(appLocale);
+  state.items = [
+    {
+      id: "one",
+      type: "multiple_choice",
+      prompt: "Choose",
+      options: [
+        { id: "a", label: "First" },
+        { id: "b", label: "Second" },
+      ],
+    },
+    { id: "two", type: "free_text", prompt: "Explain", options: [] },
+  ];
+  const starts: unknown[] = [];
+  const saves: unknown[] = [];
+  await open(page, appLocale, async (route, path) => {
+    if (path === "/start") {
+      starts.push(route.request().postDataJSON());
+      if (starts.length === 1)
+        return route.fulfill({
+          status: 409,
+          json: {
+            status: 409,
+            type: "urn:talvoro:problem:notice-changed",
+            title: "Updated",
+            detail: "Changed",
+            notice: { version: 2, sha256: "updated", text: "Updated" },
+          },
+        });
+      return reply(route, state);
+    }
+    if (path === "/answers/one") {
+      saves.push(route.request().postDataJSON());
+      return reply(route, { saved_at: now, server_now: now, deadline_at: deadline, revision: saves.length });
+    }
+    return reply(route, {
+      ...state,
+      status: "invited",
+      items: null,
+      answers: null,
+      deadline_at: null,
+      started_at: null,
+    });
+  });
+  await page.getByTestId("assessment-start").click();
+  await expect(page.getByTestId("assessment-notice")).toHaveText("Updated");
+  await page.getByTestId("assessment-start").click();
+  await page.getByTestId("assessment-option-0").click();
+  await expect(page.getByTestId("assessment-save")).toHaveText(translate(appLocale, "assessments.runner.saved"));
+  await page.getByTestId("assessment-option-1").click();
+  await expect.poll(() => saves.length).toBe(2);
+  expect(starts).toEqual([
+    { notice_version: 1, notice_sha256: "hash" },
+    { notice_version: 2, notice_sha256: "updated" },
+  ]);
+  expect(saves).toEqual([
+    { option_ids: ["a"], revision: 1 },
+    { option_ids: ["a", "b"], revision: 2 },
+  ]);
+});
+
+test("announces both countdown thresholds", async ({ page, appLocale }) => {
+  const state = fixture(appLocale);
+  state.assessment.time_limit_minutes = 6;
+  state.deadline_at = "2026-01-01T00:06:00Z";
+  state.expires_at = state.deadline_at;
+  await open(page, appLocale, (route) => reply(route, state));
+  await expect(page.getByTestId("assessment-time")).toHaveText("6:00");
+  for (let elapsed = 20; elapsed <= 300; elapsed += 20) {
+    state.server_now = new Date(Date.parse(now) + elapsed * 1000).toISOString();
+    const refreshed = page.waitForResponse((response) => response.url().endsWith(root));
+    await page.clock.fastForward(20000);
+    await refreshed;
+    const seconds = 360 - elapsed;
+    await expect(page.getByTestId("assessment-time")).toHaveText(
+      `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+    );
+    if (seconds === 300 || seconds === 60) {
+      const key = seconds === 300 ? "assessments.runner.remaining_other" : "assessments.runner.remaining_one";
+      await expect(page.getByTestId("assessment-announcement")).toHaveText(
+        translate(appLocale, key, { count: String(seconds / 60) }),
+      );
+    }
+  }
+});
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { release, wait };
+}
+
+for (const mode of ["tab", "history"]) {
+  test(`hides saved answers on ${mode} restoration until the credential is rechecked`, async ({ page, appLocale }) => {
+    const state = { ...fixture(appLocale), answers: { one: { revision: 1, option_id: "a" } } };
+    const validation = gate();
+    let reads = 0;
+    await open(page, appLocale, async (route, path) => {
+      expect(path).toBe("");
+      if (++reads === 1) return reply(route, state);
+      await validation.wait;
+      return route.fulfill({ status: 401 });
+    });
+    await expect(page.getByTestId("assessment-option-0")).toBeChecked();
+    if (mode === "tab") {
+      const other = await page.context().newPage();
+      await other.bringToFront();
+      await expect.poll(() => page.evaluate(() => document.hidden)).toBe(true);
+      await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+      await page.bringToFront();
+      await other.close();
+    } else {
+      await page.goto("about:blank");
+      await page.goBack();
+    }
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+    await expect(page.getByTestId("assessment-submit")).toHaveCount(0);
+    validation.release();
+    await expect(page.getByTestId("assessment-invalid")).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("veytor.assessment.token"))).toBeNull();
+  });
+}
+
+test("an earlier tab interval cannot restore answers after a fresh 401", async ({ page, appLocale }) => {
+  const state = fixture(appLocale);
+  const late = gate();
+  let reads = 0;
+  // Deliver the earlier response even if the browser would normally cancel the request.
+  await page.addInitScript(() => {
+    const request = window.fetch;
+    window.fetch = (url, init) =>
+      request(url, String(url).endsWith("/assessments/current") ? { ...init, signal: null } : init);
+  });
+  await open(page, appLocale, async (route, path) => {
+    expect(path).toBe("");
+    if (++reads === 3) return route.fulfill({ status: 401 });
+    if (reads === 2) await late.wait;
+    return reply(route, state);
+  });
+  await expect(page.getByTestId("assessment-question")).toBeVisible();
+  await page.clock.fastForward(20000);
+  await expect.poll(() => reads).toBe(2);
+  const other = await page.context().newPage();
+  await other.bringToFront();
+  await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+  await page.bringToFront();
+  await other.close();
+  await expect(page.getByTestId("assessment-invalid")).toBeVisible();
+  const delivered = page.waitForResponse((response) => response.url().endsWith(root) && response.ok());
+  late.release();
+  await delivered;
+  await page.clock.fastForward(30000);
+  await expect(page.getByTestId("assessment-invalid")).toBeVisible();
+  await expect(page.getByTestId("assessment-question")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("veytor.assessment.token"))).toBeNull();
+  expect(reads).toBe(3);
+});
+
+for (const outcome of ["submitted", "invalid", "timed_out"]) {
+  test(`recovers ${outcome} without a second write after Retry-After`, async ({ page, appLocale }) => {
+    const bodies: string[] = [];
+    const state = fixture(appLocale);
+    let checks = 0;
+    await open(page, appLocale, async (route, path) => {
+      if (path === "/answers/one") return refusal(route, 503, 60);
+      if (path === "/submit") {
+        bodies.push(route.request().postData() ?? "");
+        return refusal(route, 503, outcome === "timed_out" ? 31 : 5);
+      }
+      if (path === "/submit-status") {
+        checks++;
+        if (outcome === "invalid") return route.fulfill({ status: 401 });
+        return reply(route, {
+          status: outcome === "timed_out" && checks === 1 ? "started" : outcome,
+          deadline_at: deadline,
+          server_now: now,
+        });
+      }
+      return reply(route, state);
+    });
+    await page.getByTestId("assessment-option-0").click();
+    await page.getByTestId("assessment-jump").click();
+    await page.getByTestId("assessment-jump-1").click();
+    await page.getByTestId("assessment-submit").click();
+    const refusalReceived = page.waitForResponse((response) => response.url().endsWith("/submit"));
+    await page.getByTestId("assessment-confirm").click();
+    await refusalReceived;
+    await expect(page.getByTestId("assessment-pending")).toBeVisible();
+    const firstStatus = page.waitForResponse((response) => response.url().endsWith("/submit-status"));
+    await page.clock.fastForward(outcome === "timed_out" ? 31000 : 5000);
+    await firstStatus;
+    if (outcome === "timed_out") {
+      await expect.poll(() => checks).toBe(1);
+      await expect(page.getByTestId("assessment-pending")).toBeVisible();
+      await page.clock.fastForward(1000);
+    }
+    await expect(page.getByTestId(`assessment-${outcome}`)).toBeVisible();
+    expect(bodies).toEqual(['{"answers":{"one":{"option_id":"a","revision":1}}}']);
   });
 }
