@@ -28,8 +28,8 @@ use crate::tenancy::{TenantScope, TenantTx};
 use super::model::ClusterReason;
 use super::rules::{self, Applicant, Joiner, OpenCluster, Partners};
 use super::synthetic_detector::{
-    self, APPLICATION_BURST_WINDOW_MINUTES, CLUSTER_MAX_MEMBERS, DETECTOR_VERSION,
-    NEAR_DUPLICATE_MAX_HAMMING, NEAR_DUPLICATE_WINDOW_DAYS,
+    self, APPLICATION_BURST_WINDOW_MINUTES, DETECTOR_VERSION, NEAR_DUPLICATE_MAX_HAMMING,
+    NEAR_DUPLICATE_WINDOW_DAYS,
 };
 
 /// Underway queue of the detector.
@@ -103,8 +103,15 @@ impl From<sqlx::Error> for DetectError {
     }
 }
 
-/// Where a test stops a run: after its unlocked reads and before its first row lock.
-pub type BeforeLocks<'a> = dyn Fn() -> futures_util::future::BoxFuture<'a, ()> + Send + Sync + 'a;
+/// The two boundaries at which a review can change the detector's unlocked reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReadPoint {
+    BeforeMemberships,
+    BeforeLocks,
+}
+
+pub type Pause<'a> =
+    dyn Fn(ReadPoint) -> futures_util::future::BoxFuture<'a, ()> + Send + Sync + 'a;
 
 /// Runs the detection of `input` at `now`. An application that is unknown or erased, or whose
 /// group does not qualify, gets at most its fingerprint.
@@ -117,24 +124,24 @@ pub async fn run(
     run_with(pool, input, now, lock_timeout, None).await
 }
 
-/// [`run`], awaiting `before_locks` in every attempt.
+/// [`run`], allowing a test to pause an attempt at either read boundary.
 pub async fn run_with(
     pool: &PgPool,
     input: DetectInput,
     now: Timestamp,
     lock_timeout: Duration,
-    before_locks: Option<&BeforeLocks<'_>>,
+    pause: Option<&Pause<'_>>,
 ) -> Result<(), DetectError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
     let unit = BusinessUnitId::from_uuid(input.business_unit_id);
     for _ in 0..ATTEMPTS {
         let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
         lock_unit(&mut tx, unit).await?;
-        let Some(found) = read(&mut tx, unit, input.application_id, now).await? else {
+        let Some(found) = read(&mut tx, unit, input.application_id, now, pause).await? else {
             return Ok(());
         };
-        if let Some(pause) = before_locks {
-            pause().await;
+        if let Some(pause) = pause {
+            pause(ReadPoint::BeforeLocks).await;
         }
         if !lock(&mut tx, unit, &found).await? {
             tx.rollback().await?;
@@ -169,6 +176,7 @@ struct Membership {
     application_id: Uuid,
     cluster_id: Uuid,
     status: String,
+    confirmed_spam_evidence: bool,
     revision: i32,
     member_count: i32,
     created_at: i64,
@@ -220,25 +228,6 @@ impl Found {
     }
 }
 
-/// The condition that an application may be a partner: in no reviewed cluster, or rejected as
-/// spam by a review (§8.4 rule 4).
-macro_rules! partner {
-    ($application:literal) => {
-        concat!(
-            "(NOT EXISTS (SELECT 1 FROM spam_cluster_members r
-                JOIN spam_clusters k ON k.organization_id = r.organization_id
-                    AND k.id = r.cluster_id
-                WHERE r.organization_id = $1 AND r.application_id = ",
-            $application,
-            " AND k.status IN ('dismissed', 'confirmed_spam'))
-              OR EXISTS (SELECT 1 FROM spam_cluster_members e
-                WHERE e.organization_id = $1 AND e.application_id = ",
-            $application,
-            " AND e.confirmed_spam_evidence))"
-        )
-    };
-}
-
 const OWN: &str = "\
 SELECT a.candidate_id, a.job_id, a.resume_document_id,
     (extract(epoch FROM a.created_at) * 1000000)::bigint AS created_at
@@ -262,8 +251,8 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 ORDER BY created_at DESC, id DESC
 LIMIT 1";
 
-const NEAR: &str = concat!(
-    "WITH banded AS (
+const NEAR: &str = "\
+WITH banded AS (
     SELECT id FROM resume_fingerprints
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND band_0 = $3
         AND created_at >= to_timestamp($7::float8 / 1000000)
@@ -276,8 +265,9 @@ const NEAR: &str = concat!(
     UNION SELECT id FROM resume_fingerprints
     WHERE organization_id = $1 AND business_unit_id = $2 AND band_3 = $6
         AND created_at >= to_timestamp($7::float8 / 1000000)
-)
-SELECT a.id AS application_id, a.candidate_id, a.job_id, f.simhash
+), nearest AS (
+SELECT DISTINCT ON (a.id) a.id AS application_id, a.candidate_id, a.job_id, f.simhash,
+    bit_count((f.simhash # $9)::bit(64)) AS distance, f.created_at
 FROM banded
 JOIN resume_fingerprints f ON f.organization_id = $1 AND f.id = banded.id
 JOIN applications a ON a.organization_id = f.organization_id
@@ -286,39 +276,27 @@ JOIN candidates c ON c.organization_id = a.organization_id
     AND c.business_unit_id = a.business_unit_id AND c.id = a.candidate_id
 WHERE a.candidate_id <> $8 AND c.anonymized_at IS NULL
     AND bit_count((f.simhash # $9)::bit(64)) <= $10
-    AND ",
-    partner!("a.id"),
-    "
-ORDER BY bit_count((f.simhash # $9)::bit(64)), f.created_at, a.id
-LIMIT $11"
-);
+ORDER BY a.id, distance, f.created_at, f.id
+)
+SELECT application_id, candidate_id, job_id, simhash FROM nearest
+ORDER BY distance, created_at, application_id";
 
-const BURST: &str = concat!(
-    "SELECT a.id AS application_id, a.candidate_id, a.job_id
+const BURST: &str = "\
+SELECT a.id AS application_id, a.candidate_id, a.job_id
 FROM applications a
 WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
     AND a.id <> $4
     AND a.created_at BETWEEN to_timestamp($5::float8 / 1000000)
         AND to_timestamp($6::float8 / 1000000)
-    AND ",
-    partner!("a.id"),
-    "
-ORDER BY a.created_at, a.id
-LIMIT $7"
-);
+ORDER BY a.created_at, a.id";
 
 const MEMBERSHIPS: &str = "\
-SELECT m.application_id, m.cluster_id, k.status, k.revision, k.member_count,
+SELECT m.application_id, m.cluster_id, k.status, m.confirmed_spam_evidence, k.revision, k.member_count,
     (extract(epoch FROM k.created_at) * 1000000)::bigint AS created_at
 FROM spam_cluster_members m
 JOIN spam_clusters k ON k.organization_id = m.organization_id AND k.id = m.cluster_id
 WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2
     AND m.application_id = ANY($3)";
-
-const EVIDENCE: &str = "\
-SELECT application_id FROM spam_cluster_members
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = ANY($3)
-    AND confirmed_spam_evidence";
 
 const HELD: &str = "\
 SELECT cluster_id, application_id, candidate_id, reasons FROM spam_cluster_members
@@ -336,6 +314,7 @@ async fn read(
     unit: BusinessUnitId,
     application: Uuid,
     now: Timestamp,
+    pause: Option<&Pause<'_>>,
 ) -> Result<Option<Found>, DbError> {
     let organization = tx.organization_id().as_uuid();
     let Some(row) = sqlx::query(&tenant_sql(OWN))
@@ -379,7 +358,6 @@ async fn read(
             new_fingerprint = partners.fingerprint.map(|print| (document, print));
         }
     }
-    let limit = i64::try_from(CLUSTER_MAX_MEMBERS).unwrap_or(i64::MAX);
     if let Some(print) = partners.fingerprint {
         let [a, b, c, d] = synthetic_detector::bands(print);
         let since = now
@@ -396,21 +374,17 @@ async fn read(
             .bind(own.candidate_id)
             .bind(print as i64)
             .bind(i64::from(NEAR_DUPLICATE_MAX_HAMMING))
-            .bind(limit)
             .fetch_all(tx.conn())
             .await?;
-        // Nearest first, so the first fingerprint of an application is its closest.
-        let mut seen = HashSet::new();
+        // The query returns only the nearest fingerprint of each application.
         for row in rows {
             let partner = Applicant {
                 application_id: row.try_get("application_id")?,
                 candidate_id: row.try_get("candidate_id")?,
                 job_id: row.try_get("job_id")?,
             };
-            if seen.insert(partner.application_id) {
-                let simhash: i64 = row.try_get("simhash")?;
-                partners.near.push((partner, simhash as u64));
-            }
+            let simhash: i64 = row.try_get("simhash")?;
+            partners.near.push((partner, simhash as u64));
         }
     }
     partners.network = super::network::partners(tx, unit, own, now).await?;
@@ -427,7 +401,6 @@ async fn read(
             created_at,
             APPLICATION_BURST_WINDOW_MINUTES,
         )))
-        .bind(limit)
         .fetch_all(tx.conn())
         .await?;
 
@@ -440,20 +413,32 @@ async fn read(
         .map(|partner| partner.application_id)
         .chain([application])
         .collect();
+    if let Some(pause) = pause {
+        pause(ReadPoint::BeforeMemberships).await;
+    }
     let memberships: Vec<Membership> = sqlx::query_as(&tenant_sql(MEMBERSHIPS))
         .bind(organization)
         .bind(unit.as_uuid())
         .bind(&looked_at)
         .fetch_all(tx.conn())
         .await?;
-    partners.confirmed = sqlx::query_scalar(&tenant_sql(EVIDENCE))
-        .bind(organization)
-        .bind(unit.as_uuid())
-        .bind(&looked_at)
-        .fetch_all(tx.conn())
-        .await?
-        .into_iter()
-        .collect();
+    // A review can commit between the partner searches and this read. Use one snapshot
+    // for eligibility, evidence and revisions, then check those revisions under the locks.
+    let mut excluded = HashSet::new();
+    for membership in &memberships {
+        if membership.status == "confirmed_spam" && membership.confirmed_spam_evidence {
+            partners.confirmed.insert(membership.application_id);
+        } else if matches!(membership.status.as_str(), "dismissed" | "confirmed_spam") {
+            excluded.insert(membership.application_id);
+        }
+    }
+    let eligible = |partner: &Applicant| {
+        !excluded.contains(&partner.application_id)
+            || partners.confirmed.contains(&partner.application_id)
+    };
+    partners.near.retain(|(partner, _)| eligible(partner));
+    partners.network.retain(eligible);
+    partners.burst.retain(eligible);
 
     // An application a person already decided about is left as they decided.
     let reviewed = memberships
@@ -597,9 +582,14 @@ async fn write(
     }
 
     // A member already there may be linked for a reason it did not have.
+    let held_by_application: HashMap<_, _> = found
+        .held
+        .iter()
+        .map(|member| (member.application_id, member))
+        .collect();
     for joiner in &group {
         let application = joiner.applicant.application_id;
-        let Some(held) = found.held.iter().find(|m| m.application_id == application) else {
+        let Some(held) = held_by_application.get(&application) else {
             continue;
         };
         if joiner

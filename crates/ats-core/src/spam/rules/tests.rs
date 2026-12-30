@@ -109,7 +109,51 @@ fn clusters_that_would_exceed_the_cap_stay_and_the_oldest_with_room_takes_newcom
     assert_eq!(placement.create, vec![vec![1]]);
 }
 
+#[test]
+fn a_large_repeated_group_computes_one_distance_per_distinct_print() {
+    let own = applicant(10_001, 10_001);
+    let partners = Partners {
+        fingerprint: Some(0),
+        near: others(1..10_001)
+            .into_iter()
+            .map(|member| (member, 7))
+            .collect(),
+        ..Partners::default()
+    };
+    let nearest = nearest_distances(0, &partners.near);
+    assert_eq!(nearest, HashMap::from([(0, 3), (7, 0)]));
+    let group = group(own, &partners).unwrap();
+    assert_eq!(group.len(), 10_001);
+    assert_eq!(group[0].similarity, Some(61));
+    assert!(
+        group[1..]
+            .iter()
+            .all(|member| member.similarity == Some(64))
+    );
+}
+
 proptest! {
+    #[test]
+    fn nearest_distances_match_the_pairwise_reference(
+        own in any::<u64>(),
+        flips in prop::collection::vec(prop::collection::btree_set(0_u32..64, 0..=3), 1..32),
+    ) {
+        let near: Vec<_> = flips.iter().enumerate().map(|(index, bits)| {
+            let id = index as u128 + 1;
+            let print = bits.iter().fold(own, |value, bit| value ^ (1 << bit));
+            (applicant(id, id), print)
+        }).collect();
+        let nearest = nearest_distances(own, &near);
+        let prints: Vec<_> = std::iter::once(own).chain(near.iter().map(|(_, print)| *print)).collect();
+        for (index, print) in prints.iter().enumerate() {
+            let expected = prints.iter().enumerate()
+                .filter(|(other, _)| index != *other)
+                .map(|(_, other)| hamming(*print, *other))
+                .min().unwrap();
+            prop_assert_eq!(nearest[print], expected);
+        }
+    }
+
     /// A pair within the distance, from three candidates, forms one group; a pair further
     /// apart with no other edge never does.
     #[test]

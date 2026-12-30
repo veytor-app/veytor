@@ -260,10 +260,13 @@ pub async fn job_summary(
         .await?)
 }
 
-const MEMBER_IDS: &str = "\
-SELECT application_id FROM spam_cluster_members
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND cluster_id = $3
-ORDER BY added_at, application_id";
+const MEMBERS_AT_REVISION: &str = "\
+SELECT m.application_id, c.revision
+FROM spam_cluster_members m
+JOIN spam_clusters c ON c.organization_id = m.organization_id
+    AND c.business_unit_id = m.business_unit_id AND c.id = m.cluster_id
+WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.cluster_id = $3
+ORDER BY m.added_at, m.application_id";
 
 const STANDING_REJECTED: &str = "\
 SELECT a.id FROM applications a
@@ -299,14 +302,14 @@ INSERT INTO spam_cluster_reviews (id, cluster_id, organization_id, business_unit
     revision, reviewed_by, rejected_count, kept_count, bulk_move_ids, reviewed_at)
 VALUES ($3, $4, $1, $2, $5, $6, $7, $8, $9, $10, to_timestamp($11::float8 / 1000000))";
 
-/// Every member of `cluster`, in the order they joined.
-pub(crate) async fn member_ids(
+/// Every member in joining order, and the cluster revision from the same read.
+pub(crate) async fn members_at_revision(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     cluster: SpamClusterId,
-) -> Result<Vec<Uuid>, DbError> {
+) -> Result<Vec<(Uuid, i32)>, DbError> {
     let organization = tx.organization_id().as_uuid();
-    Ok(sqlx::query_scalar(&tenant_sql(MEMBER_IDS))
+    Ok(sqlx::query_as(&tenant_sql(MEMBERS_AT_REVISION))
         .bind(organization)
         .bind(unit.as_uuid())
         .bind(cluster.as_uuid())

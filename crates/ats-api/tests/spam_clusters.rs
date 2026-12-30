@@ -419,7 +419,13 @@ async fn one_member_a_colleague_moved_refuses_the_whole_review() {
     let untouched = world.apply(0, 1).await;
     let moved = world.apply(1, 2).await;
     let back_and_forth = world.apply(0, 3).await;
-    let cluster = world.cluster(&[&untouched, &moved, &back_and_forth]).await;
+    let rejected = world.apply(1, 4).await;
+    let selection = [&untouched, &moved, &back_and_forth, &rejected];
+    let cluster = world.cluster(&selection).await;
+    // A rejection since the page loaded is stale even though it needs no further move.
+    let rejected_now = world
+        .move_to(&rejected, &world.stage(1, "rejected").await)
+        .await;
     let screening = world.stage(1, "screening").await;
     let now = world.move_to(&moved, &screening).await;
     // There and back again: the same stage, a higher revision.
@@ -428,13 +434,11 @@ async fn one_member_a_colleague_moved_refuses_the_whole_review() {
     let home = world.move_to(&away, &back_and_forth.stage).await;
     let queued = world.queued().await;
 
-    let response = world
-        .review(cluster, 1, &[&untouched, &moved, &back_and_forth])
-        .await;
+    let response = world.review(cluster, 1, &selection).await;
     let body = assert_problem(&response, 409, "stage-conflict");
     let items = body["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2, "{body}");
-    for seen in [&now, &home] {
+    assert_eq!(items.len(), 3, "{body}");
+    for seen in [&now, &home, &rejected_now] {
         assert!(items.contains(&json!({"application_id": seen.id,
             "current_stage_id": seen.stage, "revision": seen.revision})));
     }
@@ -667,12 +671,13 @@ async fn a_review_of_a_cluster_merged_away_is_not_found() {
     let second = world.apply(0, 2).await;
     let absorbed = world.cluster(&[&first]).await;
     let absorbing = world.cluster(&[&second]).await;
+    let org = world.org;
     for statement in [
-        format!("UPDATE spam_cluster_members SET cluster_id = '{absorbing}' WHERE cluster_id = '{absorbed}'"),
+        format!("UPDATE spam_cluster_members SET cluster_id = '{absorbing}' WHERE organization_id = '{org}' AND cluster_id = '{absorbed}'"),
         format!(
             "UPDATE spam_clusters SET status = 'merged', is_open = false, merged_into_id = '{absorbing}',
                 member_count = 0, candidate_count = 0, job_count = 0, revision = revision + 1
-             WHERE id = '{absorbed}'"
+             WHERE organization_id = '{org}' AND id = '{absorbed}'"
         ),
     ] {
         testing::system_execute(&world.app.pool, &statement).await;

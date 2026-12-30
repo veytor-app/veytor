@@ -601,7 +601,18 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 38);
+    assert_eq!(permissions.len(), 39);
+    assert_eq!(
+        permissions
+            .iter()
+            .find(|p| p["id"] == "spam.review")
+            .unwrap(),
+        &json!({
+            "id": "spam.review", "scope": "business_unit",
+            "organization_roles": ["owner", "admin"],
+            "business_unit_roles": ["recruiter"], "api_key_grants": [],
+        })
+    );
     assert_eq!(
         permissions[0],
         json!({
