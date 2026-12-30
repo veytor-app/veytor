@@ -208,6 +208,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             interviews::delete_recorded_interview
         ))
         .routes(routes!(interviews::set_interview_speakers))
+        .routes(routes!(
+            interviews::synthesis::request_interview_synthesis,
+            interviews::synthesis::get_interview_synthesis
+        ))
         .routes(routes!(interviews::get_interview_transcript))
         .routes(routes!(
             interviews::get_interview_recording,

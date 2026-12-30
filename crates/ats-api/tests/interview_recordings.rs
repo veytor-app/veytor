@@ -149,6 +149,64 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await;
     assert_eq!(waiting.status, StatusCode::CONFLICT);
     assert_eq!(waiting.json()["detail"], "awaiting_speakers");
+    let synthesis = format!("/v1/business-units/{unit}/recorded-interviews/{id}/synthesis");
+    let request = |method| {
+        common::send(
+            &router,
+            common::session_request(method, &synthesis, Some(&session), None),
+        )
+    };
+    assert_eq!(request("GET").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(request("POST").await.status, StatusCode::CONFLICT);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let roles = [
+        (label.as_str(), ats_core::interviews::SpeakerRole::Candidate),
+        ("Lee", ats_core::interviews::SpeakerRole::Interviewer),
+    ];
+    transcripts::set_roles(&mut tx, access, id, &roles, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let missing = request("POST").await;
+    assert_eq!(missing.status, StatusCode::CONFLICT);
+    assert!(
+        missing.json()["type"]
+            .as_str()
+            .unwrap()
+            .ends_with("synthesis-unavailable")
+    );
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit,
+        ats_core::ids::JobId::from_uuid(fixture.job_id),
+        upload.stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Design".into(),
+            description: "Reason about tradeoffs".into(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let pending = request("POST").await;
+    assert_eq!(pending.status, StatusCode::ACCEPTED);
+    assert_eq!(pending.json()["status"], "pending");
+    assert_eq!(request("POST").await.json(), pending.json());
+    let response = request("GET").await;
+    assert_eq!(response.status, StatusCode::OK);
+    let draft = response.json();
+    assert_eq!(draft["id"], pending.json()["id"]);
+    assert_eq!(draft["template"][0]["name"], "Design");
+    assert!(draft["template"][0].get("criterion_id").is_none());
+    assert_eq!(draft["items"], serde_json::Value::Null);
+    assert_eq!(draft["dropped_items"], 0);
+    assert_eq!(draft["truncated"], false);
+    assert!(!draft.to_string().contains(&text));
+    assert!(!draft.to_string().contains(&label));
     let put = |media: &'static str| {
         let mut request = common::session_request("PUT", &path, Some(&session), None);
         request

@@ -249,6 +249,8 @@ pub enum ApiError {
     },
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
+    #[error("synthesis unavailable")]
+    SynthesisUnavailable(&'static str),
     #[error("interview state conflict")]
     InterviewStateConflict {
         status: Option<ats_core::interviews::InterviewStatus>,
@@ -590,6 +592,7 @@ impl ApiError {
             Self::TemplateArchived => &TEMPLATE_ARCHIVED,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
+            Self::SynthesisUnavailable(_) => &SYNTHESIS_UNAVAILABLE,
             Self::InterviewStateConflict { .. } => &INTERVIEW_STATE_CONFLICT,
             Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
             Self::SlotUnavailable => &SLOT_UNAVAILABLE,
@@ -630,6 +633,7 @@ impl ApiError {
     /// The `detail` member: the problem type's fixed text, or the variant's own.
     fn detail(&self) -> &'static str {
         match self {
+            Self::SynthesisUnavailable(detail) => detail,
             Self::InterviewStateConflict {
                 status: Some(status),
             } => {
@@ -938,6 +942,8 @@ kinds! {
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
         "The link or its interview can no longer change.";
+    SYNTHESIS_UNAVAILABLE: "synthesis-unavailable", CONFLICT, "Synthesis Unavailable",
+        "The interview needs a scorecard template and a candidate segment.",
     INTERVIEW_STATE_CONFLICT: "interview-state-conflict", CONFLICT, "Interview State Conflict",
         "This operation is unavailable in the current interview state.";
     CALENDAR_UNAVAILABLE: "calendar-unavailable", SERVICE_UNAVAILABLE, "Calendar Unavailable",

@@ -242,6 +242,7 @@ impl CandidateDataProvider for RecordedInterviews {
             "interview_transcript_segments",
             "interview_attempts",
             "interview_turns",
+            "interview_syntheses",
         ]
     }
 

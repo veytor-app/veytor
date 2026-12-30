@@ -74,5 +74,6 @@ pub mod privacy;
 pub mod recording;
 pub mod search;
 pub mod speakers;
+pub mod synthesis;
 pub mod transcripts;
 pub mod webvtt;

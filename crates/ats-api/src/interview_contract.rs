@@ -68,22 +68,7 @@ pub struct InterviewAttempts {
     pub max_official: u16,
 }
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SynthesisStatus {
-    Pending,
-    Completed,
-    Failed,
-    SkippedNoConsent,
-    DiscardedConsentChanged,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct SynthesisRef {
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
-    pub status: SynthesisStatus,
-}
+pub use ats_core::interviews::synthesis::{SynthesisRef, SynthesisStatus};
 
 #[derive(Serialize, ToSchema)]
 pub struct Interview {
