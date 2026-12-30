@@ -1066,7 +1066,7 @@ async fn check_exports(world: &World, hidden: bool) {
         .1
         .unwrap();
     let (_, token) =
-        testing::insert_portal_session(&f.pool, f.org, f.unit, candidate, "screening", at).await;
+        testing::insert_portal_session(&f.pool, f.org, f.unit, candidate, "screening@example.test", at).await;
     let principal =
         ats_core::portal::sessions::authenticate(&f.pool, &testing::digest_keys(), &token, &clock)
             .await
