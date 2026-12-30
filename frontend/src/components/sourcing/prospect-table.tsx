@@ -114,7 +114,7 @@ export function ProspectTable({ items, more, load }: { items: Prospect[]; more: 
             </Link>
             {candidate.privacy_notice && (
               <Badge
-                className="max-w-full whitespace-normal"
+                className="max-w-full wrap-normal whitespace-normal"
                 variant={
                   candidate.privacy_notice.overdue ||
                   ["pending", "undelivered", "ambiguous"].includes(candidate.privacy_notice.status)
@@ -153,7 +153,7 @@ export function ProspectTable({ items, more, load }: { items: Prospect[]; more: 
       header: t("sourcing.status"),
       cell: ({ row: { original } }) => (
         <div className="grid gap-2">
-          <Badge variant="outline" className="max-w-full whitespace-normal">
+          <Badge variant="outline" className="max-w-full wrap-normal whitespace-normal">
             {t(`sourcing.${original.status}`)}
           </Badge>
           <Enrollment row={original} />
@@ -169,8 +169,8 @@ export function ProspectTable({ items, more, load }: { items: Prospect[]; more: 
         <colgroup className="hidden lg:table-column-group">
           <col className="w-[30%]" />
           <col className="w-[18%]" />
-          <col className="w-[18%]" />
-          <col className="w-[18%]" />
+          <col className="w-[16%]" />
+          <col className="w-1/5" />
           <col className="w-[16%]" />
         </colgroup>
         <TableHeader className="hidden lg:table-header-group">
