@@ -281,32 +281,45 @@ pub(crate) async fn expire(
     Ok(())
 }
 
+pub(crate) enum Cleanup {
+    Settled(i64),
+    Sweep { request: Duration, grace: Duration },
+}
+
 pub(crate) async fn remove_pending(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     message: Uuid,
     now: Timestamp,
-    wait: Option<(Duration, Duration)>,
+    condition: Cleanup,
 ) -> Result<Option<ObjectKey>, DbError> {
     const REMOVE: &str = "WITH pending AS (
         SELECT id, media_object_key FROM messaging_messages
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-        AND media_upload_state = 'pending' AND ($5::float8 IS NULL OR
-          (media_upload_start_by + $5 * interval '1 second' <= to_timestamp($4::float8 / 1000000)
-          AND updated_at + $6 * interval '1 second' <= to_timestamp($4::float8 / 1000000)))
+        AND media_upload_state = 'pending' AND
+          (CASE WHEN $7::bigint IS NOT NULL THEN (extract(epoch FROM media_upload_start_by) * 1000000)::bigint = $7
+           ELSE media_upload_start_by + $5 * interval '1 second' <= to_timestamp($4::float8 / 1000000)
+           AND updated_at + $6 * interval '1 second' <= to_timestamp($4::float8 / 1000000) END)
         FOR UPDATE)
         UPDATE messaging_messages m SET media_object_key = NULL, media_upload_state = NULL,
         media_upload_start_by = NULL, media_sha256 = NULL, media_bytes = NULL, media_seconds = NULL,
         media_ref = NULL, transcript_status = CASE WHEN transcript_status = 'pending' THEN 'failed' ELSE transcript_status END
         FROM pending WHERE m.organization_id = $1 AND m.business_unit_id = $2 AND m.id = pending.id
         RETURNING pending.media_object_key";
+    let (request, grace, deadline) = match condition {
+        Cleanup::Settled(deadline) => (None, None, Some(deadline)),
+        Cleanup::Sweep { request, grace } => {
+            (Some(request.as_secs_f64()), Some(grace.as_secs_f64()), None)
+        }
+    };
     let key: Option<String> = sqlx::query_scalar(&tenant_sql(REMOVE))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(message)
         .bind(micros(now))
-        .bind(wait.map(|(request, _)| request.as_secs_f64()))
-        .bind(wait.map(|(_, grace)| grace.as_secs_f64()))
+        .bind(request)
+        .bind(grace)
+        .bind(deadline)
         .fetch_optional(tx.conn())
         .await?;
     key.map(|key| {

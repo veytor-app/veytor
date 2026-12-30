@@ -256,7 +256,15 @@ impl Turn<'_> {
         let current = inbound::load(&mut tx, &subject).await?;
         if current.anonymized || current.status == SessionStatus::OptedOut {
             let now = sessions::database_now(&mut tx).await?;
-            remove_pending(&mut tx, held.unit, message, now, None).await?;
+            remove_pending(
+                &mut tx,
+                held.unit,
+                message,
+                now,
+                rows::Cleanup::Settled(deadline),
+                self.settings.upload.reconcile,
+            )
+            .await?;
             tx.commit().await?;
             return Ok(false);
         }
@@ -579,9 +587,10 @@ async fn remove_pending(
     unit: BusinessUnitId,
     message: Uuid,
     now: Timestamp,
-    wait: Option<(Duration, Duration)>,
+    condition: rows::Cleanup,
+    grace: Duration,
 ) -> Result<(), DbError> {
-    if let Some(key) = rows::remove_pending(tx, unit, message, now, wait).await? {
+    if let Some(key) = rows::remove_pending(tx, unit, message, now, condition).await? {
         let mut deletion = deletions::NewDeletion {
             object_key: &key,
             reason: deletions::DeletionReason::UploadReconcile,
@@ -589,13 +598,12 @@ async fn remove_pending(
             due: deletions::Due::AtOnce,
         };
         deletions::schedule(tx, &deletion, now).await?;
-        if let Some((_, grace)) = wait {
-            let later = now
-                .checked_add(SignedDuration::from_secs(grace.as_secs() as i64))
-                .map_err(|_| invalid("screening cleanup deadline"))?;
-            deletion.due = deletions::Due::At(later);
-            deletions::schedule(tx, &deletion, now).await?;
-        }
+        // A replaced intent may still be writing to this key after the first deletion.
+        let later = now
+            .checked_add(SignedDuration::from_secs(grace.as_secs() as i64))
+            .map_err(|_| invalid("screening cleanup deadline"))?;
+        deletion.due = deletions::Due::At(later);
+        deletions::schedule(tx, &deletion, now).await?;
     }
     Ok(())
 }
@@ -623,7 +631,11 @@ pub(super) async fn sweep(
                 held.unit,
                 message,
                 now,
-                Some((settings.request, settings.reconcile)),
+                rows::Cleanup::Sweep {
+                    request: settings.request,
+                    grace: settings.reconcile,
+                },
+                settings.reconcile,
             )
             .await?;
         }
