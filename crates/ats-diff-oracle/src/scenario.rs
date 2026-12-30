@@ -2171,6 +2171,27 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(draft.status, 200, "{}", draft.body);
     assert_eq!(draft.body["id"], pending.body["id"]);
+    let denied = run
+        .call(
+            "deny a peer without interview read access",
+            interviewer,
+            Method::GET,
+            &synthesis,
+            Request::default(),
+        )
+        .await;
+    assert_eq!(denied.status, 404);
+    let membership = format!("/v1/users/{recruiter_id}/memberships");
+    let grant = run
+        .call(
+            "grant the panelist interview read access",
+            owner,
+            Method::PUT,
+            &membership,
+            Request::json(json!([{"business_unit_id":engineering,"role":"hiring_manager"}])),
+        )
+        .await;
+    assert_eq!(grant.status, 200);
     let locked = run
         .call(
             "protect the peer draft",
@@ -2182,6 +2203,16 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(locked.status, 200, "{}", locked.body);
     assert_eq!(locked.body, json!({"locked":true}));
+    let restore = run
+        .call(
+            "restore the interviewer role",
+            owner,
+            Method::PUT,
+            &membership,
+            Request::json(json!([{"business_unit_id":engineering,"role":"interviewer"}])),
+        )
+        .await;
+    assert_eq!(restore.status, 200);
     let submitted = run.call(
         "the interviewer submits a final scorecard", interviewer, Method::POST, &format!("{stage_path}/scorecard"),
         Request::json(json!({"ratings":[{"attribute_id":attribute,"rating":"yes"}],"recommendation":"yes","notes":"Interview evidence"})),

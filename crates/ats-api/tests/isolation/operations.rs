@@ -3779,7 +3779,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
 /// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 32] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
@@ -3815,6 +3815,14 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
     (
         "get",
         "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
     ),
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
