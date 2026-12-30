@@ -872,6 +872,8 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    let decisions = interview_scorecard_fixture::decision_digest();
+    let before = decisions.read(&pool).await;
     let fake = Arc::new(FakeProvider::new());
     let clock = Arc::new(ManualClock::new(now));
     let gateway = fake_gateway(fake.clone(), clock.clone()).with_authorization_pool(pool.clone());
@@ -903,6 +905,27 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         draft.items.unwrap()[0].evidence[0].citations[0].quote,
         "First point"
     );
+    let mut forbidden = answer.clone();
+    forbidden["attributes"][0]["tone"] = serde_json::json!("calm");
+    assert!(synthesis::validate(&[attribute], &[], &forbidden).is_err());
+    let unknown = uuid::Uuid::new_v4();
+    let mut mixed = answer.clone();
+    mixed["attributes"][0]["attribute_id"] = serde_json::json!(unknown);
+    let (empty, dropped) = synthesis::validate(&[attribute], &[], &mixed).unwrap();
+    assert_eq!(dropped, 4);
+    assert!(empty[0].suggested_rating.is_none());
+    assert!(empty[0].evidence.is_empty());
+    let foreign = testing::create_organization(&pool, "foreign-draft").await;
+    let mut other = testing::tenant_tx(&pool, foreign.0).await;
+    let cross = Access {
+        unit: foreign.1,
+        ..access
+    };
+    assert!(matches!(
+        synthesis::read(&mut other, cross, id).await,
+        Err(Error::NotFound)
+    ));
+    other.commit().await.unwrap();
     let next = synthesis::request(&mut tx, access, id, &|| now)
         .await
         .unwrap();
@@ -979,6 +1002,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         Err(Error::NotFound)
     ));
     tx.commit().await.unwrap();
+    assert_eq!(before, decisions.read(&pool).await);
     let status = testing::system_scalar(&pool, "SELECT status FROM interview_syntheses").await;
     assert_eq!(status.as_deref(), Some("discarded_consent_changed"));
     assert_eq!(

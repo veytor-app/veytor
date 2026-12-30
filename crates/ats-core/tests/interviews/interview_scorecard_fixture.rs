@@ -83,3 +83,101 @@ fn change(
         trace_id: None,
     }
 }
+
+#[tokio::test]
+async fn synthesis_visibility_changes_only_after_the_readers_submission() {
+    use ats_core::auth::{OrgRole, sessions};
+    use ats_core::interviews::{SpeakerRole, synthesis, transcripts};
+    use ats_core::scorecards::{Rating, Recommendation, Submission, submission};
+    let (_db, pool, org, _, access, upload, now, job) = super::fixture().await;
+    let peer = testing::insert_user(&pool, org, "peer@example.test", OrgRole::Admin, None).await;
+    let manager =
+        testing::insert_user(&pool, org, "manager@example.test", OrgRole::Admin, None).await;
+    let mut tx = request(&pool, org, job, access, &upload, now).await;
+    panel::set(
+        &mut tx,
+        access.unit,
+        change(access, &upload, now, vec![access.user, peer]),
+    )
+    .await
+    .unwrap();
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let roles = [
+        ("Alex", SpeakerRole::Candidate),
+        ("Lee", SpeakerRole::Interviewer),
+    ];
+    transcripts::set_roles(&mut tx, access, id, &roles, &|| now)
+        .await
+        .unwrap();
+    let owner = Access {
+        read: false,
+        manage: false,
+        ..access
+    };
+    let draft = synthesis::read(&mut tx, owner, id).await.unwrap().unwrap();
+    let reader = Access {
+        user: peer,
+        ..access
+    };
+    assert!(
+        synthesis::read(&mut tx, reader, id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let outside = Access {
+        user: manager,
+        ..access
+    };
+    assert_eq!(
+        synthesis::read(&mut tx, outside, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        draft.id
+    );
+    tx.commit().await.unwrap();
+
+    let token = testing::insert_session(&pool, org, peer, now).await;
+    let principal = sessions::resolve(&pool, &token, now)
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    submission::submit(
+        &mut tx,
+        access.unit,
+        &principal,
+        Submission {
+            application: upload.application,
+            stage: upload.stage,
+            ratings: vec![Rating {
+                attribute_id: draft.template[0].id,
+                rating: Some(Recommendation::Yes),
+                note: None,
+            }],
+            recommendation: Recommendation::Yes,
+            notes: None,
+            trace_id: None,
+            at: now,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_eq!(
+        synthesis::read(&mut tx, reader, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        draft.id
+    );
+    tx.commit().await.unwrap();
+}

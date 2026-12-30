@@ -4,8 +4,9 @@ use super::super::Segment;
 use super::{Input, Item, JOB, PURPOSE, VERSION, validate};
 use crate::ai::BoxFuture;
 use crate::ai::{AiCallContext, AttemptCheck, AttemptRefusal, CandidateRequest, Clock, LlmGateway};
+use crate::config::DatabaseSettings;
 use crate::country_packs::Purpose;
-use crate::db::{DatabaseSettings, DbError};
+use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::{
     ai_audit::{self, Committed, NewAiAuditEntry, Weights},
@@ -21,13 +22,16 @@ use std::sync::Arc;
 use underway::job::{Job, To};
 use uuid::Uuid;
 
-const CURRENT: &str = super::super::privacy::before_withdrawal!(
-    "
+const CURRENT: &str = concat!(
+    super::super::privacy::before_withdrawal!(
+        "
 SELECT EXISTS (SELECT 1 FROM interviews i
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.id = $3
   AND i.status <> 'purged' AND EXISTS (SELECT 1 FROM interview_syntheses s
       WHERE s.organization_id = i.organization_id AND s.business_unit_id = i.business_unit_id
-        AND s.interview_id = i.id AND s.id = $4 AND s.status = 'pending'))"
+        AND s.interview_id = i.id AND s.id = $4 AND s.status = 'pending')"
+    ),
+    ")"
 );
 const TARGET: &str = "
 SELECT i.candidate_id FROM interviews i JOIN interview_syntheses s
