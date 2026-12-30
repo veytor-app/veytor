@@ -875,6 +875,18 @@ fn outreach_enrollment_fixture_round_trips_the_documented_wire_contract() {
     let enrollment = serde_json::to_value(enrollment).unwrap();
     assert_eq!(enrollment["status"], "active");
     assert_eq!(enrollment["timeline"][0]["status"], "scheduled");
+    assert_eq!(enrollment["timeline"][0]["sender_differs"], false);
+    let reply = json!({
+        "id": "00000000-0000-0000-0000-000000000008",
+        "direction": "inbound", "step_index": null, "channel": "email", "status": "received",
+        "sender_differs": true, "outcome_code": null, "earliest_at": null, "send_at": null,
+        "sent_at": null, "received_at": "2027-01-04T15:00:00Z", "subject": null,
+        "body": "Thank you", "facts_used": null
+    });
+    let decoded: ats_api::enrollment_contract::OutreachTimelineEntry =
+        serde_json::from_value(reply.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), reply);
+    assert!(!enrollment.to_string().contains("reply_sender_hash"));
     assert_eq!(enrollment["timeline"][0]["send_at"], check["first_send_at"]);
     assert_eq!(
         enrollment["timeline"][0]["facts_used"],
@@ -1113,6 +1125,15 @@ fn outreach_enrollment_openapi_requires_nullable_fields_and_all_five_operations(
         );
     }
     let schemas = &doc["components"]["schemas"];
+    let timeline = &schemas["OutreachTimelineEntry"];
+    assert!(
+        timeline["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sender_differs"))
+    );
+    assert_eq!(timeline["properties"]["sender_differs"]["type"], "boolean");
+    assert!(timeline["properties"].get("reply_sender_hash").is_none());
     let conflict = &schemas["EnrollmentConflict"];
     assert!(conflict["allOf"][1]["properties"]["enrollment_id"].is_object());
     assert!(conflict["allOf"][1]["properties"]["recipient"].is_object());

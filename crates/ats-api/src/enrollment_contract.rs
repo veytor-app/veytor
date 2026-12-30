@@ -114,6 +114,8 @@ pub struct OutreachTimelineEntry {
     #[schema(value_type = String, format = "uuid")]
     pub id: OutreachMessageId,
     pub direction: MessageDirection,
+    /// True only for an inbound email from a different address than the enrollment destination.
+    pub sender_differs: bool,
     #[schema(required = true)]
     pub step_index: Option<i16>,
     pub channel: MessageChannel,
@@ -256,6 +258,7 @@ pub fn fixture() -> (EnrollmentCheck, OutreachEnrollment) {
         timeline: vec![OutreachTimelineEntry {
             id: OutreachMessageId::from_uuid(Uuid::from_u128(7)),
             direction: MessageDirection::Outbound,
+            sender_differs: false,
             step_index: Some(0),
             channel: MessageChannel::Email,
             status: MessageStatus::Scheduled,
