@@ -2,8 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 import tailwindcss from "@tailwindcss/vite";
 import { createServer, type ViteDevServer } from "vite";
 
-import enUS from "@/locales/en-US.json";
-import ptBR from "@/locales/pt-BR.json";
+import enUS from "@/locales/en-US.json" with { type: "json" };
+import ptBR from "@/locales/pt-BR.json" with { type: "json" };
 
 import type { components } from "../../../openapi/assessment-contract.gen";
 
