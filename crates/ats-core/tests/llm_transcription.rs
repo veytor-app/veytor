@@ -416,6 +416,51 @@ async fn the_openai_compatible_adapter_posts_the_audio_as_multipart() {
     assert_eq!(heard.value.language.as_deref(), Some("pt"));
     assert_eq!(heard.model, "whisper-1");
     assert!(!format!("{:?}", heard.value).contains("Canary"));
+    assert!(!format!("{heard:?}").contains("Canary"));
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let proof = require_active_consent(
+        &mut tx,
+        w.unit,
+        w.candidate,
+        Purpose::InterviewRecording,
+        start(),
+    )
+    .await
+    .unwrap();
+    let outcome = serde_json::json!({"language": heard.value.language});
+    ai_audit::append(
+        &mut tx,
+        &proof,
+        NewAiAuditEntry {
+            completion: &heard,
+            feature: "screening.transcription",
+            prompt_version: "1",
+            weights: &Weights::default(),
+            outcome: &outcome,
+        },
+        start(),
+    )
+    .await
+    .unwrap();
+    assert!(ai_audit::verify(&mut tx).await.unwrap().verified);
+    tx.commit().await.unwrap();
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(w.org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let canaries: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ai_scoring_audit_logs a
+        JOIN ai_audit_payloads p ON p.organization_id = a.organization_id AND p.entry_id = a.id
+        WHERE a.organization_id = $1 AND (to_jsonb(a)::text || to_jsonb(p)::text) LIKE '%Canary%'",
+    )
+    .bind(w.org.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(canaries, 0);
+    tx.commit().await.unwrap();
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
