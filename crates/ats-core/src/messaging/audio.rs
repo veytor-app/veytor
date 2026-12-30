@@ -136,6 +136,11 @@ impl Turn<'_> {
             return Err(invalid("screening transcription in progress"));
         }
         if row.media_upload_state.as_deref() != Some("confirmed") {
+            if self.settings.store.is_none() && row.media_upload_state.is_none() {
+                rows::failed_download(&mut tx, held.unit, message).await?;
+                tx.commit().await?;
+                return Ok(true);
+            }
             let Some(reference) = row.media_ref else {
                 return Ok(true);
             };
@@ -296,8 +301,18 @@ impl Turn<'_> {
         } else if !held.ai_granted {
             "skipped_no_consent"
         } else {
-            match require_active_consent(&mut tx, held.unit, held.candidate, PURPOSE, now).await {
-                Ok(proof) => {
+            let consent = if row.withdrawn_before_attempt {
+                None
+            } else {
+                match require_active_consent(&mut tx, held.unit, held.candidate, PURPOSE, now).await
+                {
+                    Ok(proof) => Some(proof),
+                    Err(ConsentError::NoActiveConsent { .. }) => None,
+                    Err(error) => return Err(DbError::Query(Box::new(error))),
+                }
+            };
+            match consent {
+                Some(proof) => {
                     let ticket = proof.ticket();
                     if !rows::claim(&mut tx, held.unit, message).await? {
                         return Err(invalid("screening transcription in progress"));
@@ -305,7 +320,7 @@ impl Turn<'_> {
                     tx.commit().await?;
                     return self.dispatch(&held, message, row, seconds, ticket).await;
                 }
-                Err(ConsentError::NoActiveConsent { .. }) => {
+                None => {
                     ai_audit::record_skip(
                         &mut tx,
                         held.unit,
@@ -319,7 +334,6 @@ impl Turn<'_> {
                     .await?;
                     "skipped_no_consent"
                 }
-                Err(error) => return Err(DbError::Query(Box::new(error))),
             }
         };
         rows::finish(&mut tx, held.unit, message, status, None).await?;
@@ -395,7 +409,7 @@ impl Turn<'_> {
         let sent = match result {
             Ok(completion) => {
                 if let Some(proof) = proof.as_ref().filter(|_| active) {
-                    let outcome = serde_json::json!({"message_id": message, "characters": completion.value.text.chars().count(),
+                    let outcome = serde_json::json!({"session_id": held.id, "message_id": message, "characters": completion.value.text.chars().count(),
                         "seconds": seconds, "language": completion.value.language});
                     ai_audit::append(
                         &mut tx,

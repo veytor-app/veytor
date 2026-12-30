@@ -842,10 +842,10 @@ impl LlmGateway {
                 },
             )
             .await?;
-        let language = answer.language.or_else(|| request.audio.language());
+        let language = request.audio.language();
         Ok((
             Transcript::cleaned(&answer.text, language),
-            answer.model,
+            request.model,
             config.provider,
         ))
     }

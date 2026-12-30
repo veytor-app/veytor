@@ -81,7 +81,7 @@ impl fmt::Debug for AudioInput {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Transcript {
     pub text: String,
-    /// A language tag or name of letters only, from the provider or else the hint.
+    /// The primary language subtag of the validated hint.
     pub language: Option<String>,
 }
 
@@ -105,10 +105,7 @@ impl Transcript {
                 .collect::<String>()
                 .trim()
                 .to_owned(),
-            language: language.filter(|l| {
-                (2..=16).contains(&l.len())
-                    && l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
-            }),
+            language,
         }
     }
 }

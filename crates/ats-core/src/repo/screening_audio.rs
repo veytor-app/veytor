@@ -21,6 +21,7 @@ pub(crate) struct Audio {
     pub media_sha256: Option<Vec<u8>>,
     pub transcript_status: Option<String>,
     pub in_flight: bool,
+    pub withdrawn_before_attempt: bool,
 }
 
 pub(crate) async fn read(
@@ -30,7 +31,7 @@ pub(crate) async fn read(
     message: Uuid,
 ) -> Result<Option<Audio>, DbError> {
     const READ: &str = "SELECT media_ref, media_object_key, media_upload_state, media_seconds,
-        media_bytes, media_sha256, transcript_status, transcription_deadline IS NOT NULL AS in_flight
+        media_bytes, media_sha256, transcript_status, withdrawn_before_attempt, transcription_deadline IS NOT NULL AS in_flight
         FROM messaging_messages
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3
             AND id = $4 AND counted AND content_kind = 'audio'";
@@ -164,8 +165,12 @@ pub(crate) async fn withdraw(
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<(), DbError> {
+    // A queued answer still needs its skip audit, even if consent is granted again.
     const CLEAR: &str =
-        "UPDATE messaging_messages SET transcript = NULL, transcript_status = 'withdrawn',
+        "UPDATE messaging_messages SET transcript = NULL,
+        withdrawn_before_attempt = transcript_status = 'pending' AND transcription_deadline IS NULL,
+        transcript_status = CASE WHEN transcript_status = 'pending' AND transcription_deadline IS NULL
+            THEN 'pending' ELSE 'withdrawn' END,
         transcription_deadline = NULL, updated_at = clock_timestamp()
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
         AND transcript_status IN ('done', 'pending')";
@@ -207,7 +212,7 @@ pub(crate) async fn claim(
 ) -> Result<bool, DbError> {
     const CLAIM: &str = "UPDATE messaging_messages SET transcription_deadline = clock_timestamp() + interval '120 seconds'
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-        AND media_upload_state = 'confirmed' AND transcript_status = 'pending' AND transcription_deadline IS NULL";
+        AND media_upload_state = 'confirmed' AND transcript_status = 'pending' AND transcription_deadline IS NULL AND NOT withdrawn_before_attempt";
     Ok(sqlx::query(&tenant_sql(CLAIM))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())

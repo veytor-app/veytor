@@ -40,6 +40,26 @@ pub(crate) struct ExportedMessageRow {
     pub at_micros: i64,
 }
 
+/// Resolve just this page's audit references under the candidate lock.
+pub(crate) async fn verified_sessions(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    sessions: &[Uuid],
+) -> Result<std::collections::HashSet<Uuid>, DbError> {
+    const VERIFIED: &str = "SELECT id FROM messaging_sessions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+        AND id = ANY($4) AND recipient_unverified_at IS NULL";
+    let ids: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(VERIFIED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(sessions)
+        .fetch_all(tx.conn())
+        .await?;
+    Ok(ids.into_iter().collect())
+}
+
 /// The candidate's sessions, oldest first.
 pub(crate) async fn export_sessions(
     tx: &mut TenantTx,

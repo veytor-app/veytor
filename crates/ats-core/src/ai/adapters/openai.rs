@@ -206,11 +206,8 @@ impl LlmProvider for OpenAiCompatibleProvider {
             };
             Ok(ProviderTranscription {
                 text: text.to_owned(),
-                language: body
-                    .get("language")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                model: reported_model(&body, &request.model),
+                language: request.audio.language(),
+                model: request.model.clone(),
                 usage,
             })
         })

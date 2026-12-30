@@ -12,6 +12,7 @@ ALTER TABLE messaging_messages
     ADD COLUMN transcript_status text CHECK (transcript_status IN
         ('pending', 'done', 'skipped_no_consent', 'too_long', 'failed', 'withdrawn')),
     ADD COLUMN transcription_deadline timestamptz,
+    ADD COLUMN withdrawn_before_attempt boolean NOT NULL DEFAULT false,
     ADD CHECK ((media_object_key IS NULL) = (media_upload_state IS NULL)),
     ADD CHECK ((media_upload_start_by IS NOT NULL) = (media_upload_state IS NOT DISTINCT FROM 'pending')),
     ADD CHECK (media_object_key IS NULL OR

@@ -6,6 +6,7 @@ const SAMPLE_RATE: u64 = 48_000;
 
 struct Page<'a> {
     granule: u64,
+    flags: u8,
     serial: u32,
     lacing: &'a [u8],
     body: &'a [u8],
@@ -21,6 +22,7 @@ fn page(bytes: &[u8]) -> Option<(Page<'_>, &[u8])> {
     let start = 27 + lacing.len();
     let body = bytes.get(start..start + length)?;
     let page = Page {
+        flags: header[5],
         granule: u64::from_le_bytes(header[6..14].try_into().ok()?),
         serial: u32::from_le_bytes(header[14..18].try_into().ok()?),
         lacing,
@@ -64,15 +66,26 @@ pub fn opus_seconds(bytes: &[u8]) -> Option<u32> {
     let pre_skip = u64::from(u16::from_le_bytes(head.get(10..12)?.try_into().ok()?));
     let mut rest = bytes;
     let mut last = 0;
-    while !rest.is_empty() {
+    // Only a single logical stream with a final granule can establish a duration.
+    loop {
         let (page, after) = page(rest)?;
-        rest = after;
-        // All ones: no packet ends on this page.
-        if page.serial == stream && page.granule != u64::MAX {
+        if page.serial != stream || (page.flags & 2 != 0) != (rest.len() == bytes.len()) {
+            return None;
+        }
+        if page.granule != u64::MAX {
+            if page.granule < last {
+                return None;
+            }
             last = page.granule;
         }
+        if page.flags & 4 != 0 {
+            if !after.is_empty() || page.granule == u64::MAX || *page.lacing.last()? == 255 {
+                return None;
+            }
+            return u32::try_from(last.checked_sub(pre_skip)?.div_ceil(SAMPLE_RATE)).ok();
+        }
+        rest = after;
     }
-    u32::try_from(last.saturating_sub(pre_skip).div_ceil(SAMPLE_RATE)).ok()
 }
 
 /// The value of the first `name=value` comment of the `OpusTags` header. Names are compared
