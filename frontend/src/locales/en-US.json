@@ -2447,9 +2447,6 @@
         },
         "mcp_keys": {
           "manage_own": "Manage own MCP keys"
-        },
-        "spam": {
-          "review": "Review suspected spam"
         }
       },
       "inactive": "Inactive",

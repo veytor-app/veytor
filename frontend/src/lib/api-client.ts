@@ -91,6 +91,8 @@ export class ApiError extends Error implements ProblemDetails {
   readonly pipelineConflict?: PipelineConflict;
   /** The applications a `409 stage-conflict` or `offer-live` refused, however many there are. */
   readonly refusedApplications?: string[];
+  /** A stale selection can also contain applications held by live offers. */
+  readonly refusalReasons?: { stale: string[]; offers: string[] };
 
   /** The booking page's current state, on the `409`s that carry it. */
   readonly scheduling?: SchedulingState;
@@ -108,6 +110,7 @@ export class ApiError extends Error implements ProblemDetails {
       retryAfterSeconds?: number;
       pipelineConflict?: PipelineConflict;
       refusedApplications?: string[] | undefined;
+      refusalReasons?: ApiError["refusalReasons"];
       interviewers?: IneligibleInterviewer[] | undefined;
       scheduling?: SchedulingState;
       addPlan?: AddPlan;
@@ -140,6 +143,7 @@ export class ApiError extends Error implements ProblemDetails {
     if (options?.pipelineConflict) this.pipelineConflict = options.pipelineConflict;
     if (options?.importId) this.importId = options.importId;
     if (options?.refusedApplications) this.refusedApplications = options.refusedApplications;
+    if (options?.refusalReasons) this.refusalReasons = options.refusalReasons;
     if (options?.interviewers) this.interviewers = options.interviewers;
     if (options?.scheduling) this.scheduling = options.scheduling;
     if (options?.addPlan) this.addPlan = options.addPlan;
@@ -334,19 +338,25 @@ function readPipelineConflict(status: number, body: Record<string, unknown>): Pi
   }
 }
 
-function readRefusedApplications(status: number, body: Record<string, unknown>): string[] | undefined {
-  if (status !== 409) return;
-  const refused =
-    body.type === "urn:talvoro:problem:stage-conflict"
-      ? body.items
-      : body.type === "urn:talvoro:problem:offer-live"
-        ? body.offers
-        : undefined;
+function refusedIds(refused: unknown): string[] | undefined {
   if (!Array.isArray(refused)) return;
   return refused.flatMap((item: unknown) => {
     const id = conflictId((item as { application_id?: unknown } | null)?.application_id);
     return id ? [id] : [];
   });
+}
+
+function readRefusals(status: number, body: Record<string, unknown>) {
+  if (status !== 409) return;
+  const stageConflict = body.type === "urn:talvoro:problem:stage-conflict";
+  if (!stageConflict && body.type !== "urn:talvoro:problem:offer-live") return;
+  const stale = stageConflict ? refusedIds(body.items) : undefined;
+  const offers = refusedIds(body.offers);
+  return {
+    // Keep the primary problem's list for callers that handle a single reason.
+    refusedApplications: stageConflict ? stale : offers,
+    refusalReasons: { stale: stale ?? [], offers: offers ?? [] },
+  };
 }
 
 const SCHEDULING_STATE_PROBLEMS = [
@@ -428,7 +438,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   const interviewers = ineligibleInterviewers(problem.interviewers);
   const scheduling = readSchedulingState(response.status, problem);
   const addPlan = readAddPlan(response.status, problem);
-  const refusedApplications = readRefusedApplications(response.status, problem);
+  const refusals = readRefusals(response.status, problem);
   return new ApiError(
     {
       type: optionalString(problem.type) || HTTP_ERROR_TYPE,
@@ -446,7 +456,7 @@ async function toApiError(response: Response): Promise<ApiError> {
       ...options,
       interviewers,
       ...(pipelineConflict ? { pipelineConflict } : {}),
-      ...(refusedApplications ? { refusedApplications } : {}),
+      ...refusals,
       ...(scheduling ? { scheduling } : {}),
       ...(addPlan ? { addPlan } : {}),
       ...(importId ? { importId } : {}),
