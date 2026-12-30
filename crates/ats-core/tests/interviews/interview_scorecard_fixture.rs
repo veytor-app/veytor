@@ -89,7 +89,7 @@ async fn synthesis_visibility_changes_only_after_the_readers_submission() {
     use ats_core::auth::{OrgRole, sessions};
     use ats_core::interviews::{SpeakerRole, synthesis, transcripts};
     use ats_core::scorecards::{Rating, Recommendation, Submission, submission};
-    let (_db, pool, org, _, access, upload, now, job) = super::fixture().await;
+    let (_db, pool, org, candidate, access, upload, now, job) = super::fixture().await;
     let peer = testing::insert_user(&pool, org, "peer@example.test", OrgRole::Admin, None).await;
     let manager =
         testing::insert_user(&pool, org, "manager@example.test", OrgRole::Admin, None).await;
@@ -148,6 +148,100 @@ async fn synthesis_visibility_changes_only_after_the_readers_submission() {
         .unwrap()
         .1
         .unwrap();
+    let clock = std::sync::Arc::new(ats_core::ai::ManualClock::new(now));
+    let fake = std::sync::Arc::new(ats_core::ai::fake::FakeProvider::new());
+    fake.respond_for(
+        synthesis::PURPOSE,
+        serde_json::json!({"attributes":[{
+            "attribute_id": draft.template[0].id, "suggested_rating":"yes",
+            "evidence":[{"statement":"StaffExportCanary","polarity":"supporting",
+                "citations":[{"segment_id":1,"quote":"First point"}]}]
+        }]}),
+    );
+    let gateway = testing::ai_feature::fake_gateway(fake, clock.clone())
+        .with_authorization_pool(pool.clone());
+    synthesis::run(
+        &pool,
+        &gateway,
+        clock.as_ref(),
+        synthesis::Input {
+            organization_id: org.as_uuid(),
+            business_unit_id: access.unit.as_uuid(),
+            interview_id: id.as_uuid(),
+            synthesis_id: draft.id,
+        },
+    )
+    .await
+    .unwrap();
+    use ats_core::privacy::{ExportAudience, audit::Actor, registry};
+    let reference = registry::CandidateRef {
+        business_unit_id: access.unit,
+        candidate_id: candidate,
+        at: now,
+    };
+    let keys = testing::digest_keys();
+    let context = registry::ExportContext {
+        keys: &keys,
+        store: None,
+        clock: clock.as_ref(),
+        white_label_rpo: false,
+        share_grant: None,
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let staff = testing::export_document(
+        &mut tx,
+        &reference,
+        &ats_core::privacy::export::Caller {
+            audience: &ExportAudience::Staff(principal.clone()),
+            actor: Actor::User(peer),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
+        &context,
+    )
+    .await
+    .unwrap();
+    let section = &staff["recorded_interviews"][0]["synthesis"];
+    assert_eq!(section["status"], "completed");
+    assert!(section.get("items").is_none());
+    assert!(!staff.to_string().contains("StaffExportCanary"));
+    tx.commit().await.unwrap();
+    let (_, token) = testing::insert_portal_session(
+        &pool,
+        org,
+        access.unit,
+        candidate,
+        "person@example.test",
+        now,
+    )
+    .await;
+    let portal = ats_core::portal::sessions::authenticate(&pool, &keys, &token, clock.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut tx = portal
+        .begin(&pool, ats_core::portal::PortalAccess::Write, clock.as_ref())
+        .await
+        .unwrap()
+        .unwrap();
+    let own = testing::export_document(
+        &mut tx,
+        &reference,
+        &ats_core::privacy::export::Caller {
+            audience: &ExportAudience::Candidate(portal),
+            actor: Actor::Candidate(candidate),
+            trace_id: None,
+        },
+        ats_core::privacy::export::ExportFor::NewRequest,
+        &context,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        own["recorded_interviews"][0]["synthesis"]["items"][0]["evidence"][0]["statement"],
+        "StaffExportCanary"
+    );
+    tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     submission::submit(
         &mut tx,
