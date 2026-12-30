@@ -6134,20 +6134,6 @@
         ],
         "type": "string"
       },
-      "EndReason": {
-        "enum": [
-          "all_steps_sent",
-          "cancelled",
-          "added_to_pipeline",
-          "job_not_open",
-          "recipient_changed",
-          "sender_revoked",
-          "opted_out_elsewhere",
-          "link_key_revoked",
-          "candidate_erased"
-        ],
-        "type": "string"
-      },
       "EnrollPhone": {
         "additionalProperties": false,
         "description": "The identity statement of a user who checked the person and their phone.",
@@ -6325,6 +6311,22 @@
           }
         ],
         "description": "The check fields accompany outreach-recipient-unavailable. Only\noutreach-enrollment-active carries the existing enrollment ID."
+      },
+      "EnrollmentEndReasonResponse": {
+        "description": "Staff response for an enrollment end reason. Unit readers see the generic reason for hidden stops.",
+        "enum": [
+          "all_steps_sent",
+          "cancelled",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "opted_out_elsewhere",
+          "link_key_revoked",
+          "candidate_erased",
+          "recipient_unavailable"
+        ],
+        "type": "string"
       },
       "EnrollmentMissingFacts": {
         "allOf": [
@@ -12038,6 +12040,34 @@
         ],
         "type": "string"
       },
+      "MessageOutcomeCodeResponse": {
+        "description": "Staff response for a timeline outcome. Unit readers see the generic reason for hidden stops.",
+        "enum": [
+          "send_failed",
+          "hard_bounce",
+          "missing_fact",
+          "no_channel_account",
+          "suppressed",
+          "opted_out",
+          "opted_out_elsewhere",
+          "address_busy",
+          "replied",
+          "bounced",
+          "unsubscribed",
+          "cancelled_by_staff",
+          "added_to_pipeline",
+          "job_not_open",
+          "recipient_changed",
+          "sender_revoked",
+          "guardrail_block",
+          "notice_not_given",
+          "template_unchecked",
+          "link_key_revoked",
+          "candidate_erased",
+          "recipient_unavailable"
+        ],
+        "type": "string"
+      },
       "MessageStatus": {
         "enum": [
           "scheduled",
@@ -13555,32 +13585,6 @@
         ],
         "type": "object"
       },
-      "OutcomeCode": {
-        "enum": [
-          "send_failed",
-          "hard_bounce",
-          "missing_fact",
-          "no_channel_account",
-          "suppressed",
-          "opted_out",
-          "opted_out_elsewhere",
-          "address_busy",
-          "replied",
-          "bounced",
-          "unsubscribed",
-          "cancelled_by_staff",
-          "added_to_pipeline",
-          "job_not_open",
-          "recipient_changed",
-          "sender_revoked",
-          "guardrail_block",
-          "notice_not_given",
-          "template_unchecked",
-          "link_key_revoked",
-          "candidate_erased"
-        ],
-        "type": "string"
-      },
       "OutreachEnrollment": {
         "properties": {
           "candidate_id": {
@@ -13593,7 +13597,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/EndReason"
+                "$ref": "#/components/schemas/EnrollmentEndReasonResponse"
               }
             ]
           },
@@ -13785,7 +13789,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/OutcomeCode"
+                "$ref": "#/components/schemas/MessageOutcomeCodeResponse"
               }
             ]
           },
@@ -40417,6 +40421,16 @@
             },
             "description": "Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed JSON."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -40466,6 +40480,26 @@
               }
             },
             "description": "candidate-anonymized."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported media type."
           },
           "422": {
             "content": {

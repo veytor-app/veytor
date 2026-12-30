@@ -897,6 +897,24 @@ fn outreach_enrollment_fixture_round_trips_the_documented_wire_contract() {
     }
     let decoded: OutreachEnrollment = serde_json::from_value(enrollment.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), enrollment);
+    let mut hidden = enrollment.clone();
+    hidden["status"] = json!("completed");
+    hidden["ended_at"] = json!("2027-01-04T13:00:00Z");
+    hidden["end_reason"] = json!("recipient_unavailable");
+    hidden["timeline"][0]["status"] = json!("cancelled");
+    hidden["timeline"][0]["outcome_code"] = json!("recipient_unavailable");
+    let decoded: OutreachEnrollment = serde_json::from_value(hidden.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), hidden);
+    assert!(
+        serde_json::from_value::<ats_core::outreach::EndReason>(hidden["end_reason"].clone())
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ats_core::outreach::OutcomeCode>(
+            hidden["timeline"][0]["outcome_code"].clone()
+        )
+        .is_err()
+    );
     let request = json!({"sequence_id":enrollment["sequence"]["id"],"contact_attestation":true,"timezone":"America/New_York"});
     let decoded: EnrollRequest = serde_json::from_value(request.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), request);
@@ -2136,13 +2154,18 @@ fn outreach_enrollment_openapi_requires_nullable_fields_and_all_five_operations(
         }
     }
     let enroll = &paths[format!("{unit}/prospects/{{prospect_id}}/enrollments")]["post"];
-    for code in ["409", "410", "422"] {
+    for code in ["400", "409", "410", "413", "415", "422"] {
         assert!(
             enroll["responses"][code]["content"]["application/problem+json"]["schema"].is_object()
         );
     }
     let schemas = &doc["components"]["schemas"];
     let timeline = &schemas["OutreachTimelineEntry"];
+    for name in ["EnrollmentEndReasonResponse", "MessageOutcomeCodeResponse"] {
+        let values = schemas[name]["enum"].as_array().unwrap();
+        assert!(values.contains(&json!("recipient_unavailable")));
+        assert!(values.contains(&json!("opted_out_elsewhere")));
+    }
     assert!(
         timeline["required"]
             .as_array()
