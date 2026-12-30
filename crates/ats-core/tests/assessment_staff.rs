@@ -8,7 +8,9 @@ use ats_core::assessments::{
     templates::{self, TemplateError, TemplateInput, TemplateKind},
 };
 use ats_core::country_packs::CountryCode;
-use ats_core::ids::{AssessmentTemplateId, BusinessUnitId, OrganizationId, UserId};
+use ats_core::ids::{
+    AssessmentSubmissionId, AssessmentTemplateId, BusinessUnitId, OrganizationId, UserId,
+};
 use ats_core::jobs::JobLanguage;
 use ats_core::repo::candidates::CreatedBy;
 use ats_core::testing::{self, TestDatabase, pipeline::insert_application};
@@ -89,26 +91,29 @@ impl Fixture {
         testing::guarded_tenant_tx(&self.pool, self.org, Duration::from_secs(10)).await
     }
 
-    async fn send(&self, tx: &mut TenantTx) -> Result<(), StaffError> {
+    fn staff(&self) -> Staff<'_> {
         Staff {
             unit: self.unit,
             principal: CreatedBy::User(self.actor),
             trace_id: None,
             queue: &self.queue,
         }
-        .send(
-            tx,
-            self.application,
-            SendSettings {
-                template: self.template,
-                time_limit_minutes: None,
-                passing_score: None,
-                advance_to_stage_id: None,
-                expires_in_days: None,
-            },
-        )
-        .await
-        .map(|_| ())
+    }
+
+    async fn send(&self, tx: &mut TenantTx) -> Result<AssessmentSubmissionId, StaffError> {
+        self.staff()
+            .send(
+                tx,
+                self.application,
+                SendSettings {
+                    template: self.template,
+                    time_limit_minutes: None,
+                    passing_score: None,
+                    advance_to_stage_id: None,
+                    expires_in_days: None,
+                },
+            )
+            .await
     }
 
     async fn change_country(&self, tx: &mut TenantTx) {
@@ -117,6 +122,160 @@ impl Fixture {
             self.org, self.unit
         )).await;
     }
+}
+
+#[tokio::test]
+async fn no_email_resend_queues_only_after_a_recipient_is_added() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE candidates SET email=NULL, linkedin_url='https://www.linkedin.com/in/example' WHERE organization_id='{}' AND business_unit_id='{}'",
+        fixture.org, fixture.unit
+    )).await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    assert_eq!(fixture.staff().resend(&mut tx, id, None).await.unwrap(), 2);
+    let initial = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(initial.invitation_email, "no_email");
+    tx.commit().await.unwrap();
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 0);
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE candidates SET email='second@example.test' WHERE organization_id='{}' AND business_unit_id='{}'",
+        fixture.org, fixture.unit
+    )).await;
+    assert_eq!(fixture.staff().resend(&mut tx, id, None).await.unwrap(), 3);
+    let updated = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(updated.invitation_email, "pending");
+    assert_eq!(updated.expires_at, initial.expires_at);
+    tx.commit().await.unwrap();
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+}
+
+#[tokio::test]
+async fn share_and_cancel_fence_an_outstanding_delivery_without_renewing_expiry() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    let original = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(fixture.staff().share(&mut tx, id).await.unwrap(), 2);
+    let shared = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(shared.invitation_email, "shared");
+    assert_eq!(shared.expires_at, original.expires_at);
+    fixture.staff().cancel(&mut tx, id).await.unwrap();
+    let cancelled = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(cancelled.cancel_reason.as_deref(), Some("staff"));
+    assert!(matches!(
+        fixture.staff().resend(&mut tx, id, None).await,
+        Err(StaffError::Finalized)
+    ));
+    assert!(matches!(
+        fixture.staff().share(&mut tx, id).await,
+        Err(StaffError::Finalized)
+    ));
+    let replacement = fixture.send(&mut tx).await.unwrap();
+    assert_ne!(id, replacement);
+    tx.commit().await.unwrap();
+    let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(tasks, 2);
+}
+
+#[tokio::test]
+async fn country_change_blocks_resend_of_the_original_snapshot_without_writing() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    // The edited library template is safe, but the issued snapshot still has the age phrase.
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE assessment_templates SET title = 'Revised title' WHERE organization_id = '{}' AND id = '{}'",
+        fixture.org, fixture.template
+    )).await;
+    fixture.change_country(&mut tx).await;
+    tx.commit().await.unwrap();
+    let before = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let audit = testing::snapshot(&fixture.pool, "audit_logs").await;
+    let tasks: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    let mut tx = fixture.transaction().await;
+    let result = fixture.staff().resend(&mut tx, id, Some(14)).await;
+    assert!(matches!(
+        result,
+        Err(StaffError::Template(TemplateError::Blocked(_)))
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(
+        testing::snapshot(&fixture.pool, "assessment_submissions").await,
+        before
+    );
+    assert_eq!(testing::snapshot(&fixture.pool, "audit_logs").await, audit);
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, tasks);
+}
+
+#[tokio::test]
+async fn resend_rotates_the_link_and_resets_the_delivery_claim() {
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    let original = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE assessment_submissions SET invitation_email='sending', attempts=2,
+         claimed_until=now()+interval '1 minute', claim_token=gen_random_uuid(), frozen_delivery='{{}}'
+         WHERE organization_id = '{}' AND id = '{}'", fixture.org, id
+    )).await;
+    let version = fixture.staff().resend(&mut tx, id, Some(14)).await.unwrap();
+    assert_eq!(version, 2);
+    let updated = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(updated.link_version, 2);
+    assert_eq!(updated.invitation_email, "pending");
+    assert!(updated.expires_at > original.expires_at);
+    tx.commit().await.unwrap();
+    let rows = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["attempts"], 0);
+    for key in [
+        "claim_token",
+        "claimed_until",
+        "frozen_delivery",
+        "shared_at",
+    ] {
+        assert!(row[key].is_null());
+    }
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 2);
 }
 
 #[tokio::test]
