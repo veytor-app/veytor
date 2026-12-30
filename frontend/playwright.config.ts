@@ -83,6 +83,7 @@ function apiEnvironment(
     OFFER_LINK_KEY: process.env.OFFER_LINK_KEY ?? Buffer.alloc(32, 0x22).toString("base64url"),
     SPAM_NETWORK_KEY: process.env.SPAM_NETWORK_KEY ?? Buffer.alloc(32, 0x55).toString("base64"),
     SCHEDULING_LINK_KEY: process.env.SCHEDULING_LINK_KEY ?? Buffer.alloc(32, 0x44).toString("base64url"),
+    ASSESSMENT_LINK_KEY: process.env.ASSESSMENT_LINK_KEY ?? Buffer.alloc(32, 0x66).toString("base64url"),
     TALENT_SEARCH_CURSOR_KEY: process.env.TALENT_SEARCH_CURSOR_KEY ?? Buffer.alloc(32, 0x33).toString("base64url"),
     // A fixed test-only key (version 1, 32 bytes of 0x5a), so the AI provider settings can store
     // a BYOK key (spec §7.9). It encrypts only the E2E test database's made-up keys.
