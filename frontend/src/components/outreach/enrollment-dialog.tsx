@@ -246,8 +246,8 @@ function EnrollmentForm({
       <Button
         type="submit"
         data-testid="enrollment-submit"
+        className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
         disabled={!request || pending || blocked}
-        variant={!request || pending || blocked ? "secondary" : "default"}
       >
         {t(pending ? "enrollment.enrolling" : "enrollment.enroll")}
       </Button>
