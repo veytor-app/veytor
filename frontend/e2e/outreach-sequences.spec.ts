@@ -22,8 +22,9 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     await click(`${id}-${value}`);
   };
   const capture = async (screen: string) => {
-    if (!process.env.SOURCING_SCREENSHOTS) return;
-    for (const width of [1440, 1280, 1024, 768, 390]) {
+    const directory = process.env.SOURCING_SCREENSHOTS;
+    const widths = directory ? [1440, 1280, 1024, 768, 390] : [1280];
+    for (const width of widths) {
       await page.setViewportSize({ width, height: 720 });
       if (screen === "list") {
         const button = page.getByRole("row").filter({ hasText: "Alex Example" }).getByRole("button");
@@ -31,8 +32,9 @@ test("source prospects, explain substitutions and activate a sequence", async ({
         const edge = await byId("list").evaluate((element) => element.getBoundingClientRect().right);
         expect(right).toBeLessThanOrEqual(edge);
       }
+      const filename = `${screen}-${appLocale}-${appTheme}-${width}.png`;
       await page.screenshot({
-        path: `${process.env.SOURCING_SCREENSHOTS}/${screen}-${appLocale}-${appTheme}-${width}.png`,
+        path: directory ? `${directory}/${filename}` : test.info().outputPath(filename),
         animations: "disabled",
       });
     }
