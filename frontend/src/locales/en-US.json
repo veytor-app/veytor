@@ -5298,6 +5298,14 @@
       "scored_or_knockout_required": "Add a scored or knockout question."
     },
     "staff": {
+      "candidateProfile": "Candidate",
+      "idealProfile": "Ideal",
+      "distance": "Distance to the ideal profile {{value}}",
+      "selfReport": "DISC is a self-report. It informs hiring decisions and never decides them.",
+      "discIncomplete": "Incomplete DISC profile",
+      "automatedMove": "Automated move",
+      "assessmentMove": "Moved by assessment",
+      "assessmentMoveTitle": "Moved by assessment · {{title}}",
       "title": "Assessments",
       "loading": "Loading assessments",
       "retry": "Try again",

@@ -1,11 +1,14 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 
+import { staffRequests } from "@/components/assessments/staff-api";
 import { StaffAssessments, type StaffAssessmentsProps } from "@/components/assessments/staff-assessments";
-import { createApiClient } from "@/lib/api-client";
+import { ApplicationHistory } from "@/components/pipeline/application-assessments";
+import { AutomationEditor } from "@/components/pipeline/automation-editor";
 import { createI18n } from "@/lib/i18n";
 
-import type { paths } from "../../../openapi/assessment-contract.gen";
 import "@/styles/app.css";
 
 const params = new URLSearchParams(location.search);
@@ -13,7 +16,7 @@ const i18n = createI18n(params.get("locale") === "pt-BR" ? "pt-BR" : "en-US");
 document.documentElement.lang = i18n.language;
 document.documentElement.className = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
-const client = createApiClient<paths>({ fetch: (request) => fetch(new Request("/send", request)) });
+const { actions } = staffRequests("unit", "application");
 
 const props: StaffAssessmentsProps = {
   read: () => fetch("/list").then((r) => r.json()),
@@ -34,11 +37,7 @@ const props: StaffAssessmentsProps = {
           { id: "hired", label: "Hired", category: "hired", archived_at: null },
           { id: "rejected", label: "Rejected", category: "rejected", archived_at: null },
         ],
-        send: (body) =>
-          client.POST("/v1/business-units/{business_unit_id}/applications/{application_id}/assessments", {
-            params: { path: { business_unit_id: "unit", application_id: "application" } },
-            body,
-          }),
+        send: actions.send,
         resend: (id, input) => write(`resend/${id}`, input),
         cancel: (id) => write(`cancel/${id}`),
         voidResult: (id, input) => write(`void/${id}`, input),
@@ -53,10 +52,83 @@ async function write(path: string, input?: unknown) {
   return data;
 }
 
+const transition = {
+  from_stage_id: "current",
+  to_stage_id: "next",
+  bulk_move_id: null,
+  moved_at: "2026-01-01T00:00:00Z",
+};
+const history = ["first", "second"].map((id) => ({
+  ...transition,
+  id,
+  moved_by: { kind: "automated" as const, id: null },
+}));
+const name = (id: string) => id;
+const settings = props.manage;
 createRoot(document.body).render(
   <I18nextProvider i18n={i18n}>
     <main className="mx-auto max-w-xl p-4">
-      <StaffAssessments {...props} />
+      {params.has("masked") ? (
+        <ApplicationHistory history={history} name={name} />
+      ) : params.has("editor") && settings ? (
+        <QueryClientProvider client={new QueryClient()}>
+          <AutomationEditor
+            unit="unit"
+            busy={false}
+            error={undefined}
+            reload={undefined}
+            reloadFailed={false}
+            stage={{
+              id: "current",
+              category: "active",
+              archived_at: null,
+              default_key: null,
+              name: "Current",
+              created_at: "",
+              updated_at: "",
+              position: "1",
+              has_scorecard_template: false,
+              job_id: "job",
+              entry_automations: params.has("edit")
+                ? [
+                    {
+                      id: "saved",
+                      type: "send_assessment",
+                      template_id: "test",
+                      passing_score: 70,
+                      advance_to_stage_id: "next",
+                    },
+                  ]
+                : [],
+            }}
+            assessment={settings}
+            close={() => undefined}
+            save={(values) => void write("automation", values)}
+          />
+        </QueryClientProvider>
+      ) : (
+        <StaffAssessments
+          {...props}
+          history={
+            params.has("history")
+              ? (items, focus) => (
+                  <ApplicationHistory
+                    items={items}
+                    focus={focus}
+                    name={name}
+                    history={[
+                      {
+                        ...transition,
+                        id: "first",
+                        moved_by: { kind: "assessment", id: "one" },
+                      },
+                    ]}
+                  />
+                )
+              : undefined
+          }
+        />
+      )}
     </main>
   </I18nextProvider>,
 );

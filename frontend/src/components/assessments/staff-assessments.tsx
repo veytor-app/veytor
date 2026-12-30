@@ -130,7 +130,7 @@ function Row({
   );
 }
 
-export function StaffAssessments({ read, readDetail, manage }: StaffAssessmentsProps) {
+export function StaffAssessments({ read, readDetail, manage, history }: StaffAssessmentsProps) {
   const { t } = useTranslation();
   const { items, error, fresh, reload } = useSubmissions(read);
   const [action, setAction] = useState<Action>();
@@ -146,45 +146,54 @@ export function StaffAssessments({ read, readDetail, manage }: StaffAssessmentsP
     }
   }, [action, destination, items]);
   return (
-    <section ref={section} className="grid min-w-0 gap-3" aria-label={t("assessments.staff.title")}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display font-semibold">{t("assessments.staff.title")}</h2>
-        {manage && (
-          <Button size="sm" data-testid="assessment-send" onClick={() => setAction({ kind: "send" })}>
-            {t("assessments.staff.send")}
-          </Button>
+    <>
+      <section ref={section} className="grid min-w-0 gap-3" aria-label={t("assessments.staff.title")}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display font-semibold">{t("assessments.staff.title")}</h2>
+          {manage && (
+            <Button size="sm" data-testid="assessment-send" onClick={() => setAction({ kind: "send" })}>
+              {t("assessments.staff.send")}
+            </Button>
+          )}
+        </div>
+        {error ? (
+          <QueryError
+            error={error}
+            testId="assessments-error"
+            message={t("assessments.staff.loadError")}
+            retryLabel={t("assessments.staff.retry")}
+            onRetry={reload}
+          />
+        ) : !items ? (
+          <QueryLoading label={t("assessments.staff.loading")} testId="assessments-loading" />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={ClipboardList}
+            title={t("assessments.staff.empty")}
+            description={t("assessments.staff.emptyHint")}
+          />
+        ) : (
+          items.map((item) => (
+            <Row
+              key={item.id}
+              item={item}
+              fresh={fresh}
+              readDetail={readDetail}
+              open={manage ? setAction : undefined}
+            />
+          ))
         )}
-      </div>
-      {error ? (
-        <QueryError
-          error={error}
-          testId="assessments-error"
-          message={t("assessments.staff.loadError")}
-          retryLabel={t("assessments.staff.retry")}
-          onRetry={reload}
-        />
-      ) : !items ? (
-        <QueryLoading label={t("assessments.staff.loading")} testId="assessments-loading" />
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={ClipboardList}
-          title={t("assessments.staff.empty")}
-          description={t("assessments.staff.emptyHint")}
-        />
-      ) : (
-        items.map((item) => (
-          <Row key={item.id} item={item} fresh={fresh} readDetail={readDetail} open={manage ? setAction : undefined} />
-        ))
-      )}
-      {action && manage && (
-        <AssessmentDialog
-          action={action}
-          manage={manage}
-          close={() => setAction((current) => (current === action ? undefined : current))}
-          focusExisting={setDestination}
-          reload={reload}
-        />
-      )}
-    </section>
+        {action && manage && (
+          <AssessmentDialog
+            action={action}
+            manage={manage}
+            close={() => setAction((current) => (current === action ? undefined : current))}
+            focusExisting={setDestination}
+            reload={reload}
+          />
+        )}
+      </section>
+      {history?.(error ? [] : (items ?? []), setDestination)}
+    </>
   );
 }
