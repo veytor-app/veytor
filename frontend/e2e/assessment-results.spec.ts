@@ -43,7 +43,11 @@ for (const edition of ["CE", "EE"] as const) {
       const errors: string[] = [];
       async function run(link: string, answer: "pass" | "fail" | "disc" | "open") {
         expect(new URL(link).origin).toBe(origin);
-        const context = await browser.newContext({ colorScheme: appTheme, locale: appLocale });
+        const context = await browser.newContext({
+          colorScheme: appTheme,
+          locale: appLocale,
+          recordVideo: { dir: info.outputPath(`candidate-${answer}-video`) },
+        });
         try {
           const runner = await context.newPage();
           runner.on("console", (message) => {
@@ -193,6 +197,11 @@ for (const edition of ["CE", "EE"] as const) {
           expect(values).toHaveLength(4);
           expect(values.reduce((total, value) => total + Number(value.replace(/[.%]/g, "")), 0)).toBe(10000);
         }
+        const comparison = drawer.getByTestId(/^result-/).filter({ has: page.getByTestId("disc-distance") });
+        await comparison.scrollIntoViewIfNeeded();
+        await expect(comparison.getByTestId("disc-radar")).toBeInViewport({ ratio: 1 });
+        await expect(comparison.getByTestId("disc-distance")).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath(`disc-results-${edition}-${appLocale}-${appTheme}.png`) });
         await close();
         await open(phone);
         await send(technical);
