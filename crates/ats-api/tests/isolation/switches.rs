@@ -1270,6 +1270,9 @@ async fn run_switch_pass(
                 tenants[caller.index].id
             );
             assert_others_unchanged(&before, &after_digest, &tenants[caller.index], &what);
+            if path == PREVIEW_SEQUENCE {
+                assert_eq!(after_digest, before, "preview changed a row: {what}");
+            }
             assert_eq!(after, names, "stored names and slugs: {what}");
             before = after_digest;
             switches += 1;
