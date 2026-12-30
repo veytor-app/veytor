@@ -365,6 +365,14 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
         assert!(!response.text.contains(&label));
     }
     let staff_json = staff.json();
+    assert_eq!(
+        staff_json["recorded_interviews"][0]["synthesis"]["status"],
+        "pending"
+    );
+    assert_eq!(
+        json["recorded_interviews"][0]["synthesis"]["status"],
+        "pending"
+    );
     let metadata = &staff_json["recorded_interviews"][0]["recording"];
     assert_eq!(metadata["content_type"], "video/mp4");
     assert_eq!(metadata["size_bytes"], MP4.len());
@@ -668,6 +676,7 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     for table in [
         "interviews",
         "interview_transcript_segments",
+        "interview_syntheses",
         "audit_logs",
         "ai_scoring_audit_logs",
     ] {
