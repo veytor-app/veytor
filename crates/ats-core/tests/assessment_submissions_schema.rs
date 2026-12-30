@@ -70,7 +70,7 @@ async fn submission_belongs_to_one_application_and_frees_its_slot_only_on_expiry
         .execute(&mut *foreign_tx)
         .await
         .unwrap();
-    let foreign_run = insert_run(&mut *foreign_tx, other, foreign.transition_id).await;
+    let foreign_run = insert_run(&mut foreign_tx, other, foreign.transition_id).await;
     foreign_tx.commit().await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
