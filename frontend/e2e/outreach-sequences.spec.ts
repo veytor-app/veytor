@@ -218,6 +218,56 @@ test("source prospects, explain substitutions and activate a sequence", async ({
       expect((await patch).postDataJSON()).toEqual({ name: "Engineering team" });
       await expect(other("body-1")).toHaveValue("New text for {job_title}");
       await expect(other("save")).toBeDisabled();
+
+      // The first tab still has the old revision. A reused ID must never pair new text with it.
+      await click("preview");
+      await expect(byId("preview-changed")).toBeVisible();
+      await expect(byId("preview-1")).toHaveCount(0);
+      await expect(byId("body-1")).toHaveValue("New text for {job_title}");
+      await click("preview");
+      await expect(byId("preview-1")).toContainText("New text for Pipeline test role");
+
+      await other("add").click();
+      await other("subject-2").fill("\u{1D400} {first_name}{current_title} / {first_name} / {first_name}");
+      await other("body-2").fill("{first_name} / {current_title} / {first_name}");
+      await other("save").click();
+      await expect(other("save")).toBeDisabled();
+      await click("preview");
+      await expect(byId("subject-2")).toHaveValue(
+        "\u{1D400} {first_name}{current_title} / {first_name} / {first_name}",
+      );
+      await expect(byId("preview-2")).toHaveCount(0);
+      await click("preview");
+      await expect(byId("preview-2").locator("mark")).toHaveText([
+        "Alex",
+        "Engineer",
+        "Alex",
+        "Alex",
+        "Alex",
+        "Engineer",
+        "Alex",
+      ]);
+      await expect(byId("preview-2").locator("mark").first()).toHaveAttribute("title", app.t("sourcing.full_name"));
+      await expect(byId("preview-2").locator("mark").nth(1)).toHaveAttribute("title", app.t("sourcing.current_title"));
+      await click("prospect");
+      await click(`option-${another.id}`);
+      await click("preview");
+      await expect(byId("missing-2")).toContainText(app.t("sourcing.current_title"));
+      await expect(byId("preview-2").locator("mark")).toHaveCount(0);
+      await click("prospect");
+      await click(`option-${alex.id}`);
+      await fill("subject-2", "{current_company}");
+      await fill("body-2", "{first_name} {headline}");
+      await click("save");
+      await click("preview");
+      await expect(byId("preview-2").locator("mark")).toHaveCount(0);
+      await expect(byId("source-2")).toHaveText(`${app.t("sourcing.first_name")} → ${app.t("sourcing.full_name")}`);
+      await expect(byId("missing-2")).toHaveText(
+        `${app.t("sourcing.missing")} ${app.t("sourcing.current_company")}, ${app.t("sourcing.headline")}`,
+      );
+      await click("remove-2");
+      await click("save");
+      await expect(byId("save")).toBeDisabled();
     } finally {
       await second.close();
     }
