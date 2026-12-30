@@ -8,8 +8,9 @@ use crate::country_packs::CountryCode;
 use crate::db::DbError;
 use crate::ids::{
     AssessmentSubmissionId, AssessmentTemplateId, BusinessUnitId, CandidateId, JobId,
+    StageAutomationRunId,
 };
-use crate::privacy::audit::{AssessmentAction, AuditEvent, NewAuditEntry, Subject, TraceId};
+use crate::privacy::audit::{Actor, AssessmentAction, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::queue::{AssessmentInvitation, AssessmentQueue};
 use crate::repo::{self, candidates::CreatedBy, record_query, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -69,6 +70,43 @@ pub struct SendSettings {
     pub passing_score: Option<i64>,
     pub advance_to_stage_id: Option<Uuid>,
     pub expires_in_days: Option<i64>,
+}
+
+/// The S3 guard supplies its locked run and current transition. The database
+/// binds the run to this application and transition through a composite key.
+pub struct AutomationSend {
+    pub unit: BusinessUnitId,
+    pub application: Uuid,
+    pub run: StageAutomationRunId,
+    pub transition: Uuid,
+    pub settings: SendSettings,
+}
+
+enum Inviter {
+    Staff(CreatedBy, Option<TraceId>),
+    Automation {
+        run: StageAutomationRunId,
+        transition: Uuid,
+    },
+}
+
+pub async fn send_automation(
+    tx: &mut TenantTx,
+    queue: &dyn AssessmentQueue,
+    request: AutomationSend,
+) -> Result<AssessmentSubmissionId, StaffError> {
+    issue(
+        tx,
+        request.unit,
+        queue,
+        request.application,
+        request.settings,
+        Inviter::Automation {
+            run: request.run,
+            transition: request.transition,
+        },
+    )
+    .await
 }
 
 pub struct Staff<'a> {
@@ -214,36 +252,6 @@ impl Staff<'_> {
         Ok(())
     }
 
-    async fn enqueue(
-        &self,
-        tx: &mut TenantTx,
-        id: AssessmentSubmissionId,
-        version: i32,
-    ) -> Result<(), DbError> {
-        let input = AssessmentInvitation {
-            organization_id: tx.organization_id().as_uuid(),
-            submission_id: id.as_uuid(),
-            signing_generation: 1,
-            link_version: version,
-        };
-        self.queue.invite(tx.conn(), input).await
-    }
-
-    async fn locked_countries(
-        &self,
-        tx: &mut TenantTx,
-        job: JobId,
-    ) -> Result<[CountryCode; 2], StaffError> {
-        let job = repo::jobs::get_for_share(tx, self.unit, job)
-            .await?
-            .ok_or(StaffError::NotFound)?;
-        let country = repo::business_units::country_code_for_share(tx, self.unit)
-            .await?
-            .and_then(|code| CountryCode::parse(&code))
-            .ok_or(StaffError::NotFound)?;
-        Ok([country, job.content.location.country])
-    }
-
     async fn lock_submission(
         &self,
         tx: &mut TenantTx,
@@ -288,7 +296,7 @@ impl Staff<'_> {
     ) -> Result<i32, StaffError> {
         let submission = self.lock_submission(tx, id).await?;
         submission.require_open()?;
-        let countries = self.locked_countries(tx, submission.job).await?;
+        let countries = locked_countries(self.unit, tx, submission.job).await?;
         templates::check_snapshot(&submission.snapshot, &countries)?;
         let days = expires_in_days
             .map(|days| expires(Some(days)))
@@ -323,7 +331,7 @@ impl Staff<'_> {
         )
         .await?;
         if recipient.is_some() {
-            self.enqueue(tx, id, version).await?;
+            enqueue(self.queue, tx, id, version).await?;
         }
         Ok(version)
     }
@@ -440,84 +448,166 @@ impl Staff<'_> {
         application: Uuid,
         input: SendSettings,
     ) -> Result<AssessmentSubmissionId, StaffError> {
-        let (candidate, job, stage, held) = lock_application(tx, self.unit, application).await?;
-        if held {
-            return Err(StaffError::Held);
+        issue(
+            tx,
+            self.unit,
+            self.queue,
+            application,
+            input,
+            Inviter::Staff(self.principal, self.trace_id.clone()),
+        )
+        .await
+    }
+}
+
+async fn enqueue(
+    queue: &dyn AssessmentQueue,
+    tx: &mut TenantTx,
+    id: AssessmentSubmissionId,
+    version: i32,
+) -> Result<(), DbError> {
+    let input = AssessmentInvitation {
+        organization_id: tx.organization_id().as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: version,
+    };
+    queue.invite(tx.conn(), input).await
+}
+
+async fn locked_countries(
+    unit: BusinessUnitId,
+    tx: &mut TenantTx,
+    job: JobId,
+) -> Result<[CountryCode; 2], StaffError> {
+    let job = repo::jobs::get_for_share(tx, unit, job)
+        .await?
+        .ok_or(StaffError::NotFound)?;
+    let country = repo::business_units::country_code_for_share(tx, unit)
+        .await?
+        .and_then(|code| CountryCode::parse(&code))
+        .ok_or(StaffError::NotFound)?;
+    Ok([country, job.content.location.country])
+}
+
+async fn issue(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    queue: &dyn AssessmentQueue,
+    application: Uuid,
+    input: SendSettings,
+    inviter: Inviter,
+) -> Result<AssessmentSubmissionId, StaffError> {
+    let (candidate, job, stage, held) = lock_application(tx, unit, application).await?;
+    if held {
+        return Err(StaffError::Held);
+    }
+    let countries = locked_countries(unit, tx, job).await?;
+    let template = templates::for_send(tx, unit, input.template, &countries).await?;
+    let days = expires(input.expires_in_days)?;
+    let minutes = input
+        .time_limit_minutes
+        .or(template.content.time_limit_minutes.map(i64::from));
+    if minutes.is_some_and(|value| !(1..=480).contains(&value)) {
+        return Err(StaffError::Invalid(
+            "/time_limit_minutes",
+            "assessment.time_limit_range",
+        ));
+    }
+    validate_target(tx, unit, job, stage, &template.content, &input).await?;
+    let history = repo::applications::history(tx, unit, job, application).await?;
+    let transition = history
+        .first()
+        .filter(|row| row.to_stage_id == stage)
+        .ok_or(StaffError::NotFound)?;
+    let (actor, trace_id, invited_by, run) = match inviter {
+        Inviter::Staff(principal, trace_id) => {
+            (principal.actor(), trace_id, principal.to_json(), None)
         }
-        let countries = self.locked_countries(tx, job).await?;
-        let template = templates::for_send(tx, self.unit, input.template, &countries).await?;
-        let days = expires(input.expires_in_days)?;
-        let minutes = input
-            .time_limit_minutes
-            .or(template.content.time_limit_minutes.map(i64::from));
-        if minutes.is_some_and(|value| !(1..=480).contains(&value)) {
-            return Err(StaffError::Invalid(
-                "/time_limit_minutes",
-                "assessment.time_limit_range",
-            ));
+        Inviter::Automation {
+            run,
+            transition: expected,
+        } => {
+            if transition.id.as_uuid() != expected {
+                return Err(StaffError::NotFound);
+            }
+            (
+                Actor::System,
+                None,
+                serde_json::json!({"kind":"automation","id":run}).to_string(),
+                Some(run.as_uuid()),
+            )
         }
-        validate_target(tx, self.unit, job, stage, &template.content, &input).await?;
-        let history = repo::applications::history(tx, self.unit, job, application).await?;
-        let transition = history
-            .first()
-            .filter(|row| row.to_stage_id == stage)
-            .ok_or(StaffError::NotFound)?;
-        let id = AssessmentSubmissionId::new();
-        let recipient = candidate.email.as_deref().map(recipient_digest);
-        let now = repo::messaging_sessions::database_now(tx).await?;
-        const INSERT: &str = "INSERT INTO assessment_submissions
+    };
+    let id = AssessmentSubmissionId::new();
+    let recipient = candidate.email.as_deref().map(recipient_digest);
+    let now = repo::messaging_sessions::database_now(tx).await?;
+    const INSERT: &str = "INSERT INTO assessment_submissions
             (organization_id, business_unit_id, id, job_id, application_id, candidate_id, template_id,
              kind, template_snapshot, time_limit_minutes, passing_score, advance_to_stage_id,
              invited_stage_id, invited_transition_id, expires_at, recipient_email_sha256,
-             invitation_email, invited_by, created_at, updated_at)
+             invitation_email, invited_by, automation_run_id, created_at, updated_at)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
                 $15::text::timestamptz + $16::smallint * interval '1 day', $17,
                 CASE WHEN $17 IS NULL THEN 'no_email' ELSE 'pending' END,
-                $18::jsonb, $15::text::timestamptz, $15::text::timestamptz)
+                $18::jsonb, $19, $15::text::timestamptz, $15::text::timestamptz)
             ON CONFLICT (application_id, template_id) WHERE status NOT IN ('expired','cancelled')
             DO NOTHING";
-        record_query(INSERT);
-        let result = sqlx::query(INSERT)
-            .bind(tx.organization_id().as_uuid())
-            .bind(self.unit.as_uuid())
-            .bind(id.as_uuid())
-            .bind(job.as_uuid())
-            .bind(application)
-            .bind(candidate.id.as_uuid())
-            .bind(input.template.as_uuid())
-            .bind(template.kind.as_str())
-            .bind(Json(&template.content))
-            .bind(minutes.map(|m| m as i16))
-            .bind(input.passing_score.map(|p| p as i16))
-            .bind(input.advance_to_stage_id)
-            .bind(stage)
-            .bind(transition.id.as_uuid())
-            .bind(now.to_string())
-            .bind(days)
-            .bind(&recipient)
-            .bind(self.principal.to_json())
-            .execute(tx.conn())
-            .await?;
-        if result.rows_affected() == 0 {
-            const EXISTING: &str = "SELECT id FROM assessment_submissions
+    record_query(INSERT);
+    let result = sqlx::query(INSERT)
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(job.as_uuid())
+        .bind(application)
+        .bind(candidate.id.as_uuid())
+        .bind(input.template.as_uuid())
+        .bind(template.kind.as_str())
+        .bind(Json(&template.content))
+        .bind(minutes.map(|m| m as i16))
+        .bind(input.passing_score.map(|p| p as i16))
+        .bind(input.advance_to_stage_id)
+        .bind(stage)
+        .bind(transition.id.as_uuid())
+        .bind(now.to_string())
+        .bind(days)
+        .bind(&recipient)
+        .bind(invited_by)
+        .bind(run)
+        .execute(tx.conn())
+        .await?;
+    if result.rows_affected() == 0 {
+        const EXISTING: &str = "SELECT id FROM assessment_submissions
                 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND application_id = $3
                     AND template_id = $4 AND status NOT IN ('expired','cancelled')";
-            let existing = sqlx::query_scalar(&tenant_sql(EXISTING))
-                .bind(tx.organization_id().as_uuid())
-                .bind(self.unit.as_uuid())
-                .bind(application)
-                .bind(input.template.as_uuid())
-                .fetch_one(tx.conn())
-                .await?;
-            return Err(StaffError::AlreadySent(existing));
-        }
-        self.audit(tx, candidate.id, id, AssessmentAction::Sent, now)
+        let existing = sqlx::query_scalar(&tenant_sql(EXISTING))
+            .bind(tx.organization_id().as_uuid())
+            .bind(unit.as_uuid())
+            .bind(application)
+            .bind(input.template.as_uuid())
+            .fetch_one(tx.conn())
             .await?;
-        if recipient.is_some() {
-            self.enqueue(tx, id, 1).await?;
-        }
-        Ok(id)
+        return Err(StaffError::AlreadySent(existing));
     }
+    repo::audit_logs::append(
+        tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor,
+            trace_id,
+            occurred_at: now,
+            subject: Subject::Candidate(candidate.id),
+            event: AuditEvent::Assessment {
+                action: AssessmentAction::Sent,
+                submission: id,
+            },
+        },
+    )
+    .await?;
+    if recipient.is_some() {
+        enqueue(queue, tx, id, 1).await?;
+    }
+    Ok(id)
 }
 
 #[derive(sqlx::FromRow)]

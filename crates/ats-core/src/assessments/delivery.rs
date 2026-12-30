@@ -232,6 +232,73 @@ impl Locked {
 }
 
 impl Delivery<'_> {
+    /// Reoffer work whose task is missing or exhausted. The claim fence handles
+    /// concurrent sweeps. Terminal deliveries are scrubbed even with no task.
+    pub async fn recover(
+        &self,
+        organization: OrganizationId,
+        queue: &dyn crate::queue::AssessmentQueue,
+    ) -> Result<usize, DbError> {
+        let scope = TenantScope::new(organization);
+        let mut tx = TenantTx::begin_guarded(self.pool, &scope, Duration::from_secs(10)).await?;
+        const DUE: &str = "SELECT id, signing_generation, link_version FROM assessment_submissions
+            WHERE /*tenant*/organization_id = $1 AND invitation_email IN ('pending','sending')
+            AND (status NOT IN ('invited','started') OR results_erased_at IS NOT NULL
+                 OR (status = 'invited' AND expires_at <= clock_timestamp())
+                 OR (status = 'started' AND deadline_at < clock_timestamp())
+                 OR (updated_at <= clock_timestamp() - interval '15 minutes'
+                    AND (invitation_email = 'pending' OR claimed_until <= clock_timestamp())))
+            ORDER BY id";
+        let due: Vec<(Uuid, i64, i32)> = sqlx::query_as(&tenant_sql(DUE))
+            .bind(organization.as_uuid())
+            .fetch_all(tx.conn())
+            .await?;
+        tx.commit().await?;
+        let mut count = 0;
+        for (submission_id, signing_generation, link_version) in due {
+            let job = AssessmentInvitation {
+                organization_id: organization.as_uuid(),
+                submission_id,
+                signing_generation,
+                link_version,
+            };
+            let Some(mut locked) = lock(self.pool, job).await? else {
+                continue;
+            };
+            if !locked.eligible() || (!locked.state.live && locked.state.attempts >= MAX_ATTEMPTS) {
+                locked.end(job, "failed").await?;
+                continue;
+            }
+            if !locked.recipient_matches() {
+                locked.end(job, "recipient_changed").await?;
+                continue;
+            }
+            if self.key.is_none() || locked.state.live {
+                continue;
+            }
+            const AVAILABLE: &str = "SELECT NOT EXISTS (
+                SELECT 1 FROM underway.task t WHERE t.task_queue_name = $1
+                    AND t.input -> 'step_input' = $2::jsonb
+                    AND (t.state = 'pending' OR (t.state = 'in_progress'
+                        AND t.last_heartbeat_at IS NOT NULL
+                        AND (t.last_heartbeat_at + t.heartbeat > clock_timestamp()
+                            OR (SELECT count(*) FROM underway.task_attempt a
+                                WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id)
+                                < (t.retry_policy).max_attempts))))";
+            let available: bool = sqlx::query_scalar(AVAILABLE)
+                .bind(super::jobs::INVITATION)
+                .bind(Json(job))
+                .fetch_one(locked.tx.conn())
+                .await?;
+            if available {
+                queue.invite(locked.tx.conn(), job).await?;
+                count += 1;
+            }
+            locked.tx.commit().await?;
+        }
+        Ok(count)
+    }
+
     pub async fn deliver(&self, job: AssessmentInvitation) -> Result<Outcome, DbError> {
         if self.key.is_none() {
             return Ok(Outcome::Parked);
