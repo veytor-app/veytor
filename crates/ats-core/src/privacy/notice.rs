@@ -773,6 +773,7 @@ pub struct Dispatcher {
 
 /// The data of one email, read under the candidate's lock when the attempt is claimed.
 struct Prepared {
+    version: i32,
     claim_id: Uuid,
     link: links::CandidateLink,
     to: String,
@@ -784,6 +785,31 @@ struct Prepared {
     notice: String,
     attempt: Uuid,
     digest: Digest,
+}
+
+impl Prepared {
+    fn email(&self) -> Result<OutboundEmail, EmailError> {
+        let prepared = self;
+        let url = prepared
+            .link
+            .token
+            .link(&prepared.origin, &open_path(&prepared.organization_slug));
+        emails::build_for_attempt(
+            &PortalEmail {
+                kind: PortalEmailKind::PrivacyNotice,
+                link_id: prepared.link.link_id,
+                to: &prepared.to,
+                locale: prepared.locale,
+                organization_name: &prepared.organization_name,
+                business_unit_name: &prepared.business_unit_name,
+                link: &url,
+                expires_at: prepared.link.expires_at,
+                notice: Some(&prepared.notice),
+                message_id: &prepared.link.message_id,
+            },
+            prepared.attempt,
+        )
+    }
 }
 
 impl Dispatcher {
@@ -821,25 +847,7 @@ impl Dispatcher {
         let Some(prepared) = self.claim(organization, unit, candidate, expected).await? else {
             return Ok(Dispatched::Skipped);
         };
-        let url = prepared
-            .link
-            .token
-            .link(&prepared.origin, &open_path(&prepared.organization_slug));
-        let sent = match emails::build_for_attempt(
-            &PortalEmail {
-                kind: PortalEmailKind::PrivacyNotice,
-                link_id: prepared.link.link_id,
-                to: &prepared.to,
-                locale: prepared.locale,
-                organization_name: &prepared.organization_name,
-                business_unit_name: &prepared.business_unit_name,
-                link: &url,
-                expires_at: prepared.link.expires_at,
-                notice: Some(&prepared.notice),
-                message_id: &prepared.link.message_id,
-            },
-            prepared.attempt,
-        ) {
+        let sent = match prepared.email() {
             Ok(message) => self.sender.send(message).await.map(|_| ()),
             Err(err) => Err(err),
         };
@@ -896,9 +904,7 @@ impl Dispatcher {
         if expected.is_some_and(|expected| expected != attempt_id) || current != Some(digest) {
             return Ok(None);
         }
-        let Some(to) = fields.email.clone() else {
-            return Ok(None);
-        };
+
         let claim_id = Uuid::new_v4();
         state.claim = Some(Claim {
             id: claim_id,
@@ -906,10 +912,65 @@ impl Dispatcher {
         });
         repo::privacy_notice::put(&mut tx, unit, candidate, &state).await?;
 
-        let organization_row = repo::organizations::current(&mut tx)
+        let message_id = format!("{}@{}", attempt_id.simple(), message_domain(&origin));
+        let prepared = self
+            .prepare_email(
+                &mut tx, stored, origin, claim_id, attempt_id, digest, message_id, now,
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(Some(prepared))
+    }
+
+    pub(crate) async fn backstop_email(
+        &self,
+        tx: &mut TenantTx,
+        stored: repo::candidates::Candidate,
+        send: Uuid,
+        message_id: String,
+    ) -> Result<(OutboundEmail, i32), DbError> {
+        let email = stored.email.as_ref().ok_or(sqlx::Error::RowNotFound)?;
+        let digest = self
+            .keys
+            .proof_key_digest(tx.organization_id(), ProofKind::Email, email);
+        let prepared = self
+            .prepare_email(
+                tx,
+                stored,
+                self.public_origin.clone(),
+                send,
+                send,
+                digest,
+                message_id,
+                self.clock.now(),
+            )
+            .await?;
+        let message = prepared
+            .email()
+            .map_err(|_| DbError::Query("invalid notice email".into()))?;
+        Ok((message, prepared.version))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_email(
+        &self,
+        tx: &mut TenantTx,
+        stored: repo::candidates::Candidate,
+        origin: String,
+        claim_id: Uuid,
+        attempt_id: Uuid,
+        digest: Digest,
+        message_id: String,
+        now: Timestamp,
+    ) -> Result<Prepared, DbError> {
+        let unit = stored.business_unit_id;
+        let candidate = stored.id;
+        let fields = stored.fields().ok_or(sqlx::Error::RowNotFound)?;
+        let to = fields.email.clone().ok_or(sqlx::Error::RowNotFound)?;
+        let organization_row = repo::organizations::current(tx)
             .await?
             .ok_or_else(|| DbError::Query("the organization is gone".into()))?;
-        let controller = repo::business_units::get(&mut tx, unit)
+        let controller = repo::business_units::get(tx, unit)
             .await?
             .ok_or_else(|| DbError::Query("the business unit is gone".into()))?;
         let unit_country = CountryCode::parse(&controller.country_code).ok_or_else(|| {
@@ -917,31 +978,23 @@ impl Dispatcher {
         })?;
         let profile = effective_profile(unit_country, fields.country);
         let portal_url = format!("{}{}", origin, portal_path(&organization_row.slug));
-        let notice = profile
-            .notices
-            .get(NoticeKind::Privacy, fields.locale)
-            .render(&NoticeValues {
-                organization_name: organization_row.name.clone(),
-                business_unit_name: controller.name.clone(),
-                privacy_contact: controller
-                    .privacy_contact_email
-                    .clone()
-                    .unwrap_or_else(|| portal_url.clone()),
-                retention_days: retention_days(&profile, controller.retention_days),
-                portal_url,
-            });
-        let link = links::create_notice_link(
-            &mut tx,
-            &self.keys,
-            unit,
-            candidate,
-            &to,
-            now,
-            format!("{}@{}", attempt_id.simple(), message_domain(&origin)),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(Some(Prepared {
+        let template = profile.notices.get(NoticeKind::Privacy, fields.locale);
+        let version = i32::try_from(template.version())
+            .map_err(|_| DbError::Query("invalid notice version".into()))?;
+        let notice = template.render(&NoticeValues {
+            organization_name: organization_row.name.clone(),
+            business_unit_name: controller.name.clone(),
+            privacy_contact: controller
+                .privacy_contact_email
+                .clone()
+                .unwrap_or_else(|| portal_url.clone()),
+            retention_days: retention_days(&profile, controller.retention_days),
+            portal_url,
+        });
+        let link = links::create_notice_link(tx, &self.keys, unit, candidate, &to, now, message_id)
+            .await?;
+        Ok(Prepared {
+            version,
             claim_id,
             link,
             to,
@@ -953,7 +1006,7 @@ impl Dispatcher {
             notice,
             attempt: attempt_id,
             digest,
-        }))
+        })
     }
 
     async fn settle(

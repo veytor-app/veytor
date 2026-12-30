@@ -2212,7 +2212,10 @@ async fn a_pending_first_notice_is_overdue_in_candidate_detail_and_list_on_day_3
         ) -> Pin<Box<dyn Future<Output = Result<SentEmail, EmailError>> + Send + '_>> {
             Box::pin(async {
                 self.0.fetch_add(1, Ordering::SeqCst);
-                Err(EmailError::Rejected { permanent: false })
+                Err(EmailError::Rejected {
+                    permanent: false,
+                    cause: ats_core::email::RejectionCause::Other,
+                })
             })
         }
     }

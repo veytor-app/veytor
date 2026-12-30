@@ -199,7 +199,10 @@ async fn an_unreachable_smtp_server_definitively_rejects_the_send() {
 
     assert_eq!(
         sender.send(email).await.unwrap_err(),
-        EmailError::Rejected { permanent: false }
+        EmailError::Rejected {
+            permanent: false,
+            cause: ats_core::email::RejectionCause::Other
+        }
     );
     drop(reserved);
 }

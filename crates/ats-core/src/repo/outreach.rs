@@ -116,6 +116,9 @@ pub async fn save_profile(
     if result.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound.into());
     }
+    if write.due_at.is_some() {
+        notice::reschedule(tx, candidate).await?;
+    }
     Ok(())
 }
 

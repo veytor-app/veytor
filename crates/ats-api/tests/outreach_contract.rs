@@ -768,3 +768,40 @@ async fn outreach_sequences_reject_unknown_placeholders_and_preview_without_deli
         );
     }
 }
+
+#[tokio::test]
+async fn outreach_inbound_requires_a_signature_without_an_origin() {
+    use ats_api::app::{AppState, LayerConfig, router};
+    use ats_core::outreach::inbound_email::GenericJson;
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    let app = AuthApp::new().await;
+    let body = r#"{"type":"bounce","original_message_id":"unknown","recipient":"ada@example.org","permanent":true}"#;
+    let valid = "sha256=4ef328e4ae442a46213831fbe8a4cec6828039d545904a9d21462a03f9e5583d";
+    let empty = "sha256=554c35d87f4de2fad890043dc755b2361dee818b22241d7198074737ae5dbbbf";
+    for secret in [None, Some(""), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] {
+        let mut state = AppState::new(app.pool.clone(), ats_core::testing::digest_keys());
+        state.outreach_inbound = GenericJson::from_lookup(&|_| secret.map(str::to_owned)).unwrap();
+        let router = router(state, LayerConfig::default());
+        let mut error = None;
+        for signature in [None, Some(empty), Some("sha256=bad"), Some(valid)] {
+            let mut request = Request::post("/v1/webhooks/email/inbound/generic_json");
+            if let Some(signature) = signature {
+                request = request.header("X-Veytor-Signature", signature)
+            }
+            let result = common::send(&router, request.body(Body::from(body)).unwrap()).await;
+            if secret.is_some_and(|s| !s.is_empty()) && signature == Some(valid) {
+                assert_eq!(result.status, StatusCode::OK);
+                assert!(result.text.is_empty());
+            } else {
+                assert_eq!(result.status, StatusCode::UNAUTHORIZED);
+                if let Some(prior) = &error {
+                    assert_eq!(prior, &result.text)
+                }
+                error = Some(result.text);
+            }
+        }
+    }
+}

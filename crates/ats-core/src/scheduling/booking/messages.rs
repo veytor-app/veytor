@@ -363,9 +363,12 @@ async fn confirmation(
     let sent = send(settings, message).await;
     let (delivery, outcome) = match &sent {
         Ok(()) => (ConfirmationDelivery::Sent, Outcome::Done),
-        Err(EmailError::Rejected { permanent: true } | EmailError::InvalidAddress) => {
-            (ConfirmationDelivery::Failed, Outcome::Done)
-        }
+        Err(
+            EmailError::Rejected {
+                permanent: true, ..
+            }
+            | EmailError::InvalidAddress,
+        ) => (ConfirmationDelivery::Failed, Outcome::Done),
         Err(_) if event.attempts + 1 >= MAX_ATTEMPTS => {
             (ConfirmationDelivery::Failed, Outcome::Done)
         }
@@ -436,7 +439,11 @@ async fn change(
 /// What a failed send of a message without columns leaves to its task.
 fn after(error: &EmailError) -> Outcome {
     match error {
-        EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => Outcome::Done,
+        EmailError::Rejected {
+            permanent: true,
+            cause: crate::email::RejectionCause::Other,
+        }
+        | EmailError::InvalidAddress => Outcome::Done,
         _ => Outcome::Retry,
     }
 }
