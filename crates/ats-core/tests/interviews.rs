@@ -22,6 +22,7 @@ async fn fixture() -> (
     Access,
     Upload,
     Timestamp,
+    ats_core::ids::JobId,
 ) {
     let database = testing::TestDatabase::create().await;
     let pool = db::connect(&database.settings()).await.unwrap();
@@ -77,73 +78,16 @@ async fn fixture() -> (
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    (database, pool, org, candidate, access, upload, now)
-}
-
-// ADR 0026 A3 and §6.8. The only application access needed for writes
-// is a row lock. Keep this check over the modules, including future slices.
-fn forbidden_decision(source: &str) -> bool {
-    let words = source
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect::<Vec<_>>();
-    words.iter().any(|word| {
-        matches!(
-            word.as_str(),
-            "move_stage"
-                | "move_stage_audited"
-                | "move_stage_with"
-                | "move_rows"
-                | "move_to"
-                | "append_transition"
-                | "append_transitions"
-                | "stage_automation_runs"
-                | "application_fit_evaluations"
-        )
-    }) || words.windows(2).any(|pair| {
-        matches!(pair[0].as_str(), "update" | "into" | "from" | "truncate")
-            && pair[1] == "scorecard_submissions"
-            && (pair[0] != "from" || words.iter().any(|word| word == "delete"))
-    })
-}
-
-#[test]
-fn interview_modules_cannot_decide_an_application() {
-    for fixture in [
-        "move_stage()",
-        "move_stage_audited()",
-        "move_stage_with()",
-        "move_rows()",
-        "move_to()",
-        "append_transition()",
-        "append_transitions()",
-        "SELECT * FROM stage_automation_runs",
-        "INSERT INTO scorecard_submissions",
-        "UPDATE scorecard_submissions",
-        "DELETE FROM scorecard_submissions",
-        "SELECT * FROM application_fit_evaluations",
-    ] {
-        assert!(forbidden_decision(fixture), "{fixture}");
-    }
-    assert!(!forbidden_decision("SELECT id FROM scorecard_submissions"));
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/interviews");
-    let mut paths = vec![root];
-    while let Some(path) = paths.pop() {
-        if path.is_dir() {
-            paths.extend(
-                std::fs::read_dir(path)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path()),
-            );
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            assert!(
-                !forbidden_decision(&std::fs::read_to_string(&path).unwrap()),
-                "{}",
-                path.display()
-            );
-        }
-    }
+    (
+        database,
+        pool,
+        org,
+        candidate,
+        access,
+        upload,
+        now,
+        ats_core::ids::JobId::from_uuid(fixture.job_id),
+    )
 }
 
 #[tokio::test]
@@ -181,7 +125,7 @@ async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
 #[tokio::test]
 async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once() {
     use ats_core::interviews::recording::{self, Recording};
-    let (_database, pool, org, candidate, access, upload, now) = fixture().await;
+    let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
@@ -267,7 +211,7 @@ async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once()
 #[tokio::test]
 async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
     use ats_core::interviews::privacy::{PurgeConsent, purge_consent};
-    let (_database, pool, org, candidate, access, upload, now) = fixture().await;
+    let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let old = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
@@ -349,7 +293,7 @@ async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
 
 #[tokio::test]
 async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
-    let (_database, pool, org, recorded_candidate, access, upload, now) = fixture().await;
+    let (_database, pool, org, recorded_candidate, access, upload, now, _) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let candidate = testing::insert_candidate(
         &pool,
@@ -377,12 +321,20 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         }))
     ));
     tx.rollback().await.unwrap();
-    let unchanged = testing::TenantDigest::for_tables(vec![
+    let mut watched = vec![
         "applications".into(),
         "stage_transitions".into(),
-        "scorecard_submissions".into(),
         "application_fit_evaluations".into(),
-    ]);
+    ];
+    watched.extend(
+        ats_core::privacy::registry::PROVIDERS
+            .iter()
+            .flat_map(|provider| provider.tables())
+            .filter(|table| table.starts_with("scorecard_"))
+            .map(|table| table.to_string()),
+    );
+    assert!(watched.len() > 3);
+    let unchanged = testing::TenantDigest::for_tables(watched);
     let before = unchanged.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(testing::count_rows(&mut tx, "interviews").await, 0);
@@ -475,7 +427,7 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
 
 #[tokio::test]
 async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
-    let (_database, pool, org, _, access, upload, now) = fixture().await;
+    let (_database, pool, org, _, access, upload, now, job) = fixture().await;
     let panelist = Access {
         read: false,
         manage: false,
@@ -486,19 +438,38 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
         transcripts::create(&mut tx, panelist, &upload, &|| now).await,
         Err(Error::Forbidden)
     ));
-    testing::execute_plain(
+    use ats_core::jobs::{self, JobStatus, drafts::AttributeInput};
+    use ats_core::repo::candidates::CreatedBy;
+    use ats_core::scorecards::{PanelChange, panel, templates};
+    tx.rollback().await.unwrap();
+    jobs::testing::set_job_status(&pool, job, JobStatus::Open, now).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    templates::put(
         &mut tx,
-        &format!(
-            "INSERT INTO scorecard_submissions
-          (id, organization_id, business_unit_id, job_id, application_id, stage_id,
-           interviewer_user_id, status, requested_by, requested_at)
-         SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, id,
-           '{}', '{}', 'requested', jsonb_build_object('kind', 'user', 'id', '{}'::text), now()
-         FROM applications WHERE organization_id = '{}' AND id = '{}'",
-            upload.stage, access.user, access.user, org, upload.application
-        ),
+        access.unit,
+        job,
+        upload.stage,
+        vec![AttributeInput {
+            id: Some(uuid::Uuid::new_v4()),
+            name: "Communication".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
     )
-    .await;
+    .await
+    .unwrap();
+    let change = |user_ids| PanelChange {
+        application: upload.application,
+        stage: upload.stage,
+        user_ids,
+        requested_by: CreatedBy::User(access.user),
+        at: now,
+        trace_id: None,
+    };
+    panel::set(&mut tx, access.unit, change(vec![access.user]))
+        .await
+        .unwrap();
     let id = transcripts::create(&mut tx, panelist, &upload, &|| now)
         .await
         .unwrap();
@@ -511,10 +482,9 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
         .unwrap();
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
-    testing::execute_plain(&mut tx, &format!(
-        "DELETE FROM scorecard_submissions WHERE organization_id = '{}' AND application_id = '{}'",
-        org, upload.application
-    )).await;
+    panel::set(&mut tx, access.unit, change(Vec::new()))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert!(matches!(
@@ -556,7 +526,7 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
 #[test]
 fn postgres_search_matches_the_linear_reference() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (_database, pool, org, _, access, upload, now) = runtime.block_on(fixture());
+    let (_database, pool, org, _, access, upload, now, _) = runtime.block_on(fixture());
     let word = prop::sample::select(vec![
         "resume",
         "RÉSUMÉ",

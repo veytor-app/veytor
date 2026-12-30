@@ -783,3 +783,69 @@ fn the_guard_rejects_bypasses_of_each_rule() {
         assert!(inspect(STATUS, &source).is_empty());
     }
 }
+
+// ADR 0026 A3 and §6.8. The only application access needed for writes
+// is a row lock. Keep this check over the modules, including future slices.
+fn forbidden_decision(source: &str) -> bool {
+    let words = source
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "move_stage"
+                | "move_stage_audited"
+                | "move_stage_with"
+                | "move_rows"
+                | "move_to"
+                | "append_transition"
+                | "append_transitions"
+                | "stage_automation_runs"
+                | "application_fit_evaluations"
+        )
+    }) || words.windows(2).any(|pair| {
+        matches!(pair[0].as_str(), "update" | "into" | "from" | "truncate")
+            && pair[1] == "scorecard_submissions"
+            && (pair[0] != "from" || words.iter().any(|word| word == "delete"))
+    })
+}
+
+#[test]
+fn interview_modules_cannot_decide_an_application() {
+    for fixture in [
+        "move_stage()",
+        "move_stage_audited()",
+        "move_stage_with()",
+        "move_rows()",
+        "move_to()",
+        "append_transition()",
+        "append_transitions()",
+        "SELECT * FROM stage_automation_runs",
+        "INSERT INTO scorecard_submissions",
+        "UPDATE scorecard_submissions",
+        "DELETE FROM scorecard_submissions",
+        "SELECT * FROM application_fit_evaluations",
+    ] {
+        assert!(forbidden_decision(fixture), "{fixture}");
+    }
+    assert!(!forbidden_decision("SELECT id FROM scorecard_submissions"));
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/interviews");
+    let mut paths = vec![root];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            paths.extend(
+                std::fs::read_dir(path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            assert!(
+                !forbidden_decision(&std::fs::read_to_string(&path).unwrap()),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
