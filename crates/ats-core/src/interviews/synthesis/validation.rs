@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Segment, Speaker};
+use crate::interviews::{Segment, Speaker};
 use crate::scorecards::Recommendation;
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
