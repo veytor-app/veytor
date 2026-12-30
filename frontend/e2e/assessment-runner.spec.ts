@@ -613,13 +613,14 @@ for (const stage of ["receipt", "dispatch"]) {
       await page.evaluate(() => {
         const schedule = window.setTimeout;
         let submitTimers = 0;
-        window.setTimeout = (callback, delay, ...args) => {
+        const observe: Window["setTimeout"] = (callback, delay, ...args) => {
           // The submit timeout is armed first, then the retry after the refusal.
           if ((delay === 10000 && ++submitTimers === 2) || delay === 0 || delay === 1000) {
             document.documentElement.setAttribute(`data-timer-${delay}`, "armed");
           }
           return schedule(callback, delay, ...args);
         };
+        Object.defineProperty(window, "setTimeout", { value: observe, configurable: true });
       });
       await page.keyboard.press("Enter");
       await expectHidden(page);
