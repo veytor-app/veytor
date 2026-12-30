@@ -6888,8 +6888,6 @@ export interface components {
          * @enum {string}
          */
         EditionName: "community" | "enterprise";
-        /** @enum {string} */
-        EndReason: "all_steps_sent" | "cancelled" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "opted_out_elsewhere" | "link_key_revoked" | "candidate_erased";
         /** @description The identity statement of a user who checked the person and their phone. */
         EnrollPhone: {
             /** @description Must be `true`: the user checked the person's identity. */
@@ -6945,6 +6943,11 @@ export interface components {
             recipient_country?: string;
             recipient_timezone?: string;
         };
+        /**
+         * @description Staff response for an enrollment end reason. Unit readers see the generic reason for hidden stops.
+         * @enum {string}
+         */
+        EnrollmentEndReasonResponse: "all_steps_sent" | "cancelled" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "opted_out_elsewhere" | "link_key_revoked" | "candidate_erased" | "recipient_unavailable";
         EnrollmentMissingFacts: components["schemas"]["ProblemDetails"] & {
             missing_facts?: components["schemas"]["MissingFact"][];
         };
@@ -8656,6 +8659,11 @@ export interface components {
         MessageChannel: "email" | "whatsapp" | "sms" | "application";
         /** @enum {string} */
         MessageDirection: "outbound" | "inbound";
+        /**
+         * @description Staff response for a timeline outcome. Unit readers see the generic reason for hidden stops.
+         * @enum {string}
+         */
+        MessageOutcomeCodeResponse: "send_failed" | "hard_bounce" | "missing_fact" | "no_channel_account" | "suppressed" | "opted_out" | "opted_out_elsewhere" | "address_busy" | "replied" | "bounced" | "unsubscribed" | "cancelled_by_staff" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "guardrail_block" | "notice_not_given" | "template_unchecked" | "link_key_revoked" | "candidate_erased" | "recipient_unavailable";
         /** @enum {string} */
         MessageStatus: "scheduled" | "sending" | "sent" | "delivered" | "failed" | "skipped" | "cancelled" | "received";
         /** @description A channel account. Never a secret. */
@@ -9125,12 +9133,10 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
-        /** @enum {string} */
-        OutcomeCode: "send_failed" | "hard_bounce" | "missing_fact" | "no_channel_account" | "suppressed" | "opted_out" | "opted_out_elsewhere" | "address_busy" | "replied" | "bounced" | "unsubscribed" | "cancelled_by_staff" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "guardrail_block" | "notice_not_given" | "template_unchecked" | "link_key_revoked" | "candidate_erased";
         OutreachEnrollment: {
             /** Format: uuid */
             candidate_id: string;
-            end_reason: null | components["schemas"]["EndReason"];
+            end_reason: null | components["schemas"]["EnrollmentEndReasonResponse"];
             /** Format: date-time */
             ended_at: string | null;
             /** Format: date-time */
@@ -9178,7 +9184,7 @@ export interface components {
             facts_used: components["schemas"]["FactUse"][] | null;
             /** Format: uuid */
             id: string;
-            outcome_code: null | components["schemas"]["OutcomeCode"];
+            outcome_code: null | components["schemas"]["MessageOutcomeCodeResponse"];
             /** Format: date-time */
             received_at: string | null;
             /** Format: date-time */
@@ -24659,6 +24665,15 @@ export interface operations {
                     "application/json": components["schemas"]["OutreachEnrollment"];
                 };
             };
+            /** @description Malformed JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -24697,6 +24712,24 @@ export interface operations {
             };
             /** @description candidate-anonymized. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported media type. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -81,6 +81,94 @@ pub struct EnrollmentSender {
     pub display_name: String,
 }
 
+/// Staff response for an enrollment end reason. Unit readers see the generic reason for hidden stops.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EnrollmentEndReasonResponse {
+    AllStepsSent,
+    Cancelled,
+    AddedToPipeline,
+    JobNotOpen,
+    RecipientChanged,
+    SenderRevoked,
+    OptedOutElsewhere,
+    LinkKeyRevoked,
+    CandidateErased,
+    RecipientUnavailable,
+}
+
+impl From<EndReason> for EnrollmentEndReasonResponse {
+    fn from(reason: EndReason) -> Self {
+        match reason {
+            EndReason::AllStepsSent => Self::AllStepsSent,
+            EndReason::Cancelled => Self::Cancelled,
+            EndReason::AddedToPipeline => Self::AddedToPipeline,
+            EndReason::JobNotOpen => Self::JobNotOpen,
+            EndReason::RecipientChanged => Self::RecipientChanged,
+            EndReason::SenderRevoked => Self::SenderRevoked,
+            EndReason::OptedOutElsewhere => Self::OptedOutElsewhere,
+            EndReason::LinkKeyRevoked => Self::LinkKeyRevoked,
+            EndReason::CandidateErased => Self::CandidateErased,
+        }
+    }
+}
+
+/// Staff response for a timeline outcome. Unit readers see the generic reason for hidden stops.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageOutcomeCodeResponse {
+    SendFailed,
+    HardBounce,
+    MissingFact,
+    NoChannelAccount,
+    Suppressed,
+    OptedOut,
+    OptedOutElsewhere,
+    AddressBusy,
+    Replied,
+    Bounced,
+    Unsubscribed,
+    CancelledByStaff,
+    AddedToPipeline,
+    JobNotOpen,
+    RecipientChanged,
+    SenderRevoked,
+    GuardrailBlock,
+    NoticeNotGiven,
+    TemplateUnchecked,
+    LinkKeyRevoked,
+    CandidateErased,
+    RecipientUnavailable,
+}
+
+impl From<OutcomeCode> for MessageOutcomeCodeResponse {
+    fn from(reason: OutcomeCode) -> Self {
+        match reason {
+            OutcomeCode::SendFailed => Self::SendFailed,
+            OutcomeCode::HardBounce => Self::HardBounce,
+            OutcomeCode::MissingFact => Self::MissingFact,
+            OutcomeCode::NoChannelAccount => Self::NoChannelAccount,
+            OutcomeCode::Suppressed => Self::Suppressed,
+            OutcomeCode::OptedOut => Self::OptedOut,
+            OutcomeCode::OptedOutElsewhere => Self::OptedOutElsewhere,
+            OutcomeCode::AddressBusy => Self::AddressBusy,
+            OutcomeCode::Replied => Self::Replied,
+            OutcomeCode::Bounced => Self::Bounced,
+            OutcomeCode::Unsubscribed => Self::Unsubscribed,
+            OutcomeCode::CancelledByStaff => Self::CancelledByStaff,
+            OutcomeCode::AddedToPipeline => Self::AddedToPipeline,
+            OutcomeCode::JobNotOpen => Self::JobNotOpen,
+            OutcomeCode::RecipientChanged => Self::RecipientChanged,
+            OutcomeCode::SenderRevoked => Self::SenderRevoked,
+            OutcomeCode::GuardrailBlock => Self::GuardrailBlock,
+            OutcomeCode::NoticeNotGiven => Self::NoticeNotGiven,
+            OutcomeCode::TemplateUnchecked => Self::TemplateUnchecked,
+            OutcomeCode::LinkKeyRevoked => Self::LinkKeyRevoked,
+            OutcomeCode::CandidateErased => Self::CandidateErased,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OutreachEnrollment {
     #[schema(value_type = String, format = "uuid")]
@@ -94,7 +182,7 @@ pub struct OutreachEnrollment {
     pub sequence: EnrollmentSequence,
     pub status: EnrollmentStatus,
     #[schema(required = true)]
-    pub end_reason: Option<EndReason>,
+    pub end_reason: Option<EnrollmentEndReasonResponse>,
     #[schema(required = true)]
     pub reply_channel: Option<MessageChannel>,
     #[schema(format = "date-time", required = true)]
@@ -121,7 +209,7 @@ pub struct OutreachTimelineEntry {
     pub channel: MessageChannel,
     pub status: MessageStatus,
     #[schema(required = true)]
-    pub outcome_code: Option<OutcomeCode>,
+    pub outcome_code: Option<MessageOutcomeCodeResponse>,
     #[schema(format = "date-time", required = true)]
     pub earliest_at: Option<String>,
     #[schema(format = "date-time", required = true)]
