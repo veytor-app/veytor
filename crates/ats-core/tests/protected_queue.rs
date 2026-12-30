@@ -2348,18 +2348,20 @@ async fn assessment_upgrade_keeps_existing_approvals_and_work() {
 }
 
 #[tokio::test]
-async fn assessment_cutover_preserves_due_times_and_quarantines_ambiguous_envelopes() {
-    use ats_core::queue::cutover::reconcile_legacy;
+async fn assessment_cutover_quarantines_even_well_formed_duplicates() {
+    use ats_core::queue::cutover::{complete_cutover, reconcile_legacy, retire_quarantined};
     let p = provision().await;
     sqlx::query("UPDATE queue_runtime.installation SET complete=false")
         .execute(&p.owner)
         .await
         .unwrap();
+    let mut ids = Vec::new();
     let submission = Uuid::new_v4();
     let issuance = json!({"organization_id": p.org, "submission_id": submission, "signing_generation":1, "link_version":2});
     let mut extra = issuance.clone();
     extra["address"] = json!("unexpected");
     for (queue, step) in [
+        ("assessments.invitation_email", issuance.clone()),
         ("assessments.invitation_email", issuance),
         (
             "assessments.finalize",
@@ -2372,20 +2374,41 @@ async fn assessment_cutover_preserves_due_times_and_quarantines_ambiguous_envelo
             "assessments.invitation_email",
             json!({"organization_id":p.org, "submission_id":submission,"signing_generation":1,"link_version":2147483648_i64}),
         ),
-        ("assessments.overdue", json!({"organization_id":p.org})),
     ] {
         sqlx::query("INSERT INTO underway.task_queue(name) VALUES ($1) ON CONFLICT DO NOTHING")
             .bind(queue)
             .execute(&p.owner)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO underway.task (id,task_queue_name,input,delay)
-            VALUES (gen_random_uuid(), $1,jsonb_build_object('job_id',gen_random_uuid(),'step_index',0,'step_input',$2::jsonb),interval '2 hours')")
-            .bind(queue).bind(step).execute(&p.owner).await.unwrap();
+        let id = Uuid::new_v4();
+        ids.push(id);
+        sqlx::query("INSERT INTO underway.task (id,task_queue_name,input)
+            VALUES ($1, $2,jsonb_build_object('job_id',$1::uuid,'step_index',0,'step_input',$3::jsonb))")
+            .bind(id).bind(queue).bind(step).execute(&p.owner).await.unwrap();
     }
     let report = reconcile_legacy(&p.owner, p.installation).await.unwrap();
-    assert_eq!((report.promoted, report.quarantined), (4, 3));
-    let count:i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE canonical_input IS NOT NULL AND delay=interval '2 hours'")
-        .fetch_one(&p.owner).await.unwrap();
-    assert_eq!(count, 4);
+    assert_eq!((report.promoted, report.quarantined), (0, 7));
+    assert!(complete_cutover(&p.owner, p.installation, 1).await.is_err());
+    let denied = ready(&p).await.unwrap_err();
+    assert_eq!(
+        denied.as_database_error().unwrap().code().as_deref(),
+        Some("42501")
+    );
+    for id in ids {
+        retire_quarantined(&p.owner, p.installation, id)
+            .await
+            .unwrap();
+    }
+    complete_cutover(&p.owner, p.installation, 1).await.unwrap();
+    enable_assessments(&p).await;
+    let runtime = assessment_runtime(&p).await;
+    runtime.register_assessments().await.unwrap();
+    for (queue, scope) in [
+        (OrdinaryQueue::AssessmentInvitation, Some(p.org)),
+        (OrdinaryQueue::AssessmentFinalize, Some(p.org)),
+        (OrdinaryQueue::AssessmentSweep, None),
+        (OrdinaryQueue::AssessmentOverdue, None),
+    ] {
+        assert!(runtime.claim(queue, scope).await.unwrap().is_none());
+    }
 }
