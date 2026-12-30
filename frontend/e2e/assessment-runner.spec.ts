@@ -503,6 +503,7 @@ for (const outcome of ["before commit", "after commit", "revoked"]) {
     const bodies: string[] = [];
     const commits: string[] = [];
     const stale = gate();
+    const firstStatus = gate();
     let reads = 0;
     let checks = 0;
     let saves = 0;
@@ -528,7 +529,7 @@ for (const outcome of ["before commit", "after commit", "revoked"]) {
         return reply(route, { ...state, status: "submitted", answers: null, items: null });
       }
       expect(path).toBe("/submit-status");
-      checks++;
+      if (++checks === 1) await firstStatus.wait;
       if (outcome === "revoked") return route.fulfill({ status: 401 });
       return reply(route, { status: commits.length ? "submitted" : "started", deadline_at: deadline, server_now: now });
     });
@@ -548,7 +549,12 @@ for (const outcome of ["before commit", "after commit", "revoked"]) {
     await page.clock.fastForward(20000);
     await expect.poll(() => reads).toBe(2);
     await page.getByTestId("assessment-confirm").click();
-    await expectHidden(page);
+    try {
+      await expect.poll(() => checks).toBe(1);
+      await expectHidden(page);
+    } finally {
+      firstStatus.release();
+    }
     const terminal = outcome === "revoked" ? "invalid" : "submitted";
     await expect(page.getByTestId(`assessment-${terminal}`)).toBeVisible();
     const delivered = page.waitForResponse((response) => response.url().endsWith(root));
@@ -622,7 +628,7 @@ for (const stage of ["receipt", "dispatch"]) {
         };
         Object.defineProperty(window, "setTimeout", { value: observe, configurable: true });
       });
-      await page.keyboard.press("Enter");
+      await page.getByTestId("assessment-confirm").press("Enter");
       await expectHidden(page);
       await expect.poll(() => bodies).toEqual([submitOnly]);
       await expect(page.locator("html")).toHaveAttribute("data-timer-10000", "armed");
