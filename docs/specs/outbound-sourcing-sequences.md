@@ -383,8 +383,11 @@ A live candidate has a name and at least one of email, phone, person tax ID, or 
 | `PATCH …/outreach-sequences/{sequence_id}` | `outreach.manage` | `{ name?, locale?, steps? }` | `200` with `findings` | `409 outreach-sequence-state` (archived), `422` |
 | `POST …/outreach-sequences/{sequence_id}/activate` | `outreach.manage` | — | `200` | `409 outreach-sequence-state`, `409 job-state-conflict` (job not `open`), `422` |
 | `POST …/outreach-sequences/{sequence_id}/archive` | `outreach.manage` | — | `200` | `409 outreach-sequence-state` |
-| `POST …/outreach-sequences/{sequence_id}/preview` | `outreach.read` + `candidates.pii.read` | `{ prospect_id }` | `200 { steps: [ { step_id, channel, subject, body, whatsapp_parameters, facts_used, missing_facts, footer_included } ] }` | `404` |
+| `POST …/outreach-sequences/{sequence_id}/preview` | `outreach.read` + `candidates.pii.read` | `{ prospect_id }` | `200 { sequence_updated_at, steps: [ { step_id, channel, subject, body, subject_spans, body_spans, whatsapp_placeholders, whatsapp_parameters, facts_used, missing_facts, footer_included } ] }` | `404` |
 
+- The preview returns the sequence's exact stored `updated_at` as `sequence_updated_at` from the snapshot used to render its steps. Each edit, activation and archive advances the revision by at least one stored microsecond, even when the clock repeats or goes backward. Audit timestamps use the clock.
+- `subject_spans` and `body_spans` contain one `{start, end, fact}` per substitution in occurrence order, including fallbacks, with the same source as `facts_used`. The zero-based UTF-16 offsets include the start and exclude the end. Literals and appended footers have no spans. A null field has an empty array.
+- `whatsapp_placeholders` lists the placeholder names in parameter order, one per `whatsapp_parameters` slot, including null slots. The preview preserves `facts_used` and `missing_facts`.
 - The preview renders `{opt_out_link}` and `{notice_link}` as visibly fake example links, never a real token.
 - `audit_logs`: `outreach.sequence_created`, `outreach.sequence_updated` (field names only), `outreach.sequence_activated`, `outreach.sequence_archived`.
 

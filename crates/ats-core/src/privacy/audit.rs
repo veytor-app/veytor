@@ -1215,11 +1215,12 @@ pub enum AuditEvent {
         link_version: i32,
         answer_proof: &'static str,
     },
-    /// The names of the fields that changed, never their values.
+    /// The public key ID and the number of reconciled backstops.
     OutreachLinkKeyRevoked {
         key_id: String,
         backstops: u64,
     },
+    /// The names of the fields that changed, never their values.
     OutreachProfileImported {
         job_id: crate::ids::JobId,
         prospect_id: crate::ids::JobProspectId,
