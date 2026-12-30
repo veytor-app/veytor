@@ -342,15 +342,15 @@ async fn playable_answer(root: &std::path::Path) -> (World, Uuid, String, Vec<u8
         Arc::new(ats_core::ai::SystemClock),
     ));
     let world = World::with_storage(Some(ConfiguredStore::Local(store.clone()))).await;
-    let (session, uri, bytes) = insert_audio_answer(&world, Some(&store)).await;
+    let (session, uri, bytes) = insert_audio_answer(&world, Some(store.as_ref())).await;
     (world, session, uri, bytes)
 }
 
 async fn insert_audio_answer(
     world: &World,
-    store: Option<&ats_core::storage::LocalFsObjectStore>,
+    store: Option<&dyn ats_core::storage::ObjectStore>,
 ) -> (Uuid, String, Vec<u8>) {
-    use ats_core::storage::{ContentKind, ObjectKey, ObjectStore};
+    use ats_core::storage::{ContentKind, ObjectKey};
     use sha2::{Digest, Sha256};
 
     world.questions().await;
@@ -526,4 +526,142 @@ async fn staff_play_verified_audio_and_lose_access_after_a_contact_correction() 
         .scalar("SELECT count(*) FROM audit_logs WHERE action = 'screening.audio_accessed'")
         .await;
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn staff_play_verified_audio_from_s3() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, S3ObjectStore};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let prefix = testing::s3::S3TestPrefix::new();
+    let store = Arc::new(
+        S3ObjectStore::new(
+            prefix.settings(),
+            DEFAULT_MAX_OBJECT_BYTES,
+            Arc::new(ats_core::ai::SystemClock),
+        )
+        .unwrap(),
+    );
+    let world = World::with_storage(Some(ConfiguredStore::S3(store.clone()))).await;
+    let (_, uri, bytes) = insert_audio_answer(&world, Some(store.as_ref())).await;
+    let response = world
+        .router
+        .clone()
+        .oneshot(common::session_request(
+            "GET",
+            &uri,
+            Some(&world.recruiter),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        bytes.as_slice()
+    );
+    let key: String = world
+        .scalar("SELECT media_object_key FROM messaging_messages WHERE content_kind = 'audio'")
+        .await;
+    let key = ats_core::storage::ObjectKey::parse_stored(&key).unwrap();
+    ats_core::storage::ObjectStore::delete_permanently(store.as_ref(), &key)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn playback_rechecks_access_after_the_storage_read() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, S3ObjectStore};
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+    let mut expected = None;
+    for change in [
+        "UPDATE messaging_sessions SET recipient_unverified_at = now()",
+        "erase",
+        "UPDATE business_unit_memberships SET role = 'interviewer' WHERE role = 'recruiter'",
+    ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut settings = testing::s3::settings_from_env();
+        settings.endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let store = S3ObjectStore::new(
+            settings,
+            DEFAULT_MAX_OBJECT_BYTES,
+            Arc::new(ats_core::ai::SystemClock),
+        )
+        .unwrap();
+        let world = World::with_storage(Some(ConfiguredStore::S3(Arc::new(store)))).await;
+        let (_, uri, bytes) = insert_audio_answer(&world, None).await;
+        let request = common::session_request("GET", &uri, Some(&world.recruiter), None);
+        let read = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            if change == "erase" {
+                use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
+                use ats_core::privacy::registry::CandidateRef;
+                let erasure = Erasure::new(world.app.pool.clone(), testing::digest_keys())
+                    .with_test_profiles(|country| {
+                        let mut profile =
+                            ats_core::country_packs::CountryPackRegistry::privacy_profile(country);
+                        profile.legal_hold_days = 0;
+                        profile
+                    });
+                erasure.prepare().await.unwrap();
+                let candidate = world.scalar("SELECT id FROM candidates").await;
+                let admin = world
+                    .scalar("SELECT id FROM users WHERE email = 'admin@example.com'")
+                    .await;
+                let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
+                let result = erasure
+                    .erase(
+                        &mut tx,
+                        &CandidateRef {
+                            business_unit_id: world.unit,
+                            candidate_id: ats_core::ids::CandidateId::from_uuid(candidate),
+                            at: jiff::Timestamp::now(),
+                        },
+                        Requester::Staff(ats_core::ids::UserId::from_uuid(admin)),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result.status, ErasureStatus::Completed);
+                tx.commit().await.unwrap();
+            } else {
+                let mut tx = world.app.pool.begin().await.unwrap();
+                sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+                    .bind(world.org.as_uuid().to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                sqlx::query(change).execute(&mut *tx).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nContent-Length: {}\r\nx-amz-meta-sha256: {:x}\r\nConnection: close\r\n\r\n",
+                bytes.len(),
+                Sha256::digest(&bytes)
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&bytes).await.unwrap();
+        };
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(common::send(&world.router, request), read)
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.status, 404);
+        let mut body = response.json();
+        body.as_object_mut().unwrap().remove("trace_id");
+        assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
+        let count: i64 = world
+            .scalar("SELECT count(*) FROM audit_logs WHERE action = 'screening.audio_accessed'")
+            .await;
+        assert_eq!(count, 0);
+    }
 }

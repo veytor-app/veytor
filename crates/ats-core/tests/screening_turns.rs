@@ -1065,8 +1065,15 @@ async fn check_exports(world: &World, hidden: bool) {
         .unwrap()
         .1
         .unwrap();
-    let (_, token) =
-        testing::insert_portal_session(&f.pool, f.org, f.unit, candidate, "screening@example.test", at).await;
+    let (_, token) = testing::insert_portal_session(
+        &f.pool,
+        f.org,
+        f.unit,
+        candidate,
+        "screening@example.test",
+        at,
+    )
+    .await;
     let principal =
         ats_core::portal::sessions::authenticate(&f.pool, &testing::digest_keys(), &token, &clock)
             .await
@@ -1074,11 +1081,18 @@ async fn check_exports(world: &World, hidden: bool) {
             .unwrap();
     for (audience, actor) in [
         (ExportAudience::Staff(staff), Actor::User(user)),
-        (ExportAudience::Candidate(principal), Actor::Candidate(candidate)),
+        (
+            ExportAudience::Candidate(principal),
+            Actor::Candidate(candidate),
+        ),
     ] {
         let mut tx = match &audience {
             ExportAudience::Staff(_) => tenant_tx(&f.pool, f.org).await,
-            ExportAudience::Candidate(principal) => principal.begin(&f.pool, ats_core::portal::PortalAccess::Write, &clock).await.unwrap().unwrap(),
+            ExportAudience::Candidate(principal) => principal
+                .begin(&f.pool, ats_core::portal::PortalAccess::Write, &clock)
+                .await
+                .unwrap()
+                .unwrap(),
         };
         let doc = testing::export_document(
             &mut tx,
