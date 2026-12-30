@@ -7,7 +7,7 @@ use crate::privacy::guard::ConsentProof;
 use crate::tenancy::TenantTx;
 use serde_json::json;
 
-const INSTRUCTIONS: &str = "Draft evidence for each template attribute from the candidate's words only. Cite exact quotes from candidate segments with their IDs. Use only job-related content. Never infer or evaluate tone, emotion, sentiment, confidence, fluency, pace, accent, pronunciation, appearance or gaze. Do not decide or rank. Leave ratings null without evidence.";
+pub(super) const INSTRUCTIONS: &str = "Draft evidence for each template attribute from the candidate's words only. Cite exact quotes from candidate segments with their IDs. Use only job-related content. Never infer or evaluate tone, emotion, sentiment, confidence, fluency, pace, accent, pronunciation, appearance or gaze. Do not decide or rank. Leave ratings null without evidence.";
 
 fn schema() -> JsonSchema {
     let citation = json!({"type":"object","additionalProperties":false,
