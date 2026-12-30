@@ -1580,6 +1580,13 @@ fn plans(
         ("get", "/v1/countries/{country_code}/job-profile") => {
             vec![Plan::own("GET", "/v1/countries/DE/job-profile", None)]
         }
+        ("get", "/v1/export-files/interview-recording/{token}") => {
+            vec![Plan::own(
+                "GET",
+                format!("/v1/export-files/interview-recording/{}", target.id),
+                None,
+            )]
+        }
         ("get", "/v1/files/{token}") => {
             vec![Plan::own("GET", format!("/v1/files/{}", target.id), None)]
         }
@@ -3298,6 +3305,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/readyz")
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
+            | ("get", "/v1/export-files/interview-recording/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
             | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")

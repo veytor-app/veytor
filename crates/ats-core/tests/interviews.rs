@@ -245,6 +245,22 @@ async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once()
         .await,
         Err(Error::Consent(ConsentError::NoActiveConsent { .. }))
     ));
+    let mut renewed = withdrawn.clone();
+    renewed.id = ConsentId::new();
+    renewed.action = ConsentAction::Granted;
+    renewed.occurred_at = withdrawn
+        .occurred_at
+        .checked_add(jiff::SignedDuration::from_secs(1))
+        .unwrap();
+    repo::privacy_consents::append(&mut tx, &renewed)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &replacement, &file, &|| renewed
+            .occurred_at)
+        .await,
+        Err(Error::Consent(ConsentError::NoActiveConsent { .. }))
+    ));
     tx.commit().await.unwrap();
 }
 

@@ -69,6 +69,7 @@ pub struct Segment {
 }
 
 pub mod access;
+pub mod export_link;
 pub mod privacy;
 pub mod recording;
 pub mod search;

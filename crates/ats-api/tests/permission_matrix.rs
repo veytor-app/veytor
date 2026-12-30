@@ -129,6 +129,12 @@ fn requirement(
         ("get", "/v1/countries/{country_code}/job-profile") => {
             (Nothing, "GET", "/v1/countries/BR/job-profile", None)
         }
+        ("get", "/v1/export-files/interview-recording/{token}") => (
+            Nothing,
+            "GET",
+            "/v1/export-files/interview-recording/unknown-token",
+            None,
+        ),
         ("get", "/v1/files/{token}") => (Nothing, "GET", "/v1/files/unknown-token", None),
         ("post", "/v1/auth/sessions") => (
             Nothing,

@@ -101,6 +101,7 @@ fn only_reviewed_operations_can_return_evaluation_content() {
     assert_eq!(content, expected_readers());
     let reviewed_non_json = BTreeSet::from([
         "get /v1/files/{token}".to_owned(),
+        "get /v1/export-files/interview-recording/{token}".to_owned(),
         // The calendar file of one booking holds the interview's times and links.
         "get /v1/scheduling/current/calendar.ics".to_owned(),
         // A recording is the interview media, with no scorecard evaluation attached.

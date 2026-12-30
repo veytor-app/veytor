@@ -5,6 +5,7 @@ use crate::ai::Clock;
 use crate::config::DatabaseSettings;
 use crate::country_packs::Purpose;
 use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::consents::ConsentAction;
 use crate::repo::{
     self,
@@ -90,7 +91,18 @@ async fn purge_through(
         .fetch_all(tx.conn())
         .await?;
     let mut keys = Vec::new();
+    let mut events = Vec::with_capacity(rows.len());
     for (interview, key) in rows {
+        events.push(NewAuditEntry {
+            business_unit_id: Some(candidate.business_unit_id),
+            actor: Actor::System,
+            subject: Subject::Candidate(candidate.candidate_id),
+            event: AuditEvent::InterviewPurged {
+                interview_id: crate::ids::InterviewId::from_uuid(interview),
+            },
+            trace_id: None,
+            occurred_at: candidate.at,
+        });
         let children = super::transcripts::remove_children(tx, unit, interview).await?;
         for key in children.into_iter().chain([key]).flatten() {
             keys.push(
@@ -106,6 +118,9 @@ async fn purge_through(
         .bind(cutoff)
         .execute(tx.conn())
         .await?;
+    if !events.is_empty() {
+        repo::audit_logs::append_all(tx, &events).await?;
+    }
     Ok(keys)
 }
 

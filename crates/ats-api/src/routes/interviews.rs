@@ -1,11 +1,14 @@
 //! Recorded interviews: transcripts, speaker roles, recordings and keyword search
 //! (interviews spec §7.2 and §7.3; ADR 0026).
 
+pub(crate) mod media;
+
 use crate::app::AppState;
 use crate::error::{ApiJson, FieldError};
 use crate::routes::team::{database_error, end_guarded};
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::ids::{ApplicationId, InterviewId, PipelineStageId, UserId};
+use ats_core::interviews::recording;
 use ats_core::interviews::{
     transcripts::{self, Access},
     webvtt,
@@ -13,7 +16,9 @@ use ats_core::interviews::{
 use ats_core::privacy::guard::ConsentError;
 use axum::Json;
 use axum::extract::{Path, Query, Request, State, rejection::QueryRejection};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
+use axum::response::Response;
 
 use crate::auth::{BusinessUnitScope, scope::StaffBusinessUnitScope};
 use crate::error::{ApiError, ProblemDetails};
@@ -487,7 +492,11 @@ pub struct TranscriptQuery {
     put, path = "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording", tag = "recorded-interviews",
     operation_id = "putInterviewRecording",
     params(("business_unit_id" = String, Path, format = "uuid"), ("interview_id" = String, Path, format = "uuid")),
-    request_body(content = RecordingBytes, content_type = "application/octet-stream"),
+    request_body(content(
+        (RecordingBytes = "video/mp4"),
+        (RecordingBytes = "video/webm"),
+        (RecordingBytes = "audio/webm"),
+    )),
     responses(
         (status = 200, description = "The interview.", body = Interview),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -502,13 +511,28 @@ pub struct TranscriptQuery {
     ),
 )]
 pub async fn put_interview_recording(
+    State(state): State<AppState>,
     StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    request: Request,
+) -> Result<Json<Interview>, ApiError> {
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = recording::reserve(&mut tx, access, id, &|| state.clock.now())
+        .await
+        .map_err(|error| interview_error(error, &state));
+    let pending = end_guarded(tx, result, state.lock_timeout).await?;
+    let file = media::upload(&state, &pending, request).await?;
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let result = async {
+        recording::attach(&mut tx, access, &pending, &file, &|| state.clock.now()).await?;
+        transcripts::get(&mut tx, access, id).await
+    }
+    .await
+    .map_err(|error| interview_error(error, &state));
+    let row = end_guarded(tx, result, state.lock_timeout).await?;
+    Ok(Json(detail(row)))
 }
 
 /// Delete the recording.
@@ -560,11 +584,67 @@ pub async fn delete_interview_recording(
     ),
 )]
 pub async fn get_interview_recording(
+    State(state): State<AppState>,
     StaffBusinessUnitScope(scope): StaffBusinessUnitScope,
     Path((_, raw)): Path<(String, String)>,
-) -> Result<StatusCode, ApiError> {
-    reach(&scope, UnitPermission::InterviewsFeedbackWrite)?;
-    path_id(&raw)?;
-    // Nothing is stored under this ID yet.
-    Err(ApiError::NotFound)
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let access = access(&scope)?;
+    let id = InterviewId::from_uuid(path_id(&raw)?);
+    let mut tx = scope.ctx.tenant_read_snapshot().await?;
+    let file = recording::for_staff(&mut tx, access, id, &|| state.clock.now())
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    tx.commit().await?;
+    media::play(&state, scope.ctx.organization_id, file, &headers).await
+}
+
+/// Play a candidate's recording from a completed portal export.
+#[utoipa::path(
+    get, path = "/v1/export-files/interview-recording/{token}", tag = "files",
+    operation_id = "downloadExportInterviewRecording",
+    params(("token" = String, Path, description = "The recording link from the portal export."),
+        ("Range" = Option<String>, Header, description = "One byte range.")),
+    responses(
+        (status = 200, description = "The whole recording.", body = RecordingBytes, content_type = "application/octet-stream"),
+        (status = 206, description = "Up to 8 MiB of the recording.", body = RecordingBytes, content_type = "application/octet-stream"),
+        (status = 404, description = "The link is invalid, expired or no longer available.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 416, description = "Range Not Satisfiable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Playback unavailable. Retry the request.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn download_export_interview_recording(
+    State(state): State<AppState>,
+    token: Result<Path<String>, axum::extract::rejection::PathRejection>,
+    headers: HeaderMap,
+) -> Response {
+    use axum::response::IntoResponse;
+    let result = async {
+        let Path(token) = token.map_err(|_| ApiError::NotFound)?;
+        let (org, file) = ats_core::interviews::export_link::resolve(
+            &state.pool,
+            &state.digest_keys,
+            &token,
+            &|| state.clock.now(),
+        )
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+        media::play(&state, org, file, &headers).await
+    }
+    .await;
+    let mut response = result.into_response();
+    response
+        .extensions_mut()
+        .insert(crate::error::FixedInstance(
+            "/v1/export-files/interview-recording/{token}",
+        ));
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        "no-store".parse().unwrap(),
+    );
+    response.headers_mut().insert(
+        axum::http::header::REFERRER_POLICY,
+        "no-referrer".parse().unwrap(),
+    );
+    response
 }
