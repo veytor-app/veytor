@@ -907,6 +907,13 @@ fn interview_source_guard_rejects_gateway_and_recording_bypasses() {
         for call in [
             "gateway.complete(input)",
             "gateway.complete_tracked(input)",
+            "gateway.meter_completion(ctx, request, id)",
+            "LlmGateway::meter_completion(&gateway, ctx, request, id)",
+            "objects.get(&key)",
+            "objects.head(&key)",
+            "ObjectStore::get(&objects, &key)",
+            "<Store as ObjectStore>::head(&objects, &key)",
+            "ObjectStore::get_range(&objects, &key, 0, 1)",
             "gateway.embed_for_candidate(input)",
             "gateway.embed(input)",
             "gateway.transcribe_for_candidate(input)",
