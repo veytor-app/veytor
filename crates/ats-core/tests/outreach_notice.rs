@@ -199,8 +199,15 @@ async fn import(
     pool: &sqlx::PgPool,
     slug: &str,
 ) -> (ats_core::ids::OrganizationId, ats_core::ids::CandidateId) {
+    import_at(pool, slug, Timestamp::now()).await
+}
+
+async fn import_at(
+    pool: &sqlx::PgPool,
+    slug: &str,
+    now: Timestamp,
+) -> (ats_core::ids::OrganizationId, ats_core::ids::CandidateId) {
     let (org, unit) = testing::create_organization(pool, slug).await;
-    let now = Timestamp::now();
     let user = UserId::new();
     let candidate =
         testing::insert_candidate(pool, org, unit, user, "Ada", "ada@example.org", now).await;
@@ -424,41 +431,14 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
             notice::Gate::NotGiven,
         ),
     ] {
-        let (org, candidate) = import(&pool, slug).await;
+        let created = Timestamp::now()
+            .checked_sub(jiff::SignedDuration::from_hours(26 * 24))
+            .unwrap();
+        let (org, candidate) = import_at(&pool, slug, created).await;
         let input = notice::Input {
             organization_id: org.as_uuid(),
             candidate_id: candidate.as_uuid(),
         };
-        let mut tx = testing::tenant_tx(&pool, org).await;
-        let unit = ats_core::ids::BusinessUnitId::from_uuid(
-            sqlx::query_scalar(
-                "SELECT business_unit_id FROM candidates WHERE organization_id=$1 AND id=$2",
-            )
-            .bind(org.as_uuid())
-            .bind(candidate.as_uuid())
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
-        );
-        let due = Timestamp::now()
-            .checked_add(jiff::SignedDuration::from_mins(30))
-            .unwrap();
-        sqlx::query("UPDATE candidate_sourcing_profiles SET privacy_notice_due_at=to_timestamp($3::float8/1000000)
-            WHERE organization_id=$1 AND candidate_id=$2")
-            .bind(org.as_uuid()).bind(candidate.as_uuid()).bind(due.as_microsecond()).execute(&pool).await.unwrap();
-        privacy_notice::put(
-            &mut tx,
-            unit,
-            candidate,
-            &NoticeState {
-                due_at: Some(due),
-                status: Some(NoticeStatus::Pending),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
         let payload = serde_json::to_value(input).unwrap();
         sqlx::query(
             "DELETE FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2",

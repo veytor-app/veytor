@@ -2347,9 +2347,10 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
         );
         let runs = world.runs(world.fixture.application_id).await;
         assert!(runs.iter().any(|r| r.status == "pending"));
-        let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM stage_automation_runs WHERE organization_id=$1 AND status='pending'")
-            .bind(world.org.as_uuid()).fetch_one(&world.pool).await.unwrap();
-        assert_eq!(attempts, 0);
+        let attempts = testing::system_scalar(&world.pool, &format!(
+            "SELECT attempts FROM stage_automation_runs WHERE organization_id='{}' AND status='pending'",world.org
+        )).await;
+        assert_eq!(attempts.as_deref(), Some("0"));
         let worker = notice::Backstop {
             pool: world.pool.clone(),
             clock: std::sync::Arc::new(ats_core::ai::ManualClock::new(Timestamp::now())),
