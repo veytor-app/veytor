@@ -1,5 +1,6 @@
 //! Turns and the expiry sweep against PostgreSQL (async screening spec §7.9; ADR 0018 A3, A7).
 
+mod common;
 mod screening_support;
 mod storage_support;
 
@@ -1249,14 +1250,44 @@ async fn both_exports_hide_transcription_until_staff_confirm_the_recipient() {
         .await;
     world.voice(4).await;
     let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let case = &common::CASES[0];
+    let provider = common::Harness::with_clock(
+        case,
+        vec![common::Fixture::load(case, "transcription_success")],
+        Default::default(),
+        ats_core::ai::ManualClock::new(common::start()).holding_every_sleep(),
+    )
+    .await;
+    let gateway = provider
+        .gateway
+        .with_authorization_pool(world.fixture.pool.clone());
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let audio = ats_core::messaging::audio::Settings {
+        store: Some(backend.store()),
+        channels: &channels,
+        gateway: Some(&gateway),
+        upload: Default::default(),
+    };
     assert!(
-        world
-            .run_voice(
-                backend.store(),
-                &Arc::new(ats_core::ai::FakeProvider::new())
-            )
-            .await
+        ats_core::messaging::turns::handle_audio(
+            &world.fixture.pool,
+            &world.services(),
+            LOCK,
+            world.job(0),
+            &audio
+        )
+        .await
+        .unwrap()
     );
+    assert_eq!(provider.mock.requests().len(), 1);
+    assert_eq!(
+        world
+            .fixture
+            .text("SELECT model FROM ai_scoring_audit_logs")
+            .await,
+        "whisper-1"
+    );
+    check_exports(&world, false).await;
     correct_phone(&world, "+15551239999").await;
     check_exports(&world, true).await;
     correct_phone(&world, PHONE).await;
