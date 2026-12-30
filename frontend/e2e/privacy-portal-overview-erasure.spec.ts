@@ -151,7 +151,12 @@ test.describe("Privacy portal overview and erasure", () => {
     });
     const latest = evaluation("2026-11-30T14:03:00Z");
     const older = evaluation("2026-10-30T14:03:00Z");
-    const oldest = evaluation("2026-09-30T14:03:00Z");
+    const oldest = {
+      id: randomUUID(),
+      occurred_at: "2026-09-30T14:03:00Z",
+      feature: "screening.transcription",
+      recipient_unverified: true,
+    };
     // The real overview of a new candidate holds nothing older, so there is no control.
     await expect(page.getByTestId("privacy-evaluations-empty")).toBeVisible();
     await expect(page.getByTestId("privacy-evaluations-older")).toHaveCount(0);
@@ -220,7 +225,9 @@ test.describe("Privacy portal overview and erasure", () => {
     await expect(button).toHaveCount(0);
     await expect(select).toBeFocused();
     await select.click();
-    await page.getByTestId(`review-evaluation-option-${oldest.id}`).click();
+    const option = page.getByTestId(`review-evaluation-option-${oldest.id}`);
+    await expect(option).toContainText(app.t("privacy.review.unverifiedRecipient"));
+    await option.click();
     await page.getByTestId("field-review-message").fill("Please review this evaluation.");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     // The evaluation exists only in this test's answers, so the request is read here and not sent on.
