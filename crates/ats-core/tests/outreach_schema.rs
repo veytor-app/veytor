@@ -1,6 +1,70 @@
 use ats_core::{db, testing::TestDatabase};
 
 #[tokio::test]
+async fn outreach_stops_survive_contact_changes_and_deduplicate_only_keyword_replays() {
+    use ats_core::{ids::UserId, testing};
+
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "outreach-stops").await;
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        UserId::new(),
+        "Ada Example",
+        "ada@example.org",
+        jiff::Timestamp::now(),
+    )
+    .await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO outreach_candidate_opt_outs (organization_id, business_unit_id, candidate_id, source)
+             VALUES ('{org}', '{unit}', '{candidate}', 'keyword')"
+        ),
+    )
+    .await;
+    for _ in 0..2 {
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "INSERT INTO outreach_opt_outs (organization_id, address_kind, address_hash, source, provider_message_hash)
+                 VALUES ('{org}', 'phone', decode(repeat('aa', 32), 'hex'), 'keyword', decode(repeat('bb', 32), 'hex')),
+                        ('{org}', 'email', decode(repeat('cc', 32), 'hex'), 'link', NULL)
+                 ON CONFLICT DO NOTHING"
+            ),
+        )
+        .await;
+    }
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET email = 'new@example.org'
+             WHERE organization_id = '{org}' AND business_unit_id = '{unit}' AND id = '{candidate}'"
+        ),
+    )
+    .await;
+    assert_eq!(testing::count_rows(&mut tx, "outreach_opt_outs").await, 3);
+    assert_eq!(
+        testing::count_rows(&mut tx, "outreach_candidate_opt_outs").await,
+        1
+    );
+    tx.commit().await.unwrap();
+
+    let (other, _) = testing::create_organization(&pool, "other-stops").await;
+    let mut tx = testing::tenant_tx(&pool, other).await;
+    assert_eq!(testing::count_rows(&mut tx, "outreach_opt_outs").await, 0);
+    assert_eq!(
+        testing::count_rows(&mut tx, "outreach_candidate_opt_outs").await,
+        0
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn outreach_whatsapp_steps_require_a_readable_template() {
     use serde_json::json;
 
@@ -45,7 +109,8 @@ async fn outreach_tables_force_tenant_isolation() {
            AND c.relrowsecurity AND c.relforcerowsecurity
            AND p.polname = 'tenant_isolation'
            AND c.relname IN ('candidate_sourcing_profiles', 'job_prospects',
-                             'outreach_sequences', 'outreach_link_key_revocations', 'outreach_enrollments', 'outreach_messages')
+                             'outreach_sequences', 'outreach_link_key_revocations', 'outreach_enrollments',
+                             'outreach_messages', 'outreach_opt_outs', 'outreach_candidate_opt_outs')
          ORDER BY c.relname",
     )
     .fetch_all(&pool)
@@ -56,9 +121,11 @@ async fn outreach_tables_force_tenant_isolation() {
         [
             "candidate_sourcing_profiles",
             "job_prospects",
+            "outreach_candidate_opt_outs",
             "outreach_enrollments",
             "outreach_link_key_revocations",
             "outreach_messages",
+            "outreach_opt_outs",
             "outreach_sequences",
         ]
     );

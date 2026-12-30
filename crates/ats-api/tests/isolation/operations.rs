@@ -4125,6 +4125,8 @@ fn check(seed: u64, cases: u32) {
         "outreach_link_key_revocations",
         "outreach_enrollments",
         "outreach_messages",
+        "outreach_opt_outs",
+        "outreach_candidate_opt_outs",
         "ai_audit_chain_heads",
         "ai_audit_payloads",
         "ai_scoring_audit_logs",
