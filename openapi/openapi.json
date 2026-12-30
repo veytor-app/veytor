@@ -6773,7 +6773,7 @@
         "properties": {
           "citations": {
             "items": {
-              "$ref": "#/components/schemas/Citation"
+              "$ref": "#/components/schemas/InterviewCitation"
             },
             "type": "array"
           },
@@ -7539,6 +7539,32 @@
         ],
         "type": "object"
       },
+      "ExportInterviewSynthesis": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "description": "Omitted when the reader cannot see the draft. Null when it has no items yet.",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -7714,6 +7740,16 @@
           "status": {
             "$ref": "#/components/schemas/InterviewStatus"
           },
+          "synthesis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportInterviewSynthesis"
+              }
+            ]
+          },
           "transcript": {
             "items": {
               "$ref": "#/components/schemas/Segment"
@@ -7732,7 +7768,8 @@
           "completed_at",
           "transcript",
           "recording",
-          "attempts"
+          "attempts",
+          "synthesis"
         ],
         "type": "object"
       },
@@ -10457,6 +10494,35 @@
         "required": [
           "id",
           "full_name"
+        ],
+        "type": "object"
+      },
+      "InterviewCitation": {
+        "properties": {
+          "end_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "segment_id": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_ms",
+          "end_ms",
+          "quote"
         ],
         "type": "object"
       },

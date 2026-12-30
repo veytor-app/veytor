@@ -922,6 +922,16 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         let data = testing::system_scalar(&pool, sql).await.unwrap();
         assert!(!data.contains("Canary923"));
     }
+    let payload = testing::system_scalar(&pool, "SELECT outcome FROM ai_audit_payloads")
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&payload).unwrap(),
+        serde_json::json!({
+            "items":[{"attribute_id":attribute,"suggested_rating":"yes","evidence":[{"polarity":"supporting",
+            "citations":[{"segment_id":1,"start_ms":0,"end_ms":1000}]}]}],"dropped_items":3,"truncated":false
+        })
+    );
     let mut forbidden = answer.clone();
     forbidden["attributes"][0]["tone"] = serde_json::json!("calm");
     assert!(synthesis::validate(&[attribute], &[], &forbidden).is_err());
@@ -961,6 +971,65 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         started: started.clone(),
         release: release.clone(),
     });
+    let (result, ()) = tokio::join!(
+        synthesis::run(&pool, &gateway, clock.as_ref(), input(next)),
+        async {
+            started.notified().await;
+            clock.set(now + jiff::Span::new().seconds(30));
+            synthesis::run(&pool, &gateway, clock.as_ref(), input(next))
+                .await
+                .unwrap();
+            assert_eq!(fake.requests().len(), 2);
+            let mut tx = testing::tenant_tx(&pool, org).await;
+            assert_eq!(
+                synthesis::request(&mut tx, access, id, &|| now)
+                    .await
+                    .unwrap(),
+                next
+            );
+            tx.commit().await.unwrap();
+            let task = testing::system_scalar(&pool, "SELECT input::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize' AND delay = interval '15 minutes' ORDER BY created_at DESC LIMIT 1").await.unwrap();
+            assert!(task.contains(&next.to_string()));
+            clock.set(now + jiff::Span::new().minutes(15));
+            synthesis::run(&pool, &gateway, clock.as_ref(), input(next))
+                .await
+                .unwrap();
+            let mut tx = testing::tenant_tx(&pool, org).await;
+            let expired = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
+            assert!(matches!(expired.status, SynthesisStatus::Failed));
+            assert!(expired.items.is_none());
+            tx.commit().await.unwrap();
+            release.notify_one();
+        }
+    );
+    result.unwrap();
+    assert_eq!(fake.requests().len(), 2);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let retry = synthesis::request(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    assert_ne!(retry, next);
+    tx.commit().await.unwrap();
+    synthesis::run(&pool, &gateway, clock.as_ref(), input(next))
+        .await
+        .unwrap();
+    fake.script(FakeStep::Respond(answer.to_string()));
+    synthesis::run(&pool, &gateway, clock.as_ref(), input(retry))
+        .await
+        .unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
+    assert_eq!(draft.id, retry);
+    assert!(matches!(draft.status, SynthesisStatus::Completed));
+    let next = synthesis::request(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fake.script(FakeStep::Gated {
+        output: answer.to_string(),
+        started: started.clone(),
+        release: release.clone(),
+    });
     let (result, corrected) = tokio::join!(
         synthesis::run(&pool, &gateway, clock.as_ref(), input(next)),
         async {
@@ -982,7 +1051,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
     assert_eq!(
         fake.requests().len(),
-        2,
+        4,
         "one dispatch per draft before withdrawal"
     );
     assert_eq!(draft.id, corrected);
@@ -1011,16 +1080,16 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
                 )
                 .await;
             }
-            clock.set(now + jiff::Span::new().seconds(3));
+            clock.set(now + jiff::Span::new().minutes(15).seconds(3));
             release.notify_one();
         }
     );
     result.unwrap();
-    assert_eq!(fake.requests().len(), 3, "one dispatch during withdrawal");
+    assert_eq!(fake.requests().len(), 5, "one dispatch during withdrawal");
     synthesis::run(&pool, &gateway, clock.as_ref(), input(corrected))
         .await
         .unwrap();
-    assert_eq!(fake.requests().len(), 3);
+    assert_eq!(fake.requests().len(), 5);
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert!(matches!(
         synthesis::read(&mut tx, access, id).await,
@@ -1034,6 +1103,6 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         testing::system_scalar(&pool, "SELECT count(*)::text FROM ai_scoring_audit_logs")
             .await
             .as_deref(),
-        Some("1")
+        Some("2")
     );
 }

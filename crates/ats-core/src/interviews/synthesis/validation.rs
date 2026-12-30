@@ -20,7 +20,7 @@ pub struct Item {
 pub struct Evidence {
     pub statement: String,
     pub polarity: Polarity,
-    pub citations: Vec<Citation>,
+    pub citations: Vec<InterviewCitation>,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -31,7 +31,7 @@ pub enum Polarity {
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
-pub struct Citation {
+pub struct InterviewCitation {
     pub segment_id: u32,
     pub start_ms: u32,
     pub end_ms: u32,
@@ -91,11 +91,11 @@ fn exact<'a>(text: &'a str, quote: &str) -> Option<&'a str> {
     Some(&text[offsets[index]..=offsets[index + wanted.len() - 1]])
 }
 
-fn cite(segments: &HashMap<u32, &Segment>, reference: Reference) -> Option<Citation> {
+fn cite(segments: &HashMap<u32, &Segment>, reference: Reference) -> Option<InterviewCitation> {
     let id = u32::try_from(reference.segment_id).ok()?;
     let segment = segments.get(&id)?;
     let quote = exact(&segment.text, &reference.quote)?;
-    Some(Citation {
+    Some(InterviewCitation {
         segment_id: id,
         start_ms: segment.start_ms,
         end_ms: segment.end_ms,

@@ -7252,7 +7252,7 @@ export interface components {
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
         Evidence: {
-            citations: components["schemas"]["Citation"][];
+            citations: components["schemas"]["InterviewCitation"][];
             polarity: components["schemas"]["Polarity"];
             statement: string;
         };
@@ -7474,6 +7474,13 @@ export interface components {
             /** @description Only in a portal export. Available for an hour after completion. */
             url?: string | null;
         };
+        ExportInterviewSynthesis: {
+            /** Format: uuid */
+            id: string;
+            /** @description Omitted when the reader cannot see the draft. Null when it has no items yet. */
+            items?: components["schemas"]["Item"][] | null;
+            status: components["schemas"]["SynthesisStatus"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -7531,6 +7538,7 @@ export interface components {
             kind: components["schemas"]["InterviewKind"];
             recording: null | components["schemas"]["ExportInterviewRecording"];
             status: components["schemas"]["InterviewStatus"];
+            synthesis: null | components["schemas"]["ExportInterviewSynthesis"];
             transcript: components["schemas"]["Segment"][] | null;
         };
         ExportRediscoverySuggestion: {
@@ -8326,6 +8334,15 @@ export interface components {
             full_name: string | null;
             /** Format: uuid */
             id: string;
+        };
+        InterviewCitation: {
+            /** Format: int32 */
+            end_ms: number;
+            quote: string;
+            /** Format: int32 */
+            segment_id: number;
+            /** Format: int32 */
+            start_ms: number;
         };
         InterviewJob: {
             /** Format: uuid */
