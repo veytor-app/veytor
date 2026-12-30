@@ -1,5 +1,8 @@
 //! Recorded interviews, using the production consent guard and transcript index.
 
+#[path = "interviews/interview_scorecard_fixture.rs"]
+mod interview_scorecard_fixture;
+
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::{NoticeLocale, Purpose};
 use ats_core::ids::OrganizationId;
@@ -321,20 +324,7 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         }))
     ));
     tx.rollback().await.unwrap();
-    let mut watched = vec![
-        "applications".into(),
-        "stage_transitions".into(),
-        "application_fit_evaluations".into(),
-    ];
-    watched.extend(
-        ats_core::privacy::registry::PROVIDERS
-            .iter()
-            .flat_map(|provider| provider.tables())
-            .filter(|table| table.starts_with("scorecard_"))
-            .map(|table| table.to_string()),
-    );
-    assert!(watched.len() > 3);
-    let unchanged = testing::TenantDigest::for_tables(watched);
+    let unchanged = interview_scorecard_fixture::decision_digest();
     let before = unchanged.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(testing::count_rows(&mut tx, "interviews").await, 0);
@@ -438,38 +428,8 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
         transcripts::create(&mut tx, panelist, &upload, &|| now).await,
         Err(Error::Forbidden)
     ));
-    use ats_core::jobs::{self, JobStatus, drafts::AttributeInput};
-    use ats_core::repo::candidates::CreatedBy;
-    use ats_core::scorecards::{PanelChange, panel, templates};
     tx.rollback().await.unwrap();
-    jobs::testing::set_job_status(&pool, job, JobStatus::Open, now).await;
-    let mut tx = testing::tenant_tx(&pool, org).await;
-    templates::put(
-        &mut tx,
-        access.unit,
-        job,
-        upload.stage,
-        vec![AttributeInput {
-            id: Some(uuid::Uuid::new_v4()),
-            name: "Communication".into(),
-            description: String::new(),
-            criterion_id: None,
-        }],
-        now,
-    )
-    .await
-    .unwrap();
-    let change = |user_ids| PanelChange {
-        application: upload.application,
-        stage: upload.stage,
-        user_ids,
-        requested_by: CreatedBy::User(access.user),
-        at: now,
-        trace_id: None,
-    };
-    panel::set(&mut tx, access.unit, change(vec![access.user]))
-        .await
-        .unwrap();
+    let mut tx = interview_scorecard_fixture::request(&pool, org, job, access, &upload, now).await;
     let id = transcripts::create(&mut tx, panelist, &upload, &|| now)
         .await
         .unwrap();
@@ -482,9 +442,7 @@ async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
         .unwrap();
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
-    panel::set(&mut tx, access.unit, change(Vec::new()))
-        .await
-        .unwrap();
+    interview_scorecard_fixture::remove(&mut tx, access, &upload, now).await;
     tx.commit().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert!(matches!(
