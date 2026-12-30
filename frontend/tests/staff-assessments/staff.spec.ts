@@ -398,7 +398,7 @@ test("the section and send dialog fit the drawer at each viewport", async ({ pag
     await page.getByRole("option", { name: "Technical" }).click();
     await page.getByTestId("assessment-passing").fill("80");
     await expect(page.getByTestId("assessment-target")).toBeVisible();
-    await page.screenshot({ path: info.outputPath(`send-${width}.png`) });
+    await page.screenshot({ animations: "disabled", path: info.outputPath(`send-${width}.png`) });
     expect(await page.getByRole("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.getByTestId("assessment-back").click();
   }
