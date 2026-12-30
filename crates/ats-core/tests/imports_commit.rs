@@ -100,6 +100,7 @@ impl World {
         .await;
         let now = at("2026-03-01T09:00:00Z");
         let settings = CommitSettings {
+            screening_hash_key: None,
             keys: testing::digest_keys(),
             clock: Arc::new(ManualClock::new(now)),
             lock_timeout: Duration::from_secs(20),

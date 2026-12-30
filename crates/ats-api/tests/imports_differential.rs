@@ -484,6 +484,7 @@ impl Side {
         assert_eq!(requested, Requested::Started);
         tx.commit().await.unwrap();
         let settings = CommitSettings {
+            screening_hash_key: None,
             keys: testing::digest_keys(),
             clock: app.clock.clone() as Arc<dyn Clock>,
             lock_timeout: Duration::from_secs(20),

@@ -819,15 +819,66 @@ pub async fn lock_addresses(
     email: Option<&str>,
     phone: Option<&str>,
 ) -> Result<(), DbError> {
+    lock_address_set(tx, key, [(email, phone)]).await
+}
+
+/// The caller holds the candidate and any proof-number locks. Include historical
+/// destinations because erasure also scrubs the snapshots of ended enrollments.
+pub async fn lock_lifecycle<'a>(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    key: Option<&crate::messaging::hash_key::HashKey>,
+    current: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
+) -> Result<(), DbError> {
+    let org = tx.organization_id().as_uuid();
+    if let Some(key) = key {
+        let snapshots = sqlx::query_as::<_, (Option<String>, Option<String>)>(&tenant_sql(
+            "SELECT DISTINCT email_address, phone_address FROM outreach_enrollments
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
+        ))
+        .bind(org)
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .fetch_all(tx.conn())
+        .await?;
+        let addresses = snapshots
+            .iter()
+            .map(|(email, phone)| (email.as_deref(), phone.as_deref()));
+        lock_address_set(tx, key, current.into_iter().chain(addresses)).await?;
+    }
+    for query in [
+        "SELECT id FROM outreach_enrollments WHERE /*tenant*/organization_id = $1
+         AND business_unit_id = $2 AND candidate_id = $3 ORDER BY id FOR UPDATE",
+        "SELECT id FROM outreach_messages WHERE /*tenant*/organization_id = $1
+         AND business_unit_id = $2 AND candidate_id = $3 ORDER BY id FOR UPDATE",
+    ] {
+        sqlx::query(&tenant_sql(query))
+            .bind(org)
+            .bind(unit.as_uuid())
+            .bind(candidate.as_uuid())
+            .execute(tx.conn())
+            .await?;
+    }
+    Ok(())
+}
+
+async fn lock_address_set<'a>(
+    tx: &mut TenantTx,
+    key: &crate::messaging::hash_key::HashKey,
+    addresses: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
+) -> Result<(), DbError> {
     use crate::messaging::ChannelKind;
     let organization = tx.organization_id();
-    let mut digests = Vec::with_capacity(3);
-    if let Some(email) = email {
-        digests.push(key.address_digest(organization, ChannelKind::Email, email));
-    }
-    if let Some(phone) = phone {
-        for channel in [ChannelKind::Whatsapp, ChannelKind::Sms] {
-            digests.push(key.address_digest(organization, channel, phone));
+    let mut digests = Vec::new();
+    for (email, phone) in addresses {
+        if let Some(email) = email {
+            digests.push(key.address_digest(organization, ChannelKind::Email, email));
+        }
+        if let Some(phone) = phone {
+            for channel in [ChannelKind::Whatsapp, ChannelKind::Sms] {
+                digests.push(key.address_digest(organization, channel, phone));
+            }
         }
     }
     super::messaging_sessions::lock_addresses(tx, &digests).await
