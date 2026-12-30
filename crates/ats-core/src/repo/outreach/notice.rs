@@ -368,6 +368,17 @@ pub async fn bounce(
     original: &str,
     recipient: &str,
 ) -> Result<(), DbError> {
+    bounce_at(pool, keys, hash, original, recipient, Timestamp::now()).await
+}
+
+pub async fn bounce_at(
+    pool: &sqlx::PgPool,
+    keys: &LinkKeys,
+    hash: &HashKey,
+    original: &str,
+    recipient: &str,
+    now: Timestamp,
+) -> Result<(), DbError> {
     let Some((id, key)) = crate::outreach::inbound_email::verify_notice_id(keys, original) else {
         return Ok(());
     };
@@ -403,7 +414,11 @@ pub async fn bounce(
         key: key.into(),
         hash: hash.address_digest(org, ChannelKind::Email, &email),
     };
-    reject_recipient(&mut tx, &send).await?;
+    if reject_recipient(&mut tx, &send).await? {
+        // A signed bounce reopens the original fallback window. A waiting stage can
+        // advance it independently, even when the original attempt was already early.
+        reschedule(&mut tx, send.candidate, now).await?;
+    }
     tx.commit().await
 }
 
@@ -442,7 +457,6 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
         },
     )
     .await?;
-    expedite(tx, send.candidate).await?;
     Ok(true)
 }
 
@@ -679,6 +693,7 @@ impl Backstop {
             })
         ) {
             if reject_recipient(&mut tx, &send).await? {
+                expedite_at(&mut tx, candidate, self.clock.now()).await?;
                 return self.fallback(tx, candidate).await;
             }
             return Ok(());

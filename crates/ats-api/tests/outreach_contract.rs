@@ -972,6 +972,16 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
             FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2 ORDER BY created_at")
             .bind(QUEUE).bind(serde_json::to_value(input).unwrap()).fetch_all(&app.pool).await.unwrap()
     };
+    let dismiss = format!(
+        "{root}/prospects/{}/dismiss",
+        first["prospect"]["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        call(&app.router, "POST", &dismiss, &opened.owner, None)
+            .await
+            .status,
+        200
+    );
     let original = tasks().await;
     assert_eq!(original.len(), 1);
     import["email"] = json!("ada@example.org");
@@ -1045,6 +1055,32 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     .await;
     assert_eq!(edited.status, 200, "{}", edited.text);
     assert!(read().await["privacy_notice_given_at"].is_null());
+    use ats_core::{ids::CandidateId, pipeline::automations};
+    let stage_input = Box::pin(stage_for_candidate(
+        &app,
+        &opened,
+        CandidateId::from_uuid(input.candidate_id),
+    ))
+    .await;
+    let stage_sender = RecordingEmailSender::new();
+    let keys = testing::digest_keys();
+    let delivery = automations::Delivery {
+        keys: &keys,
+        sender: Some(&stage_sender),
+        clock: worker_clock.as_ref(),
+        public_origin: Some(common::ORIGIN),
+        lock_timeout: std::time::Duration::from_secs(1),
+        send_deadline: std::time::Duration::from_secs(5),
+        monotonic: &std::time::Instant::now,
+    };
+    Box::pin(automations::run_transition(
+        &app.pool,
+        &delivery,
+        stage_input,
+    ))
+    .await
+    .unwrap();
+    assert!(stage_sender.sent().is_empty());
     worker.deliver(input).await.unwrap();
     assert_ne!(
         read().await["privacy_notice_address_hash"],
@@ -1055,70 +1091,7 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     assert_eq!(sent[0].email.to()[0].address(), "ada@example.org");
     assert_eq!(sent[1].email.to()[0].address(), "new@example.org");
 
-    for staff in [true, false] {
-        let tenant = open_job(
-            &app,
-            if staff {
-                "staff-replacement"
-            } else {
-                "import-replacement"
-            },
-        )
-        .await;
-        let root = format!("/v1/business-units/{}", tenant.unit);
-        let uri = format!("{root}/crm/import-profile");
-        let mut draft = json!({"job_id":tenant.job,"full_name":"Ada","linkedin_url":"https://www.linkedin.com/in/ada-example"});
-        let created = call(
-            &app.router,
-            "POST",
-            &uri,
-            &tenant.owner,
-            Some(draft.clone()),
-        )
-        .await;
-        assert_eq!(created.status, 201, "{}", created.text);
-        let candidate = created.json()["candidate_id"].as_str().unwrap().to_string();
-        let input = Input {
-            organization_id: tenant.organization.as_uuid(),
-            candidate_id: candidate.parse().unwrap(),
-        };
-        let path = format!("{root}/candidates/{candidate}");
-        worker.deliver(input).await.unwrap();
-        let get = || async {
-            call(&app.router, "GET", &path, &tenant.owner, None)
-                .await
-                .json()
-        };
-        let failed = get().await;
-        assert_eq!(failed["privacy_notice"]["outcome"], "no_address");
-        let due = failed["privacy_notice"]["due_at"].clone();
-        let replacement = if staff {
-            call(
-                &app.router,
-                "PATCH",
-                &path,
-                &tenant.owner,
-                Some(json!({"email":"recovered@example.org"})),
-            )
-            .await
-        } else {
-            draft["email"] = json!("recovered@example.org");
-            call(&app.router, "POST", &uri, &tenant.owner, Some(draft)).await
-        };
-        assert_eq!(replacement.status, 200, "{}", replacement.text);
-        let pending = get().await;
-        assert_eq!(pending["privacy_notice"]["status"], "pending");
-        assert_eq!(pending["privacy_notice"]["due_at"], due);
-        let before = sender.sent().len();
-        worker.deliver(input).await.unwrap();
-        worker.deliver(input).await.unwrap();
-        assert_eq!(sender.sent().len(), before + 1);
-        assert_eq!(
-            sender.sent().last().unwrap().email.to()[0].address(),
-            "recovered@example.org"
-        );
-        assert_eq!(get().await["privacy_notice"]["status"], "sent");
-    }
+    Box::pin(check_replacement_tasks(&app, &worker)).await;
 
     let other = open_job(&app, "other-tenant").await;
     let other_uri = format!("/v1/business-units/{}/crm/import-profile", other.unit);
@@ -1167,6 +1140,40 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     let bounce = json!({"type":"bounce","original_message_id":sent[1].message_id,"recipient":"new@example.org","permanent":true});
     let message = json!({"type":"message","recipients":["inbound@example.org"],"from":"new@example.org","subject":"reply","text":"hello","message_id":"reply@example.org","in_reply_to":sent[1].message_id});
     let before = read().await;
+    let raw = bounce.to_string();
+    let empty = testing::relay_signature("", raw.as_bytes());
+    let mut refusal = None;
+    let before_tasks = tasks().await;
+    for disabled in [None, Some("")] {
+        let mut state = ats_api::app::AppState::new(app.pool.clone(), testing::digest_keys());
+        state.outreach_keys = worker.links.clone();
+        state.screening_hash_key = worker.hash.clone();
+        state.outreach_inbound =
+            ats_core::outreach::inbound_email::GenericJson::from_lookup(&|_| {
+                disabled.map(str::to_owned)
+            })
+            .unwrap();
+        let disabled_router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+        for signature in [Some(empty.as_str()), None, Some("sha256=bad")] {
+            let mut request = axum::http::Request::post("/v1/webhooks/email/inbound/generic_json");
+            if let Some(signature) = signature {
+                request = request.header("X-Veytor-Signature", signature);
+            }
+            let result = common::send(
+                &disabled_router,
+                request.body(axum::body::Body::from(raw.clone())).unwrap(),
+            )
+            .await;
+            assert_eq!(result.status, 401);
+            assert_eq!(
+                refusal.get_or_insert_with(|| result.text.clone()),
+                &result.text
+            );
+            assert_eq!(read().await, before);
+            assert_eq!(other_read().await, other_marker);
+            assert_eq!(tasks().await, before_tasks);
+        }
+    }
     for (event, signed, status) in [
         (bounce.clone(), false, 401),
         (message, true, 200),
@@ -1191,6 +1198,257 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
             assert_eq!(read().await, before);
         }
         assert_eq!(other_read().await, other_marker);
+        if event["type"] == "message" {
+            Box::pin(automations::run_transition(
+                &app.pool,
+                &delivery,
+                stage_input,
+            ))
+            .await
+            .unwrap();
+            let delivered = stage_sender.sent();
+            assert_eq!(delivered.len(), 1);
+            assert_eq!(delivered[0].email.to()[0].address(), "new@example.org");
+        }
+    }
+}
+
+async fn stage_for_candidate(
+    app: &AuthApp,
+    opened: &fast_apply::Opened,
+    candidate: ats_core::ids::CandidateId,
+) -> ats_core::pipeline::automations::StageEntryInput {
+    use ats_core::{
+        ids::{ApplicationId, JobId, PipelineStageId},
+        pipeline::{applications, automations, stages},
+        repo::{self, candidates::CreatedBy},
+        testing,
+    };
+    let actor = testing::insert_user(
+        &app.pool,
+        opened.organization,
+        "stage@example.org",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let fixture = testing::pipeline::insert_application(
+        &app.pool,
+        opened.organization,
+        opened.unit,
+        candidate,
+        actor,
+        common::start_time(),
+    )
+    .await;
+    let queue = testing::pipeline::stage_entry_queue(&app.pool).await;
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    let stage = PipelineStageId::from_uuid(fixture.interview_stage_id);
+    let job = JobId::from_uuid(fixture.job_id);
+    stages::update(
+        &mut tx,
+        opened.unit,
+        job,
+        stage,
+        stages::StagePatch {
+            name: None,
+            after_stage_id: None,
+            expected_entry_automations: None,
+            entry_automations: Some(vec![stages::Automation::SendCandidateEmail {
+                id: uuid::Uuid::new_v4(),
+                subject: "Welcome".into(),
+                body: "Hello".into(),
+            }]),
+        },
+        common::start_time(),
+    )
+    .await
+    .unwrap();
+    applications::move_stage(
+        &mut tx,
+        opened.unit,
+        applications::Move {
+            job: None,
+            to_stage: stage,
+            items: vec![applications::MoveItem {
+                application: ApplicationId::from_uuid(fixture.application_id),
+                from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
+                expected_revision: 0,
+            }],
+            moved_by: CreatedBy::User(actor),
+            trace_id: None,
+            at: common::start_time(),
+            candidate_message_provenance: None,
+        },
+        &queue,
+    )
+    .await
+    .unwrap();
+    let transition = repo::applications::history(&mut tx, opened.unit, job, fixture.application_id)
+        .await
+        .unwrap()[0]
+        .id;
+    tx.commit().await.unwrap();
+    automations::StageEntryInput {
+        organization_id: opened.organization.as_uuid(),
+        transition_id: transition.as_uuid(),
+    }
+}
+
+async fn check_replacement_tasks(
+    app: &AuthApp,
+    worker: &ats_core::repo::outreach::notice::Backstop,
+) {
+    use ats_core::{
+        ids::CandidateId,
+        repo::{
+            self,
+            outreach::notice::{Input, QUEUE},
+        },
+        testing,
+    };
+    use std::sync::Arc;
+    let mailpit = testing::mailpit::Mailpit::from_env();
+    let smtp = Arc::new(
+        ats_core::email::SmtpSender::new(
+            &mailpit.smtp_settings(),
+            ats_core::email::Mailbox::new("notices@example.org").unwrap(),
+        )
+        .unwrap(),
+    );
+    for staff in [true, false] {
+        let tenant = open_job(
+            app,
+            if staff {
+                "staff-replacement"
+            } else {
+                "import-replacement"
+            },
+        )
+        .await;
+        let root = format!("/v1/business-units/{}", tenant.unit);
+        let uri = format!("{root}/crm/import-profile");
+        let mut draft = json!({"job_id":tenant.job,"full_name":"Ada","linkedin_url":"https://www.linkedin.com/in/ada-example"});
+        let created = call(
+            &app.router,
+            "POST",
+            &uri,
+            &tenant.owner,
+            Some(draft.clone()),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let candidate = created.json()["candidate_id"].as_str().unwrap().to_string();
+        let input = Input {
+            organization_id: tenant.organization.as_uuid(),
+            candidate_id: candidate.parse().unwrap(),
+        };
+        let path = format!("{root}/candidates/{candidate}");
+        // Consume the original task as the queue would before invoking the worker.
+        let original = sqlx::query_scalar::<_, Value>(
+            "DELETE FROM underway.task WHERE task_queue_name=$1 AND input->'step_input'=$2
+             AND state='pending' RETURNING input->'step_input'",
+        )
+        .bind(QUEUE)
+        .bind(serde_json::to_value(input).unwrap())
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        worker
+            .deliver(serde_json::from_value(original).unwrap())
+            .await
+            .unwrap();
+
+        let get = || async {
+            call(&app.router, "GET", &path, &tenant.owner, None)
+                .await
+                .json()
+        };
+        let failed = get().await;
+        assert_eq!(failed["privacy_notice"]["outcome"], "no_address");
+        let due = failed["privacy_notice"]["due_at"].clone();
+        let queued = || async {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT input->'step_input' FROM underway.task
+                WHERE task_queue_name=$1 AND input->'step_input'=$2 AND state='pending'
+                AND created_at+delay<=clock_timestamp()",
+            )
+            .bind(QUEUE)
+            .bind(serde_json::to_value(input).unwrap())
+            .fetch_all(&app.pool)
+            .await
+            .unwrap()
+        };
+        assert!(queued().await.is_empty());
+        let profile = || async {
+            let mut tx = testing::tenant_tx(&app.pool, tenant.organization).await;
+            let profile = repo::outreach::profile(
+                &mut tx,
+                tenant.unit,
+                CandidateId::from_uuid(input.candidate_id),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            tx.commit().await.unwrap();
+            profile
+        };
+        let original_due = profile().await.due_at.unwrap().as_microsecond();
+        let replacement = if staff {
+            call(
+                &app.router,
+                "PATCH",
+                &path,
+                &tenant.owner,
+                Some(json!({"email":"recovered@example.org"})),
+            )
+            .await
+        } else {
+            draft["email"] = json!("recovered@example.org");
+            call(&app.router, "POST", &uri, &tenant.owner, Some(draft)).await
+        };
+        assert_eq!(replacement.status, 200, "{}", replacement.text);
+        let pending = get().await;
+        assert_eq!(pending["privacy_notice"]["status"], "pending");
+        assert_eq!(pending["privacy_notice"]["due_at"], due);
+        assert_eq!(
+            profile().await.due_at.unwrap().as_microsecond(),
+            original_due
+        );
+        assert_eq!(
+            original_due,
+            due.as_str()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_microsecond()
+        );
+        let tasks = queued().await;
+        assert_eq!(tasks.len(), 1);
+        let queued_input: Input = serde_json::from_value(tasks[0].clone()).unwrap();
+        let mut delivery = worker.clone();
+        delivery.email.as_mut().unwrap().sender = smtp.clone();
+        delivery.deliver(queued_input).await.unwrap();
+        let id = testing::system_scalar(&app.pool, &format!(
+            "SELECT privacy_notice_backstop->>'send_id' FROM candidate_sourcing_profiles WHERE organization_id='{}' AND candidate_id='{candidate}'",
+            tenant.organization
+        )).await.unwrap();
+        let id = ats_core::outreach::inbound_email::notice_id(
+            &worker.links.as_ref().unwrap().current,
+            id.parse().unwrap(),
+            "example.org",
+        );
+        let received = mailpit
+            .find_by_message_id(&id, std::time::Duration::from_secs(10))
+            .await;
+        assert_eq!(received.to[0].address, "recovered@example.org");
+        assert!(received.header("List-Unsubscribe").is_empty());
+        let marker = profile().await;
+        assert_eq!(marker.via.as_deref(), Some("notice_email"));
+        assert_eq!(marker.address_kind.as_deref(), Some("email"));
+        delivery.deliver(queued_input).await.unwrap();
+        assert_eq!(profile().await.given_at, marker.given_at);
+        assert_eq!(get().await["privacy_notice"]["status"], "sent");
     }
 }
 
