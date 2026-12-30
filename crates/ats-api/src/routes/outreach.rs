@@ -1678,11 +1678,14 @@ pub async fn enrollment_check(
     request_body = EnrollRequest,
     responses(
         (status = 201, description = "Enroll a prospect. Requires outreach.manage, candidates.pii.read and a user session.", body = OutreachEnrollment),
+        (status = 400, description = "Malformed JSON.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 404, description = "Resource not found.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 409, description = "outreach-recipient-unavailable, outreach-enrollment-active, outreach-sequence-state, job-state-conflict or outreach-sending-disabled.", body = EnrollmentConflict, content_type = "application/problem+json"),
         (status = 410, description = "candidate-anonymized.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 413, description = "Payload too large.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 415, description = "Unsupported media type.", body = ProblemDetails, content_type = "application/problem+json"),
         (status = 422, description = "outreach-missing-fact or validation-failed.", body = EnrollmentMissingFacts, content_type = "application/problem+json"),
         (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
     )
