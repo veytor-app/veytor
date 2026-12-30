@@ -168,26 +168,60 @@ test("source prospects, explain substitutions and activate a sequence", async ({
     const givenOn = await date.inputValue();
     const submitNotice = page.getByTestId("candidate-notice-submit");
     const reread = await holdRequest(page, detail, (_, method) => method === "GET");
-    await dropAfterCommit(`${detail}/privacy-notice`, 200);
+    const noticeUrl = `${detail}/privacy-notice`;
+    let noticePosts = 0;
+    page.on("request", (request) => {
+      if (request.url() === noticeUrl && request.method() === "POST") noticePosts++;
+    });
+    await dropAfterCommit(noticeUrl, 200);
     await submitNotice.click();
     await reread.answered;
+    let failedReads = 0;
     try {
       await expect(submitNotice).toBeDisabled();
       await expect(date).toHaveValue(givenOn);
       await expect(page.getByTestId("field-candidate-notice-method")).toHaveText(
         app.t("candidates.notice.methods.in_person"),
       );
+      app.monitor.expectErrorResponse({ url: prospects, status: 503 });
+      await page.route(
+        isProspectList,
+        async (route) => {
+          failedReads++;
+          await route.fulfill({
+            status: 503,
+            contentType: "application/problem+json",
+            json: { type: "about:blank", title: "Service Unavailable", status: 503 },
+          });
+        },
+        { times: 3 },
+      );
     } finally {
       await reread.release();
     }
-    await expect(row.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
+    const dialog = page.getByTestId("candidate-notice-dialog");
+    await expect(dialog.getByTestId("sourcing-refresh-error")).toBeVisible();
+    expect(failedReads).toBe(3);
+    await expect(byId("error")).toBeVisible();
+    await expect(byId("list")).toHaveCount(0);
     await expect(page.getByTestId("candidate-notice-error")).toHaveText(app.t("candidates.writeOutcomeUnknown"));
     await expect(page.getByTestId("candidate-notice-recovery-status")).toHaveText(
       app.t("candidates.notice.statuses.recorded"),
     );
     await expect(submitNotice).toBeDisabled();
+    await dialog.getByTestId("sourcing-refresh-error-retry").click();
+    await expect(row.getByTestId("candidate-notice-status")).toHaveText(app.t("candidates.notice.statuses.recorded"));
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("sourcing-refresh-error")).toHaveCount(0);
+    await expect(byId("error")).toHaveCount(0);
+    await expect(dialog.getByTestId("candidate-notice-recovery-status")).toHaveText(
+      app.t("candidates.notice.statuses.recorded"),
+    );
+    await expect(dialog.getByTestId("candidate-notice-error")).toHaveText(app.t("candidates.writeOutcomeUnknown"));
+    await expect(submitNotice).toBeDisabled();
     await page.getByTestId("candidate-notice-cancel").click();
     await expect(row.getByTestId("candidate-notice-record")).toHaveCount(0);
+    expect(noticePosts).toBe(1);
     await click("new");
     await fill("name", "Unconfirmed");
     await fill("subject-0", "Hello");

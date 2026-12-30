@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -104,10 +104,12 @@ export function RecordNoticeDialog({
   candidate,
   onClose,
   onRefresh,
+  refreshError,
 }: {
   candidate: NoticeCandidate;
   onClose: () => void;
   onRefresh?: () => Promise<void>;
+  refreshError?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -231,6 +233,7 @@ export function RecordNoticeDialog({
                 )}
               </p>
             ) : null}
+            {refreshError}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

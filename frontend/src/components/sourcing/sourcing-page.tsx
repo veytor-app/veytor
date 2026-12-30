@@ -1,11 +1,12 @@
 import { useState } from "react";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import { Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { RecordNoticeDialog } from "@/components/candidates/candidate-notice";
 import { EmptyState } from "@/components/shell/empty-state";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
@@ -17,7 +18,7 @@ import type { MeBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import { jobQueryOptions } from "@/lib/jobs/api";
 
-import { type Sequence, type Status, sequences, sequencesKey, useProspects } from "./api";
+import { type Prospect, type Sequence, type Status, sequences, sequencesKey, sourcingKey, useProspects } from "./api";
 import { Choice } from "./fields";
 import { ImportDialog } from "./import-dialog";
 import { ProspectTable } from "./prospect-table";
@@ -36,15 +37,20 @@ export function SourcingPage({
 }) {
   const { t } = useTranslation();
   const me = useMe();
+  const client = useQueryClient();
   const manage = hasUnitPermission(me, unit.id, "outreach.manage");
   const canPreview = hasUnitPermission(me, unit.id, "candidates.pii.read");
+  const canRecord = canPreview && hasUnitPermission(me, unit.id, "candidates.manage");
   const scope = { business_unit_id: unit.id, job_id: jobId };
   const job = useQuery(jobQueryOptions(unit.id, jobId));
   const list = useProspects(scope, status);
   const library = useQuery({ queryKey: sequencesKey(scope), queryFn: ({ signal }) => sequences(scope, signal) });
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState<Sequence | null>();
-  const error = job.error ?? list.error ?? (library.data ? null : library.error);
+  // The route keys the page by unit and job. A list refresh must not discard the write outcome.
+  const [recording, setRecording] = useState<Prospect["candidate"]>();
+  const listDenied = isApiError(list.error) && [403, 404].includes(list.error.status);
+  const error = job.error ?? (listDenied ? list.error : null) ?? (library.data ? null : library.error);
   if (isApiError(error) && error.status === 404) return <NotFoundContent />;
   if (error)
     return (
@@ -60,9 +66,18 @@ export function SourcingPage({
         }}
       />
     );
-  if (!job.data || !list.data || !library.data)
-    return <QueryLoading testId="sourcing-loading" label={t("sourcing.loading")} />;
-  const items = list.data.pages.flatMap((page) => page.items);
+  if (!job.data || !library.data) return <QueryLoading testId="sourcing-loading" label={t("sourcing.loading")} />;
+  const items = list.data?.pages.flatMap((page) => page.items);
+  const listError = (testId: string) =>
+    list.error && (
+      <QueryError
+        testId={testId}
+        error={list.error}
+        message={t("sourcing.loadFailed")}
+        retryLabel={t("jobs.retry")}
+        onRetry={() => void list.refetch()}
+      />
+    );
   const open = job.data.status === "open";
   const canImport = manage && open;
   return (
@@ -108,11 +123,15 @@ export function SourcingPage({
         )}
       </div>
       {manage && !open && <p>{t("sourcing.closed")}</p>}
-      {items.length ? (
+      {list.error ? (
+        listError("sourcing-error")
+      ) : !items ? (
+        <QueryLoading testId="sourcing-list-loading" label={t("sourcing.loading")} />
+      ) : items.length ? (
         <ProspectTable
           items={items}
           scope={scope}
-          canRecord={canPreview && hasUnitPermission(me, unit.id, "candidates.manage")}
+          onRecord={canRecord ? setRecording : undefined}
           more={list.hasNextPage && !list.isFetching}
           load={() => void list.fetchNextPage({ cancelRefetch: false })}
         />
@@ -128,6 +147,14 @@ export function SourcingPage({
               </Button>
             ) : undefined
           }
+        />
+      )}
+      {recording && canRecord && (
+        <RecordNoticeDialog
+          candidate={{ ...recording, business_unit_id: unit.id }}
+          onRefresh={() => client.invalidateQueries({ queryKey: [...sourcingKey(scope), "prospects"] })}
+          onClose={() => setRecording(undefined)}
+          refreshError={listError("sourcing-refresh-error")}
         />
       )}
       <section className="bg-card shadow-card grid gap-3 rounded-xl border p-5">

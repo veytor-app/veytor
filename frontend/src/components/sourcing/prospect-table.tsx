@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 
@@ -8,13 +7,13 @@ import { Mail, MessageCircle, MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { PersonAvatar } from "@/components/brand/person-avatar";
-import { CandidateNotice, RecordNoticeDialog } from "@/components/candidates/candidate-notice";
+import { CandidateNotice } from "@/components/candidates/candidate-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import { type Prospect, type Scope, sourcingKey } from "./api";
+import type { Prospect, Scope } from "./api";
 
 function Details({ prospect }: { prospect: Prospect }) {
   const { t } = useTranslation();
@@ -89,18 +88,14 @@ export function ProspectTable({
   more,
   load,
   scope,
-  canRecord,
+  onRecord,
 }: {
   items: Prospect[];
   more: boolean;
   load: () => void;
   scope: Scope;
-  canRecord: boolean;
+  onRecord?: (candidate: Prospect["candidate"]) => void;
 }) {
-  const client = useQueryClient();
-  // Table cells remount when the list refreshes. Keep the recording dialog outside the cells.
-  const [recording, setRecording] = useState<Prospect["candidate"]>();
-  const refresh = () => client.invalidateQueries({ queryKey: [...sourcingKey(scope), "prospects"] });
   const { t } = useTranslation();
   const sentinel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -133,8 +128,8 @@ export function ProspectTable({
             </Link>
             <CandidateNotice
               candidate={{ ...candidate, business_unit_id: scope.business_unit_id }}
-              canManage={canRecord && !candidate.anonymized}
-              onRecord={() => setRecording(candidate)}
+              canManage={!!onRecord && !candidate.anonymized}
+              onRecord={() => onRecord?.(candidate)}
             />
           </div>
         </div>
@@ -210,13 +205,6 @@ export function ProspectTable({
           ))}
         </TableBody>
       </Table>
-      {recording && canRecord && (
-        <RecordNoticeDialog
-          candidate={{ ...recording, business_unit_id: scope.business_unit_id }}
-          onRefresh={refresh}
-          onClose={() => setRecording(undefined)}
-        />
-      )}
       {more && (
         <Button ref={sentinel} onClick={load} data-testid="sourcing-more" variant="outline">
           {t("sourcing.more")}
