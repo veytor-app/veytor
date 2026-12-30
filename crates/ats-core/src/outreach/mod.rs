@@ -90,6 +90,29 @@ impl SequenceStatus {
     }
 }
 
+/// Snapshot the exact outreach text the staff member attested to, in the locked
+/// candidate's locale. The enrollment and audit event share this value.
+pub fn phone_contact_permission(
+    candidate: &crate::repo::candidates::Candidate,
+    job_country: crate::country_packs::CountryCode,
+    user: UserId,
+    at: jiff::Timestamp,
+) -> serde_json::Value {
+    let pack = crate::country_packs::outreach::recipient_pack(candidate.country, job_country);
+    let text = pack.contact_attestation(candidate.locale);
+    serde_json::json!({
+        "basis": "staff_attestation",
+        "attested_by": {"kind":"user", "id":user},
+        "attested_at": at.to_string(),
+        "text": {
+            "pack": pack.id,
+            "version": 1,
+            "sha256": hex::encode(crate::country_packs::privacy::notice_sha256(text)),
+            "locale": candidate.locale.as_str(),
+        }
+    })
+}
+
 /// The shorter of thirty days and one calendar month, both measured in UTC.
 pub fn notice_deadline(created: jiff::Timestamp) -> jiff::Timestamp {
     use jiff::{ToSpan, tz::TimeZone};

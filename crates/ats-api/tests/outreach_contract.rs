@@ -1254,16 +1254,48 @@ async fn outreach_enrollment_held_phone_correction_cancels_the_schedule() {
     )
     .await;
     assert_eq!(response.status, 200, "{}", response.text);
+    let localized = call(
+        &app.router,
+        "PATCH",
+        &contact,
+        &opened.owner,
+        Some(json!({"locale":"pt-BR"})),
+    )
+    .await;
+    assert_eq!(localized.status, 200, "{}", localized.text);
     let hash = hex::encode(testing::screening_hash_key().address_digest(
         opened.organization,
         ats_core::messaging::ChannelKind::Sms,
         phone,
     ));
     let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    let locked = ats_core::repo::candidates::get_for_update(
+        &mut tx,
+        opened.unit,
+        serde_json::from_value(read.json()["candidate_id"].clone()).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let permission = ats_core::outreach::phone_contact_permission(
+        &locked,
+        ats_core::country_packs::CountryCode::parse("US").unwrap(),
+        serde_json::from_value(read.json()["sender"]["user_id"].clone()).unwrap(),
+        jiff::Timestamp::now(),
+    );
+    assert_eq!(permission["text"]["locale"], "pt-BR");
+    let expected =
+        include_str!("../../ats-core/src/country_packs/us/outreach/contact_attestation.pt-BR.txt");
+    assert_eq!(
+        permission["text"]["sha256"],
+        hex::encode(ats_core::country_packs::privacy::notice_sha256(
+            expected.trim_end()
+        ))
+    );
     testing::execute_plain(&mut tx, &format!(
         "WITH held AS (
              UPDATE outreach_enrollments SET phone_address = '{phone}', phone_hash = decode('{hash}', 'hex'),
-                 contact_permission = '{{}}', steps_snapshot = steps_snapshot || '[{{\"channel\":\"sms\"}}]'::jsonb
+                 contact_permission = '{permission}', steps_snapshot = steps_snapshot || '[{{\"channel\":\"sms\"}}]'::jsonb
              WHERE organization_id = '{org}' AND id = '{enrollment}' RETURNING id
          )
          UPDATE outreach_messages SET channel = 'sms'
@@ -1440,6 +1472,18 @@ async fn outreach_enrollment_address_lock_timeout_rolls_back_correction_and_eras
     )
     .await;
     assert_eq!(added.status, 200, "{}", added.text);
+    // Exercise immediate erasure outside the legal hold, not the scheduling path.
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET last_activity_at = '2000-01-01', retention_until = '2001-01-01'
+         WHERE organization_id = '{}'",
+            opened.organization
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
     let tables = [
         "candidates",
         "outreach_enrollments",
@@ -1526,9 +1570,10 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
     tx.commit().await.unwrap();
     let read = call(&app.router, "GET", &path, &opened.owner, None).await;
     let row = read.json();
-    assert_eq!(row["status"], "unsubscribed");
+    assert_eq!(row["status"], "completed");
+    assert_eq!(row["end_reason"], "opted_out_elsewhere");
     assert_eq!(row["ended_at"], "2026-12-02T00:00:00+00:00");
-    assert_eq!(row["timeline"][1]["outcome_code"], "unsubscribed");
+    assert_eq!(row["timeline"][1]["outcome_code"], "opted_out_elsewhere");
     let tables = ["outreach_enrollments", "outreach_messages", "audit_logs"];
     let mut before = Vec::new();
     for table in tables {
@@ -1582,7 +1627,7 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
     )
     .await;
     let prospect = &prospects.json()["items"][0]["enrollment"];
-    assert_eq!(prospect["status"], "unsubscribed");
+    assert_eq!(prospect["status"], "completed");
     assert!(prospect["next_send_at"].is_null());
 }
 
@@ -1809,6 +1854,65 @@ async fn outreach_enrollment_constraints_and_tenant_visibility() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn outreach_enrollment_erasure_retains_only_sms_stop_hashes_for_phone_history() {
+    use ats_core::{messaging::ChannelKind, testing};
+    let app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let org = opened.organization;
+    let phone = "+14155550123";
+    let digest =
+        hex::encode(testing::screening_hash_key().address_digest(org, ChannelKind::Sms, phone));
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    let candidate = ats_core::repo::outreach::enrollment_candidate(
+        &mut tx,
+        opened.unit,
+        ats_core::ids::OutreachEnrollmentId::from_uuid(enrollment),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let at = "2026-12-30T12:00:00Z".parse().unwrap();
+    testing::execute_plain(&mut tx, &format!(
+        "WITH history AS (
+           INSERT INTO outreach_enrollments
+             (id, organization_id, business_unit_id, job_id, candidate_id, prospect_id, sequence_id,
+              status, end_reason, steps_snapshot, locale, phone_address, phone_hash, contact_permission,
+              recipient_country, recipient_timezone, sender_user_id, enrolled_at, ended_at)
+           SELECT gen_random_uuid(), organization_id, business_unit_id, job_id, candidate_id, prospect_id,
+              sequence_id, 'completed', 'all_steps_sent',
+              jsonb_build_array(jsonb_build_object('id',gen_random_uuid(),'channel',channel,'wait_days',0)),
+              locale, '{phone}', decode('{digest}','hex'), '{{}}', recipient_country, recipient_timezone,
+              sender_user_id, '2026-10-01', '2026-10-02'
+           FROM outreach_enrollments CROSS JOIN (VALUES ('sms'), ('whatsapp')) AS channels(channel)
+           WHERE organization_id = '{org}' AND id = '{enrollment}' RETURNING *
+         )
+         INSERT INTO outreach_messages
+           (id,organization_id,business_unit_id,candidate_id,enrollment_id,direction,channel,status,
+            step_id,step_index,created_at,updated_at)
+         SELECT gen_random_uuid(),organization_id,business_unit_id,candidate_id,id,'outbound',
+           steps_snapshot->0->>'channel','delivered',(steps_snapshot->0->>'id')::uuid,0,ended_at,ended_at
+         FROM history"
+    )).await;
+    ats_core::repo::outreach::erase(&mut tx, opened.unit, candidate, at)
+        .await
+        .unwrap();
+    testing::execute_plain(&mut tx, &format!(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT FROM outreach_enrollments WHERE organization_id = '{org}'
+              AND steps_snapshot->0->>'channel' = 'sms' AND stop_phone_hash = decode('{digest}','hex')
+              AND stop_hashes_expire_at = '2026-12-30 12:00:00+00'::timestamptz + interval '180 days'
+              AND ended_at = '2026-10-02' AND end_reason = 'all_steps_sent'
+              AND phone_address IS NULL AND phone_hash IS NULL)
+           OR NOT EXISTS (SELECT FROM outreach_enrollments WHERE organization_id = '{org}'
+              AND steps_snapshot->0->>'channel' = 'whatsapp' AND stop_phone_hash IS NULL
+              AND stop_hashes_expire_at IS NULL AND phone_address IS NULL AND phone_hash IS NULL)
+           THEN RAISE EXCEPTION 'unexpected phone stop retention'; END IF;
+         END $$"
+    )).await;
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
