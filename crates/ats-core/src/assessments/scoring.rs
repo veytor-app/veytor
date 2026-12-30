@@ -119,6 +119,21 @@ impl Answers {
         Ok(revision)
     }
 
+    pub(super) fn into_entries(self) -> BTreeMap<String, Answer> {
+        self.0
+    }
+
+    pub fn score(&self, questions: &[Question], threshold: Option<u8>) -> Score {
+        let selected = questions
+            .iter()
+            .filter_map(|question| {
+                self.get(&question.id.to_string())
+                    .map(|answer| (question.id, answer.clone()))
+            })
+            .collect();
+        score(questions, &selected, threshold)
+    }
+
     pub fn disc_vector(&self) -> Option<DiscVector> {
         let picks = INSTRUMENT_V1
             .blocks

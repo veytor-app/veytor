@@ -2576,3 +2576,400 @@ async fn send_first_holds_the_unit_country_until_commit() {
     );
     assert_eq!(testing::count_rows(&mut tx, "audit_logs").await, 1);
 }
+
+#[tokio::test]
+async fn cutoff_save_drains_before_submit_and_timeout_cannot_replace_the_score() {
+    cutoff_race(CutoffRace::Submit).await;
+}
+
+#[tokio::test]
+async fn cutoff_finalizer_wins_before_submit() {
+    cutoff_race(CutoffRace::Finalizer).await;
+}
+
+#[tokio::test]
+async fn cutoff_ordering_timeout_discards_the_submit_body() {
+    cutoff_race(CutoffRace::OrderingTimeout).await;
+}
+
+#[tokio::test]
+async fn cutoff_second_save_commits_before_timeout() {
+    cutoff_race(CutoffRace::Save).await;
+}
+
+#[tokio::test]
+async fn cutoff_late_save_waits_for_timely_submit() {
+    cutoff_race(CutoffRace::LateSave).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CutoffRace {
+    LostJob,
+    Submit,
+    Finalizer,
+    OrderingTimeout,
+    Save,
+    LateSave,
+}
+
+#[tokio::test]
+async fn cutoff_sweep_recovers_a_lost_job_and_clears_the_overdue_count() {
+    cutoff_race(CutoffRace::LostJob).await;
+}
+
+async fn cutoff_race(scenario: CutoffRace) {
+    use ats_core::assessments::{
+        credential::AssessmentLinkKey,
+        runner::{self, Due, RunnerError},
+    };
+    use ats_core::queue::AssessmentFinalization;
+    use jiff::SignedDuration;
+    use serde_json::json;
+
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let template = fixture
+        .questionnaire(&mut tx, 1, 0, JobLanguage::EnUs)
+        .await;
+    let question = &template.content.questions[0];
+    let item = question.id.to_string();
+    let answer = |revision, index: usize| {
+        serde_json::from_value(json!({
+            "revision": revision, "option_id": question.options[index].id
+        }))
+        .unwrap()
+    };
+    let id = fixture
+        .staff()
+        .send(
+            &mut tx,
+            fixture.application,
+            SendSettings {
+                template: template.id,
+                time_limit_minutes: Some(1),
+                passing_score: None,
+                advance_to_stage_id: None,
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    let token = key.issue(id.as_uuid(), 1);
+    let pool = &fixture.pool;
+    let timeout = Duration::from_secs(10);
+    let ip = "203.0.113.1".parse().unwrap();
+    let origin = "https://example.test";
+    let session = runner::Runner {
+        pool,
+        key: &key,
+        token: &token,
+        ip,
+        lock_timeout: timeout,
+        origin,
+    };
+    let notice = runner::current(pool, &key, &token, ip, timeout, origin)
+        .await
+        .unwrap()
+        .notice;
+    let started = session
+        .start(&fixture.queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    let start: jiff::Timestamp = started.started_at.unwrap().parse().unwrap();
+    let cutoff = start + SignedDuration::from_secs(90);
+    assert_eq!(
+        started
+            .deadline_at
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap(),
+        start + SignedDuration::from_secs(60)
+    );
+    let late = cutoff + SignedDuration::from_micros(1);
+    let job = AssessmentFinalization {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+    };
+    let finalize = |at| runner::at_test_time(at, runner::finalize_due(pool, job, timeout));
+    assert!(matches!(finalize(cutoff).await.unwrap(), Due::Defer(_)));
+
+    if matches!(
+        scenario,
+        CutoffRace::Submit | CutoffRace::Save | CutoffRace::LateSave
+    ) {
+        let mut held = fixture.transaction().await;
+        testing::execute_plain(&mut held, &format!(
+            "SELECT id FROM assessment_submissions WHERE organization_id='{}' AND id='{id}' FOR UPDATE",
+            fixture.org
+        )).await;
+        let pid = testing::backend_pid(&mut held).await;
+        let first = async {
+            if scenario == CutoffRace::LateSave {
+                let body = serde_json::from_value(
+                    json!({(&item): {"revision": 2, "option_id": question.options[0].id}}),
+                )
+                .unwrap();
+                let submitted = runner::at_test_time(cutoff, session.submit(Some(body)))
+                    .await
+                    .unwrap();
+                assert!(submitted.status == ats_core::assessments::deadline::Status::Submitted);
+            } else {
+                let (revision, choice) = if scenario == CutoffRace::Save {
+                    (1, 1)
+                } else {
+                    (2, 0)
+                };
+                runner::at_test_time(cutoff, session.save(&item, answer(revision, choice)))
+                    .await
+                    .unwrap();
+            }
+        };
+        let second = async {
+            testing::until_waiters_on(pool, pid, 1).await;
+            match scenario {
+                CutoffRace::Submit => {
+                    let submitted = runner::at_test_time(cutoff, session.submit(None))
+                        .await
+                        .unwrap();
+                    assert!(submitted.status == ats_core::assessments::deadline::Status::Submitted);
+                }
+                CutoffRace::Save => {
+                    let saved = runner::at_test_time(cutoff, session.save(&item, answer(2, 0)))
+                        .await
+                        .unwrap();
+                    assert_eq!(saved.revision, 2);
+                }
+                CutoffRace::LateSave => {
+                    assert!(matches!(
+                        runner::at_test_time(late, session.save(&item, answer(3, 1))).await,
+                        Err(RunnerError::Finalized)
+                    ));
+                }
+                _ => unreachable!(),
+            }
+        };
+        let release = async {
+            testing::until_waiters_on(pool, pid, 2).await;
+            assert!(matches!(finalize(late).await.unwrap(), Due::Defer(_)));
+            held.commit().await.unwrap();
+        };
+        tokio::time::timeout(timeout, async { tokio::join!(first, second, release) })
+            .await
+            .unwrap();
+    } else {
+        runner::at_test_time(cutoff, session.save(&item, answer(2, 0)))
+            .await
+            .unwrap();
+        let body = || {
+            serde_json::from_value(
+                json!({(&item): {"revision": 3, "option_id": question.options[1].id}}),
+            )
+            .unwrap()
+        };
+        if scenario == CutoffRace::LostJob {
+            use ats_core::assessments::jobs;
+            let mut tx = fixture.transaction().await;
+            let lost = testing::try_execute(
+                &mut tx,
+                "DELETE FROM underway.task WHERE task_queue_name='assessments.finalize'
+                 AND input #>> '{step_input,organization_id}' = $1::uuid::text
+                 AND input #>> '{step_input,submission_id}' = $2::uuid::text",
+                fixture.org.as_uuid(),
+                id.as_uuid(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(lost, 1);
+            testing::execute_plain(&mut tx, &format!(
+                "UPDATE assessment_submissions SET started_at=clock_timestamp()-interval '22 minutes',
+                 deadline_at=clock_timestamp()-interval '21 minutes'
+                 WHERE organization_id='{}' AND id='{id}'", fixture.org
+            )).await;
+            tx.commit().await.unwrap();
+            let (_, count, age) = jobs::overdue(pool).await.unwrap();
+            assert_eq!(count, 1);
+            assert!(age >= 20 * 60);
+            let mut held = fixture.transaction().await;
+            testing::execute_plain(
+                &mut held,
+                &format!(
+                    "SELECT id FROM candidates WHERE organization_id='{}' AND id='{}' FOR UPDATE",
+                    fixture.org, fixture.candidate
+                ),
+            )
+            .await;
+            for _ in 0..3 {
+                jobs::sweep(pool, fixture.org, Duration::from_millis(50))
+                    .await
+                    .unwrap();
+                assert_eq!(jobs::overdue(pool).await.unwrap().1, 1);
+            }
+            held.rollback().await.unwrap();
+            jobs::sweep(pool, fixture.org, timeout).await.unwrap();
+            assert_eq!(jobs::overdue(pool).await.unwrap().1, 0);
+        } else if scenario == CutoffRace::OrderingTimeout {
+            let mut held = fixture.transaction().await;
+            testing::execute_plain(&mut held, &format!(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.order:{id}', 0))"
+            )).await;
+            let short = runner::Runner {
+                lock_timeout: Duration::from_millis(50),
+                ..session
+            };
+            assert!(matches!(
+                runner::at_test_time(cutoff, short.submit(Some(body()))).await,
+                Err(RunnerError::Database(ats_core::db::DbError::LockTimeout))
+            ));
+            held.rollback().await.unwrap();
+            assert!(matches!(
+                runner::at_test_time(late, session.submit(Some(body()))).await,
+                Err(RunnerError::TimeOver)
+            ));
+        } else {
+            let mut held = fixture.transaction().await;
+            testing::execute_plain(
+                &mut held,
+                &format!(
+                    "SELECT id FROM candidates WHERE organization_id='{}' AND id='{}' FOR UPDATE",
+                    fixture.org, fixture.candidate
+                ),
+            )
+            .await;
+            let pid = testing::backend_pid(&mut held).await;
+            let submit = async {
+                testing::until_waiters_on(pool, pid, 1).await;
+                runner::at_test_time(cutoff, session.submit(Some(body()))).await
+            };
+            let release = async {
+                testing::until_waiters_on(pool, pid, 2).await;
+                held.commit().await.unwrap();
+            };
+            let (job_result, submit, ()) = tokio::time::timeout(timeout, async {
+                tokio::join!(finalize(late), submit, release)
+            })
+            .await
+            .unwrap();
+            assert!(matches!(job_result.unwrap(), Due::Done));
+            assert!(matches!(submit, Err(RunnerError::Finalized)));
+        }
+    }
+    assert!(matches!(finalize(late).await.unwrap(), Due::Done));
+    assert!(matches!(
+        runner::at_test_time(late, session.save(&item, answer(3, 1))).await,
+        Err(RunnerError::Finalized)
+    ));
+    let mut tx = fixture.transaction().await;
+    let result = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.status,
+        if matches!(scenario, CutoffRace::Submit | CutoffRace::LateSave) {
+            "submitted"
+        } else {
+            "timed_out"
+        }
+    );
+    assert_eq!(result.earned_points, Some(1));
+    assert_eq!(result.answers.0.get(&item).unwrap().revision(), 2);
+    tx.commit().await.unwrap();
+    let audit = testing::snapshot(pool, "audit_logs").await;
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|row| row.contains("assessment.finalized"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn finalization_checks_the_invited_transition_after_return_to_the_same_stage() {
+    use ats_core::assessments::{credential::AssessmentLinkKey, runner};
+    use serde_json::json;
+
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let template = fixture
+        .questionnaire(&mut tx, 1, 0, JobLanguage::EnUs)
+        .await;
+    let question = &template.content.questions[0];
+    let id = fixture
+        .staff()
+        .send(
+            &mut tx,
+            fixture.application,
+            SendSettings {
+                template: template.id,
+                time_limit_minutes: None,
+                passing_score: Some(80),
+                advance_to_stage_id: Some(fixture.target),
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    let token = key.issue(id.as_uuid(), 1);
+    let session = runner::Runner {
+        pool: &fixture.pool,
+        key: &key,
+        token: &token,
+        ip: "203.0.113.1".parse().unwrap(),
+        lock_timeout: Duration::from_secs(10),
+        origin: "https://example.test",
+    };
+    let notice = runner::current(
+        session.pool,
+        session.key,
+        session.token,
+        session.ip,
+        session.lock_timeout,
+        session.origin,
+    )
+    .await
+    .unwrap()
+    .notice;
+    session
+        .start(&fixture.queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+
+    let mut tx = fixture.transaction().await;
+    for (from, to, day) in [
+        (fixture.stage, fixture.target, 2),
+        (fixture.target, fixture.stage, 3),
+    ] {
+        testing::execute_plain(&mut tx, &format!(
+            "INSERT INTO stage_transitions (id,organization_id,business_unit_id,job_id,application_id,from_stage_id,to_stage_id,moved_by,moved_at)
+             VALUES (gen_random_uuid(),'{}','{}','{}','{}','{from}','{to}',jsonb_build_object('kind','user','id','{}'::uuid),'2026-01-0{day}T00:00:00Z')",
+            fixture.org, fixture.unit, fixture.job, fixture.application, fixture.actor
+        )).await;
+    }
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE applications SET stage_entered_at='2026-01-03T00:00:00Z'
+         WHERE organization_id='{}' AND id='{}'",
+            fixture.org, fixture.application
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let answers = serde_json::from_value(json!({
+        (question.id.to_string()): {"revision": 1, "option_id": question.options[0].id}
+    }))
+    .unwrap();
+    session.submit(Some(answers)).await.unwrap();
+    let mut tx = fixture.transaction().await;
+    let result = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
+        .await
+        .unwrap();
+    assert_eq!(result.passed, Some(true));
+    assert_eq!(result.progression.as_deref(), Some("stage_left"));
+    assert_eq!(result.progression_transition_id, None);
+    tx.commit().await.unwrap();
+}
