@@ -5250,6 +5250,7 @@
     "noPhone": "No phone: choose a sequence without phone steps",
     "missing": "Add these details before enrolling",
     "zone": "Recipient’s time zone",
+    "profileZone": "The time zone on the sourcing profile takes priority.",
     "invalidZone": "Choose a time zone from the list.",
     "override": "Original zone: {{zone}}. The schedule will be recalculated on enrollment.",
     "checkedSend": "First send before rescheduling: {{time}}",
@@ -5298,6 +5299,7 @@
       "received": "Received"
     },
     "reason": {
+      "recipient_unavailable": "The recipient is unavailable.",
       "unavailable": "Unavailable",
       "opted_out": "The person opted out of outreach.",
       "suppressed": "Contact is blocked for this address.",

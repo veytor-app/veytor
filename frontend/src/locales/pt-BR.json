@@ -5250,6 +5250,7 @@
     "noPhone": "Sem telefone: escolha uma sequência sem etapas por telefone",
     "missing": "Adicione estes dados antes de inscrever",
     "zone": "Fuso horário do destinatário",
+    "profileZone": "O fuso horário do perfil de prospecção tem prioridade.",
     "invalidZone": "Escolha um fuso horário da lista.",
     "override": "Fuso original: {{zone}}. O horário será recalculado na inscrição.",
     "checkedSend": "Primeiro envio antes do reagendamento: {{time}}",
@@ -5298,6 +5299,7 @@
       "received": "Recebida"
     },
     "reason": {
+      "recipient_unavailable": "O destinatário está indisponível.",
       "unavailable": "Indisponível",
       "opted_out": "A pessoa optou por não receber mensagens.",
       "suppressed": "O contato está bloqueado para este endereço.",

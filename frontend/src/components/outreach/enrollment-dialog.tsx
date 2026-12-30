@@ -28,7 +28,7 @@ type Props = {
   access: OutreachAccess;
   open: boolean;
   onClose: () => void;
-  prospect: { id: string; name: string };
+  prospect: { id: string; name: string; candidateLocale: Schema["CandidateLocale"]; profileTimezone: string | null };
   sequence: Pick<Schema["OutreachSequence"], "id" | "name" | "updated_at" | "steps">;
   check: (prospectId: string, sequenceId: string, signal: AbortSignal) => Promise<Check>;
   enroll: (prospectId: string, request: Schema["EnrollRequest"]) => Promise<Enrollment>;
@@ -39,7 +39,15 @@ export function EnrollmentDialog(props: Props) {
   const { access, prospect, sequence, open } = props;
   const { i18n } = useTranslation();
   if (!open || !access.read || !access.manage || !access.piiRead) return null;
-  const scope = JSON.stringify([access.identity, prospect.id, sequence.id, sequence.updated_at, i18n.language]);
+  const scope = JSON.stringify([
+    access.identity,
+    prospect.id,
+    prospect.candidateLocale,
+    prospect.profileTimezone,
+    sequence.id,
+    sequence.updated_at,
+    i18n.language,
+  ]);
   return <ScopedDialog key={scope} {...props} scope={scope} />;
 }
 
@@ -88,6 +96,7 @@ function ScopedDialog({ scope, prospect, sequence, check, enroll, onClose, onEnr
         ) : (
           <EnrollmentForm
             key={result.dataUpdatedAt}
+            prospect={prospect}
             check={result.data}
             sequence={sequence}
             pending={write.isPending}
@@ -121,12 +130,14 @@ function ScopedDialog({ scope, prospect, sequence, check, enroll, onClose, onEnr
 }
 
 function EnrollmentForm({
+  prospect,
   check,
   sequence,
   pending,
   blocked,
   submit,
 }: {
+  prospect: Props["prospect"];
   check: Check;
   sequence: Props["sequence"];
   pending: boolean;
@@ -135,14 +146,17 @@ function EnrollmentForm({
 }) {
   const { t, i18n } = useTranslation();
   const id = useId();
-  const [zone, setZone] = useState(check.recipient_timezone);
+  const { candidateLocale, profileTimezone } = prospect;
+  const [override, setOverride] = useState(check.recipient_timezone);
+  const zone = profileTimezone ?? override;
   const [attested, setAttested] = useState(false);
-  const valid = timeZones(check.recipient_timezone).includes(zone);
+  const valid =
+    profileTimezone === null ? timeZones(check.recipient_timezone).includes(zone) : zone === check.recipient_timezone;
   const needsPhone = sequence.steps.some((step) => step.channel === "whatsapp" || step.channel === "sms");
   const needsEmail = sequence.steps.some((step) => step.channel === "email");
   const matches = needsPhone === Boolean(check.phone) && needsEmail === Boolean(check.email);
   const request = valid && matches ? enrollmentRequest(check, sequence.id, zone, attested) : null;
-  const changed = zone !== check.recipient_timezone;
+  const changed = profileTimezone === null && zone !== check.recipient_timezone;
   const format = valid
     ? new Intl.DateTimeFormat(i18n.language, { timeZone: zone, dateStyle: "medium", timeStyle: "short" })
     : null;
@@ -207,17 +221,20 @@ function EnrollmentForm({
           list={`${id}-zones`}
           autoComplete="off"
           value={zone}
-          disabled={pending || blocked}
+          disabled={profileTimezone !== null || pending || blocked}
           aria-invalid={!valid}
           data-testid="enrollment-zone"
-          onChange={(event) => setZone(event.target.value)}
+          onChange={(event) => setOverride(event.target.value)}
         />
         <datalist id={`${id}-zones`}>
           {timeZones(check.recipient_timezone).map((value) => (
             <option key={value} value={value} />
           ))}
         </datalist>
-        {!valid && <p role="alert">{t("enrollment.invalidZone")}</p>}
+        {profileTimezone !== null && <p className="text-muted-foreground">{t("enrollment.profileZone")}</p>}
+        {!valid && (
+          <p role="alert">{t(profileTimezone === null ? "enrollment.invalidZone" : "enrollment.checkError")}</p>
+        )}
         {changed && (
           <p className="text-muted-foreground">{t("enrollment.override", { zone: check.recipient_timezone })}</p>
         )}
@@ -238,8 +255,8 @@ function EnrollmentForm({
             disabled={pending || blocked}
             onCheckedChange={(value) => setAttested(value === true)}
           />
-          <Label className="leading-normal" htmlFor={`${id}-permission`}>
-            {contactText(check.recipient_country, i18n.language === "pt-BR" ? "pt-BR" : "en-US")}
+          <Label className="leading-normal" lang={candidateLocale} htmlFor={`${id}-permission`}>
+            {contactText(check.recipient_country, candidateLocale)}
           </Label>
         </div>
       )}

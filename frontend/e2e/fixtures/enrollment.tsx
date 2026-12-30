@@ -64,7 +64,7 @@ const active: Enrollment = {
       status: "skipped",
       outcome_code: "notice_not_given",
       sent_at: null,
-      body: null,
+      body: "https://example.org/outreach/notice#token=notice-secret",
       facts_used: null,
     },
     {
@@ -125,8 +125,11 @@ const scenario = params.get("case");
 const client = new QueryClient();
 let current = active;
 function Fixture() {
-  const [open, setOpen] = useState(scenario !== "timeline");
+  const [open, setOpen] = useState(!["timeline", "projected", "lost-response"].includes(scenario));
   const [scope, setScope] = useState({ identity: "first", prospect: "ada", sequence: "sequence" });
+  const [candidateLocale, setCandidateLocale] = useState<Schema["CandidateLocale"]>(
+    params.get("viewer") === "pt-BR" ? "en-US" : "pt-BR",
+  );
   const access = {
     identity: scope.identity,
     read: scenario !== "hidden",
@@ -140,7 +143,12 @@ function Fixture() {
         open={open}
         onClose={() => setOpen(false)}
         access={access}
-        prospect={{ id: scope.prospect, name: "Ada Example" }}
+        prospect={{
+          id: scope.prospect,
+          name: "Ada Example",
+          candidateLocale,
+          profileTimezone: scenario === "profile" ? check.recipient_timezone : null,
+        }}
         sequence={{
           id: scope.sequence,
           name: "Introduction",
@@ -152,7 +160,12 @@ function Fixture() {
         }}
         check={async (prospect, sequence) => {
           const url = new URL("/check", location.origin);
-          url.search = new URLSearchParams({ prospect, sequence, identity: scope.identity }).toString();
+          url.search = new URLSearchParams({
+            prospect,
+            sequence,
+            identity: scope.identity,
+            candidateLocale,
+          }).toString();
           await fetch(url);
           if (scenario === "blocked")
             return {
@@ -181,19 +194,30 @@ function Fixture() {
         access={access}
         enrollmentId="one"
         read={async (_, options) => {
-          await fetch("/read", options);
+          const snapshot = current;
+          const response = await fetch("/read", options);
+          if (scenario === "projected") return response.json();
           if (options.headers && scenario === "timeline") current = ended(true);
-          return current;
+          return scenario === "lost-response" ? snapshot : current;
         }}
         cancel={async () => {
-          current = ended(false);
+          // The server commits after the poll takes its snapshot, then loses the response.
+          try {
+            if (scenario === "lost-response") await fetch("/cancel", { method: "POST" });
+          } finally {
+            current = ended(false);
+          }
           return current;
         }}
       />
       <button
         type="button"
         data-testid="change"
-        onClick={() => setScope({ ...scope, [params.get("change") ?? "identity"]: "next" })}
+        onClick={() => {
+          const change = params.get("change");
+          if (change === "locale") setCandidateLocale(candidateLocale === "pt-BR" ? "en-US" : "pt-BR");
+          else setScope({ ...scope, [change ?? "identity"]: "next" });
+        }}
       >
         Change
       </button>

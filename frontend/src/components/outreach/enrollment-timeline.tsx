@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { backgroundHeaders, liveReads, pollActive } from "@/lib/background-reads";
+import { backgroundHeaders, liveReads, pollActive, refreshActive } from "@/lib/background-reads";
 
 import { type Enrollment, messageText, type Schema } from "./enrollment";
 import type { OutreachAccess } from "./enrollment-dialog";
@@ -62,7 +62,13 @@ function Timeline({ scope, access, enrollmentId, read, cancel }: Props & { scope
       await client.cancelQueries({ queryKey, exact: true });
       if (value.id === enrollmentId && client.getQueryState(queryKey)) client.setQueryData(queryKey, value);
     },
-    onError: () => result.refetch(),
+    onError: async () => {
+      await client.cancelQueries({ queryKey, exact: true });
+      const query = client.getQueryCache().find<Enrollment>({ queryKey, exact: true, type: "active" });
+      if (query?.state.data?.status === "active") {
+        await refreshActive(client, queryKey).catch(() => undefined);
+      }
+    },
   });
   if (result.isPending) return <QueryLoading testId="timeline-loading" label={t("enrollment.loading")} />;
   if (result.isError)
@@ -95,7 +101,7 @@ function Timeline({ scope, access, enrollmentId, read, cancel }: Props & { scope
         <p className="text-muted-foreground tabular-nums">
           {format.format(new Date(item.enrolled_at))} · {item.recipient_timezone}
         </p>
-        {item.end_reason && <p>{t(`enrollment.reason.${item.end_reason}`)}</p>}
+        {item.end_reason && <p data-testid="timeline-end-reason">{t(`enrollment.reason.${item.end_reason}`)}</p>}
         {item.reply_channel && (
           <p role="status" className="bg-accent text-accent-foreground rounded-md p-3" data-testid="timeline-stop">
             {t("enrollment.stopped", { channel: t(`enrollment.channel.${item.reply_channel}`) })}
@@ -130,7 +136,7 @@ function Timeline({ scope, access, enrollmentId, read, cancel }: Props & { scope
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {write.isError && <p role="alert">{t("enrollment.cancelError")}</p>}
+      {write.isError && active && <p role="alert">{t("enrollment.cancelError")}</p>}
       <ol className="grid gap-3">
         {item.timeline.map((entry) => (
           <Message key={entry.id} entry={entry} format={format} />
