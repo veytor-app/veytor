@@ -70,7 +70,10 @@ export class CandidatePortalApi {
   }
 
   /** `PUT /v1/portal/consents/{purpose}`: decides on the notice the portal shows. */
-  async decideConsent(purpose: "ai_scoring" | "talent_pool", action: "grant" | "withdraw"): Promise<void> {
+  async decideConsent(
+    purpose: "ai_scoring" | "talent_pool" | "interview_recording",
+    action: "grant" | "withdraw",
+  ): Promise<void> {
     const overview = await this.context.get("/v1/portal/me", { headers: this.headers });
     expect(overview.status(), "portal overview").toBe(200);
     const { session_reference, notices } = (await overview.json()) as PortalMe;

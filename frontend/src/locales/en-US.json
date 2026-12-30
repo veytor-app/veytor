@@ -1986,6 +1986,96 @@
     }
   },
   "interviews": {
+    "recorded": {
+      "page": "Interview",
+      "title": "Recorded interviews",
+      "upload": "Upload interview",
+      "consent": "Recording consent",
+      "unverified": "Unavailable",
+      "empty": "No recorded interviews yet.",
+      "help": "Add a WebVTT transcript with speaker names. You can also include an MP4 or WebM recording.",
+      "stage": "Stage",
+      "interviewer": "Interviewer",
+      "membersFailed": "Could not load other interviewers. Reopen this form to try again.",
+      "transcript": "Transcript (.vtt)",
+      "recording": "Recording (optional)",
+      "saved": "The transcript was saved.",
+      "continue": "Continue to speaker roles",
+      "retryRecording": "Retry recording",
+      "cancel": "Cancel",
+      "roles": "Speaker roles",
+      "roleHelp": "Choose a role for each speaker. Mark at least one as the candidate.",
+      "choose": "Choose a role",
+      "save": "Save roles",
+      "noTranscript": "No transcript available",
+      "waiting": "The interviewer needs to assign speaker roles first.",
+      "captions": "Captions",
+      "player": "Interview recording",
+      "mediaError": "Could not play this recording. Reload the page to try again.",
+      "search": "Search transcript",
+      "find": "Search",
+      "matches": "{{current}} of {{total}} matches",
+      "previous": "Previous",
+      "next": "Next",
+      "kind": {
+        "human_with_ai_copilot": "Human interview",
+        "ai_autonomous_voice": "AI interview"
+      },
+      "status": {
+        "awaiting_speakers": "Assign roles",
+        "ready": "Ready",
+        "invited": "Invited",
+        "in_progress": "In progress",
+        "completed": "Completed",
+        "incomplete": "Incomplete",
+        "opted_out": "Declined",
+        "expired": "Expired",
+        "cancelled": "Cancelled",
+        "purged": "Content removed"
+      },
+      "speaker": {
+        "candidate": "Candidate",
+        "interviewer": "Interviewer",
+        "interviewer_ai": "AI interviewer",
+        "other": "Other"
+      },
+      "errors": {
+        "unknown": "Check the interview list before trying again. We could not confirm the upload.",
+        "consent": "Recording consent is required. The candidate can grant it in their privacy portal.",
+        "invalid": "Check the fields and try again.",
+        "size": "The file is too large. Choose a smaller file.",
+        "format": "Choose an MP4 or WebM recording.",
+        "denied": "You do not have permission for this action. Check the interview panel.",
+        "unavailable": "This interview or application is unavailable.",
+        "changed": "The interview changed. Reload the page to see its current state.",
+        "failed": "Could not complete this action. Try again.",
+        "multipart": {
+          "parts": "Choose a stage, interviewer and transcript."
+        },
+        "invalid_uuid": "Choose the stage and interviewer again.",
+        "transcript": {
+          "not_webvtt": "Choose a UTF-8 WebVTT file.",
+          "too_large": "Choose a transcript up to 5 MiB.",
+          "too_many_cues": "Use at most 5,000 cues.",
+          "cue_too_long": "Keep each cue within 4,000 characters.",
+          "bad_timing": "Check the cue times and keep the transcript within four hours.",
+          "no_speakers": "Add speaker names to the transcript and try again.",
+          "too_many_speakers": "Use at most 10 speaker names."
+        },
+        "speakers": {
+          "incomplete": "Choose a role for every speaker.",
+          "no_candidate": "Mark at least one speaker as the candidate."
+        },
+        "media": {
+          "unreadable": "Could not read the WebM tracks. Choose another file."
+        },
+        "search": {
+          "empty": "Search for a word or number.",
+          "too_long": "Use up to 200 characters and 64 per word.",
+          "too_many_words": "Search for up to 10 words."
+        }
+      }
+    },
     "description": "Your upcoming interviews and your scorecards.",
     "empty": {
       "title": "No scorecards to show",

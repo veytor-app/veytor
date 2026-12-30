@@ -47,6 +47,7 @@ import {
 } from "@/lib/pipeline/scorecards";
 
 import { scorecardError } from "./labels";
+import { RecordedInterviews } from "./recorded-interviews";
 
 const RATING_NOTE_LIMIT = 1000;
 const NOTES_LIMIT = 10000;
@@ -143,6 +144,16 @@ function StageScorecardView({
   const stored = entry.submissions.find(({ interviewer }) => interviewer.id === me?.user?.id);
   return (
     <div className="space-y-6 px-6 pb-6" data-testid="scorecard-stage" data-locked={entry.locked}>
+      {own && !drawer && (
+        <RecordedInterviews
+          unit={unit}
+          applicationId={data.application_id}
+          jobId={data.job.id}
+          stageId={entry.stage_id}
+          candidateId={data.candidate.id}
+          scorecards={data}
+        />
+      )}
       <div>
         <h3 className="font-display text-lg font-semibold break-words">
           <bdi {...USER_CONTENT}>{data.candidate.full_name ?? t("pipeline.maskedCandidate")}</bdi>
