@@ -20,8 +20,16 @@ import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { candidateQueryOptions } from "@/lib/candidates";
 import { type Stage, stagesQuery } from "@/lib/pipeline/api";
 import type { ApplicationScorecards } from "@/lib/pipeline/scorecards";
-import { attachRecording, createInterview, interviewError, interviewsQuery, listKey } from "@/lib/recorded-interviews";
+import {
+  attachRecording,
+  createInterview,
+  currentRead,
+  interviewError,
+  interviewsQuery,
+  listKey,
+} from "@/lib/recorded-interviews";
 import { poolCandidatesQuery } from "@/lib/scheduling/pools";
+import { bindToIdentity } from "@/lib/session";
 
 import { stageName } from "./labels";
 
@@ -46,6 +54,7 @@ export function RecordedInterviews(props: Props) {
     scorecards?.stages.filter((stage) => stage.panel.some((member) => member.user.id === me?.user?.id)) ?? [];
   const visible = read || panel.length > 0;
   const list = useQuery({ ...interviewsQuery(unit, applicationId), enabled: visible });
+  const items = currentRead(list)?.items;
   const stages = useQuery({ ...stagesQuery(unit, jobId), enabled: visible });
   const consent = useQuery({
     ...candidateQueryOptions(unit, candidateId),
@@ -76,7 +85,7 @@ export function RecordedInterviews(props: Props) {
           t("interviews.recorded.unverified")
         )}
       </div>
-      {list.isPending && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}
+      {!items && !list.isError && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}
       {list.isError && (
         <QueryError
           error={list.error}
@@ -86,22 +95,21 @@ export function RecordedInterviews(props: Props) {
           onRetry={() => void list.refetch()}
         />
       )}
-      {list.isSuccess && list.data.items.length === 0 && (
-        <p className="text-muted-foreground text-sm">{t("interviews.recorded.empty")}</p>
-      )}
-      {list.isSuccess && list.data.items.length > 0 && (
+      {items && items.length === 0 && <p className="text-muted-foreground text-sm">{t("interviews.recorded.empty")}</p>}
+      {items && items.length > 0 && (
         <ul className="bg-card divide-y rounded-xl border">
-          {list.data.items.map((item) => (
+          {items.map((item) => (
             <li key={item.id} className="space-y-2 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <Link
-                  className="text-primary font-medium hover:underline"
-                  data-testid={`interview-open-${item.id}`}
-                  to="/recorded-interviews/$interviewId"
-                  params={{ interviewId: item.id }}
-                >
-                  {t(`interviews.recorded.kind.${item.kind}`)}
-                </Link>
+                <Button asChild variant="link" size="xs">
+                  <Link
+                    data-testid={`interview-open-${item.id}`}
+                    to="/recorded-interviews/$interviewId"
+                    params={{ interviewId: item.id }}
+                  >
+                    {t(`interviews.recorded.kind.${item.kind}`)}
+                  </Link>
+                </Button>
                 <Badge variant="secondary">{t(`interviews.recorded.status.${item.status}`)}</Badge>
               </div>
               <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-sm">
@@ -154,18 +162,18 @@ function UploadDialog({
   const save = useMutation({
     networkMode: "always",
     mutationFn: async () => {
-      let id = created;
-      if (!id && transcript) {
-        const result = await createInterview(unit, applicationId, stage, interviewer, transcript);
-        id = result.id;
-        setCreated(id);
+      const sameIdentity = bindToIdentity();
+      if (!transcript) return;
+      try {
+        const interviewId = created ?? (await createInterview(unit, applicationId, stage, interviewer, transcript)).id;
+        // Keep the created ID for a recording retry, even if the separate media request fails.
+        if (!created) sameIdentity(() => setCreated(interviewId));
+        if (recording) await sameIdentity(() => attachRecording(unit, interviewId, recording));
+        sameIdentity(() => showInterview(interviewId));
+      } finally {
+        sameIdentity(() => void client.invalidateQueries({ queryKey: listKey(unit, applicationId) }));
       }
-      if (!id) return;
-      // The transcript already exists even if the separate media request fails.
-      if (recording) await attachRecording(unit, id, recording);
-      showInterview(id);
     },
-    onSettled: () => void client.invalidateQueries({ queryKey: listKey(unit, applicationId) }),
   });
   const uncertain = isWriteOutcomeUnknown(save.error);
   const busy = save.isPending;
@@ -253,7 +261,8 @@ function UploadDialog({
           </div>
           {save.isError && (
             <p role="alert" className="text-destructive" data-testid="interview-upload-error">
-              {created && t("interviews.recorded.saved")} {interviewError(t, save.error)}
+              {created && t("interviews.recorded.saved")}{" "}
+              {interviewError(t, save.error, created ? "recording" : "transcript")}
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">

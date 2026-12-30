@@ -20,17 +20,21 @@ import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import type { components } from "@/lib/api-types.gen";
+import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import {
+  currentRead,
   type Interview,
   interviewError,
   interviewKey,
   interviewQuery,
+  isPanelInterviewer,
   listKey,
   recordingUrl,
   type SpeakerRole,
   saveSpeakers,
   transcriptQuery,
 } from "@/lib/recorded-interviews";
+import { bindToIdentity } from "@/lib/session";
 
 export const Route = createFileRoute("/_app/recorded-interviews/$interviewId")({
   staticData: { page: { titleKey: "interviews.recorded.page", groupKey: "nav.groups.workspace" } },
@@ -58,7 +62,13 @@ function Detail({ unit, id }: { unit: string; id: string }) {
   const me = useMe();
   const query = useQuery(interviewQuery(unit, id));
   const [editing, setEditing] = useState(false);
-  if (query.isPending) return <QueryLoading testId="interview-loading" label={t("pipeline.loading")} />;
+  const interview = currentRead(query);
+  const manage = hasUnitPermission(me, unit, "interviews.manage");
+  const panel = useQuery({
+    ...scorecardsQuery(unit, interview?.application_id ?? ""),
+    enabled: !manage && !!me?.user && interview?.interviewer?.id === me.user.id,
+    refetchOnMount: "always",
+  });
   if (query.isError)
     return (
       <QueryError
@@ -69,11 +79,11 @@ function Detail({ unit, id }: { unit: string; id: string }) {
         onRetry={() => void query.refetch()}
       />
     );
-  const interview = query.data;
+  if (!interview) return <QueryLoading testId="interview-loading" label={t("pipeline.loading")} />;
   const awaiting = interview.status === "awaiting_speakers";
   const canEdit =
     (awaiting || interview.status === "ready") &&
-    (hasUnitPermission(me, unit, "interviews.manage") || interview.interviewer?.id === me?.user?.id);
+    (manage || isPanelInterviewer(interview, me?.user?.id, currentRead(panel)));
   return (
     <div data-testid="interview-page">
       <PageHeader
@@ -126,17 +136,19 @@ function Roles({ unit, interview, done }: { unit: string; interview: Interview; 
   const [roles, setRoles] = useState(interview.speaker_labels);
   const save = useMutation({
     networkMode: "always",
-    mutationFn: () =>
-      saveSpeakers(
+    mutationFn: async () => {
+      const sameIdentity = bindToIdentity();
+      const result = await saveSpeakers(
         unit,
         interview.id,
         roles.flatMap(({ label, role }) => (role ? [{ label, role }] : [])),
-      ),
-    onSuccess: (result) => {
-      client.setQueryData(interviewKey(unit, interview.id), result);
-      void client.invalidateQueries({ queryKey: listKey(unit, interview.application_id) });
-      void client.invalidateQueries({ queryKey: [...interviewKey(unit, interview.id), "transcript"] });
-      done();
+      );
+      sameIdentity(() => {
+        client.setQueryData(interviewKey(unit, interview.id), result);
+        void client.invalidateQueries({ queryKey: listKey(unit, interview.application_id) });
+        void client.invalidateQueries({ queryKey: [...interviewKey(unit, interview.id), "transcript"] });
+        done();
+      });
     },
   });
   const complete = roles.every((item) => item.role) && roles.some((item) => item.role === "candidate");
@@ -233,9 +245,11 @@ function Transcript({ unit, interview }: { unit: string; interview: Interview })
   const [q, setQuery] = useState("");
   const [position, setPosition] = useState(0);
   const transcript = useQuery(transcriptQuery(unit, interview.id));
-  const captions = useCaptions(interview.recording ? transcript.data?.segments : undefined);
+  const content = currentRead(transcript);
+  const captions = useCaptions(interview.recording ? content?.segments : undefined);
   const search = useQuery({ ...transcriptQuery(unit, interview.id, q), enabled: !!q, retry: false });
-  const matches = q && search.isSuccess ? search.data.matches : [];
+  const results = q && !search.isFetching ? currentRead(search) : undefined;
+  const matches = results?.matches ?? [];
   const highlighted = new Set(matches);
   const selected = matches[position];
   const rows = useRef<HTMLOListElement>(null);
@@ -243,7 +257,7 @@ function Transcript({ unit, interview }: { unit: string; interview: Interview })
     if (selected !== undefined)
       rows.current?.querySelector(`[data-segment="${selected}"]`)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
-  if (transcript.isPending) return <QueryLoading testId="transcript-loading" label={t("pipeline.loading")} />;
+
   if (transcript.isError || (q && search.isError && !(isApiError(search.error) && search.error.status === 422))) {
     const failed = transcript.isError ? transcript : search;
     return (
@@ -256,6 +270,7 @@ function Transcript({ unit, interview }: { unit: string; interview: Interview })
       />
     );
   }
+  if (!content) return <QueryLoading testId="transcript-loading" label={t("pipeline.loading")} />;
   return (
     <div className={interview.recording ? "grid min-w-0 gap-6 lg:grid-cols-2" : "max-w-3xl"}>
       {interview.recording && (
@@ -316,7 +331,7 @@ function Transcript({ unit, interview }: { unit: string; interview: Interview })
             {interviewError(t, search.error)}
           </p>
         )}
-        {q && search.isSuccess && (
+        {results && (
           <div className="flex flex-wrap items-center gap-2">
             <span role="status" data-testid="transcript-count" className="tabular-nums">
               {t("interviews.recorded.matches", { current: matches.length ? position + 1 : 0, total: matches.length })}
@@ -350,7 +365,7 @@ function Transcript({ unit, interview }: { unit: string; interview: Interview })
           ref={rows}
           data-testid="interview-transcript"
         >
-          {transcript.data.segments.map((segment) => (
+          {content.segments.map((segment) => (
             <li
               key={segment.segment_id}
               data-segment={segment.segment_id}

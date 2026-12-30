@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { type Page, request } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
@@ -7,6 +7,7 @@ import { emailedPortalLink } from "./support/mailpit";
 import { openJob } from "./support/pipeline-job";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/interview/${name}`, import.meta.url));
@@ -97,9 +98,24 @@ test("a recruiter and a panelist review the same interview stage with and withou
   app.monitor.expectErrorResponse({ url: endpoint, status: 422 });
   await upload.click();
   await expect(error).toHaveText(app.t("interviews.recorded.errors.transcript.not_webvtt"));
-  await vtt.setInputFiles(fixture("sample.vtt"));
-  await page.getByTestId("interview-file").setInputFiles(fixture("sample.webm"));
+  await page.getByTestId("interview-person").click();
+  await page.getByTestId(`interview-person-${manager.id}`).click();
+  await vtt.setInputFiles({ name: "sample.vtt", mimeType: "", buffer: await readFile(fixture("sample.vtt")) });
+  const file = page.getByTestId("interview-file");
+  await file.setInputFiles({ name: "bad.webm", mimeType: "application/octet-stream", buffer: Buffer.from("bad") });
+  const recordingUrl = /\/recorded-interviews\/[^/]+\/recording$/;
+  app.monitor.expectErrorResponse({ url: recordingUrl, status: 415 });
+  const failedPut = page.waitForResponse((response) => recordingUrl.test(response.url()) && response.status() === 415);
   await upload.click();
+  const failedUrl = (await failedPut).url();
+  await expect(error).toContainText(app.t("interviews.recorded.errors.format"));
+  await expect(vtt).toBeDisabled();
+  await file.setInputFiles(fixture("sample.webm"));
+  const retry = page.waitForResponse(
+    (response) => response.url() === failedUrl && response.request().method() === "PUT",
+  );
+  await upload.click();
+  expect((await retry).ok()).toBe(true);
   await expect(page).toHaveURL(/\/recorded-interviews\//);
   const recordedPath = new URL(page.url()).pathname;
   await assignRoles(page);
@@ -132,6 +148,21 @@ test("a recruiter and a panelist review the same interview stage with and withou
   }
   if (viewport) await page.setViewportSize(viewport);
 
+  await page.getByTestId("interview-edit-roles").click();
+  await page.getByTestId("speaker-0").click();
+  await page.getByTestId("speaker-0-other").click();
+  await page.getByTestId("interview-save-roles").click();
+  await expect(search).toHaveValue("");
+  await expect(page.getByTestId("transcript-count")).toHaveCount(0);
+  await expect(page.getByTestId("segment-1")).toContainText(app.t("interviews.recorded.speaker.other"));
+
+  const recruiterSession = await page.request.storageState();
+  await signInAs(page, origin, manager);
+  await app.open(recordedPath);
+  await expect(page.getByTestId("interview-transcript")).toBeVisible();
+  await expect(page.getByTestId("interview-edit-roles")).toHaveCount(0);
+  await expect(page.getByTestId("interview-save-roles")).toHaveCount(0);
+
   await signInAs(page, origin, outsider);
   const forbidden = await page.request.get(`/v1/business-units/${unit}${recordedPath}`);
   expect(forbidden.status()).toBe(404);
@@ -143,10 +174,29 @@ test("a recruiter and a panelist review the same interview stage with and withou
   );
   await page.getByTestId("interview-upload").click();
   await expect(page.getByTestId("interview-person")).toBeDisabled();
-  await vtt.setInputFiles(fixture("sample.vtt"));
+  await vtt.setInputFiles({ name: "sample.vtt", mimeType: "", buffer: await readFile(fixture("sample.vtt")) });
   await upload.press("Enter");
   await assignRoles(page);
   await expect(player).toHaveCount(0);
   await expect(page.getByTestId("segment-2")).toContainText("We worked on a caf\u00e9.");
   await expect(page.getByTestId("segment-2")).toContainText("00:00:01");
+  await expect(page.getByTestId("interview-edit-roles")).toBeVisible();
+
+  // Keep the panelist's query cache alive across the navigation.
+  const panelPath = new URL(page.url()).pathname;
+  await page.getByTestId("nav-interviews").click();
+  await expect(page.getByTestId("page-interviews")).toBeVisible();
+  const staff = await request.newContext({ baseURL: origin, storageState: recruiterSession });
+  try {
+    const removal = await staff.put(`${application}/stages/${stage}/panel`, { headers, data: { user_ids: [] } });
+    expect(removal.status()).toBe(200);
+  } finally {
+    await staff.dispose();
+  }
+  const detailUrl = new URL(`/v1/business-units/${unit}${panelPath}`, origin).href;
+  app.monitor.expectErrorResponse({ url: detailUrl, status: 403 });
+  await page.goBack();
+  await expect(page.getByTestId("interview-error")).toBeVisible();
+  await expect(page.getByTestId("interview-page")).toHaveCount(0);
+  await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
 });
