@@ -24,6 +24,11 @@ mod key;
 mod local;
 mod s3;
 mod settings;
+mod streaming;
+mod webm;
+
+pub use streaming::{MAX_RANGE_BYTES, ObjectStream, RangeError};
+pub use webm::{UnreadableWebm, WebmTracks, webm_tracks};
 
 use std::fmt;
 use std::future::Future;
@@ -61,6 +66,8 @@ pub enum ContentKind {
     Png,
     Jpeg,
     Ogg,
+    Mp4,
+    Webm,
     /// The importer's files. Text has no signature, so these two are not in [`Self::ALL`]: a
     /// write only checks that the bytes are text without a `NUL` (ADR 0024 A4). The importer's
     /// parser is the real check, and no route serves such a file back.
@@ -69,7 +76,7 @@ pub enum ContentKind {
 }
 
 impl ContentKind {
-    /// The kinds with a signature.
+    /// Legacy upload kinds. Recordings require the separate streaming interface.
     pub const ALL: [ContentKind; 5] = [Self::Pdf, Self::Docx, Self::Png, Self::Jpeg, Self::Ogg];
 
     /// The canonical media type, used as `Content-Type` on storage and on every download.
@@ -80,6 +87,8 @@ impl ContentKind {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Ogg => "audio/ogg",
+            Self::Mp4 => "video/mp4",
+            Self::Webm => "video/webm",
             Self::Csv => "text/csv",
             Self::Json => "application/json",
         }
@@ -87,9 +96,12 @@ impl ContentKind {
 
     /// The kind whose canonical media type is exactly `media_type`.
     pub fn from_media_type(media_type: &str) -> Option<Self> {
+        if media_type == "audio/webm" {
+            return Some(Self::Webm);
+        }
         Self::ALL
             .into_iter()
-            .chain([Self::Csv, Self::Json])
+            .chain([Self::Csv, Self::Json, Self::Mp4, Self::Webm])
             .find(|k| k.media_type() == media_type)
     }
 
@@ -126,6 +138,8 @@ impl ContentKind {
             Self::Png => "png",
             Self::Jpeg => "jpeg",
             Self::Ogg => "ogg",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
             Self::Csv => "csv",
             Self::Json => "json",
         }
@@ -267,6 +281,30 @@ pub trait ObjectStore: Send + Sync + fmt::Debug {
         declared: ContentKind,
     ) -> BoxFuture<'a, Result<StoredObject, StorageError>>;
 
+    /// Store an MP4 or WebM recording at a fresh key. The recording limit is
+    /// independent of the ordinary file limit. Persist the returned hash with the row.
+    fn put_stream<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        kind: ContentKind,
+        limit: u64,
+        stream: ObjectStream<'a>,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        let _ = (key, kind, limit, stream);
+        Box::pin(async { Err(StorageError::Backend(BackendFailure::Configuration)) })
+    }
+
+    /// Read inclusive byte offsets, clipped to EOF and at most 8 MiB.
+    fn get_range<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        first: u64,
+        last: u64,
+    ) -> BoxFuture<'a, Result<Vec<u8>, RangeError>> {
+        let _ = (key, first, last);
+        Box::pin(async { Err(StorageError::Backend(BackendFailure::Configuration).into()) })
+    }
+
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>>;
 
     fn head<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<StoredObject, StorageError>>;
@@ -300,6 +338,7 @@ pub fn validate(bytes: &[u8], declared: ContentKind, limit: u64) -> Result<(), S
     let detected = match declared {
         // Which of the two it is stays the caller's word: the parser decides.
         ContentKind::Csv | ContentKind::Json => ContentKind::text(bytes).map(|_| declared),
+        ContentKind::Mp4 | ContentKind::Webm => None,
         _ => ContentKind::detect(bytes),
     }
     .ok_or(StorageError::UnsupportedContent)?;

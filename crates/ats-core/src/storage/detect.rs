@@ -39,6 +39,10 @@ pub(super) fn detect(bytes: &[u8]) -> Option<ContentKind> {
         (bytes.len() >= OGG_PAGE_HEADER && bytes[4] == 0).then_some(ContentKind::Ogg)
     } else if bytes.starts_with(ZIP_LOCAL_HEADER) {
         is_docx(bytes).then_some(ContentKind::Docx)
+    } else if bytes.get(4..8) == Some(b"ftyp") {
+        Some(ContentKind::Mp4)
+    } else if super::webm::has_header(bytes) {
+        Some(ContentKind::Webm)
     } else {
         None
     }
