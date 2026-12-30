@@ -276,13 +276,19 @@ impl CandidateDataProvider for Assessments {
                     claimed_until = NULL, claim_token = NULL, frozen_delivery = NULL
                 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
                     AND results_erased_at IS NULL";
-            sqlx::query(&tenant_sql(ERASE))
-                .bind(tx.organization_id().as_uuid())
-                .bind(candidate.business_unit_id.as_uuid())
-                .bind(candidate.candidate_id.as_uuid())
-                .execute(tx.conn())
-                .await
-                .map_err(DbError::from)?;
+            let scope = [
+                tx.organization_id().as_uuid(),
+                candidate.business_unit_id.as_uuid(),
+                candidate.candidate_id.as_uuid(),
+            ];
+            let sql = tenant_sql(ERASE);
+            let mut query = sqlx::query(&sql);
+            for value in scope {
+                query = query.bind(value);
+            }
+            query.execute(tx.conn()).await.map_err(DbError::from)?;
+            #[cfg(feature = "test-support")]
+            crate::testing::erasure::record_assessment_update(&sql, scope);
             Ok(Vec::new())
         })
     }
