@@ -424,6 +424,192 @@ async fn export_counts_answered_questions_and_never_exposes_the_key() {
 }
 
 #[tokio::test]
+async fn invitation_retry_freezes_the_request_and_resend_fences_the_old_version() {
+    use ats_core::assessments::delivery::{Delivery, Outcome, Route};
+    use ats_core::email::{EmailError, RecordingEmailSender};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let sender = RecordingEmailSender::new();
+    let route = Route::for_test("test-account", "sender@example.test", &sender);
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let job = ats_core::queue::AssessmentInvitation {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: 1,
+    };
+    let disabled = Delivery {
+        key: None,
+        ..delivery
+    };
+    assert_eq!(disabled.deliver(job).await.unwrap(), Outcome::Parked);
+    sender.fail_next(EmailError::Unavailable);
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Retry);
+    let rows = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["attempts"], 1);
+    let message = row["frozen_delivery"]["message_id"].as_str().unwrap();
+    let token = key.issue(id.as_uuid(), 1);
+    assert!(!rows[0].contains(&token));
+    let replacement = RecordingEmailSender::new();
+    let other = Route::for_test("different-account", "sender@example.test", &replacement);
+    let changed = Delivery {
+        route: &other,
+        ..delivery
+    };
+    assert_eq!(changed.deliver(job).await.unwrap(), Outcome::Retry);
+    assert!(replacement.sent().is_empty());
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Sent);
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Stale);
+    let messages = sender.sent();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].message_id, message);
+    let mail = &messages[0].email;
+    assert!(mail.text_body().contains(&token));
+    assert!(!mail.text_body().contains("Example Candidate"));
+    assert!(!mail.text_body().contains("Applicants 30"));
+    let mut tx = fixture.transaction().await;
+    fixture.staff().resend(&mut tx, id, None).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Stale);
+    assert_eq!(
+        delivery
+            .deliver(ats_core::queue::AssessmentInvitation {
+                link_version: 2,
+                ..job
+            })
+            .await
+            .unwrap(),
+        Outcome::Sent
+    );
+    let messages = sender.sent();
+    assert_ne!(messages[0].message_id, messages[1].message_id);
+    assert_ne!(
+        messages[0].email.idempotency_key(),
+        messages[1].email.idempotency_key()
+    );
+    assert!(!messages[1].email.text_body().contains(&token));
+    assert!(!testing::snapshot(&fixture.pool, "assessment_submissions").await[0].contains(&token));
+}
+
+#[tokio::test]
+async fn invitation_delivers_a_localized_fragment_link_through_mailpit() {
+    use ats_core::assessments::delivery::{Delivery, Outcome, Route};
+    use ats_core::email::{EmailBackend, EmailSettings, Mailbox};
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET locale = 'pt-BR' WHERE organization_id = '{}' AND id = '{}'",
+            fixture.org, fixture.candidate
+        ),
+    )
+    .await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let mailpit = testing::mailpit::Mailpit::from_env();
+    let settings = EmailSettings {
+        from: Mailbox::new("sender@example.test").unwrap(),
+        backend: EmailBackend::Smtp(mailpit.smtp_settings()),
+    };
+    let route = Route::new("local-mailpit", &settings).unwrap();
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let job = ats_core::queue::AssessmentInvitation {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: 1,
+    };
+    let claim = delivery.claim(job).await.unwrap().unwrap();
+    let message_id = claim.message_id().to_owned();
+    assert_eq!(delivery.deliver(job).await.unwrap(), Outcome::Stale);
+    assert_eq!(delivery.handoff(claim).await.unwrap(), Outcome::Sent);
+    let message = mailpit
+        .find_by_message_id(&message_id, Duration::from_secs(10))
+        .await;
+    assert_eq!(message.subject, "Convite para avaliação");
+    assert_eq!(message.to[0].address, "first@example.test");
+    let token = key.issue(id.as_uuid(), 1);
+    assert!(message.text.contains(&format!(
+        "https://example.test/assessments/open#token={token}"
+    )));
+    assert!(message.header("X-Veytor-Idempotency-Key").is_empty());
+    assert!(message.header("Idempotency-Key").is_empty());
+    ats_core::assessments::runner::current(
+        &fixture.pool,
+        &key,
+        &token,
+        "127.0.0.1".parse().unwrap(),
+        Duration::from_secs(10),
+        "https://example.test",
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn expired_claim_and_correction_cannot_send_or_complete_a_replacement() {
+    use ats_core::assessments::delivery::{Delivery, Outcome, Route};
+    use ats_core::email::RecordingEmailSender;
+    let fixture = Fixture::new().await;
+    let mut tx = fixture.transaction().await;
+    let id = fixture.send(&mut tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let sender = RecordingEmailSender::new();
+    let route = Route::for_test("test-account", "sender@example.test", &sender);
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let job = ats_core::queue::AssessmentInvitation {
+        organization_id: fixture.org.as_uuid(),
+        submission_id: id.as_uuid(),
+        signing_generation: 1,
+        link_version: 1,
+    };
+    let old = delivery.claim(job).await.unwrap().unwrap();
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE assessment_submissions SET claimed_until = clock_timestamp() WHERE organization_id='{}' AND id='{id}'",
+        fixture.org
+    )).await;
+    tx.commit().await.unwrap();
+    let next = delivery.claim(job).await.unwrap().unwrap();
+    assert_eq!(old.message_id(), next.message_id());
+    assert_eq!(delivery.handoff(old).await.unwrap(), Outcome::Stale);
+    let mut tx = fixture.transaction().await;
+    fixture.correct(&mut tx, "next@example.test").await;
+    tx.commit().await.unwrap();
+    assert_eq!(delivery.handoff(next).await.unwrap(), Outcome::Stale);
+    assert!(sender.sent().is_empty());
+    let rows = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let row: serde_json::Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["invitation_email"], "recipient_changed");
+    assert_eq!(row["attempts"], 2);
+    for key in ["frozen_delivery", "claim_token", "claimed_until"] {
+        assert!(row[key].is_null());
+    }
+}
+
+#[tokio::test]
 async fn portal_export_rechecks_both_expiries_after_the_candidate_lock() {
     for column in ["idle_expires_at", "absolute_expires_at"] {
         let fixture = Fixture::new().await;
