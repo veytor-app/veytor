@@ -161,7 +161,7 @@ impl Fixture {
             self.org,
             self.unit,
             self.candidate,
-            "assessment-export",
+            "assessment-export@ats.veytor.test",
             now,
         )
         .await;
