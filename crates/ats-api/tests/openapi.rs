@@ -8,6 +8,7 @@ use ats_api::app::{self, LayerConfig};
 use ats_api::openapi;
 use axum::body::Body;
 use axum::http::{Method, Request};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 
 const PROBLEM_DETAILS_REF: &str = "#/components/schemas/ProblemDetails";
@@ -330,6 +331,10 @@ async fn runtime_routes_match_documented_operation_availability() {
 /// Fills every `{parameter}` with a placeholder segment. A parameter whose route answers `404`
 /// for any value but a valid one gets a valid sample, so that `404` still means "not served".
 fn concrete_path(template: &str) -> String {
+    if template == "/v1/export-files/interview-recording/{token}" {
+        // Three UUIDs and a 32-byte MAC. The unreachable pool stops the lookup.
+        return template.replace("{token}", &URL_SAFE_NO_PAD.encode([0; 80]));
+    }
     template
         .split('/')
         .map(|segment| match segment {
@@ -341,6 +346,27 @@ fn concrete_path(template: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+#[tokio::test]
+async fn malformed_recording_export_links_return_not_found() {
+    let router = app::router(
+        common::state(common::unreachable_pool()),
+        LayerConfig::default(),
+    );
+    for token in ["x".to_owned(), "!".repeat(107)] {
+        let response = common::get(
+            &router,
+            &format!("/v1/export-files/interview-recording/{token}"),
+        )
+        .await;
+        response.assert_problem(
+            "urn:talvoro:problem:not-found",
+            "Not Found",
+            404,
+            "/v1/export-files/interview-recording/{token}",
+        );
+    }
 }
 
 #[tokio::test]
