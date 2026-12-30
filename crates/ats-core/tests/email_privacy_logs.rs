@@ -151,26 +151,32 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
         Some(format!("privacy_notice.{notice_id}").as_str())
     );
 
-    let outreach_id = format!("o.{}.signature@reply.veytor.test", Uuid::new_v4().simple());
-    let outreach = email(&outreach_id)
+    let message = Uuid::new_v4();
+    let signature = Uuid::new_v4().simple().to_string();
+    let outreach_id = format!("o.{}.{signature}@reply.veytor.test", message.simple());
+    let outreach = email(&message.to_string())
         .with_message_id(&outreach_id)
         .unwrap()
         .with_from_name("FROM-NAME-MARK")
         .unwrap()
         .with_list_unsubscribe(format!("https://veytor.test/opt-out?token={TOKEN}"))
         .unwrap();
-    smtp.send(outreach.clone()).await.unwrap();
+    let delivered = smtp.send(outreach.clone()).await.unwrap();
+    assert_eq!(delivered.message_id, outreach_id);
     let refusal = resend_sender(&rejecting)
         .send(outreach.clone())
         .await
         .unwrap_err();
 
+    let recorded = recording.send(outreach.clone()).await.unwrap();
+    assert_eq!(recorded.message_id, outreach_id);
+    assert_eq!(recording.sent().last().unwrap().message_id, outreach_id);
     let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     let send_lines: Vec<_> = logged
         .lines()
         .filter(|line| line.contains("email send finished"))
         .collect();
-    assert_eq!(send_lines.len(), 9, "{logged}");
+    assert_eq!(send_lines.len(), 10, "{logged}");
     assert!(send_lines[5].contains("backend=\"smtp\"") && send_lines[5].contains("sent"));
     assert!(
         send_lines[6].contains("backend=\"resend\"")
@@ -191,6 +197,11 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
     assert!(logged.contains(&resend_sent.message_id), "{logged}");
     assert!(logged.contains(&smtp_key), "{logged}");
     assert!(!logged.contains(&outreach_id));
+    let diagnostics = format!(
+        "{delivered:?} {recorded:?} {recording:?} {:?}",
+        recording.sent()
+    );
+    assert!(!diagnostics.contains(&signature));
     let everything =
         format!("{outreach:?}\n{refusal:?}\n{logged}\n{failed} {failed:?} {rejected} {rejected:?}");
     for mark in [
@@ -204,6 +215,7 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
         "https://veytor.test/opt-out",
         TOKEN,
         &outreach_id,
+        &signature,
         SUBJECT_MARK,
         TEXT_MARK,
         HTML_MARK,

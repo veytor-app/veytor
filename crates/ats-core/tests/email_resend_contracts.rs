@@ -242,12 +242,13 @@ async fn outreach_resend_validation_does_not_establish_a_bounce() {
 #[tokio::test]
 async fn outreach_request_preserves_the_caller_id_and_one_click_headers() {
     let mock = MockResend::start(Fixture::load("success")).await;
-    let id = "o.example.signature@reply.veytor.test";
+    let key = "225f66b0-4862-4a90-aaf2-91fe6a22d6cf";
+    let id = "o.225f66b048624a90aaf291fe6a22d6cf.signature@reply.veytor.test";
     let message = OutboundEmail::new(
         vec![Mailbox::new("ada@example.org").unwrap()],
         "Introduction",
         "Hello",
-        IdempotencyKey::new(id).unwrap(),
+        IdempotencyKey::new(key).unwrap(),
     )
     .unwrap()
     .with_message_id(id)
@@ -258,5 +259,7 @@ async fn outreach_request_preserves_the_caller_id_and_one_click_headers() {
     .unwrap();
     let sent = sender(&mock).send(message).await.unwrap();
     assert_eq!(sent.message_id, id);
-    assert_request_snapshot(&mock.requests()[0].body, id, "request_outreach.json");
+    let requests = mock.requests();
+    assert_eq!(requests[0].header("idempotency-key"), Some(key));
+    assert_request_snapshot(&requests[0].body, id, "request_outreach.json");
 }

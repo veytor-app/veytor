@@ -323,7 +323,7 @@ impl OutboundEmail {
             return Err(EmailError::InvalidHeader);
         }
         self.list_unsubscribe = Some(uri);
-        // Outreach uses the signed Message-ID as its idempotency key.
+        // The Message-ID can carry a signed outreach capability.
         Ok(self.without_delivery_id_logs())
     }
 
@@ -440,6 +440,11 @@ fn valid_unsubscribe_uri(uri: &str) -> bool {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // URL parsing accepts raw brackets in paths and queries. Only an IPv6 host
+    // may use them in the original URI we emit.
+    if rest[authority.len()..].contains(['[', ']']) {
+        return false;
+    }
     if !scheme.eq_ignore_ascii_case("https") || authority.is_empty() || authority.contains('@') {
         return false;
     }
@@ -483,11 +488,19 @@ impl fmt::Debug for OutboundEmail {
 }
 
 /// A message the server or provider accepted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SentEmail {
     /// The `Message-ID` header of the message, without the angle brackets
     /// (`<hash of the idempotency key>@<sender domain>`, unless the caller set it).
     pub message_id: String,
+}
+
+impl fmt::Debug for SentEmail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SentEmail")
+            .field("message_id", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Sends transactional email. Callers can retry `Rejected { permanent: false }` with the same
@@ -611,6 +624,9 @@ mod tests {
             "https://example.org/stop\0",
             "https://example.org/stop%0D%0A",
             "https://example.org/stop%xx",
+            "https://example.org/stop[bad]",
+            "https://example.org?token=[bad]",
+            "https://[::1]/stop#bad]",
             "https://example.org\\other",
         ] {
             assert_eq!(
@@ -618,6 +634,13 @@ mod tests {
                 Err(EmailError::InvalidHeader)
             );
         }
+    }
+
+    #[test]
+    fn outreach_preserves_escaped_path_on_an_ipv6_host() {
+        let uri = "https://[2001:db8::1]:8443/stop%5Bok%5D?token=a%2Fb";
+        let email = message().with_list_unsubscribe(uri).unwrap();
+        assert_eq!(email.list_unsubscribe(), Some(uri));
     }
 
     proptest::proptest! {

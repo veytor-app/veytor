@@ -5,8 +5,8 @@
   "text": "Hello",
   "headers": {
     "Message-ID": "<MESSAGE-ID>",
-    "X-Veytor-Idempotency-Key": "o.example.signature@reply.veytor.test",
-    "X-Talvoro-Idempotency-Key": "o.example.signature@reply.veytor.test",
+    "X-Veytor-Idempotency-Key": "225f66b0-4862-4a90-aaf2-91fe6a22d6cf",
+    "X-Talvoro-Idempotency-Key": "225f66b0-4862-4a90-aaf2-91fe6a22d6cf",
     "List-Unsubscribe": "<https://veytor.test/v1/outreach/opt-out?token=example-token>",
     "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
   }

@@ -327,14 +327,15 @@ async fn outreach_mailpit_preserves_the_signed_notice_message_id() {
 async fn outreach_mailpit_delivers_one_click_headers_with_the_configured_address() {
     let mailpit = Mailpit::from_env();
     let sender = SmtpSender::new(&mailpit.smtp_settings(), from()).unwrap();
-    let id = format!("o.{}.example@reply.veytor.test", Uuid::new_v4().simple());
+    let message_id = Uuid::new_v4();
+    let id = format!("o.{}.example@reply.veytor.test", message_id.simple());
     let name = "Ren\u{e9} via Engineering";
     let uri = "https://veytor.test/v1/outreach/opt-out?token=example-token";
     let email = OutboundEmail::new(
         vec![Mailbox::new("ada@example.org").unwrap()],
         "Introduction",
         "Hello",
-        IdempotencyKey::new(&id).unwrap(),
+        IdempotencyKey::new(&message_id.to_string()).unwrap(),
     )
     .unwrap()
     .with_message_id(&id)
@@ -348,6 +349,10 @@ async fn outreach_mailpit_delivers_one_click_headers_with_the_configured_address
     let received = mailpit.find_by_message_id(&id, WAIT).await;
     assert_eq!(received.from, MailpitAddress::new(name, from().address()));
     assert_eq!(received.header("Message-ID"), [format!("<{id}>")]);
+    assert_eq!(
+        received.header(IDEMPOTENCY_HEADER),
+        [message_id.to_string()]
+    );
     assert_eq!(received.header("List-Unsubscribe"), [format!("<{uri}>")]);
     assert_eq!(
         received.header("List-Unsubscribe-Post"),

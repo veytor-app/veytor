@@ -86,14 +86,7 @@ impl ResendSender {
     }
 
     async fn deliver(&self, email: &OutboundEmail, message_id: &str) -> Result<(), EmailError> {
-        let key = email.idempotency_key().as_str();
-        let mut headers = HeaderMap::new();
-        headers.insert(AUTHORIZATION, self.authorization.clone());
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(
-            HeaderName::from_static("idempotency-key"),
-            HeaderValue::from_str(key).map_err(|_| EmailError::InvalidHeader)?,
-        );
+        let headers = self.request_headers(email)?;
         let body = serde_json::to_vec(&request_body(&self.from, email, message_id))
             .map_err(|_| EmailError::InvalidHeader)?;
         let response = self
@@ -118,6 +111,17 @@ impl ResendSender {
             })?;
         let status = response.status().as_u16();
         map_status(status)
+    }
+
+    fn request_headers(&self, email: &OutboundEmail) -> Result<HeaderMap, EmailError> {
+        let key = email.idempotency_key().as_str();
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, self.authorization.clone());
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let mut idempotency = HeaderValue::from_str(key).map_err(|_| EmailError::InvalidHeader)?;
+        idempotency.set_sensitive(true);
+        headers.insert(HeaderName::from_static("idempotency-key"), idempotency);
+        Ok(headers)
     }
 }
 
@@ -212,6 +216,33 @@ fn request_body(from: &Mailbox, email: &OutboundEmail, message_id: &str) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outreach_request_headers_hide_sensitive_values_in_debug() {
+        let settings = ResendSettings {
+            api_key: Secret::new("test-key".to_owned()),
+            base_url: ResendSettings::DEFAULT_BASE_URL.to_owned(),
+            timeout: Duration::from_secs(5),
+        };
+        let sender =
+            ResendSender::direct(&settings, Mailbox::new("no-reply@veytor.test").unwrap()).unwrap();
+        let id = format!(
+            "o.{}.signature@reply.veytor.test",
+            uuid::Uuid::new_v4().simple()
+        );
+        let email = OutboundEmail::new(
+            vec![Mailbox::new("ada@example.org").unwrap()],
+            "Introduction",
+            "Hello",
+            crate::email::IdempotencyKey::new(&id).unwrap(),
+        )
+        .unwrap()
+        .with_message_id(&id)
+        .unwrap();
+        let headers = sender.request_headers(&email).unwrap();
+        assert_eq!(headers["idempotency-key"], id);
+        assert!(!format!("{headers:?}").contains(&id));
+    }
 
     #[test]
     fn statuses_map_by_class() {
