@@ -453,6 +453,9 @@ impl InterviewCalls<'_> {
             ("crates/ats-core/src/interviews/webvtt.rs", Expr::Path(path)) => {
                 path.path.is_ident("entry") || path.path.is_ident("cues")
             }
+            ("crates/ats-core/src/interviews/synthesis/validation.rs", Expr::Path(path)) => {
+                path.path.is_ident("segments")
+            }
             ("crates/ats-core/src/interviews/export_link.rs", Expr::Path(path)) => {
                 path.path.is_ident("files")
             }
@@ -518,6 +521,9 @@ impl<'ast> Visit<'ast> for InterviewCalls<'_> {
                     ) | (
                         "crates/ats-core/src/interviews/privacy.rs",
                         "repo::privacy_consents::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/synthesis/mod.rs",
+                        "crate::scorecards::templates::get"
                     )
                 );
                 if allowed {

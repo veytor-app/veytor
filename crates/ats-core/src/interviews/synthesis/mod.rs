@@ -23,6 +23,21 @@ pub const JOB: &str = "interviews.synthesize";
 pub const PURPOSE: &str = "interviews.copilot_scorecard";
 const VERSION: &str = "1";
 
+/// Only the served fake uses this fixture. The validator still checks its
+/// attribute, speaker and quote against the actual job inputs.
+pub fn register_fixtures(fake: &crate::ai::fake::FakeProvider) {
+    fake.respond_for_marker(
+        PURPOSE,
+        prompt::INSTRUCTIONS,
+        serde_json::json!({"attributes":[{
+            "attribute_id":"00000000-0000-4000-8000-000000000010",
+            "evidence":[{"statement":"Described the design tradeoff.","polarity":"supporting",
+                "citations":[{"segment_id":1,"quote":"First point"}]}],
+            "suggested_rating":"yes"
+        }]}),
+    );
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Input {
     pub organization_id: Uuid,

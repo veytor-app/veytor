@@ -842,7 +842,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     use tokio::sync::Notify;
     let (_db, pool, org, candidate, access, upload, now, job) = fixture().await;
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let attribute = uuid::Uuid::new_v4();
+    let attribute = uuid::Uuid::from_u128(0x00000000_0000_4000_8000_000000000010);
     templates::put(
         &mut tx,
         access.unit,
@@ -889,11 +889,8 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
         {"statement":"Missing","polarity":"supporting","citations":[{"segment_id":3,"quote":"First point"}]},
         {"statement":"Invented","polarity":"supporting","citations":[{"segment_id":1,"quote":"Invented"}]}
     ]}]});
-    fake.respond_for_marker(
-        synthesis::PURPOSE,
-        "Draft evidence for each template attribute",
-        answer.clone(),
-    );
+    synthesis::register_fixtures(&fake);
+    fake.script(FakeStep::Respond(answer.to_string()));
     synthesis::run(&pool, &gateway, clock.as_ref(), input(first))
         .await
         .unwrap();

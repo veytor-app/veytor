@@ -38,6 +38,10 @@ SELECT i.candidate_id FROM interviews i JOIN interview_syntheses s
 ON s.organization_id = i.organization_id AND s.business_unit_id = i.business_unit_id AND s.interview_id = i.id
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.id = $3
 AND s.id = $4 AND s.status = 'pending'";
+const LOCK_PENDING: &str = "
+SELECT id FROM interview_syntheses
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3
+AND id = $4 AND status = 'pending' FOR UPDATE";
 const CLAIM: &str = "
 UPDATE interview_syntheses SET claimed_at = $5::text::timestamptz
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND interview_id = $3
@@ -85,6 +89,18 @@ impl Input {
             .fetch_optional(tx.conn())
             .await?
             .map(CandidateId::from_uuid))
+    }
+    // Recheck after locking the candidate. A correction can replace the draft
+    // while the call is in flight, and a replay can expire its claim.
+    async fn lock_pending(&self, tx: &mut TenantTx) -> Result<bool, DbError> {
+        Ok(sqlx::query_scalar::<_, Uuid>(&tenant_sql(LOCK_PENDING))
+            .bind(self.organization_id)
+            .bind(self.business_unit_id)
+            .bind(self.interview_id)
+            .bind(self.synthesis_id)
+            .fetch_optional(tx.conn())
+            .await?
+            .is_some())
     }
     async fn finish(
         &self,
@@ -175,7 +191,7 @@ async fn prepare(
         &|| clock.now(),
     )
     .await;
-    if input.target(tx).await?.is_none() {
+    if !input.lock_pending(tx).await? {
         return Ok(None);
     }
     let proof = match guard {
@@ -287,7 +303,7 @@ pub async fn run(
         &|| clock.now(),
     )
     .await;
-    if input.target(&mut tx).await?.is_none() {
+    if !input.lock_pending(&mut tx).await? {
         return tx.commit().await;
     }
     let now = clock.now();
