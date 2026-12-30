@@ -1,7 +1,22 @@
 //! Candidate data for recorded interviews (spec §7.8). Scheduling owns the separate
 //! `interviews` export member. No raw speaker labels or object keys enter either export.
 
+use crate::ai::Clock;
+use crate::config::DatabaseSettings;
+use crate::country_packs::Purpose;
+use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
+use crate::privacy::consents::ConsentAction;
+use crate::repo::{
+    self,
+    object_deletions::{self, DeletionReason, Due, NewDeletion},
+};
+use crate::tenancy::TenantScope;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::PgPool;
+use std::sync::Arc;
+use underway::job::{Job, To};
 use uuid::Uuid;
 
 use crate::db::DbError;
@@ -37,7 +52,7 @@ ORDER BY i.created_at, i.id";
 const LOCK: &str = "
 SELECT id, recording_object_key FROM interviews
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND status <> 'purged'
+  AND status <> 'purged' AND ($4::float8 IS NULL OR created_at <= to_timestamp($4::float8 / 1000000))
 ORDER BY id FOR UPDATE";
 
 const PURGE: &str = "
@@ -47,7 +62,7 @@ UPDATE interviews SET status = 'purged', purged_at = $4::text::timestamptz,
     recording_content_kind = NULL, recording_size_bytes = NULL, recording_sha256 = NULL,
     recording_uploaded_at = NULL
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-  AND status <> 'purged'";
+  AND status <> 'purged' AND ($5::float8 IS NULL OR created_at <= to_timestamp($5::float8 / 1000000))";
 
 /// The caller holds the candidate lock. Return the keys to the erasure outbox while
 /// preserving the interview rows for counts.
@@ -55,6 +70,15 @@ pub(crate) async fn purge(
     tx: &mut TenantTx,
     candidate: &CandidateRef,
 ) -> Result<Vec<ObjectKey>, DbError> {
+    purge_through(tx, candidate, None).await
+}
+
+async fn purge_through(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    cutoff: Option<Timestamp>,
+) -> Result<Vec<ObjectKey>, DbError> {
+    let cutoff = cutoff.map(repo::micros);
     let org = tx.organization_id().as_uuid();
     let unit = candidate.business_unit_id.as_uuid();
     let id = candidate.candidate_id.as_uuid();
@@ -62,6 +86,7 @@ pub(crate) async fn purge(
         .bind(org)
         .bind(unit)
         .bind(id)
+        .bind(cutoff)
         .fetch_all(tx.conn())
         .await?;
     let mut keys = Vec::new();
@@ -78,9 +103,107 @@ pub(crate) async fn purge(
         .bind(unit)
         .bind(id)
         .bind(candidate.at.to_string())
+        .bind(cutoff)
         .execute(tx.conn())
         .await?;
     Ok(keys)
+}
+
+/// A withdrawal applies to interviews created through that ledger event, even if
+/// the candidate grants consent again before the worker runs.
+pub const PURGE_CONSENT_JOB: &str = "interviews.purge_consent";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct PurgeConsent {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub candidate_id: Uuid,
+    pub withdrawal_id: Uuid,
+}
+
+pub(crate) async fn enqueue_purge(
+    tx: &mut TenantTx,
+    record: &crate::privacy::consents::ConsentRecord,
+) -> Result<(), DbError> {
+    let input = PurgeConsent {
+        organization_id: tx.organization_id().as_uuid(),
+        business_unit_id: record.business_unit_id.as_uuid(),
+        candidate_id: record.candidate_id.as_uuid(),
+        withdrawal_id: record.id.as_uuid(),
+    };
+    crate::talent::queue::enqueue(
+        tx.conn(),
+        PURGE_CONSENT_JOB,
+        &input,
+        std::time::Duration::ZERO,
+    )
+    .await
+}
+
+pub async fn purge_consent(
+    pool: &PgPool,
+    input: PurgeConsent,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
+    let mut tx =
+        TenantTx::begin_guarded(pool, &scope, DatabaseSettings::DEFAULT_LOCK_TIMEOUT).await?;
+    let unit = BusinessUnitId::from_uuid(input.business_unit_id);
+    let id = CandidateId::from_uuid(input.candidate_id);
+    if repo::candidates::get_for_update(&mut tx, unit, id)
+        .await?
+        .is_none()
+    {
+        return tx.commit().await;
+    }
+    let withdrawal =
+        repo::privacy_consents::get(&mut tx, unit, id, ConsentId::from_uuid(input.withdrawal_id))
+            .await?;
+    if let Some(record) = withdrawal.filter(|row| {
+        row.purpose == Purpose::InterviewRecording && row.action == ConsentAction::Withdrawn
+    }) {
+        let candidate = CandidateRef {
+            business_unit_id: unit,
+            candidate_id: id,
+            at: now,
+        };
+        for key in purge_through(&mut tx, &candidate, Some(record.occurred_at)).await? {
+            object_deletions::schedule(
+                &mut tx,
+                &NewDeletion {
+                    object_key: &key,
+                    reason: DeletionReason::Disposed,
+                    erasure_request_id: None,
+                    due: Due::AtOnce,
+                },
+                now,
+            )
+            .await
+            .map_err(|error| DbError::Query(Box::new(error)))?;
+        }
+    }
+    tx.commit().await
+}
+
+pub async fn purge_consent_job(
+    pool: PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<Job<PurgeConsent, ()>, underway::job::Error> {
+    let step_pool = pool.clone();
+    Job::builder()
+        .step(move |_cx, input: PurgeConsent| {
+            let (pool, clock) = (step_pool.clone(), clock.clone());
+            async move {
+                purge_consent(&pool, input, clock.now())
+                    .await
+                    .map_err(|error| underway::task::Error::Retryable(error.to_string()))?;
+                To::done()
+            }
+        })
+        .name(PURGE_CONSENT_JOB)
+        .pool(pool)
+        .build()
+        .await
 }
 
 impl CandidateDataProvider for RecordedInterviews {

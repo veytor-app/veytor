@@ -153,6 +153,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::queue::RESCORE_ORGANIZATION_QUEUE.to_owned(),
             ats_core::imports::commit::COMMIT_QUEUE.to_owned(),
             ats_core::imports::jobs::SWEEP_JOB.to_owned(),
+            ats_core::interviews::privacy::PURGE_CONSENT_JOB.to_owned(),
             ats_core::jobs::indexing::GOOGLE_INDEXING_QUEUE.to_owned(),
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
             ats_workers::RECORD_ADDRESSES_JOB.to_owned(),

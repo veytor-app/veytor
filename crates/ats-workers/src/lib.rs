@@ -471,7 +471,7 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 54;
+pub const JOB_WORKERS: u32 = 55;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 21;
@@ -674,6 +674,9 @@ impl Workers {
             .as_ref()
             .map(|lane| Arc::clone(&lane.channel));
         let sweep_clock = settings.clock.clone();
+        let purge_interviews =
+            ats_core::interviews::privacy::purge_consent_job(pool.clone(), settings.clock.clone())
+                .await?;
         let delete_due_objects = privacy_jobs::delete_due_objects_job(
             pool.clone(),
             settings.storage,
@@ -897,6 +900,10 @@ impl Workers {
         supervisor.add(NOOP_JOB, &noop);
         supervisor.add(queue_upkeep::QUEUE_UPKEEP_JOB, &queue_upkeep);
         supervisor.add(PURGE_RATE_WINDOWS_JOB, &purge_rate_windows);
+        supervisor.add(
+            ats_core::interviews::privacy::PURGE_CONSENT_JOB,
+            &purge_interviews,
+        );
         supervisor.add(DELETE_OBJECTS_JOB, &delete_objects);
         supervisor.add(SWEEP_ORGANIZATION_JOB, &sweep_organization);
         supervisor.add(privacy_jobs::RECOVER_KEY_NOTICES_JOB, &recover_key_notices);
