@@ -60,6 +60,9 @@ pub enum DbError {
     /// transaction is rolled back and wrote nothing; the request may be retried (ADR 0007 §1).
     #[error("a lock was not granted in time")]
     LockTimeout,
+    /// A read needs the screening key to check outreach addresses.
+    #[error("outreach address checks require a screening hash key")]
+    MissingScreeningKey,
     /// Any other database failure.
     #[error("a database operation failed")]
     Query(#[source] Box<dyn std::error::Error + Send + Sync>),

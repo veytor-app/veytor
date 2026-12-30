@@ -295,6 +295,7 @@ impl Fixture {
             },
             export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 white_label_rpo: false,
                 keys: &testing::digest_keys(),
                 store: Some(self.store.as_ref()),
@@ -1618,6 +1619,7 @@ async fn the_export_leaves_out_what_a_parse_found_under_a_previous_address() {
             },
             export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),
                 clock: f.jobs.clock.as_ref(),

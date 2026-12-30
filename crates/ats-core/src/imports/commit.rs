@@ -73,6 +73,7 @@ pub struct CommitJob {
 
 /// What the commit needs besides the database.
 pub struct CommitSettings {
+    pub screening_hash_key: Option<crate::messaging::hash_key::HashKey>,
     pub keys: DigestKeys,
     pub clock: Arc<dyn Clock>,
     pub lock_timeout: Duration,
@@ -708,6 +709,7 @@ async fn apply(
 
     let code_channel = locked.rules.code_channel;
     let writer = Writer {
+        screening_hash_key: settings.screening_hash_key.as_ref(),
         keys: &settings.keys,
         unit,
         actor: Actor::User(by),

@@ -668,6 +668,7 @@ impl World {
             &self.caller(&audience),
             ExportFor::NewRequest,
             &ExportContext {
+                screening_hash_key: None,
                 keys: &keys,
                 store: None,
                 clock: self.app.clock.as_ref(),
@@ -691,6 +692,7 @@ impl World {
             &self.caller(&audience),
             ExportFor::NewRequest,
             &ExportContext {
+                screening_hash_key: None,
                 keys: &keys,
                 store: None,
                 clock: self.app.clock.as_ref(),
@@ -724,6 +726,7 @@ impl World {
     ) -> (TenantTx, i32, Result<(), ExportError>) {
         let keys = testing::digest_keys();
         let context = ExportContext {
+            screening_hash_key: None,
             keys: &keys,
             store: None,
             clock: self.app.clock.as_ref(),

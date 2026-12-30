@@ -104,6 +104,7 @@ impl Fixture {
             },
             export::ExportFor::NewRequest,
             &registry::ExportContext {
+                screening_hash_key: None,
                 white_label_rpo: false,
                 keys: &testing::digest_keys(),
                 store: Some(f.store.as_ref()),

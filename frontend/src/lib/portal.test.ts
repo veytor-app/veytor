@@ -231,6 +231,7 @@ describe("email-link confirmation", () => {
       privacy_notice_via: null,
       privacy_notice_version: null,
       prospects: [{ job_id: id, job_title: "Engineer", status: "sourced", created_at: date }],
+      enrollments: [],
     },
     talent_pool: {
       in_talent_pool: false,

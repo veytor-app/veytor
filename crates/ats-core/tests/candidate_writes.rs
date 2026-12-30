@@ -290,6 +290,7 @@ fn writer(
     at: Timestamp,
 ) -> Writer<'_> {
     Writer {
+        screening_hash_key: None,
         keys,
         unit,
         actor: Actor::User(user),

@@ -1900,6 +1900,7 @@ async fn both_exports_of_a_computed_entry_show_the_search_kind_and_rrf_k() {
             },
             ExportFor::NewRequest,
             &ExportContext {
+                screening_hash_key: None,
                 keys: &testing::digest_keys(),
                 store: None,
                 clock: w.clock.as_ref(),

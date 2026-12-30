@@ -1225,7 +1225,10 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// The complete API: [`routes`] with the CSRF check, state, and [`with_layers`].
-pub fn router(state: AppState, layers: LayerConfig) -> Router {
+pub fn router(mut state: AppState, layers: LayerConfig) -> Router {
+    state.erasure = state
+        .erasure
+        .with_screening_hash_key(state.screening_hash_key.clone());
     let routes = routes().route_layer(middleware::from_fn_with_state(
         state.clone(),
         crate::auth::csrf::require_origin,
@@ -1723,6 +1726,7 @@ impl PreparedApi {
             resumes,
             talent: self.talent.clone(),
             digest_keys: self.state.digest_keys.clone(),
+            lock_timeout: self.state.lock_timeout,
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,
@@ -1731,6 +1735,7 @@ impl PreparedApi {
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
+            screening_hash_key: self.state.screening_hash_key.clone(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),

@@ -136,6 +136,8 @@ impl ErasureReceipt {
 /// the workers run their own copy with the object store.
 #[derive(Clone)]
 pub struct Erasure {
+    pub(super) lock_timeout: std::time::Duration,
+    screening_hash_key: Option<crate::messaging::hash_key::HashKey>,
     pool: PgPool,
     keys: DigestKeys,
     providers: &'static [&'static dyn CandidateDataProvider],
@@ -187,11 +189,26 @@ impl Erasure {
             pool,
             keys,
             providers,
+            screening_hash_key: None,
+            lock_timeout: crate::config::DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             profile: CountryPackRegistry::privacy_profile,
             deletions: Arc::new(Mutex::new(None)),
             purges: Arc::new(Mutex::new(None)),
             calendar_syncs: Arc::default(),
         }
+    }
+
+    pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
+        self.lock_timeout = lock_timeout;
+        self
+    }
+
+    pub fn with_screening_hash_key(
+        mut self,
+        key: Option<crate::messaging::hash_key::HashKey>,
+    ) -> Self {
+        self.screening_hash_key = key;
+        self
     }
 
     /// The keys the number locks of a batch are derived from.
@@ -552,6 +569,15 @@ impl Erasure {
         // locks in ascending order, so this acquisition is reentrant in those transactions.
         repo::number_locks::lock(tx, &self.keys, candidate.phone.as_deref()).await?;
         let organization = tx.organization_id().as_uuid();
+        repo::outreach::lock_lifecycle(
+            tx,
+            reference.business_unit_id,
+            reference.candidate_id,
+            self.screening_hash_key.as_ref(),
+            &[(candidate.email.as_deref(), candidate.phone.as_deref())],
+            repo::outreach::LifecycleRows::History,
+        )
+        .await?;
         let current = CurrentKeys::of(
             &self.keys,
             tx.organization_id(),

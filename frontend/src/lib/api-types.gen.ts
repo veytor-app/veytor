@@ -6888,6 +6888,8 @@ export interface components {
          * @enum {string}
          */
         EditionName: "community" | "enterprise";
+        /** @enum {string} */
+        EndReason: "all_steps_sent" | "cancelled" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "opted_out_elsewhere" | "link_key_revoked" | "candidate_erased";
         /** @description The identity statement of a user who checked the person and their phone. */
         EnrollPhone: {
             /** @description Must be `true`: the user checked the person's identity. */
@@ -7109,6 +7111,19 @@ export interface components {
             purpose: string;
             source: string;
         };
+        ExportEnrollment: {
+            end_reason: null | components["schemas"]["EndReason"];
+            /** Format: date-time */
+            ended_at: string | null;
+            /** Format: date-time */
+            enrolled_at: string;
+            messages: components["schemas"]["ExportOutreachMessage"][];
+            /** Format: date-time */
+            replied_at: string | null;
+            reply_channel: null | components["schemas"]["MessageChannel"];
+            sequence: string;
+            status: components["schemas"]["EnrollmentStatus"];
+        };
         ExportEvaluation: {
             /** Format: uuid */
             consent_id: string;
@@ -7286,6 +7301,7 @@ export interface components {
         };
         /** @description Sourcing facts and the jobs for which the person was sourced. */
         ExportOutreach: {
+            enrollments: components["schemas"]["ExportEnrollment"][];
             lawful_basis: null | components["schemas"]["LawfulBasis"];
             /** Format: date-time */
             privacy_notice_due_at: string | null;
@@ -7296,6 +7312,19 @@ export interface components {
             privacy_notice_via: string | null;
             prospects: components["schemas"]["ExportProspect"][];
             sourcing_profile: null | components["schemas"]["SourcingFacts"];
+        };
+        ExportOutreachMessage: {
+            body: string | null;
+            channel: components["schemas"]["MessageChannel"];
+            direction: components["schemas"]["MessageDirection"];
+            facts_used: components["schemas"]["FactUse"][] | null;
+            outcome_code: null | components["schemas"]["OutcomeCode"];
+            /** Format: date-time */
+            received_at: string | null;
+            /** Format: date-time */
+            sent_at: string | null;
+            status: components["schemas"]["MessageStatus"];
+            subject: string | null;
         };
         ExportPeriod: {
             /** Format: uuid */
@@ -9133,6 +9162,8 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
+        /** @enum {string} */
+        OutcomeCode: "send_failed" | "hard_bounce" | "missing_fact" | "no_channel_account" | "suppressed" | "opted_out" | "opted_out_elsewhere" | "address_busy" | "replied" | "bounced" | "unsubscribed" | "cancelled_by_staff" | "added_to_pipeline" | "job_not_open" | "recipient_changed" | "sender_revoked" | "guardrail_block" | "notice_not_given" | "template_unchecked" | "link_key_revoked" | "candidate_erased";
         OutreachEnrollment: {
             /** Format: uuid */
             candidate_id: string;
@@ -9948,9 +9979,9 @@ export interface components {
             id: string;
             /** Format: date-time */
             next_send_at: string | null;
-            reply_channel: string | null;
+            reply_channel: null | components["schemas"]["MessageChannel"];
             sequence_name: string;
-            status: string;
+            status: components["schemas"]["EnrollmentStatus"];
         };
         ProspectList: {
             items: components["schemas"]["JobProspect"][];

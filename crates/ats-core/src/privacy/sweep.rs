@@ -272,7 +272,7 @@ async fn erase_each(
     let mut skipped: Vec<CandidateId> = Vec::new();
     let mut after = None;
     loop {
-        let mut tx = TenantTx::begin_read_committed(erasure.pool(), scope).await?;
+        let mut tx = TenantTx::begin_guarded(erasure.pool(), scope, erasure.lock_timeout).await?;
         let claimed =
             repo::candidate_data::lock_sweep_batch(&mut tx, step, cutoff, 1, after, &skipped)
                 .await?;

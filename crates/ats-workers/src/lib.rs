@@ -383,6 +383,8 @@ pub struct WorkerSettings {
     /// purge jobs compute phone digests, and a key that is not the one that made the stored
     /// digests would hide a number from them.
     pub digest_keys: DigestKeys,
+    /// Bounds lock waits in retention erasure, including when screening is disabled.
+    pub lock_timeout: std::time::Duration,
     /// Decides what has expired, and when consent expiry, scheduled erasures, and retention are
     /// due.
     pub clock: Arc<dyn Clock>,
@@ -400,6 +402,8 @@ pub struct WorkerSettings {
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
     /// `None` while screening messaging is not configured.
     pub screening: Option<screening::ScreeningSettings>,
+    /// Address locks also apply when screening delivery is disabled.
+    pub screening_hash_key: Option<ats_core::messaging::hash_key::HashKey>,
     /// Sends the queued confirmation emails of applications. `None` without an email provider
     /// and a public origin: then they stay queued until their links expire.
     pub confirmation_mail: Option<ConfirmationMail>,
@@ -443,6 +447,7 @@ impl WorkerSettings {
     pub fn new(digest_keys: DigestKeys) -> Self {
         Self {
             digest_keys,
+            lock_timeout: ats_core::config::DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             clock: Arc::new(SystemClock),
             storage: None,
             deletions_due: DueClock::Database,
@@ -450,6 +455,7 @@ impl WorkerSettings {
             phone_notices: None,
             stage_entry: None,
             screening: None,
+            screening_hash_key: None,
             confirmation_mail: None,
             offer_mail: None,
             invitation_mail: None,
@@ -700,7 +706,14 @@ impl Workers {
             Some(dispatcher) => Some(privacy_jobs::deliver_notice_job(dispatcher).await?),
             None => None,
         };
+        let screening_hash_key = settings.screening_hash_key.or_else(|| {
+            settings
+                .screening
+                .as_ref()
+                .map(|screening| screening.hash_key.clone())
+        });
         let commit_settings = CommitSettings {
+            screening_hash_key: screening_hash_key.clone(),
             keys: settings.digest_keys.clone(),
             clock: settings.clock.clone(),
             lock_timeout: IMPORT_LOCK_TIMEOUT,
@@ -722,7 +735,9 @@ impl Workers {
         };
         import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
-            Erasure::new(pool.clone(), settings.digest_keys.clone()),
+            Erasure::new(pool.clone(), settings.digest_keys.clone())
+                .with_screening_hash_key(screening_hash_key)
+                .with_lock_timeout(settings.lock_timeout),
             settings.clock.clone(),
             dispatcher,
             settings.phone_notices,

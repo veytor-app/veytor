@@ -32,6 +32,7 @@ use crate::tenancy::TenantTx;
 
 /// Who writes, when, and what the deployment can send.
 pub struct Writer<'a> {
+    pub screening_hash_key: Option<&'a crate::messaging::hash_key::HashKey>,
     pub keys: &'a DigestKeys,
     pub unit: BusinessUnitId,
     /// The actor of the audit rows.
@@ -214,8 +215,8 @@ pub struct Change<'a> {
     pub resumes: Option<&'a dyn ResumeQueue>,
 }
 
-/// Changes a candidate, such as by adding a key. Takes the number locks of the old and the new
-/// phone, so it comes after every other lock of the transaction but the importer's batch row.
+/// Changes a candidate, such as by adding a key. Takes the old and new proof-number locks
+/// before the outreach address and enrollment locks.
 pub async fn update(
     tx: &mut TenantTx,
     writer: &Writer<'_>,
@@ -229,7 +230,7 @@ pub async fn update(
         Activity::At(at) => Some(dates(change.controller, fields, at)?),
         Activity::Keep => None,
     };
-    // The candidate is locked; the number locks of the old and the new phone come last, in
+    // The candidate is locked; the number locks of the old and the new phone come first, in
     // ascending key order (ADR 0010 section 5).
     repo::number_locks::lock(
         tx,
@@ -241,6 +242,21 @@ pub async fn update(
             .map(String::as_str),
     )
     .await?;
+    let contact_changed = stored.email != fields.email || stored.phone != fields.phone;
+    if contact_changed {
+        repo::outreach::lock_lifecycle(
+            tx,
+            unit,
+            id,
+            writer.screening_hash_key,
+            &[
+                (stored.email.as_deref(), stored.phone.as_deref()),
+                (fields.email.as_deref(), fields.phone.as_deref()),
+            ],
+            repo::outreach::LifecycleRows::Active,
+        )
+        .await?;
+    }
     refuse_held_keys(tx, unit, Some(id), fields).await?;
     let (candidate, _) =
         repo::candidates::update_dated(tx, writer.keys, unit, id, fields, dates, writer.at)
@@ -273,8 +289,25 @@ pub async fn update(
     let key_notices = prepare_key_notices(tx, writer, id, stored, fields).await?;
     // A change of the email may end the attempt the notice is on, or reopen a notice that went to
     // the old address, in this transaction; the email is sent after the commit.
-    let contact_changed = stored.email != fields.email || stored.phone != fields.phone;
     let attempt = if contact_changed {
+        let canonical = |phone: &str| {
+            crate::country_packs::CountryPackRegistry::packs()
+                .iter()
+                .find_map(|pack| pack.canonical_mobile(phone))
+                .unwrap_or_else(|| phone.to_owned())
+        };
+        let phone_changed =
+            stored.phone.as_deref().map(canonical) != fields.phone.as_deref().map(canonical);
+        repo::outreach::recipient_changed(
+            tx,
+            unit,
+            id,
+            stored.email != fields.email,
+            phone_changed,
+            writer.at,
+            writer.actor,
+        )
+        .await?;
         notice_after_change(tx, writer, id, stored, fields).await?
     } else {
         None

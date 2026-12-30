@@ -479,6 +479,7 @@ pub(super) fn writer<'a>(
     now: jiff::Timestamp,
 ) -> Writer<'a> {
     Writer {
+        screening_hash_key: state.screening_hash_key.as_ref(),
         keys: &state.digest_keys,
         unit: scope.business_unit.id,
         actor: actor(&scope.ctx),

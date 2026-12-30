@@ -151,6 +151,7 @@ async fn applications_export_includes_only_the_candidates_stage_history_and_surv
         },
         ats_core::privacy::export::ExportFor::NewRequest,
         &registry::ExportContext {
+            screening_hash_key: None,
             keys: &ats_core::testing::digest_keys(),
             store: None,
             clock: &clock,

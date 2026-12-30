@@ -207,12 +207,16 @@ fn keys_of(
     context: &ExportContext<'_>,
     candidate: &repo::candidates::Candidate,
 ) -> CurrentKeys {
-    CurrentKeys::of(
+    let mut current = CurrentKeys::of(
         context.keys,
         tx.organization_id(),
         candidate.email.as_deref(),
         candidate.phone.as_deref(),
-    )
+    );
+    current.outreach = context
+        .screening_hash_key
+        .map(|key| repo::outreach::AddressDigests::of(tx.organization_id(), key, candidate));
+    current
 }
 
 /// The locked transaction: builds every section but `ai_evaluations`, fixes the last entry the
