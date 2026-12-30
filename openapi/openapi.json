@@ -19799,7 +19799,7 @@
                 "type": "array"
               },
               "offers": {
-                "description": "For `offer-live`, each application a live offer holds.",
+                "description": "Each application held by a live offer, for `offer-live` or alongside stale items for `stage-conflict`.",
                 "items": {
                   "$ref": "#/components/schemas/LiveOfferApplication"
                 },
@@ -40517,7 +40517,7 @@
                 }
               }
             },
-            "description": "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with each stale member, or offer-live with each held one."
+            "description": "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with all stale members in items and any live offer holds in offers, or offer-live with all holds when no member is stale."
           },
           "410": {
             "content": {

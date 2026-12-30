@@ -507,10 +507,14 @@ async fn a_member_joining_after_the_read_invalidates_the_review() {
              VALUES ('{document}', '{org}', '{unit}', '{candidate}', 'resume',
                  'orgs/{org}/resumes/{document}', 'pdf', 10, repeat('a', 64), now(), 'staff_upload')"
         )).await;
-        testing::system_execute(&world.app.pool, &format!(
-            "UPDATE applications SET resume_document_id = '{document}'
+        testing::system_execute(
+            &world.app.pool,
+            &format!(
+                "UPDATE applications SET resume_document_id = '{document}'
              WHERE organization_id = '{org}' AND id = '{application}'"
-        )).await;
+            ),
+        )
+        .await;
         testing::system_execute(&world.app.pool, &format!(
             "INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
                  document_id, status, extractor, parser_version, source_text,
