@@ -7799,6 +7799,28 @@
         ],
         "type": "object"
       },
+      "FactSpan": {
+        "description": "A substitution in the rendered field, measured in UTF-16 code units.",
+        "properties": {
+          "end": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fact": {
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "fact"
+        ],
+        "type": "object"
+      },
       "FactUse": {
         "properties": {
           "fact": {
@@ -15140,6 +15162,12 @@
               "null"
             ]
           },
+          "body_spans": {
+            "items": {
+              "$ref": "#/components/schemas/FactSpan"
+            },
+            "type": "array"
+          },
           "channel": {
             "$ref": "#/components/schemas/Channel"
           },
@@ -15168,12 +15196,24 @@
               "null"
             ]
           },
+          "subject_spans": {
+            "items": {
+              "$ref": "#/components/schemas/FactSpan"
+            },
+            "type": "array"
+          },
           "whatsapp_parameters": {
             "items": {
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "type": "array"
+          },
+          "whatsapp_placeholders": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           }
@@ -15183,6 +15223,9 @@
           "channel",
           "subject",
           "body",
+          "subject_spans",
+          "body_spans",
+          "whatsapp_placeholders",
           "whatsapp_parameters",
           "facts_used",
           "missing_facts",
@@ -19467,6 +19510,9 @@
       },
       "SequencePreview": {
         "properties": {
+          "sequence_updated_at": {
+            "type": "string"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/PreviewStep"
@@ -19475,6 +19521,7 @@
           }
         },
         "required": [
+          "sequence_updated_at",
           "steps"
         ],
         "type": "object"
@@ -50698,6 +50745,89 @@
         "summary": "Send a test event.",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/v1/webhooks/email/inbound/{adapter}": {
+      "post": {
+        "operationId": "receiveOutreachEmail",
+        "parameters": [
+          {
+            "description": "generic_json",
+            "in": "path",
+            "name": "adapter",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "sha256= followed by the hex HMAC-SHA256 of the raw body.",
+            "in": "header",
+            "name": "X-Veytor-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "webhook-signature-invalid"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Deliver again later."
+          }
+        },
+        "tags": [
+          "outreach"
         ]
       }
     },
