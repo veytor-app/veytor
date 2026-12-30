@@ -990,7 +990,7 @@ async fn a_lost_upload_survives_stop_until_both_cleanup_deadlines_pass() {
         );
         let second = after.checked_add(SignedDuration::from_mins(30)).unwrap();
         let due = Timestamp::from_microsecond(world.fixture.count("SELECT (extract(epoch FROM max(due_at)) * 1000000)::bigint FROM object_deletions").await).unwrap();
-        assert_eq!(due, second);
+        assert_eq!(due.as_microsecond(), second.as_microsecond());
         delete_due(&world, backend.store(), after).await;
         assert_deleted(&backend, &object).await;
         backend
