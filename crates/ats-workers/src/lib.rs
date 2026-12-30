@@ -383,6 +383,8 @@ pub struct WorkerSettings {
     /// purge jobs compute phone digests, and a key that is not the one that made the stored
     /// digests would hide a number from them.
     pub digest_keys: DigestKeys,
+    /// Bounds lock waits in retention erasure, including when screening is disabled.
+    pub lock_timeout: std::time::Duration,
     /// Decides what has expired, and when consent expiry, scheduled erasures, and retention are
     /// due.
     pub clock: Arc<dyn Clock>,
@@ -445,6 +447,7 @@ impl WorkerSettings {
     pub fn new(digest_keys: DigestKeys) -> Self {
         Self {
             digest_keys,
+            lock_timeout: ats_core::config::DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             clock: Arc::new(SystemClock),
             storage: None,
             deletions_due: DueClock::Database,
@@ -733,7 +736,8 @@ impl Workers {
         import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
         let sweep_organization = privacy_jobs::sweep_organization_job(
             Erasure::new(pool.clone(), settings.digest_keys.clone())
-                .with_screening_hash_key(screening_hash_key),
+                .with_screening_hash_key(screening_hash_key)
+                .with_lock_timeout(settings.lock_timeout),
             settings.clock.clone(),
             dispatcher,
             settings.phone_notices,

@@ -1726,6 +1726,7 @@ impl PreparedApi {
             resumes,
             talent: self.talent.clone(),
             digest_keys: self.state.digest_keys.clone(),
+            lock_timeout: self.state.lock_timeout,
             clock: self.state.clock.clone(),
             storage: self.state.storage.as_ref().map(ConfiguredStore::store),
             retention_sweep: ats_workers::retention_sweep_schedule(&self.retention_sweep_schedule)?,

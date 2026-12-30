@@ -607,7 +607,7 @@ async fn outreach_masks_profile_and_notice_for_the_same_viewer_on_every_path() {
 
 #[tokio::test]
 async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
-    let app = AuthApp::new().await;
+    let mut app = AuthApp::new().await;
     let opened = open_job(&app, "sourcing").await;
     let root = format!("/v1/business-units/{}", opened.unit);
     let uri = format!("{root}/crm/import-profile");
@@ -723,6 +723,20 @@ async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
         candidate["privacy_notice"]["due_at"]
     );
 
+    app.configure_scheduling(|state| state);
+    let empty = call(
+        &app.router,
+        "GET",
+        &format!(
+            "{root}/candidates/{}/outreach-enrollments",
+            first["candidate_id"].as_str().unwrap()
+        ),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(empty.status, 200, "{}", empty.text);
+    assert_eq!(empty.json()["items"], json!([]));
     let export = format!(
         "{root}/candidates/{}/export",
         first["candidate_id"].as_str().unwrap()
@@ -1097,6 +1111,20 @@ async fn enrollment_exports(
     candidate: ats_core::ids::CandidateId,
     email: &str,
 ) -> [serde_json::Value; 2] {
+    export_responses(app, opened, candidate, email)
+        .await
+        .map(|response| {
+            assert_eq!(response.status, 200, "{}", response.text);
+            response.json()
+        })
+}
+
+async fn export_responses(
+    app: &AuthApp,
+    opened: &fast_apply::Opened,
+    candidate: ats_core::ids::CandidateId,
+    email: &str,
+) -> [common::TestResponse; 2] {
     let (_, session) = common::portal::insert_portal_session(
         &app.pool,
         opened.organization,
@@ -1125,10 +1153,7 @@ async fn enrollment_exports(
         None,
     )
     .await;
-    [portal, staff].map(|response| {
-        assert_eq!(response.status, 200, "{}", response.text);
-        response.json()
-    })
+    [portal, staff]
 }
 
 #[tokio::test]
@@ -1337,6 +1362,71 @@ async fn outreach_enrollment_held_phone_correction_cancels_the_schedule() {
         read.json()["timeline"][1]["outcome_code"],
         "recipient_changed"
     );
+}
+
+#[tokio::test]
+async fn outreach_enrollment_masking_hides_content_but_preserves_timeline() {
+    use ats_core::testing;
+    let app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let path = format!("{root}/outreach-enrollments/{enrollment}");
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE outreach_messages SET
+             subject = CASE WHEN direction = 'outbound' THEN 'subject canary' END,
+             body = CASE WHEN direction = 'inbound' THEN 'reply canary' ELSE 'body canary' END,
+             facts_used = CASE WHEN direction = 'outbound' THEN
+                 jsonb_build_array(jsonb_build_object('placeholder', 'first_name', 'fact', 'full_name')) END
+         WHERE organization_id = '{org}' AND enrollment_id = '{enrollment}' AND status <> 'scheduled'",
+        org = opened.organization,
+    )).await;
+    tx.commit().await.unwrap();
+    let masked = app.router_with_masker(std::sync::Arc::new(MaskEverything));
+    let redact = |mut row: serde_json::Value| {
+        for message in row["timeline"].as_array_mut().unwrap() {
+            for field in ["subject", "body", "facts_used"] {
+                message[field] = serde_json::Value::Null;
+            }
+        }
+        row
+    };
+    let expected = call(&app.router, "GET", &path, &opened.owner, None)
+        .await
+        .json();
+    let candidate = expected["candidate_id"].as_str().unwrap();
+    let list = format!("{root}/candidates/{candidate}/outreach-enrollments");
+    assert_eq!(expected["timeline"][0]["subject"], "subject canary");
+    assert_eq!(expected["timeline"][0]["body"], "body canary");
+    assert_eq!(
+        expected["timeline"][0]["facts_used"],
+        json!([{"placeholder":"first_name","fact":"full_name"}])
+    );
+    assert_eq!(expected["timeline"][2]["body"], "reply canary");
+    assert_eq!(expected["timeline"][2]["sender_differs"], true);
+    let expected = redact(expected);
+    let detail = call(&masked, "GET", &path, &opened.owner, None).await;
+    assert_eq!(detail.status, 200, "{}", detail.text);
+    assert_eq!(detail.json(), expected);
+    let history = call(&masked, "GET", &list, &opened.owner, None).await;
+    assert_eq!(history.status, 200, "{}", history.text);
+    assert_eq!(history.json()["items"], json!([expected]));
+    let cancelled = call(
+        &masked,
+        "POST",
+        &format!("{path}/cancel"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(cancelled.status, 200, "{}", cancelled.text);
+    let authorized = call(&app.router, "GET", &path, &opened.owner, None)
+        .await
+        .json();
+    assert_eq!(authorized["end_reason"], "cancelled");
+    assert_eq!(authorized["timeline"][1]["status"], "cancelled");
+    assert_eq!(authorized["timeline"][2]["body"], "reply canary");
+    assert_eq!(cancelled.json(), redact(authorized));
 }
 
 #[tokio::test]
@@ -1560,11 +1650,11 @@ async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_s
     use ats_core::privacy::jobs::SweepOrganization;
     use ats_core::{repo, testing};
     use ats_workers::{WorkerSettings, Workers};
-    use sqlx::postgres::{PgListener, PgPoolOptions};
+    use sqlx::postgres::PgListener;
     use std::time::Duration;
 
-    let app = AuthApp::new().await;
-    let (opened, _, _, _) = seed_enrollment(&app).await;
+    let mut app = AuthApp::new().await;
+    let (opened, _, _, enrollment) = seed_enrollment(&app).await;
     let org = opened.organization;
     let mut tx = testing::tenant_tx(&app.pool, org).await;
     testing::execute_plain(
@@ -1583,15 +1673,8 @@ async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_s
         .await
         .unwrap();
     let pid = testing::backend_pid(&mut held).await;
-    let options = app
-        .pool
-        .connect_options()
-        .as_ref()
-        .clone()
-        .options([("lock_timeout", "2s")]);
-    let pool = PgPoolOptions::new().connect_lazy_with(options);
     let workers = Workers::start_with(
-        pool,
+        app.pool.clone(),
         WorkerSettings {
             clock: app.clock.clone(),
             screening_hash_key: Some(key),
@@ -1605,11 +1688,12 @@ async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_s
     sqlx::raw_sql(
         "CREATE FUNCTION public.test_sweep_result() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN
-           PERFORM pg_notify('sweep_result', NEW.state::text);
+           PERFORM pg_notify('sweep_result', NEW.attempt_number::text || ':' || NEW.state::text);
            RETURN NEW;
          END $$;
          CREATE TRIGGER test_sweep_result AFTER UPDATE OF state ON underway.task_attempt
            FOR EACH ROW WHEN (NEW.task_queue_name = 'privacy.sweep_organization'
+                              AND OLD.state IS DISTINCT FROM NEW.state
                               AND NEW.state IN ('failed','succeeded'))
            EXECUTE FUNCTION public.test_sweep_result();",
     )
@@ -1640,7 +1724,7 @@ async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_s
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(result.payload(), "failed");
+    assert_eq!(result.payload(), "1:failed");
     for (table, expected) in tables.into_iter().zip(&before) {
         assert_eq!(
             &testing::snapshot(&app.pool, table).await,
@@ -1648,13 +1732,48 @@ async fn outreach_enrollment_retention_worker_retries_a_locked_address_without_s
             "{table}"
         );
     }
-    held.rollback().await.unwrap();
-    workers.shutdown().await.unwrap();
     // Other workers may audit their own jobs while the sweep is waiting.
     let audit = testing::snapshot(&app.pool, "audit_logs").await;
     assert!(!audit.iter().any(|row| row.contains("retention.anonymized")
         || row.contains("erasure.completed")
         || row.contains("outreach.status_changed")));
+    held.rollback().await.unwrap();
+    let retry = tokio::time::timeout(Duration::from_secs(120), listener.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retry.payload(), "2:succeeded");
+    workers.shutdown().await.unwrap();
+    let path = format!(
+        "/v1/business-units/{}/outreach-enrollments/{enrollment}",
+        opened.unit
+    );
+    let read = call(&app.router, "GET", &path, &opened.owner, None).await;
+    assert_eq!(read.json()["end_reason"], "candidate_erased");
+    app.configure_scheduling(|state| state);
+    let ended = call(&app.router, "GET", &path, &opened.owner, None).await;
+    assert_eq!(ended.status, 200, "{}", ended.text);
+    assert_eq!(ended.json(), read.json());
+    let mut before = Vec::new();
+    for table in tables.into_iter().chain(["audit_logs"]) {
+        before.push(testing::snapshot(&app.pool, table).await);
+    }
+    let cancel = call(
+        &app.router,
+        "POST",
+        &format!("{path}/cancel"),
+        &opened.owner,
+        None,
+    )
+    .await;
+    assert_eq!(cancel.status, 409, "{}", cancel.text);
+    for (table, expected) in tables.into_iter().chain(["audit_logs"]).zip(before) {
+        assert_eq!(
+            testing::snapshot(&app.pool, table).await,
+            expected,
+            "{table}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1721,7 +1840,19 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
             "{table}"
         );
     }
+    let id = serde_json::from_value(row["candidate_id"].clone()).unwrap();
     app.configure_scheduling(|state| state);
+    for uri in [
+        path.clone(),
+        format!("{root}/candidates/{candidate}/outreach-enrollments"),
+        format!("{root}/jobs/{}/prospects", opened.job),
+    ] {
+        let response = call(&app.router, "GET", &uri, &opened.owner, None).await;
+        assert_eq!(response.status, 503, "{uri}: {}", response.text);
+    }
+    for response in export_responses(&app, &opened, id, "ada@example.com").await {
+        assert_eq!(response.status, 503, "{}", response.text);
+    }
     let unavailable = call(
         &app.router,
         "POST",
@@ -1749,6 +1880,43 @@ async fn outreach_enrollment_projects_a_stop_on_a_new_phone_without_claiming_a_s
     let prospect = &prospects.json()["items"][0]["enrollment"];
     assert_eq!(prospect["status"], "completed");
     assert!(prospect["next_send_at"].is_null());
+    let before = enrollment_exports(&app, &opened, id, "ada@example.com").await;
+    for export in &before {
+        let history = &export["outreach"]["enrollments"][0];
+        for field in ["status", "end_reason", "ended_at"] {
+            assert_eq!(history[field], row[field]);
+        }
+        assert_eq!(history["messages"][0]["status"], "sent");
+        assert_eq!(history["messages"][1]["status"], "cancelled");
+        assert_eq!(
+            history["messages"][1]["outcome_code"],
+            "opted_out_elsewhere"
+        );
+    }
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+        "WITH ended AS (
+            UPDATE outreach_enrollments SET status = 'completed', end_reason = 'opted_out_elsewhere',
+                ended_at = '2026-12-02 00:00:00+00'
+            WHERE organization_id = '{org}' AND id = '{enrollment}' RETURNING id
+         )
+         UPDATE outreach_messages SET status = 'cancelled', outcome_code = 'opted_out_elsewhere'
+         WHERE organization_id = '{org}' AND enrollment_id IN (SELECT id FROM ended) AND step_index = 1",
+        org = opened.organization,
+    ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let after = enrollment_exports(&app, &opened, id, "ada@example.com").await;
+    for (before, after) in before.iter().zip(after) {
+        assert_eq!(before["outreach"], after["outreach"]);
+    }
+    app.configure_scheduling(|state| state);
+    for response in export_responses(&app, &opened, id, "ada@example.com").await {
+        assert_eq!(response.status, 503, "{}", response.text);
+    }
 }
 
 #[tokio::test]

@@ -1761,10 +1761,24 @@ pub async fn cancel_enrollment(
     let candidate = outreach::enrollment_candidate(&mut tx, unit, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let locked = lock_candidate(&mut tx, unit, candidate).await?;
-    let key = state.screening_hash_key.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable("Outreach address checks require a screening hash key")
-    })?;
+    let locked = repo::candidates::get_for_update(&mut tx, unit, candidate)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let ended = ApiError::Conflict {
+        detail: "The enrollment has already ended.",
+    };
+    // Erasure ends the enrollment under this same lock. Check stored state before
+    // the guards that apply only to active writes, then recheck stops under B5.
+    if !outreach::enrollment_is_active(&mut tx, unit, candidate, id).await? {
+        return Err(ended);
+    }
+    if locked.is_anonymized() {
+        return Err(ApiError::CandidateAnonymized);
+    }
+    let key = state
+        .screening_hash_key
+        .as_ref()
+        .ok_or(ats_core::db::DbError::MissingScreeningKey)?;
     outreach::lock_lifecycle(
         &mut tx,
         unit,
@@ -1787,9 +1801,7 @@ pub async fn cancel_enrollment(
     if current.status != ats_core::outreach::EnrollmentStatus::Active
         || !outreach::cancel_enrollment(&mut tx, unit, id, now).await?
     {
-        return Err(ApiError::Conflict {
-            detail: "The enrollment has already ended.",
-        });
+        return Err(ended);
     }
     audit(
         &mut tx,

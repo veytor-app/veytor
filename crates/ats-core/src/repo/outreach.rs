@@ -5,7 +5,10 @@ use sqlx::{Row, postgres::PgRow, types::Json};
 
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, JobId, JobProspectId, OutreachSequenceId};
-use crate::outreach::{EndReason, LawfulBasis, ProspectStatus, SequenceStatus, Step};
+use crate::outreach::{
+    EndReason, EnrollmentStatus, LawfulBasis, MessageStatus, OutcomeCode, ProspectStatus,
+    SequenceStatus, Step,
+};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{candidates::CreatedBy, from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
@@ -193,6 +196,25 @@ pub async fn enrollment_candidate(
     Ok(candidate.map(CandidateId::from_uuid))
 }
 
+/// Read under the candidate lock, before taking address and enrollment locks.
+pub async fn enrollment_is_active(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    id: crate::ids::OutreachEnrollmentId,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(&tenant_sql(
+        "SELECT status = 'active' FROM outreach_enrollments
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(unit.as_uuid())
+    .bind(candidate.as_uuid())
+    .bind(id.as_uuid())
+    .fetch_one(tx.conn())
+    .await?)
+}
+
 pub enum EnrollmentRead {
     One(crate::ids::OutreachEnrollmentId),
     History(CandidateId),
@@ -254,34 +276,75 @@ pub async fn enrollments(
     .await?;
     let mut rows: Vec<_> = rows.into_iter().map(|row| row.0).collect();
     for row in &mut rows {
-        if row.status == crate::outreach::EnrollmentStatus::Active {
-            project_active_stop(tx, unit, row, key).await?;
+        if row.status != EnrollmentStatus::Active {
+            continue;
+        }
+        let key = key.ok_or(DbError::MissingScreeningKey)?;
+        let current = super::candidates::get(tx, unit, row.candidate_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        let addresses = AddressDigests::of(tx.organization_id(), key, &current);
+        if let Some(stop) =
+            active_stop(tx, unit, row.candidate_id, row.id.as_uuid(), addresses).await?
+        {
+            row.status = stop.status;
+            row.end_reason = stop.end_reason;
+            row.ended_at = Some(stop.ended_at);
+            for message in &mut row.timeline {
+                if message.status == MessageStatus::Scheduled {
+                    message.status = MessageStatus::Cancelled;
+                    message.outcome_code = Some(stop.outcome);
+                }
+            }
         }
     }
     Ok(rows)
 }
 
+/// A missing key is distinct from a candidate who has no current address.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AddressDigests {
+    email: Option<[u8; 32]>,
+    phone: Option<[u8; 32]>,
+}
+
+impl AddressDigests {
+    pub(crate) fn of(
+        org: crate::ids::OrganizationId,
+        key: &crate::messaging::hash_key::HashKey,
+        candidate: &super::candidates::Candidate,
+    ) -> Self {
+        use crate::messaging::ChannelKind;
+        Self {
+            email: candidate
+                .email
+                .as_deref()
+                .map(|value| key.address_digest(org, ChannelKind::Email, value)),
+            phone: candidate
+                .phone
+                .as_deref()
+                .map(|value| key.address_digest(org, ChannelKind::Sms, value)),
+        }
+    }
+}
+
+struct EffectiveStop {
+    status: EnrollmentStatus,
+    end_reason: Option<EndReason>,
+    ended_at: String,
+    outcome: OutcomeCode,
+}
+
 /// A stop can precede the claim that persists its transition. Project its effect from
 /// the newest covering stop, including an address added after the enrollment.
-async fn project_active_stop(
+async fn active_stop(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    row: &mut crate::outreach::OutreachEnrollment,
-    key: Option<&crate::messaging::hash_key::HashKey>,
-) -> Result<(), DbError> {
-    use crate::messaging::ChannelKind;
-    use crate::outreach::{EnrollmentStatus, MessageStatus, OutcomeCode};
-
+    candidate: CandidateId,
+    enrollment: uuid::Uuid,
+    addresses: AddressDigests,
+) -> Result<Option<EffectiveStop>, DbError> {
     let org = tx.organization_id();
-    let current = super::candidates::get(tx, unit, row.candidate_id)
-        .await?
-        .ok_or(sqlx::Error::RowNotFound)?;
-    let digest = |kind, address: Option<&str>| {
-        key.zip(address)
-            .map(|(key, address)| key.address_digest(org, kind, address))
-    };
-    let email = digest(ChannelKind::Email, current.email.as_deref());
-    let phone = digest(ChannelKind::Sms, current.phone.as_deref());
     let stop = sqlx::query_as::<_, (bool, Json<String>)>(&tenant_sql(
         "SELECT bool_or(local_stop), to_jsonb(max(stopped_at))
          FROM (
@@ -297,28 +360,23 @@ async fn project_active_stop(
                 OR (o.address_kind = 'phone' AND o.address_hash IN (e.phone_hash, $6)))
          ) AS stops HAVING count(*) > 0",
     ))
-    .bind(org.as_uuid()).bind(unit.as_uuid()).bind(row.candidate_id.as_uuid()).bind(row.id.as_uuid())
-    .bind(email.as_ref().map(|v| v.as_slice())).bind(phone.as_ref().map(|v| v.as_slice()))
+    .bind(org.as_uuid()).bind(unit.as_uuid()).bind(candidate.as_uuid()).bind(enrollment)
+    .bind(addresses.email.as_ref().map(|v| v.as_slice())).bind(addresses.phone.as_ref().map(|v| v.as_slice()))
     .fetch_optional(tx.conn()).await?;
-    let Some((local, Json(at))) = stop else {
-        return Ok(());
-    };
-    row.ended_at = Some(at);
-    let outcome = if local {
-        row.status = EnrollmentStatus::Unsubscribed;
-        OutcomeCode::Unsubscribed
-    } else {
-        row.status = EnrollmentStatus::Completed;
-        row.end_reason = Some(EndReason::OptedOutElsewhere);
-        OutcomeCode::OptedOutElsewhere
-    };
-    for message in &mut row.timeline {
-        if message.status == MessageStatus::Scheduled {
-            message.status = MessageStatus::Cancelled;
-            message.outcome_code = Some(outcome);
-        }
-    }
-    Ok(())
+    Ok(stop.map(|(local, Json(ended_at))| EffectiveStop {
+        status: if local {
+            EnrollmentStatus::Unsubscribed
+        } else {
+            EnrollmentStatus::Completed
+        },
+        end_reason: (!local).then_some(EndReason::OptedOutElsewhere),
+        ended_at,
+        outcome: if local {
+            OutcomeCode::Unsubscribed
+        } else {
+            OutcomeCode::OptedOutElsewhere
+        },
+    }))
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -650,7 +708,8 @@ pub async fn export(
     .fetch_all(tx.conn())
     .await?;
     let rows = sqlx::query(&tenant_sql(
-        "SELECT jsonb_build_object(
+        "SELECT e.id, e.status = 'active' AS active, history.needs_digest,
+            jsonb_build_object(
             'sequence', s.name, 'status', e.status, 'end_reason', e.end_reason,
             'reply_channel', e.reply_channel, 'replied_at', e.replied_at,
             'enrolled_at', e.enrolled_at, 'ended_at', e.ended_at,
@@ -661,6 +720,7 @@ pub async fn export(
             AND s.business_unit_id = e.business_unit_id AND s.id = e.sequence_id
          CROSS JOIN LATERAL (
             SELECT count(*) FILTER (WHERE NOT visible) AS omitted,
+                COALESCE(bool_or(channel <> 'application'), false) AS needs_digest,
                 jsonb_agg(jsonb_build_object(
                     'channel', channel, 'direction', direction, 'status', status,
                     'outcome_code', outcome_code, 'subject', subject, 'body', body,
@@ -682,13 +742,35 @@ pub async fn export(
          ORDER BY e.enrolled_at DESC, e.id DESC",
     ))
     .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid())
-    .bind(current.outreach_email.as_ref().map(|hash| hash.as_slice()))
-    .bind(current.outreach_phone.as_ref().map(|hash| hash.as_slice()))
+    .bind(current.outreach.as_ref().and_then(|keys| keys.email.as_ref()).map(|hash| hash.as_slice()))
+    .bind(current.outreach.as_ref().and_then(|keys| keys.phone.as_ref()).map(|hash| hash.as_slice()))
     .fetch_all(tx.conn()).await?;
     let mut enrollments = Vec::with_capacity(rows.len());
     let mut omitted = 0;
     for row in rows {
-        enrollments.push(row.try_get::<serde_json::Value, _>("enrollment")?);
+        let mut enrollment: serde_json::Value = row.try_get("enrollment")?;
+        let active: bool = row.try_get("active")?;
+        if current.outreach.is_none() && (active || row.try_get::<bool, _>("needs_digest")?) {
+            return Err(DbError::MissingScreeningKey);
+        }
+        if active {
+            let addresses = current.outreach.ok_or(DbError::MissingScreeningKey)?;
+            if let Some(stop) = active_stop(tx, unit, id, row.try_get("id")?, addresses).await? {
+                enrollment["status"] = serde_json::json!(stop.status);
+                enrollment["end_reason"] = serde_json::json!(stop.end_reason);
+                enrollment["ended_at"] = serde_json::json!(stop.ended_at);
+                let messages = enrollment["messages"]
+                    .as_array_mut()
+                    .ok_or_else(|| DbError::Query("invalid outreach export history".into()))?;
+                for message in messages {
+                    if message["status"] == "scheduled" {
+                        message["status"] = serde_json::json!(MessageStatus::Cancelled);
+                        message["outcome_code"] = serde_json::json!(stop.outcome);
+                    }
+                }
+            }
+        }
+        enrollments.push(enrollment);
         omitted += row.try_get::<i64, _>("omitted")?;
     }
     Ok((

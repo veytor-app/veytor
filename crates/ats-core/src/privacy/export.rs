@@ -213,18 +213,9 @@ fn keys_of(
         candidate.email.as_deref(),
         candidate.phone.as_deref(),
     );
-    if let Some(key) = context.screening_hash_key {
-        use crate::messaging::ChannelKind;
-        let org = tx.organization_id();
-        current.outreach_email = candidate
-            .email
-            .as_deref()
-            .map(|value| key.address_digest(org, ChannelKind::Email, value));
-        current.outreach_phone = candidate
-            .phone
-            .as_deref()
-            .map(|value| key.address_digest(org, ChannelKind::Sms, value));
-    }
+    current.outreach = context
+        .screening_hash_key
+        .map(|key| repo::outreach::AddressDigests::of(tx.organization_id(), key, candidate));
     current
 }
 

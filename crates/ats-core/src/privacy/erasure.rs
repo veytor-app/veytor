@@ -136,6 +136,7 @@ impl ErasureReceipt {
 /// the workers run their own copy with the object store.
 #[derive(Clone)]
 pub struct Erasure {
+    pub(super) lock_timeout: std::time::Duration,
     screening_hash_key: Option<crate::messaging::hash_key::HashKey>,
     pool: PgPool,
     keys: DigestKeys,
@@ -189,11 +190,17 @@ impl Erasure {
             keys,
             providers,
             screening_hash_key: None,
+            lock_timeout: crate::config::DatabaseSettings::DEFAULT_LOCK_TIMEOUT,
             profile: CountryPackRegistry::privacy_profile,
             deletions: Arc::new(Mutex::new(None)),
             purges: Arc::new(Mutex::new(None)),
             calendar_syncs: Arc::default(),
         }
+    }
+
+    pub fn with_lock_timeout(mut self, lock_timeout: std::time::Duration) -> Self {
+        self.lock_timeout = lock_timeout;
+        self
     }
 
     pub fn with_screening_hash_key(

@@ -43,8 +43,7 @@ pub enum PrivacyError {
 pub struct CurrentKeys {
     pub email: Option<[u8; 32]>,
     pub phone: Option<[u8; 32]>,
-    pub(crate) outreach_email: Option<[u8; 32]>,
-    pub(crate) outreach_phone: Option<[u8; 32]>,
+    pub(crate) outreach: Option<repo::outreach::AddressDigests>,
 }
 
 impl CurrentKeys {
