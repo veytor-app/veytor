@@ -497,7 +497,6 @@ fn validate_questions(
     questions
 }
 
-/// Every text of a template with its pointer, in document order.
 /// The legal guardrail over a template (spec §5.1.2) with the packs of `countries`, each with
 /// the baseline. Every text is checked as a knockout question is, in both languages whatever the
 /// template's label: `block` rules of both apply, `warn` rules of the label only. Findings are
@@ -826,7 +825,7 @@ pub async fn create(
 fn changed_fields(before: &Content, content: &Content) -> Vec<&'static str> {
     [
         ("title", before.title != content.title),
-        ("language", before.language != label),
+        ("language", before.language != content.language),
         ("instructions", before.instructions != content.instructions),
         (
             "time_limit_minutes",
