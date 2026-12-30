@@ -224,14 +224,14 @@ impl Producer {
         job: AssessmentFinalization,
         timeout: Duration,
     ) -> Result<(), DbError> {
-        if let Due::Defer(at) = finalize_due(pool, job, timeout).await? {
+        if let Due::Defer { retry_at, .. } = finalize_due(pool, job, timeout).await? {
             let mut tx = TenantTx::begin_guarded(
                 pool,
                 &TenantScope::new(OrganizationId::from_uuid(job.organization_id)),
                 timeout,
             )
             .await?;
-            self.finalize(tx.conn(), job, at).await?;
+            self.finalize(tx.conn(), job, retry_at).await?;
             tx.commit().await?;
         }
         Ok(())

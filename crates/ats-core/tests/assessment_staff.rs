@@ -2687,7 +2687,11 @@ async fn cutoff_race(scenario: CutoffRace) {
         submission_id: id.as_uuid(),
     };
     let finalize = |at| runner::at_test_time(at, runner::finalize_due(pool, job, timeout));
-    assert!(matches!(finalize(cutoff).await.unwrap(), Due::Defer(_)));
+    let backoff = SignedDuration::from_secs(1);
+    assert!(matches!(
+        finalize(cutoff).await.unwrap(),
+        Due::Defer { cutoff: stored, retry_at } if stored == cutoff && retry_at == cutoff + backoff
+    ));
 
     if matches!(
         scenario,
@@ -2746,7 +2750,10 @@ async fn cutoff_race(scenario: CutoffRace) {
         };
         let release = async {
             testing::until_waiters_on(pool, pid, 2).await;
-            assert!(matches!(finalize(late).await.unwrap(), Due::Defer(_)));
+            assert!(matches!(
+                finalize(late).await.unwrap(),
+                Due::Defer { cutoff: stored, retry_at } if stored == cutoff && retry_at == late + backoff
+            ));
             held.commit().await.unwrap();
         };
         tokio::time::timeout(timeout, async { tokio::join!(first, second, release) })
