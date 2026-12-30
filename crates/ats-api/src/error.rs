@@ -224,6 +224,7 @@ pub enum ApiError {
     #[error("bulk stage conflict")]
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
+        offers: Option<Vec<crate::pipeline_contract::LiveOfferApplication>>,
     },
     /// A scheduling link token that does not work, whatever the reason (interview scheduling
     /// spec §7.5).
@@ -1187,11 +1188,11 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             revision: Some(*revision),
             offer_id: None,
         }),
-        ApiError::BulkStageConflict { items } => {
+        ApiError::BulkStageConflict { items, offers } => {
             serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
                 problem: body,
                 items: Some(items.clone()),
-                offers: None,
+                offers: offers.clone(),
             })
         }
         ApiError::CareerSiteConflict { current, .. } => {

@@ -1122,35 +1122,100 @@ async fn the_letter_shows_the_public_name_of_the_unit() {
     }
 }
 
+impl World {
+    async fn spam_selection(&self, applications: &[&Applied]) -> (String, Value) {
+        let ids: Vec<_> = applications
+            .iter()
+            .map(|applied| uuid::Uuid::parse_str(&applied.application).unwrap())
+            .collect();
+        let cluster = common::insert_spam_cluster(&self.app.pool, self.org, &ids).await;
+        let uri = format!("{}/spam-clusters/{cluster}", self.base());
+        let page = assert_status(&self.call(&self.owner.token, "GET", &uri, None).await, 200);
+        let reject: Vec<_> = page["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|member| {
+                json!({
+                    "application_id": member["application_id"],
+                    "from_stage_id": member["current_stage"]["id"],
+                    "expected_revision": member["revision"],
+                })
+            })
+            .collect();
+        (
+            format!("{uri}/review"),
+            json!({
+                "decision": "confirm_spam", "revision": page["cluster"]["revision"], "reject": reject
+            }),
+        )
+    }
+
+    async fn review_state(&self) -> Vec<String> {
+        let mut rows = self.answer_state().await;
+        for table in [
+            "spam_clusters",
+            "spam_cluster_members",
+            "spam_cluster_reviews",
+            "pipeline_events",
+        ] {
+            rows.extend(testing::snapshot(&self.app.pool, table).await);
+        }
+        let queued = testing::pipeline::queued_stage_entry_jobs(&self.app.pool).await;
+        rows.push(format!("{queued:?}"));
+        rows
+    }
+}
+
+#[tokio::test]
+async fn mixed_spam_refusal_reports_all_stale_and_held_members_without_writes() {
+    let world = World::new().await;
+    let offered = world.apply().await;
+    let moved = world.apply().await;
+    let rejected = world.apply().await;
+    let untouched = world.apply().await;
+    let (uri, selection) = world
+        .spam_selection(&[&moved, &offered, &rejected, &untouched])
+        .await;
+    let offer = world.pending(&offered, 0, &[world.manager.id]).await;
+    let moved_now = assert_status(&world.move_to(&moved, "hired").await, 200);
+    let rejected_now = assert_status(&world.move_to(&rejected, "rejected").await, 200);
+    let before = world.review_state().await;
+    let response = world
+        .call(&world.owner.token, "POST", &uri, Some(selection))
+        .await;
+    let body = assert_problem(&response, 409, "stage-conflict");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for (applied, current) in [(&moved, moved_now), (&rejected, rejected_now)] {
+        assert!(
+            items.contains(&json!({"application_id": applied.application,
+            "current_stage_id": current["stage_id"], "revision": current["revision"]}))
+        );
+    }
+    assert_eq!(
+        body["offers"],
+        json!([{"application_id": offered.application, "offer_id": offer["id"]}])
+    );
+    assert_eq!(world.review_state().await, before);
+    assert_eq!(
+        world
+            .scalar("SELECT status FROM spam_clusters")
+            .await
+            .as_deref(),
+        Some("open")
+    );
+}
+
 #[tokio::test]
 async fn a_member_with_a_live_offer_refuses_the_whole_spam_review() {
     let world = World::new().await;
     let offered = world.apply().await;
     let offer = world.pending(&offered, 0, &[world.manager.id]).await;
     let other = world.apply().await;
-    let mut reject = Vec::new();
-    let mut members = Vec::new();
-    for applied in [&offered, &other] {
-        let current = world.application(applied).await;
-        members.push(uuid::Uuid::parse_str(&applied.application).unwrap());
-        reject.push(json!({
-            "application_id": applied.application,
-            "from_stage_id": current["stage_id"],
-            "expected_revision": current["revision"],
-        }));
-    }
-    let cluster = common::insert_spam_cluster(&world.app.pool, world.org, &members).await;
-
+    let (uri, selection) = world.spam_selection(&[&offered, &other]).await;
     let response = world
-        .call(
-            &world.owner.token,
-            "POST",
-            &format!(
-                "/v1/business-units/{}/spam-clusters/{cluster}/review",
-                world.unit
-            ),
-            Some(json!({"decision": "confirm_spam", "revision": 1, "reject": reject})),
-        )
+        .call(&world.owner.token, "POST", &uri, Some(selection))
         .await;
     let body = assert_problem(&response, 409, "offer-live");
     assert_eq!(body["offers"].as_array().unwrap().len(), 1, "{body}");
@@ -4020,6 +4085,7 @@ async fn an_accept_of_a_hired_application_only_makes_a_prepared_move_stale() {
     let (offer, token, state) = world.open_offer(&applied, 0).await;
     assert_status(&world.move_to(&applied, "hired").await, 200);
     let read = world.application(&applied).await;
+    let (review_uri, selection) = world.spam_selection(&[&applied]).await;
     let to_rejected = json!({
         "from_stage_id": read["stage_id"],
         "to_stage_id": world.stage("rejected").await,
@@ -4039,6 +4105,17 @@ async fn an_accept_of_a_hired_application_only_makes_a_prepared_move_stale() {
         &world.answer(&token, "accept", &signature(&state)).await,
         200,
     );
+    let before = world.review_state().await;
+    let response = world
+        .call(&world.owner.token, "POST", &review_uri, Some(selection))
+        .await;
+    let body = assert_problem(&response, 409, "stage-conflict");
+    assert_eq!(
+        body["items"],
+        json!([{"application_id": applied.application,
+        "current_stage_id": read["stage_id"], "revision": read["revision"].as_i64().unwrap() + 1}])
+    );
+    assert_eq!(world.review_state().await, before);
     let stale = world
         .call(&world.owner.token, "POST", &uri, Some(to_rejected))
         .await;

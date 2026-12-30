@@ -832,7 +832,13 @@ impl Workers {
             )
             .await?;
         }
-        spam_jobs::add(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
+        spam_jobs::add(
+            &mut supervisor,
+            pool.clone(),
+            settings.clock.clone(),
+            settings.digest_keys.clone(),
+        )
+        .await?;
         import_jobs::add_sweep(&mut supervisor, pool.clone(), settings.clock.clone()).await?;
         if let Some((store, clock)) = upload_sweep {
             import_jobs::add_inspect(&mut supervisor, pool.clone(), store.clone(), clock.clone())

@@ -130,14 +130,14 @@ impl World {
         unit: BusinessUnitId,
         applied: Applied,
         text: &str,
-    ) {
+    ) -> Uuid {
         let (candidate, application) = (applied.candidate, applied.application);
         let document = Uuid::new_v4();
         self.execute(&format!(
             "INSERT INTO candidate_documents (id, organization_id, business_unit_id,
-                 candidate_id, kind, object_key, content_kind, size_bytes, sha256, created_at)
+                 candidate_id, kind, object_key, content_kind, size_bytes, sha256, created_at, channel)
              VALUES ('{document}', '{org}', '{unit}', '{candidate}', 'resume',
-                 'orgs/{org}/resumes/{document}', 'pdf', 10, repeat('a', 64), now());
+                 'orgs/{org}/resumes/{document}', 'pdf', 10, repeat('a', 64), now(), 'staff_upload');
              UPDATE applications SET resume_document_id = '{document}'
              WHERE id = '{application}';
              INSERT INTO resume_parses (id, organization_id, business_unit_id, candidate_id,
@@ -150,6 +150,15 @@ impl World {
                  now())"
         ))
         .await;
+        document
+    }
+
+    async fn fingerprints(&self) -> String {
+        self.text(
+            "SELECT coalesce(string_agg(document_id::text, ',' ORDER BY document_id), '')
+                   FROM resume_fingerprints",
+        )
+        .await
     }
 
     /// The confirmed (or still pending) submission of `applied`, with a mark of network
@@ -207,9 +216,15 @@ impl World {
     }
 
     async fn detect(&self, applied: Applied) {
-        detect::run(&self.pool, self.input(applied), now(), LOCK_TIMEOUT)
-            .await
-            .unwrap();
+        detect::run(
+            &self.pool,
+            &testing::digest_keys(),
+            self.input(applied),
+            now(),
+            LOCK_TIMEOUT,
+        )
+        .await
+        .unwrap();
     }
 
     /// Detects `applied`, running `meanwhile` once between its reads and its locks.
@@ -235,8 +250,10 @@ impl World {
             }
             .boxed()
         };
+        let keys = testing::digest_keys();
         let run = detect::run_with(
             &self.pool,
+            &keys,
             self.input(applied),
             now(),
             LOCK_TIMEOUT,
@@ -913,4 +930,101 @@ async fn the_export_lists_own_entries_and_leaves_out_a_previous_address() {
     let moved = export(trio[1].candidate).await;
     assert_eq!(moved["spam_clusters"].as_array().unwrap().len(), 0);
     assert_eq!(moved["omitted"][0]["count"], 1);
+}
+
+#[tokio::test]
+async fn detection_rechecks_selection_and_uses_only_eligible_linked_documents() {
+    let world = World::new().await;
+    let applied = world.apply(world.candidate().await, now()).await;
+    let application = applied.application;
+    let selected = world
+        .attach_resume(world.org, world.unit, applied, &resume(1))
+        .await;
+    let linked = world
+        .attach_resume(world.org, world.unit, applied, &resume(2))
+        .await;
+    world
+        .execute(&format!(
+            "UPDATE candidate_documents SET application_id = '{application}' WHERE id = '{linked}';
+         UPDATE applications SET resume_document_id = '{selected}' WHERE id = '{application}'"
+        ))
+        .await;
+    let input = world.input(applied);
+    for foreign in [
+        DetectInput {
+            organization_id: Uuid::new_v4(),
+            ..input
+        },
+        DetectInput {
+            business_unit_id: Uuid::new_v4(),
+            ..input
+        },
+    ] {
+        detect::run(
+            &world.pool,
+            &testing::digest_keys(),
+            foreign,
+            now(),
+            LOCK_TIMEOUT,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(world.fingerprints().await, "");
+    world
+        .detect_around(
+            applied,
+            world.execute(&format!(
+                "UPDATE applications SET resume_document_id = NULL WHERE id = '{application}'"
+            )),
+        )
+        .await;
+    assert_eq!(world.fingerprints().await, linked.to_string());
+    world
+        .execute(&format!(
+            "UPDATE applications SET resume_document_id = '{selected}' WHERE id = '{application}'"
+        ))
+        .await;
+    world.detect(applied).await;
+    let mut expected = [selected, linked];
+    expected.sort_unstable();
+    assert_eq!(
+        world.fingerprints().await,
+        format!("{},{}", expected[0], expected[1])
+    );
+}
+
+#[tokio::test]
+async fn ineligible_selections_fall_back_to_the_newest_eligible_linked_resume() {
+    let world = World::new().await;
+    let applied = world.apply(world.candidate().await, now()).await;
+    let application = applied.application;
+    let selected = world
+        .attach_resume(world.org, world.unit, applied, &resume(1))
+        .await;
+    let first = world
+        .attach_resume(world.org, world.unit, applied, &resume(2))
+        .await;
+    let second = world
+        .attach_resume(world.org, world.unit, applied, &resume(3))
+        .await;
+    world
+        .execute(&format!(
+            "UPDATE candidate_documents SET application_id = '{application}', created_at = now()
+         WHERE id IN ('{first}', '{second}');
+         UPDATE applications SET resume_document_id = '{selected}' WHERE id = '{application}';
+         UPDATE candidate_documents SET channel = 'fast_apply' WHERE id = '{selected}'"
+        ))
+        .await;
+    let expected = first.max(second).to_string();
+    world.detect(applied).await;
+    assert_eq!(world.fingerprints().await, expected);
+    world.execute(&format!(
+        "UPDATE candidate_documents SET review_status = 'pending_review'
+         WHERE application_id = '{application}';
+         UPDATE candidate_documents SET channel = 'inbound_email', sender_key_digest = decode(repeat('f', 64), 'hex')
+         WHERE id = '{selected}'"
+    )).await;
+    world.detect(applied).await;
+    assert_eq!(world.fingerprints().await, expected);
 }
