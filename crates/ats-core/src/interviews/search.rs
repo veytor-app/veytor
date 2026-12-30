@@ -57,12 +57,26 @@ pub fn index_words(text: &str) -> Vec<String> {
 }
 
 fn validate_query(text: &str) -> Result<(), Error> {
-    if text.chars().count() > 200
-        || text
-            .split(|c| !is_word_character(c))
-            .any(|word| word.chars().count() > 64)
-    {
+    if text.chars().count() > 200 {
         return Err(Error::TooLong);
+    }
+    // A dropped mark does not break a word. Count a decomposed letter once,
+    // even when it contributes several folded characters.
+    let mut length = 0;
+    for original in text.chars() {
+        let mut counted = false;
+        for character in fold(original) {
+            if !is_word_character(character) {
+                length = 0;
+                counted = false;
+            } else if !counted {
+                length += 1;
+                if length > 64 {
+                    return Err(Error::TooLong);
+                }
+                counted = true;
+            }
+        }
     }
     Ok(())
 }

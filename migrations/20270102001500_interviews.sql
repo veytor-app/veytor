@@ -15,6 +15,9 @@ CREATE TABLE interviews (
     locale text NOT NULL CHECK (locale IN ('en-US', 'pt-BR')),
     interviewer_user_id uuid,
     created_by uuid NOT NULL,
+    -- Human uploads are bound to their grant's ledger position, even on a held clock.
+    creation_grant_at timestamptz,
+    CHECK (kind <> 'human_with_ai_copilot' OR creation_grant_at IS NOT NULL),
     -- The cues as the uploaded file labelled them. A role change writes the transcript again
     -- from these.
     uploaded_cues_json jsonb

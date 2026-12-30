@@ -242,7 +242,9 @@ pub enum ApiError {
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
     #[error("interview state conflict")]
-    InterviewStateConflict,
+    InterviewStateConflict {
+        status: Option<ats_core::interviews::InterviewStatus>,
+    },
     /// No calendar of the link's interviewers answered.
     #[error("calendar unavailable")]
     CalendarUnavailable,
@@ -574,7 +576,7 @@ impl ApiError {
             Self::ApplicationHeld => &APPLICATION_HELD,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
-            Self::InterviewStateConflict => &INTERVIEW_STATE_CONFLICT,
+            Self::InterviewStateConflict { .. } => &INTERVIEW_STATE_CONFLICT,
             Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
             Self::SlotUnavailable => &SLOT_UNAVAILABLE,
             Self::LinkAlreadyBooked => &LINK_ALREADY_BOOKED,
@@ -614,6 +616,23 @@ impl ApiError {
     /// The `detail` member: the problem type's fixed text, or the variant's own.
     fn detail(&self) -> &'static str {
         match self {
+            Self::InterviewStateConflict {
+                status: Some(status),
+            } => {
+                use ats_core::interviews::InterviewStatus::*;
+                match status {
+                    AwaitingSpeakers => "awaiting_speakers",
+                    Ready => "ready",
+                    Invited => "invited",
+                    InProgress => "in_progress",
+                    Completed => "completed",
+                    Incomplete => "incomplete",
+                    OptedOut => "opted_out",
+                    Expired => "expired",
+                    Cancelled => "cancelled",
+                    Purged => "purged",
+                }
+            }
             Self::Conflict { detail }
             | Self::PipelineConflict { detail }
             | Self::OfferStateConflict { detail }
