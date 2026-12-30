@@ -129,7 +129,7 @@ test("notice, autosave, reload and countdown submission", async ({ page, appLoca
   await expect(page.getByTestId("assessment-announcement")).not.toBeEmpty();
   await page.clock.fastForward(11000);
   await expect(page.getByTestId("assessment-submitted")).toBeVisible();
-  expect(bodies).toEqual([JSON.stringify({ answers })]);
+  expect(bodies.map((body) => JSON.parse(body))).toEqual([{ answers }]);
 });
 
 test("DISC accepts distinct choices by keyboard alone", async ({ page, appLocale }) => {
