@@ -13803,6 +13803,10 @@
               "null"
             ]
           },
+          "sender_differs": {
+            "description": "True only for an inbound email from a different address than the enrollment destination.",
+            "type": "boolean"
+          },
           "sent_at": {
             "format": "date-time",
             "type": [
@@ -13830,6 +13834,7 @@
         "required": [
           "id",
           "direction",
+          "sender_differs",
           "step_index",
           "channel",
           "status",

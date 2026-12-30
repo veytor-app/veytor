@@ -9183,6 +9183,8 @@ export interface components {
             received_at: string | null;
             /** Format: date-time */
             send_at: string | null;
+            /** @description True only for an inbound email from a different address than the enrollment destination. */
+            sender_differs: boolean;
             /** Format: date-time */
             sent_at: string | null;
             status: components["schemas"]["MessageStatus"];
