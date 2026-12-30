@@ -356,6 +356,10 @@ impl AuthApp {
     /// Replaces the router with one that also has screening messaging configured, with the
     /// fake email channel.
     pub fn configure_screening(&mut self) {
+        self.configure_screening_with(|state| state);
+    }
+
+    pub fn configure_screening_with(&mut self, configure: impl FnOnce(AppState) -> AppState) {
         let mut state = AppState::new(self.pool.clone(), ats_core::testing::digest_keys())
             .with_clock(self.clock.clone())
             .with_passwords(self.passwords.clone())
@@ -370,7 +374,7 @@ impl AuthApp {
         state.secrets = Some(test_secret_keys());
         state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
         state.screening = Some(screening_config());
-        self.router = ats_api::app::router(state, LayerConfig::default());
+        self.router = ats_api::app::router(configure(state), LayerConfig::default());
     }
 
     /// A router on this app's database, clock, and passwords carrying `gateway`.

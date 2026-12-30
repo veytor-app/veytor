@@ -11,12 +11,33 @@ use common::{from_peer, send};
 
 const CURRENT: &str = "/v1/assessments/current";
 
-#[tokio::test]
-async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline() {
-    use ats_core::auth::OrgRole;
-    use serde_json::json;
+async fn runner(
+    router: &axum::Router,
+    method: &str,
+    suffix: &str,
+    token: &str,
+    body: Option<&serde_json::Value>,
+) -> common::TestResponse {
+    let mut request = common::session_request(method, &format!("{CURRENT}{suffix}"), None, body);
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Assessment {token}").parse().unwrap(),
+    );
+    let response = send(router, request).await;
+    assert_eq!(response.headers[header::CACHE_CONTROL], "private, no-store");
+    assert!(!response.text.contains(token));
+    response
+}
 
-    let mut app = common::AuthApp::new().await;
+async fn fixture() -> (
+    common::AuthApp,
+    ats_core::ids::OrganizationId,
+    ats_core::ids::BusinessUnitId,
+    String,
+    testing::pipeline::PipelineApplicationFixture,
+) {
+    use ats_core::auth::OrgRole;
+    let app = common::AuthApp::new().await;
     let (org, unit) = testing::create_organization(&app.pool, "assessment-share").await;
     let actor =
         testing::insert_user(&app.pool, org, "owner@example.test", OrgRole::Owner, None).await;
@@ -34,6 +55,24 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     .await;
     let application =
         testing::pipeline::insert_application(&app.pool, org, unit, candidate, actor, at).await;
+    (app, org, unit, session, application)
+}
+
+fn enable_links(app: &mut common::AuthApp) {
+    app.configure_scheduling(|mut state| {
+        state.assessment_link_key =
+            Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
+        state
+    });
+}
+
+#[tokio::test]
+async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline() {
+    use serde_json::json;
+
+    let logs = common::CapturedLogs::default();
+    let _capture = logs.install();
+    let (mut app, _, unit, session, application) = fixture().await;
     let prefix = format!("/v1/business-units/{unit}");
     let staff = |method: &'static str, path: String, body: Option<&serde_json::Value>| {
         let request =
@@ -51,12 +90,27 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     assert_eq!(template.status, 201);
     let path = format!("/applications/{}/assessments", application.application_id);
     let body = json!({"template_id":template.json()["id"]});
-    assert_eq!(staff("POST", path.clone(), Some(&body)).await.status, 503);
-    app.configure_scheduling(|mut state| {
-        state.assessment_link_key =
-            Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
-        state
-    });
+    let empty = json!({});
+    for (route, input) in [
+        (path.clone(), Some(&body)),
+        (
+            format!("/assessment-submissions/{}/share", uuid::Uuid::nil()),
+            None,
+        ),
+        (
+            format!("/assessment-submissions/{}/resend", uuid::Uuid::nil()),
+            Some(&empty),
+        ),
+    ] {
+        let unavailable = staff("POST", route, input).await;
+        assert_eq!(unavailable.status, 503);
+        assert_eq!(
+            unavailable.headers[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        assert!(unavailable.headers.contains_key(header::RETRY_AFTER));
+    }
+    enable_links(&mut app);
     let staff = |method: &'static str, path: String, body: Option<&serde_json::Value>| {
         let request =
             common::session_request(method, &format!("{prefix}{path}"), Some(&session), body);
@@ -64,27 +118,21 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     };
     let sent = staff("POST", path.clone(), Some(&body)).await;
     assert_eq!(sent.status, 201);
-    assert_eq!(staff("POST", path, Some(&body)).await.status, 409);
+    let duplicate = staff("POST", path.clone(), Some(&body)).await;
+    assert_eq!(duplicate.status, 409);
     let id = sent.json()["id"].as_str().unwrap().to_owned();
     let share = || staff("POST", format!("/assessment-submissions/{id}/share"), None);
     let first = share().await;
     assert_eq!(first.status, 200);
     let url = first.json()["url"].as_str().unwrap().to_owned();
     let token = url.split_once("/assessments/open#token=").unwrap().1;
-    let runner =
-        |method: &'static str, suffix: &str, token: &str, body: Option<&serde_json::Value>| {
-            let mut request =
-                common::session_request(method, &format!("{CURRENT}{suffix}"), None, body);
-            request.headers_mut().insert(
-                header::AUTHORIZATION,
-                format!("Assessment {token}").parse().unwrap(),
-            );
-            send(&app.router, request)
-        };
-    let before = runner("GET", "", token, None).await.json();
+    assert_eq!(first.headers[header::CACHE_CONTROL], "no-store");
+    assert!(!sent.text.contains(token));
+    let before = runner(&app.router, "GET", "", token, None).await.json();
     assert!(before.get("items").is_none() && before.get("answers").is_none());
     let notice = json!({"notice_version": before["notice"]["version"], "notice_sha256": before["notice"]["sha256"]});
     let stale = runner(
+        &app.router,
         "POST",
         "/start",
         token,
@@ -93,7 +141,7 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     .await;
     assert_eq!(stale.status, 409);
     assert_eq!(stale.json()["notice"], before["notice"]);
-    let started = runner("POST", "/start", token, Some(&notice)).await;
+    let started = runner(&app.router, "POST", "/start", token, Some(&notice)).await;
     assert_eq!(started.status, 200);
     assert_eq!(started.json()["items"].as_array().unwrap().len(), 24);
     let start_body = started.json();
@@ -101,7 +149,7 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     let answer_path = format!("/answers/{}", block["id"].as_str().unwrap());
     let answer =
         json!({"revision": 2, "most": block["statements"][0], "least": block["statements"][1]});
-    let saved = runner("PUT", &answer_path, token, Some(&answer)).await;
+    let saved = runner(&app.router, "PUT", &answer_path, token, Some(&answer)).await;
     assert_eq!(saved.status, 200);
     assert_eq!(saved.json()["revision"], 2);
     let second = share().await.json();
@@ -111,8 +159,11 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
         .split_once("#token=")
         .unwrap()
         .1;
-    assert_eq!(runner("GET", "", token, None).await.status, 401);
-    let resumed = runner("GET", "", next, None).await;
+    assert_eq!(
+        runner(&app.router, "GET", "", token, None).await.status,
+        401
+    );
+    let resumed = runner(&app.router, "GET", "", next, None).await;
     assert_eq!(resumed.status, 200);
     assert_eq!(resumed.json()["deadline_at"], started.json()["deadline_at"]);
     let detail = staff("GET", format!("/assessment-submissions/{id}"), None).await;
@@ -122,7 +173,62 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
         resumed.json()["answers"][block["id"].as_str().unwrap()],
         answer
     );
-    assert!(!detail.text.contains(token) && !detail.text.contains(next));
+    let list = staff("GET", path, None).await;
+    assert_eq!(list.status, 200);
+    for response in [&sent, &duplicate, &detail, &list] {
+        assert!(!response.text.contains(token) && !response.text.contains(next));
+    }
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = 'public'",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    for table in tables {
+        for row in testing::snapshot(&app.pool, &table).await {
+            assert!(!row.contains(token) && !row.contains(next), "{table}");
+        }
+    }
+    for table in ["task", "task_schedule", "task_queue"] {
+        let rows: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT row_to_json(t)::text FROM underway.{table} t"
+        ))
+        .fetch_all(&app.pool)
+        .await
+        .unwrap();
+        assert!(
+            rows.iter()
+                .all(|row| !row.contains(token) && !row.contains(next)),
+            "{table}"
+        );
+    }
+    let stale_save = runner(
+        &app.router,
+        "PUT",
+        &answer_path,
+        next,
+        Some(&json!({
+            "revision": 1, "most": block["statements"][1], "least": block["statements"][0]
+        })),
+    )
+    .await;
+    assert_eq!(stale_save.status, 200);
+    assert_eq!(stale_save.json()["revision"], 2);
+    for _ in 0..12 {
+        let status = runner(&app.router, "GET", "/submit-status", next, None).await;
+        assert_eq!(status.status, 200);
+    }
+    let limited = runner(&app.router, "GET", "/submit-status", next, None).await;
+    assert_eq!(limited.status, 429);
+    assert!(
+        limited.headers[header::RETRY_AFTER]
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(runner(&app.router, "GET", "", next, None).await.status, 200);
     let archive = format!(
         "/assessment-templates/{}/archive",
         template.json()["id"].as_str().unwrap()
@@ -130,6 +236,9 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     assert_eq!(staff("POST", archive, None).await.status, 200);
     let cancel = format!("/assessment-submissions/{id}/cancel");
     assert_eq!(staff("POST", cancel, None).await.status, 200);
+    assert_eq!(runner(&app.router, "GET", "", next, None).await.status, 401);
+    let captured = logs.contents();
+    assert!(!captured.contains(token) && !captured.contains(next));
     let send = format!("/applications/{}/assessments", application.application_id);
     let refused = staff("POST", send, Some(&body)).await;
     assert_eq!(refused.status, 409);
@@ -137,6 +246,293 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
         refused.json()["type"],
         "urn:talvoro:problem:template-archived"
     );
+}
+
+// Preserve the response bytes, including field ordering, while fixing sampled values.
+fn fixed_bytes(response: &common::TestResponse) -> String {
+    let mut text = response.text.clone();
+    let body = response.json();
+    for field in [
+        "server_now",
+        "started_at",
+        "deadline_at",
+        "expires_at",
+        "saved_at",
+        "trace_id",
+    ] {
+        if let Some(value) = body[field].as_str() {
+            text = text.replace(value, &format!("<{field}>"));
+        }
+    }
+    text
+}
+
+#[tokio::test]
+async fn scoring_settings_do_not_change_live_runner_bytes() {
+    use serde_json::json;
+
+    let (mut app, org, unit, session, first) = fixture().await;
+    enable_links(&mut app);
+    let actor = testing::insert_user(
+        &app.pool,
+        org,
+        "second@example.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let second = testing::pipeline::insert_application(
+        &app.pool,
+        org,
+        unit,
+        first.candidate_id,
+        actor,
+        common::start_time(),
+    )
+    .await;
+    let staff = |path: String, body: Option<&serde_json::Value>| {
+        let request = common::session_request(
+            "POST",
+            &format!("/v1/business-units/{unit}{path}"),
+            Some(&session),
+            body,
+        );
+        send(&app.router, request)
+    };
+    let template = staff(
+        "/assessment-templates".into(),
+        Some(&json!({
+            "kind":"questionnaire", "title":"Sample", "time_limit_minutes":20,
+            "questions":[{"type":"single_choice", "prompt":"Choose one", "points":10,
+                "options":[{"label":"First","correct":true},{"label":"Second"}]}]
+        })),
+    )
+    .await;
+    assert_eq!(template.status, 201, "{}", template.text);
+    let mut responses = Vec::new();
+    for (index, application) in [first, second].into_iter().enumerate() {
+        let mut settings = json!({"template_id":template.json()["id"]});
+        if index == 1 {
+            settings["passing_score"] = json!(80);
+            settings["advance_to_stage_id"] = json!(application.interview_stage_id);
+        }
+        let sent = staff(
+            format!("/applications/{}/assessments", application.application_id),
+            Some(&settings),
+        )
+        .await;
+        assert_eq!(sent.status, 201, "{}", sent.text);
+        let id: uuid::Uuid = serde_json::from_value(sent.json()["id"].clone()).unwrap();
+        if index == 1 {
+            // Keep the public item IDs and labels fixed while changing the private snapshot.
+            let mut tx = testing::tenant_tx(&app.pool, org).await;
+            testing::try_execute(&mut tx, "UPDATE assessment_submissions SET template_snapshot =
+                jsonb_set(jsonb_set(jsonb_set(template_snapshot, '{questions,0,options,0,correct}', 'false'),
+                '{questions,0,options,1,correct}', 'true'), '{questions,0,points}', '5')
+                WHERE organization_id=$1 AND id=$2", org.as_uuid(), id).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        let shared = staff(format!("/assessment-submissions/{id}/share"), None).await;
+        assert_eq!(shared.status, 200);
+        let link = shared.json();
+        let token = link["url"]
+            .as_str()
+            .unwrap()
+            .split_once("#token=")
+            .unwrap()
+            .1;
+        let invitation = runner(&app.router, "GET", "", token, None).await;
+        let notice = invitation.json()["notice"].clone();
+        let stale = json!({"notice_version":1, "notice_sha256":"0".repeat(64)});
+        let conflict = runner(&app.router, "POST", "/start", token, Some(&stale)).await;
+        assert_eq!(conflict.status, 409);
+        let input = json!({"notice_version":notice["version"], "notice_sha256":notice["sha256"]});
+        let started = runner(&app.router, "POST", "/start", token, Some(&input)).await;
+        assert_eq!(started.status, 200);
+        let body = started.json();
+        let item = &body["items"][0];
+        let answer = json!({"revision":1, "option_id":item["options"][0]["id"]});
+        let path = format!("/answers/{}", item["id"].as_str().unwrap());
+        let saved = runner(&app.router, "PUT", &path, token, Some(&answer)).await;
+        let resumed = runner(&app.router, "GET", "", token, None).await;
+        let submitted = runner(&app.router, "POST", "/submit", token, Some(&json!({}))).await;
+        let final_read = runner(&app.router, "GET", "", token, None).await;
+        let status = runner(&app.router, "GET", "/submit-status", token, None).await;
+        let repeat = runner(&app.router, "POST", "/submit", token, Some(&json!({}))).await;
+        assert_eq!(repeat.status, 409);
+        for response in [
+            &invitation,
+            &started,
+            &saved,
+            &resumed,
+            &submitted,
+            &final_read,
+            &status,
+        ] {
+            assert_eq!(response.status, 200, "{}", response.text);
+        }
+        for response in [&submitted, &final_read, &status] {
+            let body = response.json();
+            assert_eq!(body["status"], "submitted");
+            assert!(body.get("answers").is_none() && body.get("items").is_none());
+        }
+        responses.push(
+            [
+                invitation, conflict, started, saved, resumed, submitted, final_read, status,
+                repeat,
+            ]
+            .each_ref()
+            .map(fixed_bytes),
+        );
+    }
+    assert_eq!(responses[0], responses[1]);
+}
+
+#[tokio::test]
+async fn all_invalid_issuances_have_one_public_response() {
+    use ats_core::privacy::erasure::{Erasure, Requester};
+    use ats_core::privacy::registry::CandidateRef;
+    use serde_json::json;
+
+    let (mut app, org, unit, session, application) = fixture().await;
+    enable_links(&mut app);
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    let prefix = format!("/v1/business-units/{unit}");
+    let staff = |path: String, body: Option<&serde_json::Value>| {
+        let request =
+            common::session_request("POST", &format!("{prefix}{path}"), Some(&session), body);
+        send(&app.router, request)
+    };
+    let template = staff(
+        "/assessment-templates".into(),
+        Some(&json!({"kind":"disc","title":"DISC"})),
+    )
+    .await;
+    assert_eq!(template.status, 201);
+    let settings = json!({"template_id":template.json()["id"]});
+    let issue = || async {
+        let sent = staff(
+            format!("/applications/{}/assessments", application.application_id),
+            Some(&settings),
+        )
+        .await;
+        assert_eq!(sent.status, 201, "{}", sent.text);
+        serde_json::from_value::<uuid::Uuid>(sent.json()["id"].clone()).unwrap()
+    };
+    let invalid = |case: &'static str, token: String| {
+        let router = &app.router;
+        async move {
+            let response = runner(router, "GET", "", &token, None).await;
+            assert_eq!(response.status, 401, "{case}");
+            assert_eq!(response.json()["type"], "urn:talvoro:problem:invalid-token");
+            fixed_bytes(&response)
+        }
+    };
+    let expected = invalid("unknown", key.issue(uuid::Uuid::new_v4(), 1)).await;
+    assert_eq!(invalid("malformed", "malformed".into()).await, expected);
+    let id = issue().await;
+    let resend = staff(
+        format!("/assessment-submissions/{id}/resend"),
+        Some(&json!({})),
+    )
+    .await;
+    assert_eq!(resend.status, 200);
+    assert_eq!(invalid("older", key.issue(id, 1)).await, expected);
+    let cancelled = staff(format!("/assessment-submissions/{id}/cancel"), None).await;
+    assert_eq!(cancelled.status, 200);
+    assert_eq!(invalid("cancelled", key.issue(id, 2)).await, expected);
+
+    let id = issue().await;
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::try_execute(
+        &mut tx,
+        "UPDATE assessment_submissions
+        SET created_at=clock_timestamp()-interval '1 day', expires_at=clock_timestamp()
+        WHERE organization_id=$1 AND id=$2",
+        org.as_uuid(),
+        id,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(invalid("expired", key.issue(id, 1)).await, expected);
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::try_execute(
+        &mut tx,
+        "UPDATE assessment_submissions SET expires_at=clock_timestamp()+interval '7 days'
+        WHERE organization_id=$1 AND id=$2",
+        org.as_uuid(),
+        id,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for email in ["changed@example.test", "person@example.test"] {
+        let mut tx = testing::tenant_tx(&app.pool, org).await;
+        let mut fields =
+            ats_core::repo::candidates::get_for_update(&mut tx, unit, application.candidate_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .fields()
+                .unwrap();
+        fields.email = Some(email.into());
+        ats_core::repo::candidates::update_dated(
+            &mut tx,
+            &testing::digest_keys(),
+            unit,
+            application.candidate_id,
+            &fields,
+            None,
+            jiff::Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(invalid("corrected", key.issue(id, 1)).await, expected);
+    }
+    let renewed = staff(
+        format!("/assessment-submissions/{id}/resend"),
+        Some(&json!({})),
+    )
+    .await;
+    assert_eq!(renewed.status, 200);
+    let current = key.issue(id, renewed.json()["link_version"].as_i64().unwrap() as i32);
+    assert_eq!(
+        runner(&app.router, "GET", "", &current, None).await.status,
+        200
+    );
+    let erasure = Erasure::new(app.pool.clone(), testing::digest_keys());
+    erasure.prepare().await.unwrap();
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    let actor = testing::insert_user(
+        &app.pool,
+        org,
+        "eraser@example.test",
+        ats_core::auth::OrgRole::Owner,
+        None,
+    )
+    .await;
+    let mut reference = CandidateRef {
+        business_unit_id: unit,
+        candidate_id: application.candidate_id,
+        at: jiff::Timestamp::now(),
+    };
+    let mut receipt = erasure
+        .erase(&mut tx, &reference, Requester::Staff(actor), None)
+        .await
+        .unwrap();
+    if let Some(due) = receipt.execute_after {
+        // Let the legal hold expire before testing the erased credential.
+        reference.at = due;
+        receipt = erasure
+            .erase(&mut tx, &reference, Requester::Staff(actor), None)
+            .await
+            .unwrap();
+    }
+    assert!(receipt.erased_at.is_some());
+    tx.commit().await.unwrap();
+    assert_eq!(invalid("erased", current).await, expected);
 }
 
 #[test]

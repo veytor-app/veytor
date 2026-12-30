@@ -58,6 +58,26 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let value = |input: serde_json::Result<Value>| input.expect("serialize a queue input");
     let mut inputs = BTreeMap::from([
         (
+            ats_core::assessments::jobs::FINALIZE,
+            value(serde_json::to_value(
+                ats_core::queue::AssessmentFinalization {
+                    organization_id: org,
+                    submission_id: id,
+                },
+            )),
+        ),
+        (
+            ats_core::assessments::jobs::INVITATION,
+            value(serde_json::to_value(
+                ats_core::queue::AssessmentInvitation {
+                    organization_id: org,
+                    submission_id: id,
+                    signing_generation: 1,
+                    link_version: 1,
+                },
+            )),
+        ),
+        (
             ats_core::imports::commit::COMMIT_QUEUE,
             value(serde_json::to_value(CommitJob {
                 organization_id: org,
@@ -322,6 +342,8 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     ]);
     // Scheduled ticks: their inputs have no fields.
     for queue in [
+        ats_workers::assessments::MONITOR,
+        ats_workers::assessments::SWEEP,
         ats_workers::NOOP_JOB,
         QUEUE_UPKEEP_JOB,
         ats_workers::PURGE_RATE_WINDOWS_JOB,
@@ -442,6 +464,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "DATABASE_URL" => Some(api.url(&test_db)),
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+        "ASSESSMENT_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),

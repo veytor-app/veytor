@@ -476,10 +476,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 58;
+pub const JOB_WORKERS: u32 = 62;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 23;
+pub const SCHEDULERS: u32 = 25;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -516,7 +516,8 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + FIT_CONNECTIONS
     + TALENT_CONNECTIONS
     + webhooks::CONNECTIONS
-    + INDEXING_CONNECTIONS;
+    + INDEXING_CONNECTIONS
+    + assessments::CONNECTIONS;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
 // for the other jobs. The fit jobs, the talent refreshes, the webhook

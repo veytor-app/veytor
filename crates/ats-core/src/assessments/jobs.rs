@@ -170,29 +170,27 @@ async fn expire(
     tx.commit().await
 }
 
-/// Capture one database timestamp for the entire observation, independent of the sweep.
-pub async fn overdue(pool: &PgPool) -> Result<(Timestamp, i64), DbError> {
-    let mut tx = SystemTx::begin(pool).await?;
-    let now: i64 =
-        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint")
-            .fetch_one(tx.conn())
-            .await?;
+/// The system monitor returns only deployment-wide aggregates. The join scopes each
+/// submission to its organization and the statement uses one snapshot and clock sample.
+pub async fn overdue(pool: &PgPool) -> Result<(Timestamp, i64, i64), DbError> {
+    let mut tx = SystemTx::begin_read_committed(pool).await?;
+    const OVERDUE: &str = "WITH deadlines AS (
+        SELECT CASE s.status
+            WHEN 'invited' THEN s.expires_at
+            WHEN 'started' THEN s.deadline_at + interval '30 seconds'
+        END AS cutoff
+        FROM organizations o
+        JOIN assessment_submissions s ON s.organization_id = o.id
+        WHERE s.status IN ('invited', 'started')
+    )
+    SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint,
+           count(*),
+           coalesce(floor(extract(epoch FROM statement_timestamp() - min(cutoff))), 0)::bigint
+    FROM deadlines WHERE cutoff < statement_timestamp() - interval '15 minutes'";
+    let (time, count, oldest): (i64, i64, i64) =
+        sqlx::query_as(OVERDUE).fetch_one(tx.conn()).await?;
     tx.commit().await?;
-    let observed_at = crate::repo::from_micros(now);
-    let mut count = 0;
-    for org in organizations(pool).await? {
-        let mut tx = TenantTx::begin_read_committed(pool, &TenantScope::new(org)).await?;
-        const COUNT: &str = "SELECT count(*) FROM assessment_submissions WHERE /*tenant*/organization_id=$1
-            AND ((status='invited' AND expires_at<$2::text::timestamptz-interval '15 minutes')
-              OR (status='started' AND deadline_at<$2::text::timestamptz-interval '15 minutes 30 seconds'))";
-        count += sqlx::query_scalar::<_, i64>(&tenant_sql(COUNT))
-            .bind(org.as_uuid())
-            .bind(observed_at.to_string())
-            .fetch_one(tx.conn())
-            .await?;
-        tx.commit().await?;
-    }
-    Ok((observed_at, count))
+    Ok((crate::repo::from_micros(time), count, oldest))
 }
 
 impl Producer {

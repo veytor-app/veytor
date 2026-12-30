@@ -42,8 +42,12 @@ impl Mail {
     }
 }
 
-const SWEEP: &str = "assessments.sweep";
-const MONITOR: &str = "assessments.overdue";
+// Each worker holds its task connection while its database operations use a second one.
+const CONCURRENCY: usize = 1;
+pub(crate) const CONNECTIONS: u32 = 2 * 4 * CONCURRENCY as u32;
+
+pub const SWEEP: &str = "assessments.sweep";
+pub const MONITOR: &str = "assessments.overdue";
 const MONITOR_SCHEDULE: &str = "0 * * * * *[UTC]";
 const SCHEDULE: &str = "0 */5 * * * *[UTC]";
 
@@ -80,7 +84,7 @@ pub(crate) async fn add(
         .pool(pool.clone())
         .build()
         .await?;
-    supervisor.add(jobs::FINALIZE, &finalize);
+    supervisor.add_capped(jobs::FINALIZE, &finalize, CONCURRENCY);
     if let Some(settings) = mail.clone() {
         let worker_pool = pool.clone();
         let invitations = Job::builder()
@@ -105,7 +109,7 @@ pub(crate) async fn add(
             .pool(pool.clone())
             .build()
             .await?;
-        supervisor.add(jobs::INVITATION, &invitations);
+        supervisor.add_capped(jobs::INVITATION, &invitations, CONCURRENCY);
     }
     let worker_pool = pool.clone();
     let sweep = Job::builder()
@@ -137,7 +141,7 @@ pub(crate) async fn add(
         .await?;
     let schedule = SCHEDULE.parse().map_err(|_| WorkerError::Schedule)?;
     sweep.schedule(&schedule, &Tick {}).await?;
-    supervisor.add(SWEEP, &sweep);
+    supervisor.add_capped(SWEEP, &sweep, CONCURRENCY);
     let worker_pool = pool.clone();
     let (health, observations) = watch::channel(None);
     let monitor = Job::builder()
@@ -148,11 +152,12 @@ pub(crate) async fn add(
                 let sent = Instant::now();
                 let reading = jobs::overdue(&pool).await;
                 match reading {
-                    Ok((observed_at, count)) => {
+                    Ok((observed_at, count, oldest_seconds)) => {
                         health.send_replace(Some(Observation {
                             sent,
                             observed_at,
                             count,
+                            oldest_seconds,
                         }));
                     }
                     Err(error) => {
@@ -171,7 +176,7 @@ pub(crate) async fn add(
         .parse()
         .map_err(|_| WorkerError::Schedule)?;
     monitor.schedule(&schedule, &Tick {}).await?;
-    supervisor.add(MONITOR, &monitor);
+    supervisor.add_capped(MONITOR, &monitor, CONCURRENCY);
     Ok(observations)
 }
 
@@ -180,6 +185,7 @@ pub(crate) struct Observation {
     sent: Instant,
     observed_at: jiff::Timestamp,
     count: i64,
+    oldest_seconds: i64,
 }
 
 /// The watchdog runs independently of the database and the job supervisor.
@@ -201,9 +207,9 @@ pub(crate) async fn watchdog(mut observations: watch::Receiver<Option<Observatio
                 last = Some(reading.observed_at);
                 expires = until;
                 if reading.count > 0 {
-                    tracing::error!(count = reading.count, observed_at = %reading.observed_at, "assessment finalization overdue");
+                    tracing::error!(count = reading.count, oldest_seconds = reading.oldest_seconds, observed_at = %reading.observed_at, "assessment finalization overdue");
                 } else {
-                    tracing::debug!(observed_at = %reading.observed_at, "assessment monitor current");
+                    tracing::debug!(count = reading.count, oldest_seconds = reading.oldest_seconds, observed_at = %reading.observed_at, "assessment monitor current");
                 }
             }
             _ = tokio::time::sleep_until(expires.into()) => {

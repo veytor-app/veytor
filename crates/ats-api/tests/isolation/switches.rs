@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 127] = [
+pub const SWITCH_STEPS: [(&str, &str); 131] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -115,10 +115,6 @@ pub const SWITCH_STEPS: [(&str, &str); 127] = [
     (
         "patch",
         "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
-    ),
-    (
-        "post",
-        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
     ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
     (
@@ -176,6 +172,23 @@ pub const SWITCH_STEPS: [(&str, &str); 127] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/applications",
+    ),
+    ("post", ASSESSMENTS),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
     ),
     // While the job is open.
     (
@@ -408,6 +421,26 @@ pub const SWITCH_STEPS: [(&str, &str); 127] = [
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
+    (
+        "post",
+        "/v1/assessments/current/start",
+        "The runner uses an issuance token instead of a staff session. assessment_runner exercises the live start.",
+    ),
+    (
+        "put",
+        "/v1/assessments/current/answers/{item_id}",
+        "The runner uses an issuance token. assessment_runner checks item revisions after sharing.",
+    ),
+    (
+        "post",
+        "/v1/assessments/current/submit",
+        "The runner uses an issuance token. assessment_runner exercises submission and repeat submission.",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void",
+        "Needs a finalized attempt. assessment_staff checks void and foreign submissions.",
+    ),
     (
         "post",
         "/v1/me/calendar-connection/authorize",
@@ -661,6 +694,7 @@ struct Caller {
     applied: Option<String>,
     stage: Option<String>,
     assessment_template: Option<String>,
+    assessment_submission: Option<String>,
     scorecard_template: Option<String>,
     scorecard_attribute: Option<String>,
     opening: Option<String>,
@@ -917,6 +951,12 @@ impl SwitchApp {
         state.secrets = Some(common::test_secret_keys());
         state.screening_hash_key = Some(ats_core::testing::screening_hash_key());
         state.screening = Some(common::screening_config());
+        state.assessment_link_key = Some(
+            ats_core::assessments::credential::AssessmentLinkKey::parse(
+                ats_core::testing::TEST_OFFER_LINK_KEY,
+            )
+            .unwrap(),
+        );
         let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
         Self {
             pool,
@@ -1072,6 +1112,11 @@ impl Caller {
                 &self.assessment_template,
                 "assessment template",
             ),
+            (
+                "{submission_id}",
+                &self.assessment_submission,
+                "assessment submission",
+            ),
             ("{job_id}", &self.job, "job"),
             ("{application_id}", &self.application, "application"),
             ("{stage_id}", &self.stage, "stage"),
@@ -1204,6 +1249,7 @@ async fn run_switch_pass(
             applied: None,
             stage: None,
             assessment_template: None,
+            assessment_submission: None,
             scorecard_template: None,
             scorecard_attribute: None,
             opening: None,
@@ -1298,6 +1344,8 @@ async fn run_switch_pass(
         .collect()
 }
 
+const ASSESSMENTS: &str =
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments";
 const SCHEDULING_LINKS: &str =
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links";
 
@@ -1338,6 +1386,22 @@ async fn switch(
         connect_calendar(&app.pool, own, caller.owner).await;
     }
     let (auth, body, status): (Auth, Option<Value>, u16) = match (method, path) {
+        ("post", ASSESSMENTS) => (
+            Auth::Staff,
+            Some(
+                json!({"template_id": Caller::id(&caller.assessment_template, "assessment template")}),
+            ),
+            201,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+        ) => (Auth::Staff, Some(json!({})), 200),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share"
+            | "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+        ) => (Auth::Staff, None, 200),
         ("post", SCHEDULING_LINKS) => (
             Auth::Staff,
             Some(json!({
@@ -2063,7 +2127,9 @@ async fn switch(
     } else {
         Vec::new()
     };
-    let diagnostic = if path == "/v1/api-keys" && response.status == 201 {
+    let diagnostic = if (path == "/v1/api-keys" && response.status == 201)
+        || (path.contains("/assessment-submissions/") && path.ends_with("/share"))
+    {
         "[creation response redacted]"
     } else {
         &response.text
@@ -2089,6 +2155,29 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", ASSESSMENTS) => {
+            let id = json["id"]
+                .as_str()
+                .expect("assessment submission ID")
+                .to_owned();
+            caller.created.insert(id.clone());
+            caller.assessment_submission = Some(id.clone());
+            stored = Some(("assessment_submissions", "id", id));
+        }
+        ("post", path) if path.contains("/assessment-submissions/") => {
+            let id = Caller::id(&caller.assessment_submission, "assessment submission");
+            if path.ends_with("/share") {
+                assert!(
+                    json["url"]
+                        .as_str()
+                        .unwrap()
+                        .contains("/assessments/open#token=")
+                );
+            } else {
+                assert_eq!(json["id"], id.as_str(), "{what}");
+            }
+            stored = Some(("assessment_submissions", "id", id));
+        }
         ("post", SCHEDULING_LINKS) => {
             let id = json["id"].as_str().expect("a link ID").to_owned();
             caller.created.insert(id.clone());
@@ -3100,6 +3189,20 @@ async fn switch(
             )
             .await;
             assert_eq!(stored["status"], "completed", "{what}");
+        }
+        ("post", path) if path == ASSESSMENTS || path.contains("/assessment-submissions/") => {
+            let id = Caller::id(&caller.assessment_submission, "assessment submission");
+            let row = one_row(&app.pool, "assessment_submissions", "id", &id, &what).await;
+            assert_eq!(row["business_unit_id"], caller.unit(), "{what}");
+            assert_eq!(
+                row["status"],
+                if path.ends_with("/cancel") {
+                    "cancelled"
+                } else {
+                    "invited"
+                },
+                "{what}"
+            );
         }
         (_, path) if path.contains("/assessment-templates") => {
             let id = Caller::id(&caller.assessment_template, "assessment template");

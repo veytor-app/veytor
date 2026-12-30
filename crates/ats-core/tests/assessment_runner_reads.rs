@@ -217,6 +217,16 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         WHERE organization_id=$1 AND id=$2",
     )
     .await;
+    let (_, count, oldest) = ats_core::assessments::jobs::overdue(&pool).await.unwrap();
+    assert_eq!((count, oldest), (0, 0));
+    update(
+        submission,
+        "UPDATE assessment_submissions SET deadline_at=clock_timestamp()-interval '20 minutes 30 seconds'
+        WHERE organization_id=$1 AND id=$2",
+    ).await;
+    let (observed, count, oldest) = ats_core::assessments::jobs::overdue(&pool).await.unwrap();
+    assert_eq!(count, 1);
+    assert!(oldest >= 20 * 60);
     let mut admitted = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))")
         .bind(submission).execute(&mut *admitted).await.unwrap();
@@ -234,6 +244,8 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         .await
         .unwrap();
     assert!(status(&token).await.unwrap().status == Status::Started);
+    let (later, count, age) = ats_core::assessments::jobs::overdue(&pool).await.unwrap();
+    assert!(later > observed && count == 1 && age >= oldest);
     admitted.rollback().await.unwrap();
 
     let mut locked = pool.begin().await.unwrap();

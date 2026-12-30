@@ -234,7 +234,8 @@ describe("email-link confirmation", () => {
     omitted: [{ section: "application_submissions", count: 1, reason: "confirmed_under_previous_address" }],
   };
   it.each([
-    { offers: [], offers_status: "complete" },
+    { offers: [], offers_status: "complete", assessments: [] },
+    { offers: [], offers_status: "complete", assessments: [{ id, status: "submitted", answers: {} }] },
     { offers: [{ letter: "Offer", terms: {}, sent_at: date }], offers_status: "partial", offers_note: "Some offers." },
   ])("saves an export whose offers are $offers_status", async (offers) => {
     const body = { ...data, ...offers };
@@ -248,6 +249,8 @@ describe("email-link confirmation", () => {
       {},
       { ...data, ...receipt },
       { ...data, status: "scheduled" },
+      { ...data, assessments: undefined },
+      { ...data, assessments: [null] },
       { ...data, requests: [null] },
       { ...data, candidate: {} },
       { ...receipt, execute_after: "invalid" },

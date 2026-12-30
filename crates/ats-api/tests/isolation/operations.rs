@@ -504,24 +504,6 @@ fn pipeline_plans(
             None,
             UnitPermission::JobsRead,
         ),
-        (
-            "get",
-            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
-        ) => (
-            "GET",
-            format!("/applications/{application}/assessments"),
-            None,
-            UnitPermission::AssessmentsRead,
-        ),
-        (
-            "post",
-            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
-        ) => (
-            "POST",
-            format!("/applications/{application}/assessments"),
-            Some(json!({"template_id": job})),
-            UnitPermission::AssessmentsManage,
-        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
             "POST",
             format!("/jobs/{job}/stages"),
@@ -4206,7 +4188,15 @@ fn check(seed: u64, cases: u32) {
         let n = counter.fetch_add(1, Ordering::SeqCst);
         runtime.block_on(async {
             let mut app = AuthApp::with_email(email.clone()).await;
-            app.configure_screening();
+            app.configure_screening_with(|mut state| {
+                state.assessment_link_key = Some(
+                    ats_core::assessments::credential::AssessmentLinkKey::parse(
+                        ats_core::testing::TEST_OFFER_LINK_KEY,
+                    )
+                    .unwrap(),
+                );
+                state
+            });
             common::assert_rls_applies(&app.pool).await;
             run_case(&app, &digest, &email, case, n).await;
         });
