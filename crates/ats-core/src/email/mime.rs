@@ -88,12 +88,14 @@ pub(crate) fn compose(
         );
     }
     header(&mut out, "Subject", &subject_words(email.subject()));
-    for name in [IDEMPOTENCY_HEADER, OLD_IDEMPOTENCY_HEADER] {
-        header(
-            &mut out,
-            name,
-            &[email.idempotency_key().as_str().to_owned()],
-        );
+    if !email.provider_only_key {
+        for name in [IDEMPOTENCY_HEADER, OLD_IDEMPOTENCY_HEADER] {
+            header(
+                &mut out,
+                name,
+                &[email.idempotency_key().as_str().to_owned()],
+            );
+        }
     }
 
     match email.html_body() {

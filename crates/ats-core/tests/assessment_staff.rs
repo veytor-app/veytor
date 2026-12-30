@@ -553,6 +553,7 @@ async fn invitation_delivers_a_localized_fragment_link_through_mailpit() {
         "https://example.test/assessments/open#token={token}"
     )));
     assert!(message.header("X-Veytor-Idempotency-Key").is_empty());
+    assert!(message.header("X-Talvoro-Idempotency-Key").is_empty());
     assert!(message.header("Idempotency-Key").is_empty());
     ats_core::assessments::runner::current(
         &fixture.pool,
