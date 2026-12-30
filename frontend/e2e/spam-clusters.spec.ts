@@ -12,7 +12,7 @@ import {
   publishSite,
   visitorOnPhone,
 } from "./support/career-journey";
-import { pdfResume } from "./support/resume-files";
+import { pdfResume, RESUME_MARKER } from "./support/resume-files";
 import { OwnerApi, signInAs, uniqueEmail } from "./support/team-api";
 
 type Schema = components["schemas"];
@@ -37,10 +37,12 @@ const UNRELATED = [
   "Holds a culinary diploma and a certificate in allergen management for small kitchens",
 ];
 
+// The detector reads only successful text parses. The fake provider needs its marker and
+// the parse needs the applicant's consent to AI scoring.
 const resume = (name: string, email: string, phone: string, lines: string[]) => ({
   name: "resume.pdf",
   mimeType: "application/pdf",
-  buffer: pdfResume([name, email, phone, ...lines]),
+  buffer: pdfResume([RESUME_MARKER, name, email, phone, ...lines]),
 });
 
 test("a recruiter reviews a suspected spam cluster and rejects the selected applications", async ({
@@ -70,6 +72,7 @@ test("a recruiter reviews a suspected spam cluster and rejects the selected appl
         await visitor.page.getByRole("link", { name: job.title }).click();
         await fastApply(visitor.page, app, applicant, {
           resume: resume(name, email, `+1415555010${index}`, index < 3 ? COPIED : UNRELATED),
+          aiScoring: true,
         });
         await confirmByEmail(visitor.page, app, email, 1);
       } finally {
@@ -161,6 +164,7 @@ test("a hiring manager is told of the cluster and offered no review", async ({ a
           { name, contact: { email } },
           {
             resume: resume(name, email, `+1415555020${index}`, COPIED),
+            aiScoring: true,
           },
         );
         await confirmByEmail(visitor.page, app, email, 1);
