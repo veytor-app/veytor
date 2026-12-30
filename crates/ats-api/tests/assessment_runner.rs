@@ -74,11 +74,17 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     let _capture = logs.install();
     let (mut app, _, unit, session, application) = fixture().await;
     let prefix = format!("/v1/business-units/{unit}");
-    let staff = |method: &'static str, path: String, body: Option<&serde_json::Value>| {
-        let request =
-            common::session_request(method, &format!("{prefix}{path}"), Some(&session), body);
-        send(&app.router, request)
+    let requests = |router: axum::Router| {
+        let prefix = &prefix;
+        let session = &session;
+        move |method: &'static str, path: String, body: Option<&serde_json::Value>| {
+            let request =
+                common::session_request(method, &format!("{prefix}{path}"), Some(session), body);
+            let router = router.clone();
+            async move { send(&router, request).await }
+        }
     };
+    let staff = requests(app.router.clone());
     let template = staff(
         "POST",
         "/assessment-templates".into(),
@@ -111,11 +117,7 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
         assert!(unavailable.headers.contains_key(header::RETRY_AFTER));
     }
     enable_links(&mut app);
-    let staff = |method: &'static str, path: String, body: Option<&serde_json::Value>| {
-        let request =
-            common::session_request(method, &format!("{prefix}{path}"), Some(&session), body);
-        send(&app.router, request)
-    };
+    let staff = requests(app.router.clone());
     let sent = staff("POST", path.clone(), Some(&body)).await;
     assert_eq!(sent.status, 201);
     let duplicate = staff("POST", path.clone(), Some(&body)).await;
@@ -229,6 +231,43 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
             > 0
     );
     assert_eq!(runner(&app.router, "GET", "", next, None).await.status, 200);
+
+    // Restart with a different key while the submission is still started.
+    app.configure_scheduling(|mut state| {
+        state.assessment_link_key =
+            Some(AssessmentLinkKey::parse(testing::TEST_SCHEDULING_LINK_KEY).unwrap());
+        state
+    });
+    let staff = requests(app.router.clone());
+    let rejected = runner(&app.router, "GET", "", next, None).await;
+    assert_eq!(rejected.status, 401);
+    assert_eq!(rejected.json()["type"], "urn:talvoro:problem:invalid-token");
+    let unchanged = staff("GET", format!("/assessment-submissions/{id}"), None).await;
+    assert_eq!(unchanged.status, 200);
+    assert_eq!(
+        unchanged.json()["invitation_email"],
+        detail.json()["invitation_email"]
+    );
+    assert_eq!(
+        unchanged.json()["link_version"],
+        detail.json()["link_version"]
+    );
+    let replacement = staff("POST", format!("/assessment-submissions/{id}/share"), None).await;
+    assert_eq!(replacement.status, 200);
+    let replacement = replacement.json();
+    let fresh = replacement["url"]
+        .as_str()
+        .unwrap()
+        .split_once("#token=")
+        .unwrap()
+        .1;
+    let resumed = runner(&app.router, "GET", "", fresh, None).await;
+    assert_eq!(resumed.status, 200);
+    assert_eq!(resumed.json()["deadline_at"], started.json()["deadline_at"]);
+    assert_eq!(
+        resumed.json()["answers"][block["id"].as_str().unwrap()],
+        answer
+    );
     let archive = format!(
         "/assessment-templates/{}/archive",
         template.json()["id"].as_str().unwrap()
@@ -236,9 +275,14 @@ async fn sharing_a_new_link_ends_the_old_one_and_preserves_the_started_deadline(
     assert_eq!(staff("POST", archive, None).await.status, 200);
     let cancel = format!("/assessment-submissions/{id}/cancel");
     assert_eq!(staff("POST", cancel, None).await.status, 200);
+    assert_eq!(
+        runner(&app.router, "GET", "", fresh, None).await.status,
+        401
+    );
     assert_eq!(runner(&app.router, "GET", "", next, None).await.status, 401);
     let captured = logs.contents();
     assert!(!captured.contains(token) && !captured.contains(next));
+    assert!(!captured.contains(fresh));
     let send = format!("/applications/{}/assessments", application.application_id);
     let refused = staff("POST", send, Some(&body)).await;
     assert_eq!(refused.status, 409);
