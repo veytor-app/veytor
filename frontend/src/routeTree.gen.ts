@@ -35,6 +35,7 @@ import { Route as AppCandidatesIndexRouteImport } from './routes/_app/candidates
 import { Route as AppCandidatesCandidateIdRouteImport } from './routes/_app/candidates/$candidateId'
 import { Route as AppJobsIndexRouteImport } from './routes/_app/jobs/index'
 import { Route as AppJobsJobIdRouteImport } from './routes/_app/jobs/$jobId'
+import { Route as AppRecordedInterviewsInterviewIdRouteImport } from './routes/_app/recorded-interviews/$interviewId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAiRouteImport } from './routes/_app/settings/ai'
 import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/api-keys'
@@ -199,6 +200,12 @@ const AppJobsJobIdRoute = AppJobsJobIdRouteImport.update({
   path: '/jobs/$jobId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppRecordedInterviewsInterviewIdRoute =
+  AppRecordedInterviewsInterviewIdRouteImport.update({
+    id: '/recorded-interviews/$interviewId',
+    path: '/recorded-interviews/$interviewId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -403,6 +410,7 @@ export interface FileRoutesByFullPath {
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
+  '/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
@@ -458,6 +466,7 @@ export interface FileRoutesByTo {
   '/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
   '/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/jobs/$jobId': typeof AppJobsJobIdRoute
+  '/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
@@ -519,6 +528,7 @@ export interface FileRoutesById {
   '/_app/business-units/$businessUnitId': typeof AppBusinessUnitsBusinessUnitIdRoute
   '/_app/candidates/$candidateId': typeof AppCandidatesCandidateIdRoute
   '/_app/jobs/$jobId': typeof AppJobsJobIdRoute
+  '/_app/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/_app/settings/ai': typeof AppSettingsAiRoute
   '/_app/settings/api-keys': typeof AppSettingsApiKeysRoute
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
@@ -580,6 +590,7 @@ export interface FileRouteTypes {
     | '/business-units/$businessUnitId'
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
+    | '/recorded-interviews/$interviewId'
     | '/settings/ai'
     | '/settings/api-keys'
     | '/settings/business-units'
@@ -635,6 +646,7 @@ export interface FileRouteTypes {
     | '/business-units/$businessUnitId'
     | '/candidates/$candidateId'
     | '/jobs/$jobId'
+    | '/recorded-interviews/$interviewId'
     | '/settings/ai'
     | '/settings/api-keys'
     | '/settings/business-units'
@@ -695,6 +707,7 @@ export interface FileRouteTypes {
     | '/_app/business-units/$businessUnitId'
     | '/_app/candidates/$candidateId'
     | '/_app/jobs/$jobId'
+    | '/_app/recorded-interviews/$interviewId'
     | '/_app/settings/ai'
     | '/_app/settings/api-keys'
     | '/_app/settings/business-units'
@@ -923,6 +936,13 @@ declare module '@tanstack/react-router' {
       path: '/jobs/$jobId'
       fullPath: '/jobs/$jobId'
       preLoaderRoute: typeof AppJobsJobIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/recorded-interviews/$interviewId': {
+      id: '/_app/recorded-interviews/$interviewId'
+      path: '/recorded-interviews/$interviewId'
+      fullPath: '/recorded-interviews/$interviewId'
+      preLoaderRoute: typeof AppRecordedInterviewsInterviewIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings/': {
@@ -1200,6 +1220,7 @@ interface AppRouteChildren {
   AppBusinessUnitsBusinessUnitIdRoute: typeof AppBusinessUnitsBusinessUnitIdRoute
   AppCandidatesCandidateIdRoute: typeof AppCandidatesCandidateIdRoute
   AppJobsJobIdRoute: typeof AppJobsJobIdRoute
+  AppRecordedInterviewsInterviewIdRoute: typeof AppRecordedInterviewsInterviewIdRoute
   AppCandidatesIndexRoute: typeof AppCandidatesIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
   AppCandidatesImportImportIdRoute: typeof AppCandidatesImportImportIdRoute
@@ -1223,6 +1244,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppBusinessUnitsBusinessUnitIdRoute: AppBusinessUnitsBusinessUnitIdRoute,
   AppCandidatesCandidateIdRoute: AppCandidatesCandidateIdRoute,
   AppJobsJobIdRoute: AppJobsJobIdRoute,
+  AppRecordedInterviewsInterviewIdRoute: AppRecordedInterviewsInterviewIdRoute,
   AppCandidatesIndexRoute: AppCandidatesIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
   AppCandidatesImportImportIdRoute: AppCandidatesImportImportIdRoute,

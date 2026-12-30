@@ -27,6 +27,7 @@ import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
+import { RecordedInterviews } from "./recorded-interviews";
 import { DrawerDraft, useScorecardDraft } from "./scorecard-sheet";
 
 export function ApplicationSheet({
@@ -293,6 +294,17 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       {/* Hidden, not unmounted, so a booking link that is shown once stays during a reload. */}
       <div hidden={Boolean(status)} className="empty:hidden">
         <InterviewsSection unit={unit} applicationId={id} />
+        {ready && !ready.candidate.anonymized && (
+          <RecordedInterviews
+            key={id}
+            unit={unit}
+            applicationId={id}
+            jobId={job}
+            stageId={ready.stage_id}
+            candidateId={ready.candidate.id}
+            scorecards={scorecards.isSuccess ? scorecards.data : undefined}
+          />
+        )}
       </div>
       {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
           erased since the last read. */}
