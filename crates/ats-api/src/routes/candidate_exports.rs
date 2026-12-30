@@ -4,7 +4,10 @@ use ats_core::auth::permissions::OrgPermission;
 use ats_core::extensions::license::{EnterpriseFeature, EnterpriseModule};
 use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::offers;
-use ats_core::outreach::{LawfulBasis, ProspectStatus};
+use ats_core::outreach::{
+    EndReason, EnrollmentStatus, LawfulBasis, MessageChannel, MessageDirection, MessageStatus,
+    OutcomeCode, ProspectStatus, render::FactUse,
+};
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
@@ -110,6 +113,43 @@ pub struct ExportOutreach {
     #[schema(required = true)]
     pub privacy_notice_version: Option<i32>,
     pub prospects: Vec<ExportProspect>,
+    pub enrollments: Vec<ExportEnrollment>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportEnrollment {
+    pub sequence: String,
+    pub status: EnrollmentStatus,
+    #[schema(required = true)]
+    pub end_reason: Option<EndReason>,
+    #[schema(required = true)]
+    pub reply_channel: Option<MessageChannel>,
+    #[schema(format = "date-time", required = true)]
+    pub replied_at: Option<String>,
+    #[schema(format = "date-time")]
+    pub enrolled_at: String,
+    #[schema(format = "date-time", required = true)]
+    pub ended_at: Option<String>,
+    pub messages: Vec<ExportOutreachMessage>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportOutreachMessage {
+    pub channel: MessageChannel,
+    pub direction: MessageDirection,
+    pub status: MessageStatus,
+    #[schema(required = true)]
+    pub outcome_code: Option<OutcomeCode>,
+    #[schema(required = true)]
+    pub subject: Option<String>,
+    #[schema(required = true)]
+    pub body: Option<String>,
+    #[schema(required = true)]
+    pub facts_used: Option<Vec<FactUse>>,
+    #[schema(format = "date-time", required = true)]
+    pub sent_at: Option<String>,
+    #[schema(format = "date-time", required = true)]
+    pub received_at: Option<String>,
 }
 
 #[derive(ToSchema)]

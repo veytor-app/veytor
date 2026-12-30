@@ -290,6 +290,7 @@ pub async fn update(
             stored.email != fields.email,
             phone_changed,
             writer.at,
+            writer.actor,
         )
         .await?;
         notice_after_change(tx, writer, id, stored, fields).await?

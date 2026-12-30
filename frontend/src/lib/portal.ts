@@ -603,6 +603,7 @@ const exportMembers = {
     privacy_notice_via: z.string().nullable(),
     privacy_notice_version: z.number().int().nullable(),
     prospects: rows,
+    enrollments: rows,
   }),
   talent_pool: z.object({
     in_talent_pool: z.boolean(),

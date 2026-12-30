@@ -19,6 +19,23 @@ async fn outreach_stops_survive_contact_changes_and_deduplicate_only_keyword_rep
     )
     .await;
     let mut tx = testing::tenant_tx(&pool, org).await;
+    let key = testing::screening_hash_key();
+    let phone = "+14155550123";
+    let hash = key.address_digest(org, ats_core::messaging::ChannelKind::Sms, phone);
+    let email = key.address_digest(
+        org,
+        ats_core::messaging::ChannelKind::Email,
+        "ada@example.org",
+    );
+    let phone_hex = hex::encode(hash);
+    let email_hex = hex::encode(email);
+    ats_core::repo::candidates::get_for_update(&mut tx, unit, candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    ats_core::repo::outreach::lock_addresses(&mut tx, &key, Some("ada@example.org"), Some(phone))
+        .await
+        .unwrap();
     testing::execute_plain(
         &mut tx,
         &format!(
@@ -32,8 +49,8 @@ async fn outreach_stops_survive_contact_changes_and_deduplicate_only_keyword_rep
             &mut tx,
             &format!(
                 "INSERT INTO outreach_opt_outs (organization_id, address_kind, address_hash, source, provider_message_hash)
-                 VALUES ('{org}', 'phone', decode(repeat('aa', 32), 'hex'), 'keyword', decode(repeat('bb', 32), 'hex')),
-                        ('{org}', 'email', decode(repeat('cc', 32), 'hex'), 'link', NULL)
+                 VALUES ('{org}', 'phone', decode('{phone_hex}', 'hex'), 'keyword', decode(repeat('bb', 32), 'hex')),
+                        ('{org}', 'email', decode('{email_hex}', 'hex'), 'link', NULL)
                  ON CONFLICT DO NOTHING"
             ),
         )
@@ -49,7 +66,22 @@ async fn outreach_stops_survive_contact_changes_and_deduplicate_only_keyword_rep
     .await;
     assert_eq!(testing::count_rows(&mut tx, "outreach_opt_outs").await, 3);
     let other_unit = testing::create_business_unit(&pool, org, "Other unit").await;
-    let hash = [0xaa; 32];
+    let original =
+        ats_core::repo::outreach::opt_outs(&mut tx, unit, candidate, Some(&email), Some(&hash))
+            .await
+            .unwrap();
+    assert_eq!(original.addresses.len(), 3);
+    let corrected = key.address_digest(
+        org,
+        ats_core::messaging::ChannelKind::Email,
+        "new@example.org",
+    );
+    let moved =
+        ats_core::repo::outreach::opt_outs(&mut tx, unit, candidate, Some(&corrected), None)
+            .await
+            .unwrap();
+    assert!(moved.candidate.is_some());
+    assert!(moved.addresses.is_empty());
     let stops = ats_core::repo::outreach::opt_outs(&mut tx, unit, candidate, None, Some(&hash))
         .await
         .unwrap();

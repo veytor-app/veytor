@@ -1747,6 +1747,17 @@ pub async fn cancel_enrollment(
         &mut tx,
         &scope,
         Subject::Candidate(candidate),
+        AuditEvent::OutreachStatusChanged {
+            enrollment_id: id,
+            end_reason: ats_core::outreach::EndReason::Cancelled,
+        },
+        now,
+    )
+    .await?;
+    audit(
+        &mut tx,
+        &scope,
+        Subject::Candidate(candidate),
         AuditEvent::OutreachCancelled { enrollment_id: id },
         now,
     )

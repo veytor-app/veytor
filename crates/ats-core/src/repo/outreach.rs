@@ -5,7 +5,8 @@ use sqlx::{Row, postgres::PgRow, types::Json};
 
 use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, JobId, JobProspectId, OutreachSequenceId};
-use crate::outreach::{LawfulBasis, ProspectStatus, SequenceStatus, Step};
+use crate::outreach::{EndReason, LawfulBasis, ProspectStatus, SequenceStatus, Step};
+use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::repo::{candidates::CreatedBy, from_micros, micros, tenant_sql};
 use crate::tenancy::TenantTx;
 
@@ -77,8 +78,9 @@ pub async fn recipient_changed(
     email_changed: bool,
     phone_changed: bool,
     at: Timestamp,
+    actor: Actor,
 ) -> Result<(), DbError> {
-    sqlx::query(&tenant_sql(
+    let ended = sqlx::query_scalar::<_, uuid::Uuid>(&tenant_sql(
         "WITH ended AS (
             UPDATE outreach_enrollments SET status = 'completed', end_reason = 'recipient_changed',
                 ended_at = to_timestamp($4::float8 / 1000000)
@@ -86,11 +88,13 @@ pub async fn recipient_changed(
                 AND status = 'active'
                 AND (($5 AND email_hash IS NOT NULL) OR ($6 AND phone_hash IS NOT NULL))
             RETURNING id
-        )
+        ), cancelled AS (
         UPDATE outreach_messages SET status = 'cancelled', outcome_code = 'recipient_changed',
             updated_at = to_timestamp($4::float8 / 1000000)
         WHERE organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
-            AND enrollment_id IN (SELECT id FROM ended) AND status = 'scheduled'",
+            AND enrollment_id IN (SELECT id FROM ended) AND status = 'scheduled'
+        )
+        SELECT id FROM ended",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(unit.as_uuid())
@@ -98,9 +102,47 @@ pub async fn recipient_changed(
     .bind(micros(at))
     .bind(email_changed)
     .bind(phone_changed)
-    .execute(tx.conn())
+    .fetch_all(tx.conn())
     .await?;
-    Ok(())
+    audit_completion(
+        tx,
+        unit,
+        candidate,
+        &ended,
+        EndReason::RecipientChanged,
+        actor,
+        at,
+    )
+    .await
+}
+
+async fn audit_completion(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    ended: &[uuid::Uuid],
+    end_reason: EndReason,
+    actor: Actor,
+    at: Timestamp,
+) -> Result<(), DbError> {
+    if ended.is_empty() {
+        return Ok(());
+    }
+    let entries: Vec<_> = ended
+        .iter()
+        .map(|id| NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor,
+            subject: Subject::Candidate(candidate),
+            event: AuditEvent::OutreachStatusChanged {
+                enrollment_id: crate::ids::OutreachEnrollmentId::from_uuid(*id),
+                end_reason,
+            },
+            trace_id: None,
+            occurred_at: at,
+        })
+        .collect();
+    super::audit_logs::append_all(tx, &entries).await
 }
 
 /// The caller holds the candidate lock. Only a successful transition cancels messages.
@@ -531,7 +573,7 @@ pub async fn export(
                 SELECT m.*, CASE m.channel
                     WHEN 'application' THEN true
                     WHEN 'email' THEN COALESCE(e.email_hash = $4 AND
-                        (m.reply_sender_hash IS NULL OR m.reply_sender_hash = $4), false)
+                        (m.direction = 'outbound' OR m.reply_sender_hash = $4), false)
                     ELSE COALESCE(e.phone_hash = $5, false)
                 END AS visible
                 FROM outreach_messages m
@@ -575,9 +617,9 @@ pub async fn erase(
 ) -> Result<(), DbError> {
     let organization = tx.organization_id().as_uuid();
     // Read the delivery states before removing the addresses and cancelling in-flight steps.
-    sqlx::query(&tenant_sql(
+    let ended = sqlx::query_scalar::<_, Option<uuid::Uuid>>(&tenant_sql(
         "WITH retained AS (
-            SELECT e.id,
+            SELECT e.id, e.status AS prior_status,
                 CASE WHEN bool_or(m.channel = 'email') THEN e.email_hash END AS email,
                 CASE WHEN bool_or(m.channel = 'sms') THEN e.phone_hash END AS phone
             FROM outreach_enrollments e
@@ -600,10 +642,11 @@ pub async fn erase(
             ) ORDER BY position), '[]'::jsonb)
             FROM jsonb_array_elements(e.steps_snapshot) WITH ORDINALITY AS steps(step, position))
         FROM retained r
-        WHERE e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3 AND e.id = r.id",
+        WHERE e.organization_id = $1 AND e.business_unit_id = $2 AND e.candidate_id = $3 AND e.id = r.id
+        RETURNING CASE WHEN r.prior_status = 'active' THEN e.id END",
     ))
     .bind(organization).bind(unit.as_uuid()).bind(id.as_uuid()).bind(micros(at))
-    .execute(tx.conn()).await?;
+    .fetch_all(tx.conn()).await?;
     sqlx::query(&tenant_sql(
         "UPDATE outreach_messages SET
             status = CASE status WHEN 'scheduled' THEN 'cancelled' WHEN 'sending' THEN 'skipped' ELSE status END,
@@ -619,6 +662,17 @@ pub async fn erase(
     ))
     .bind(organization).bind(unit.as_uuid()).bind(id.as_uuid())
     .execute(tx.conn()).await?;
+    let ended: Vec<_> = ended.into_iter().flatten().collect();
+    audit_completion(
+        tx,
+        unit,
+        id,
+        &ended,
+        EndReason::CandidateErased,
+        Actor::System,
+        at,
+    )
+    .await?;
     // Keep prospects for job counts. The candidate is anonymized in place.
     sqlx::query(&tenant_sql(
         "DELETE FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3",
