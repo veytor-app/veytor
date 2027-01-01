@@ -108,6 +108,25 @@ impl S3TestPrefix {
             .expect("list the versions in the test bucket")
     }
 
+    /// Check for incomplete uploads under this test's organization only.
+    pub async fn has_open_uploads(&self) -> bool {
+        let response = self
+            .client()
+            .send(
+                Method::GET,
+                None,
+                &[("uploads", ""), ("prefix", &self.prefix())],
+                &[],
+                Vec::new(),
+            )
+            .await
+            .expect("list multipart uploads");
+        assert_eq!(response.status, StatusCode::OK);
+        let xml = std::str::from_utf8(&response.body).expect("multipart listing");
+        assert!(xml.contains("<ListMultipartUploadsResult"));
+        xml.contains("<Upload>")
+    }
+
     /// A plain, unconditional `PUT` that bypasses the store: on the versioned test bucket it
     /// adds a version. Returns the HTTP status.
     pub async fn put_raw(&self, key: &ObjectKey, bytes: &[u8]) -> u16 {
