@@ -7784,11 +7784,43 @@
         ],
         "type": "object"
       },
+      "ExportScreeningAudio": {
+        "description": "Staff receive the recording's metadata without a bearer link.",
+        "properties": {
+          "bytes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "seconds",
+          "bytes",
+          "sha256",
+          "link"
+        ],
+        "type": "object"
+      },
       "ExportScreeningMessage": {
         "properties": {
           "at": {
             "format": "date-time",
             "type": "string"
+          },
+          "audio": {
+            "$ref": "#/components/schemas/ExportScreeningAudio"
           },
           "body": {
             "type": [
@@ -7800,6 +7832,11 @@
             "type": "string"
           },
           "direction": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Present with a confirmed recording in a staff export.",
+            "format": "uuid",
             "type": "string"
           },
           "role": {
