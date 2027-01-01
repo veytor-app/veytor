@@ -7,11 +7,14 @@ it("stops capture before opt-out and ignores a late answer", async () => {
   const scope = createAttemptScope();
   const events: string[] = [];
   scope.registerCleanup(() => events.push("released"));
-  const answer = Promise.withResolvers<string>();
-  const pending = scope.accept(answer.promise, (value) => events.push(value));
+  let resolveAnswer!: (value: string) => void;
+  const answer = new Promise<string>((resolve) => {
+    resolveAnswer = resolve;
+  });
+  const pending = scope.accept(answer, (value) => events.push(value));
   scope.stop();
   events.push("opted out");
-  answer.resolve("late answer");
+  resolveAnswer("late answer");
   await pending;
   scope.stop();
   expect(events).toEqual(["released", "opted out"]);
