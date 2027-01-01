@@ -28,13 +28,14 @@ export async function textResume(page: Page, lines: string[]) {
 export async function applyWithConsent(
   visitor: Visitor,
   app: AppDriver,
-  jobPath: { site: string; title: string },
+  jobPath: { site: string; title: string; id: string },
   applicant: { name: string; email: string },
   lines: string[],
 ) {
   const { page } = visitor;
   await page.goto(jobPath.site);
   await page.getByRole("link", { name: jobPath.title }).click();
+  await expect(page).toHaveURL(`/careers/${app.account.organizationSlug}/jobs/${jobPath.id}`);
   const resume = await textResume(page, lines);
   await fastApply(
     page,
