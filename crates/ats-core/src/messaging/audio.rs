@@ -763,11 +763,16 @@ pub async fn handover(
 }
 
 pub async fn portal_recording(
-    tx: &mut TenantTx,
+    pool: &PgPool,
+    organization: OrganizationId,
+    lock_timeout: Duration,
     request: Uuid,
     message: Uuid,
     keys: &crate::candidates::identity::DigestKeys,
-) -> Result<Option<(BusinessUnitId, Playback)>, DbError> {
+) -> Result<Option<(TenantTx, BusinessUnitId, Playback)>, DbError> {
+    let mut transaction =
+        TenantTx::begin_guarded(pool, &TenantScope::new(organization), lock_timeout).await?;
+    let tx = &mut transaction;
     let Some((unit, candidate)) = repo::privacy_requests::audio_owner(tx, request).await? else {
         return Ok(None);
     };
@@ -789,5 +794,5 @@ pub async fn portal_recording(
     };
     Ok(playback(tx, unit, recording.session_id, message)
         .await?
-        .map(|reference| (unit, reference)))
+        .map(|reference| (transaction, unit, reference)))
 }
