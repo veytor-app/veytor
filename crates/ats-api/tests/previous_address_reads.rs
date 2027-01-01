@@ -635,6 +635,7 @@ async fn assert_revoked(pool: &sqlx::PgPool, id: &str) {
     assert_eq!(row["status"], "completed");
     assert!(row["proof_kind"].is_null());
     assert!(row["proof_key_digest"].is_null());
+    assert!(row["proof_phone_revision"].is_null());
 }
 
 #[tokio::test]
@@ -648,7 +649,21 @@ async fn sweep_expires_only_the_export_proofs_past_their_hour() {
     .await;
     let session = w.sign_in().await;
     let review = w.answered_request(&session, None, "MARKER-review").await;
+    w.correct(json!({"phone": "+14155550100"})).await;
     let old = bound_export(&w).await;
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    assert!(
+        !ats_core::privacy::export::handover_eligible(
+            &mut tx,
+            w.org.unit,
+            w.candidate,
+            old.parse().unwrap(),
+            Some(w.app.clock.now()),
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
     let due = w.app.clock.now() + jiff::SignedDuration::from_hours(1);
     w.app.clock.advance(Duration::from_secs(1));
     let fresh = bound_export(&w).await;
