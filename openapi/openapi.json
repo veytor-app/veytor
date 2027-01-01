@@ -10641,6 +10641,26 @@
         ],
         "type": "object"
       },
+      "InterviewAlreadyOpen": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "interview_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "interview_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A second invitation for the same application identifies its existing interview."
+      },
       "InterviewAttempts": {
         "properties": {
           "max_official": {
@@ -26585,7 +26605,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/InterviewAlreadyOpen"
                 }
               }
             },

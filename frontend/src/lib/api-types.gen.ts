@@ -8543,6 +8543,11 @@ export interface components {
             status: components["schemas"]["InterviewStatus"];
             synthesis: null | components["schemas"]["SynthesisRef"];
         };
+        /** @description A second invitation for the same application identifies its existing interview. */
+        InterviewAlreadyOpen: components["schemas"]["ProblemDetails"] & {
+            /** Format: uuid */
+            interview_id: string;
+        };
         InterviewAttempts: {
             /** Format: int32 */
             max_official: number;
@@ -14856,7 +14861,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["InterviewAlreadyOpen"];
                 };
             };
             /** @description candidate-anonymized */
