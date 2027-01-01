@@ -359,8 +359,9 @@ async fn search_is_unavailable_to_the_client_reviewer_and_never_depends_on_a_val
 
 #[tokio::test]
 async fn assessment_and_api_key_history_share_one_masked_projection() {
-    use ats_core::ids::{ApiKeyId, ApplicationId, AssessmentSubmissionId, PipelineStageId};
+    use ats_core::ids::{ApiKeyId, ApplicationId, AssessmentSubmissionId, JobId, PipelineStageId};
     use ats_core::pipeline::applications::{Move, MoveItem, MovePrincipal, move_stage};
+    use ats_core::pipeline::events::{self, EventKind, Position};
     use ats_core::repo::candidates::CreatedBy;
 
     let app = EnterpriseApp::new().await;
@@ -389,6 +390,12 @@ async fn assessment_and_api_key_history_share_one_masked_projection() {
     let key = ApiKeyId::new();
     let applied = PipelineStageId::from_uuid(fixture.applied_stage_id);
     let interview = PipelineStageId::from_uuid(fixture.interview_stage_id);
+    // An earlier writer can hold the live poll's horizon below both committed moves.
+    let mut earlier = app.pool.begin().await.unwrap();
+    let earlier_id: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
+        .fetch_one(&mut *earlier)
+        .await
+        .unwrap();
     for (from, to, revision, principal) in [
         (applied, interview, 0, MovePrincipal::Assessment(submission)),
         (interview, applied, 1, CreatedBy::ApiKey(key).into()),
@@ -421,16 +428,31 @@ async fn assessment_and_api_key_history_share_one_masked_projection() {
         .unwrap();
         tx.commit().await.unwrap();
     }
-    let events = ats_core::pipeline::events::poll_after(
+    let start = Position::at_horizon(0);
+    let poll = events::poll_after(&app.pool, start).await.unwrap();
+    assert!(poll.horizon <= earlier_id);
+    assert!(poll.events.is_empty());
+    // Inspect the committed rows independently of delivery timing. The replay
+    // is bounded by a transaction ID acquired after both moves committed.
+    let end: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let replay = events::replay(
         &app.pool,
-        ats_core::pipeline::events::Position::at_horizon(0),
+        app.organization,
+        JobId::from_uuid(fixture.job_id),
+        start,
+        Position::at_horizon(end),
+        3,
     )
     .await
     .unwrap();
-    let moves: Vec<_> = events
+    earlier.rollback().await.unwrap();
+    let moves: Vec<_> = replay
         .events
         .iter()
-        .filter(|event| event.kind == ats_core::pipeline::events::EventKind::ApplicationsMoved)
+        .filter(|event| event.kind == EventKind::ApplicationsMoved)
         .collect();
     assert_eq!(moves.len(), 2);
     for event in moves {
