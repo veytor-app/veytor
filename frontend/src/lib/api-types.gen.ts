@@ -8708,6 +8708,7 @@ export interface components {
          * @enum {string}
          */
         InvitationChannel: "email" | "whatsapp" | "sms" | "shared" | "none";
+        InvitationConflict: components["schemas"]["InterviewAlreadyOpen"] | components["schemas"]["ProblemDetails"];
         /** @enum {string} */
         InvitationDelivery: "pending" | "sending" | "sent" | "failed" | "recipient_changed" | "no_channel" | "shared";
         /** @description Pending invitations. */
@@ -14855,13 +14856,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description interview-already-open */
+            /** @description interview-already-open includes interview_id. interview-state-conflict has no interview_id. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["InterviewAlreadyOpen"];
+                    "application/problem+json": components["schemas"]["InvitationConflict"];
                 };
             };
             /** @description candidate-anonymized */
