@@ -42,6 +42,7 @@ fn router(fixture: &Fixture, configured: bool) -> Router {
         })
         .with_clock(Arc::new(ManualClock::new(start_time())));
     state.screening = configured.then(|| ScreeningConfig {
+        upload: Default::default(),
         page_key: fixture.page_key.clone(),
         reply_days: 7,
         turn_debounce: Duration::ZERO,

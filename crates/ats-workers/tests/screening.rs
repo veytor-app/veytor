@@ -53,6 +53,9 @@ impl World {
     fn settings(&self) -> ScreeningSettings {
         let channel: Arc<dyn MessagingChannel> = Arc::new(self.channel.clone());
         ScreeningSettings {
+            upload: Default::default(),
+            storage: None,
+            gateway: None,
             hash_key: self.fixture.hash_key.clone(),
             page_key: self.fixture.page_key.clone(),
             channels: vec![channel],
@@ -66,10 +69,14 @@ impl World {
 
     /// Starts the workers, listening for every screening task that succeeds.
     async fn workers(&mut self) -> Workers {
+        self.workers_with(self.settings()).await
+    }
+
+    async fn workers_with(&mut self, settings: ScreeningSettings) -> Workers {
         let workers = Workers::start_with(
             self.fixture.pool.clone(),
             WorkerSettings {
-                screening: Some(self.settings()),
+                screening: Some(settings),
                 ..WorkerSettings::new(self.fixture.digest_keys.clone())
             },
         )
@@ -129,6 +136,22 @@ impl World {
 
     /// A reply committed with its turn trigger on the workers' queues.
     async fn reply(&self, queues: &ScreeningQueues, id: &str, text: &str, button: Option<Digit>) {
+        self.send(
+            queues,
+            id,
+            Content::Text(Secret::new(text.to_owned())),
+            button,
+        )
+        .await;
+    }
+
+    async fn send(
+        &self,
+        queues: &ScreeningQueues,
+        id: &str,
+        content: Content,
+        button: Option<Digit>,
+    ) {
         let session = self.fixture.uuid("SELECT id FROM messaging_sessions").await;
         let account = Account {
             id: ats_core::ids::ChannelAccountId::from_uuid(
@@ -141,6 +164,7 @@ impl World {
         };
         let services = Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: queues,
             turns: queues,
             page_key: &self.fixture.page_key,
@@ -157,7 +181,7 @@ impl World {
                 provider_message_id: Secret::new(id.to_owned()),
                 received_at: now,
                 precision: Duration::from_secs(1),
-                content: Content::Text(Secret::new(text.to_owned())),
+                content,
                 context_id: None,
                 button_payload: button
                     .map(|digit| self.fixture.page_key.choice_payload(session, digit)),
@@ -197,6 +221,125 @@ async fn the_workers_run_a_text_screening_to_the_end() {
 
     assert_eq!(world.status().await, "completed");
     assert_eq!(world.channel.sends().len(), 4);
+    workers.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_short_transcription_deadline_retries_the_only_turn_job() {
+    use ats_core::ai::{FakeProvider, SystemClock};
+    use ats_core::country_packs::Purpose;
+    use ats_core::privacy::consents::ConsentAction;
+    use ats_core::storage::{DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+    use ats_core::testing::ai_feature::{append_consent, fake_gateway};
+
+    let mut world = World::new().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeProvider::new());
+    let mut settings = world.settings();
+    settings.storage = Some(Arc::new(LocalFsObjectStore::new(
+        root.path().to_owned(),
+        Secret::new(vec![1; 32]),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(SystemClock),
+    )));
+    settings.gateway = Some(
+        fake_gateway(fake.clone(), Arc::new(SystemClock))
+            .with_authorization_pool(world.fixture.pool.clone()),
+    );
+    let workers = world.workers_with(settings).await;
+    let queues = workers.screening().unwrap().queues().clone();
+    world
+        .fixture
+        .start(&queues, world.application, ChannelKind::Whatsapp, true)
+        .await
+        .unwrap();
+    world.succeeded(DELIVER_JOB).await;
+    world
+        .reply(&queues, "wamid.choice", "2", Some(Digit::Two))
+        .await;
+    world.succeeded(DELIVER_JOB).await;
+    world.succeeded(DELIVER_JOB).await;
+    let f = &world.fixture;
+    let candidate = ats_core::ids::CandidateId::from_uuid(
+        f.uuid("SELECT candidate_id FROM messaging_sessions").await,
+    );
+    f.run("UPDATE messaging_sessions SET ai_review = 'granted'")
+        .await;
+    append_consent(
+        &f.pool,
+        f.org,
+        f.unit,
+        candidate,
+        Purpose::InterviewRecording,
+        ConsentAction::Granted,
+        1,
+        None,
+        Timestamp::now(),
+    )
+    .await;
+    // Only the first claim is too short to dispatch. The retry gets the normal deadline.
+    sqlx::raw_sql("CREATE SEQUENCE short_claim;
+        CREATE FUNCTION short_audio_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF nextval('short_claim') = 1 THEN
+                NEW.transcription_deadline := clock_timestamp() + interval '30 seconds';
+            END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER short_audio_claim BEFORE UPDATE OF transcription_deadline ON messaging_messages
+            FOR EACH ROW WHEN (OLD.transcription_deadline IS NULL AND NEW.transcription_deadline IS NOT NULL)
+            EXECUTE FUNCTION short_audio_claim();
+        CREATE FUNCTION notify_retry() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_notify('screening_done', 'retry ' || NEW.task_id);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER notify_retry AFTER UPDATE OF state ON underway.task_attempt
+            FOR EACH ROW WHEN (NEW.state = 'failed') EXECUTE FUNCTION notify_retry();")
+        .execute(&f.pool).await.unwrap();
+    let bytes = ats_core::ai::ogg::opus_fixture(4, &[("VEYTOR_FAKE_TRANSCRIPT", "answer")]);
+    world.channel.serve_media(
+        "voice",
+        ats_core::messaging::AudioMedia {
+            size: bytes.len() as u64,
+            bytes,
+            media_type: "audio/ogg".to_owned(),
+        },
+    );
+    world
+        .send(
+            &queues,
+            "wamid.voice",
+            Content::Audio(Secret::new("voice".to_owned())),
+            None,
+        )
+        .await;
+    let (event, task) = world
+        .finished(|queue, _| queue == "retry" || queue == TURN_JOB)
+        .await;
+    assert_eq!(event, "retry");
+    assert!(fake.transcribe_requests().is_empty());
+    assert_eq!(world.fixture.count("SELECT count(*) FROM messaging_messages WHERE transcript_status = 'pending' AND transcription_deadline IS NULL").await, 1);
+    let (_, completed) = world.finished(|queue, _| queue == TURN_JOB).await;
+    assert_eq!(completed, task);
+    world.succeeded(DELIVER_JOB).await;
+    assert_eq!(world.status().await, "completed");
+    assert_eq!(fake.transcribe_requests().len(), 1);
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM ai_scoring_audit_logs")
+            .await,
+        1
+    );
+    assert_eq!(world.fixture.count("SELECT count(*) FROM messaging_messages WHERE transcript_status = 'done' AND transcript = 'answer'").await, 1);
+    let enqueued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name = $1")
+            .bind(TURN_JOB)
+            .fetch_one(&world.fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(enqueued, 1);
     workers.shutdown().await.unwrap();
 }
 

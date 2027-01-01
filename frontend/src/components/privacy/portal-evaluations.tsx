@@ -24,6 +24,8 @@ export function PortalEvaluations({
 }) {
   const { t } = useTranslation();
   const formatDateTime = useFormatDateTime();
+  const featureLabel = (feature: string) =>
+    feature === "screening.transcription" ? t("privacy.evaluations.screeningTranscription") : feature;
   const older = useOlderEvaluations(sessionReference, olderCursor);
   const evaluations = [...latest, ...older.items];
   // The first row of a new page takes the focus: the reader goes on where the list grew.
@@ -57,12 +59,21 @@ export function PortalEvaluations({
               className="focus-visible:ring-ring/50 border-b p-4 outline-hidden last:border-b-0 focus-visible:ring-[3px]"
             >
               <dl className="grid min-w-0 gap-3 sm:grid-cols-3">
-                <PortalDetail
-                  label={t("privacy.evaluations.purpose")}
-                  testId={`privacy-evaluation-purpose-${evaluation.id}`}
-                >
-                  {t(`privacy.purposes.${evaluation.purpose}.title`)}
-                </PortalDetail>
+                {"recipient_unverified" in evaluation ? (
+                  <PortalDetail
+                    label={featureLabel(evaluation.feature)}
+                    testId={`privacy-evaluation-warning-${evaluation.id}`}
+                  >
+                    {t("privacy.evaluations.recipientUnverified")}
+                  </PortalDetail>
+                ) : (
+                  <PortalDetail
+                    label={t("privacy.evaluations.purpose")}
+                    testId={`privacy-evaluation-purpose-${evaluation.id}`}
+                  >
+                    {t(`privacy.purposes.${evaluation.purpose}.title`)}
+                  </PortalDetail>
+                )}
                 <PortalDetail
                   label={t("privacy.evaluations.occurredAt")}
                   testId={`privacy-evaluation-date-${evaluation.id}`}
@@ -71,14 +82,16 @@ export function PortalEvaluations({
                     {formatDateTime(evaluation.occurred_at)}
                   </span>
                 </PortalDetail>
-                <PortalDetail
-                  label={t("privacy.evaluations.model")}
-                  testId={`privacy-evaluation-model-${evaluation.id}`}
-                >
-                  <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
-                    {evaluation.feature} · {evaluation.provider} · {evaluation.model}
-                  </span>
-                </PortalDetail>
+                {"model" in evaluation && (
+                  <PortalDetail
+                    label={t("privacy.evaluations.model")}
+                    testId={`privacy-evaluation-model-${evaluation.id}`}
+                  >
+                    <span className={`${MONO_CLASSES} break-all`} {...USER_CONTENT}>
+                      {featureLabel(evaluation.feature)} · {evaluation.provider} · {evaluation.model}
+                    </span>
+                  </PortalDetail>
+                )}
               </dl>
             </li>
           ))}

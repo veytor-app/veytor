@@ -469,9 +469,25 @@ pub async fn page(
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
+    let hidden = super::ai_audit::hidden_transcriptions(
+        tx,
+        reference.business_unit_id,
+        reference.candidate_id,
+        rows.iter().map(|(row, _)| row),
+    )
+    .await?;
     for (row, outcome) in rows {
         if previous.contains(&row.id) {
             omitted += 1;
+            continue;
+        }
+        if hidden.contains(&row.id) {
+            evaluations.push(json!({
+                "id": row.id,
+                "feature": row.feature,
+                "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
+                "recipient_unverified": true,
+            }));
         } else {
             evaluations.push(evaluation(&row, outcome, audience)?);
         }
