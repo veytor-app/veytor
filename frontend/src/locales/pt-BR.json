@@ -1984,6 +1984,30 @@
       }
     }
   },
+  "interviewRoom": {
+    "title": "Sala de entrevista",
+    "loading": "Verificar seu convite",
+    "invalid": "Este convite não está disponível. Peça um novo link à equipe de recrutamento.",
+    "failed": "Não conseguimos abrir a sala. Tente novamente.",
+    "retry": "Tentar novamente",
+    "ai": "Entrevista com IA",
+    "privacy": "Privacidade",
+    "recording": "Gravação",
+    "consent": "Autorizo a gravação",
+    "human": "Prefiro uma entrevista com uma pessoa",
+    "confirm": "Solicitar uma entrevista com uma pessoa?",
+    "explanation": "Isso encerra a entrevista com IA e apaga as gravações e respostas. Sua candidatura continua ativa.",
+    "back": "Voltar",
+    "request": "Solicitar entrevista com uma pessoa",
+    "optedOut": "Você solicitou uma entrevista com uma pessoa.",
+    "changed": "O aviso de gravação mudou. Leia o novo aviso e decida novamente.",
+    "ended": "A entrevista terminou.",
+    "active": "Você autorizou a gravação.",
+    "uncertain": "Não conseguimos confirmar sua escolha. Verifique a sala novamente.",
+    "refresh": "Verificar a sala",
+    "organization": "Sua entrevista com {{organization}}.",
+    "unavailable": "A sala de entrevista está indisponível. Entre em contato com a equipe de recrutamento."
+  },
   "interviews": {
     "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
