@@ -12,7 +12,10 @@ use ats_core::assessments::{
     jobs::{self, Producer},
 };
 use ats_core::db::DbError;
-use ats_core::queue::{AssessmentFinalization, AssessmentInvitation};
+use ats_core::queue::{
+    AssessmentFinalization, AssessmentHandler, AssessmentInvitation, AssessmentWork, OrdinaryQueue,
+    ProtectedAssessmentQueue, ProtectedQueueRuntime, run_assessment,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use underway::{Job, To, task::Error};
@@ -118,20 +121,9 @@ pub(crate) async fn add(
             let producer = producer.clone();
             let mail = mail.clone();
             async move {
-                let mut failed = false;
-                for org in jobs::organizations(&pool).await.map_err(retry)? {
-                    failed |= jobs::sweep(&pool, org, timeout).await.is_err();
-                    if let Some(mail) = &mail {
-                        failed |= mail
-                            .delivery(&pool)
-                            .recover(org, producer.as_ref())
-                            .await
-                            .is_err();
-                    }
-                }
-                if failed {
-                    return Err(Error::Retryable("assessment sweep needs retry".into()));
-                }
+                sweep(&pool, &*producer, mail.as_deref(), timeout)
+                    .await
+                    .map_err(retry)?;
                 To::done()
             }
         })
@@ -149,22 +141,7 @@ pub(crate) async fn add(
             let pool = worker_pool.clone();
             let health = health.clone();
             async move {
-                let sent = Instant::now();
-                let reading = jobs::overdue(&pool).await;
-                match reading {
-                    Ok((observed_at, count, oldest_seconds)) => {
-                        health.send_replace(Some(Observation {
-                            sent,
-                            observed_at,
-                            count,
-                            oldest_seconds,
-                        }));
-                    }
-                    Err(error) => {
-                        health.send_replace(None);
-                        return Err(retry(error));
-                    }
-                }
+                observe(&pool, &health).await.map_err(retry)?;
                 To::done()
             }
         })
@@ -178,6 +155,167 @@ pub(crate) async fn add(
     monitor.schedule(&schedule, &Tick {}).await?;
     supervisor.add_capped(MONITOR, &monitor, CONCURRENCY);
     Ok(observations)
+}
+
+async fn sweep(
+    pool: &PgPool,
+    producer: &dyn ats_core::queue::AssessmentQueue,
+    mail: Option<&Mail>,
+    timeout: Duration,
+) -> Result<(), DbError> {
+    let mut failed = false;
+    for org in jobs::organizations(pool).await? {
+        failed |= jobs::sweep(pool, org, timeout).await.is_err();
+        if let Some(mail) = mail {
+            failed |= mail.delivery(pool).recover(org, producer).await.is_err();
+        }
+    }
+    if failed {
+        return Err(DbError::Query("assessment sweep needs retry".into()));
+    }
+    Ok(())
+}
+
+async fn observe(
+    pool: &PgPool,
+    health: &watch::Sender<Option<Observation>>,
+) -> Result<(), DbError> {
+    let sent = Instant::now();
+    match jobs::overdue(pool).await {
+        Ok((observed_at, count, oldest_seconds)) => {
+            health.send_replace(Some(Observation {
+                sent,
+                observed_at,
+                count,
+                oldest_seconds,
+            }));
+            Ok(())
+        }
+        Err(error) => {
+            health.send_replace(None);
+            Err(error)
+        }
+    }
+}
+
+/// The same domain work runs on the restricted login, with no Underway producer.
+pub struct ProtectedHandler {
+    pool: PgPool,
+    producer: Arc<ProtectedAssessmentQueue>,
+    mail: Option<Mail>,
+    timeout: Duration,
+    health: watch::Sender<Option<Observation>>,
+}
+
+impl ProtectedHandler {
+    pub fn new(
+        pool: PgPool,
+        producer: Arc<ProtectedAssessmentQueue>,
+        mail: Option<Mail>,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            pool,
+            producer,
+            mail,
+            timeout,
+            health: watch::channel(None).0,
+        }
+    }
+}
+
+impl AssessmentHandler for ProtectedHandler {
+    fn handle(
+        &self,
+        work: AssessmentWork,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, ()>> + Send + '_>> {
+        Box::pin(async move {
+            match work {
+                AssessmentWork::Invitation(job) => {
+                    let Some(mail) = &self.mail else {
+                        return Ok(false);
+                    };
+                    match mail
+                        .delivery(&self.pool)
+                        .deliver(job)
+                        .await
+                        .map_err(|_| ())?
+                    {
+                        Outcome::Parked => return Ok(false),
+                        Outcome::Retry => return Err(()),
+                        Outcome::Stale | Outcome::Sent | Outcome::Failed => {}
+                    }
+                }
+                AssessmentWork::Finalize(job) => self
+                    .producer
+                    .run_finalization(&self.pool, job, self.timeout)
+                    .await
+                    .map_err(|_| ())?,
+                AssessmentWork::Sweep => sweep(
+                    &self.pool,
+                    self.producer.as_ref(),
+                    self.mail.as_ref(),
+                    self.timeout,
+                )
+                .await
+                .map_err(|_| ())?,
+                AssessmentWork::Overdue => {
+                    observe(&self.pool, &self.health).await.map_err(|_| ())?
+                }
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// One independent lane per queue. The database gates each scheduled window and every claim.
+pub async fn run_protected(runtime: ProtectedQueueRuntime, handler: ProtectedHandler) {
+    let monitor = watchdog(handler.health.subscribe());
+    let runtime = &runtime;
+    let handler = &handler;
+    let lane = |queue| async move {
+        let mut ticks = tokio::time::interval(Duration::from_secs(1));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            match queue {
+                OrdinaryQueue::AssessmentSweep | OrdinaryQueue::AssessmentOverdue => {
+                    if runtime.schedule_assessment(queue).await.is_err()
+                        || run_assessment(runtime, queue, None, handler).await.is_err()
+                    {
+                        tracing::error!(
+                            queue = queue.name(),
+                            "protected assessment fleet work failed"
+                        );
+                    }
+                }
+                _ => {
+                    let Ok(organizations) = jobs::organizations(&handler.pool).await else {
+                        tracing::error!("protected assessment organization lookup failed");
+                        continue;
+                    };
+                    for org in organizations {
+                        if run_assessment(runtime, queue, Some(org.as_uuid()), handler)
+                            .await
+                            .is_err()
+                        {
+                            tracing::error!(
+                                queue = queue.name(),
+                                "protected assessment work failed"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    };
+    tokio::join!(
+        monitor,
+        lane(OrdinaryQueue::AssessmentInvitation),
+        lane(OrdinaryQueue::AssessmentFinalize),
+        lane(OrdinaryQueue::AssessmentSweep),
+        lane(OrdinaryQueue::AssessmentOverdue)
+    );
 }
 
 #[derive(Clone, Copy)]

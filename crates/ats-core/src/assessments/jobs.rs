@@ -12,7 +12,9 @@ use uuid::Uuid;
 use super::runner::{Due, finalize_due};
 use crate::db::DbError;
 use crate::ids::OrganizationId;
-use crate::queue::{AssessmentFinalization, AssessmentInvitation, AssessmentQueue};
+use crate::queue::{
+    AssessmentFinalization, AssessmentInvitation, AssessmentQueue, ProtectedAssessmentQueue,
+};
 use crate::repo::tenant_sql;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
@@ -235,5 +237,39 @@ impl Producer {
             tx.commit().await?;
         }
         Ok(())
+    }
+}
+
+impl ProtectedAssessmentQueue {
+    /// An acknowledged lease must have either a terminal submission or a durable replacement.
+    pub async fn run_finalization(
+        &self,
+        pool: &PgPool,
+        job: AssessmentFinalization,
+        timeout: Duration,
+    ) -> Result<(), DbError> {
+        let Due::Defer { cutoff, .. } = finalize_due(pool, job, timeout).await? else {
+            return Ok(());
+        };
+        let scope = TenantScope::new(OrganizationId::from_uuid(job.organization_id));
+        let mut tx = TenantTx::begin_guarded(pool, &scope, timeout).await?;
+        // A concurrent submit may have completed between admission and this transaction.
+        const STARTED: &str = "SELECT id FROM assessment_submissions
+            WHERE /*tenant*/organization_id=$1 AND id=$2 AND status='started' FOR SHARE";
+        let started = sqlx::query_scalar::<_, Uuid>(&tenant_sql(STARTED))
+            .bind(job.organization_id)
+            .bind(job.submission_id)
+            .fetch_optional(tx.conn())
+            .await;
+        let result = match started {
+            Ok(Some(_)) => self.defer_finalization(tx.conn(), job, cutoff).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = result {
+            tx.rollback().await?;
+            return Err(error);
+        }
+        tx.commit().await
     }
 }

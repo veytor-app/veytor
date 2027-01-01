@@ -10,6 +10,17 @@ use uuid::Uuid;
 
 use crate::db::DbError;
 
+/// Decode the separate 32-byte queue producer credential.
+pub fn parse_producer_key(value: &str) -> Option<[u8; 32]> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    if value.len() != 43 {
+        return None;
+    }
+    let mut key = [0; 32];
+    URL_SAFE_NO_PAD.decode_slice(value, &mut key).ok()?;
+    Some(key)
+}
+
 pub mod cutover;
 mod protected;
 mod resumes;

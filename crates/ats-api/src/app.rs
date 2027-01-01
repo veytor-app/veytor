@@ -85,9 +85,45 @@ use ats_core::messaging::adapters::whatsapp_cloud::WhatsappCloud;
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The independently provisioned producer capability for a protected installation.
+#[derive(Debug, Clone)]
+pub struct ProtectedQueueSettings {
+    pub installation: uuid::Uuid,
+    pub generation: uuid::Uuid,
+    pub key: Secret<[u8; 32]>,
+}
+
+impl ProtectedQueueSettings {
+    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
+        const INSTALLATION: &str = "VEYTOR_QUEUE_INSTALLATION_ID";
+        const GENERATION: &str = "VEYTOR_QUEUE_PRODUCER_GENERATION";
+        const KEY: &str = "VEYTOR_QUEUE_PRODUCER_KEY";
+        let (installation, generation, key) =
+            match (lookup(INSTALLATION), lookup(GENERATION), lookup(KEY)) {
+                (None, None, None) => return Ok(None),
+                (Some(installation), Some(generation), Some(key)) => {
+                    (installation, generation, key)
+                }
+                _ => return Err(ConfigError::Invalid { name: INSTALLATION }),
+            };
+        let key =
+            ats_core::queue::parse_producer_key(&key).ok_or(ConfigError::Invalid { name: KEY })?;
+        Ok(Some(Self {
+            installation: installation
+                .parse()
+                .map_err(|_| ConfigError::Invalid { name: INSTALLATION })?,
+            generation: generation
+                .parse()
+                .map_err(|_| ConfigError::Invalid { name: GENERATION })?,
+            key: Secret::new(key),
+        }))
+    }
+}
+
 /// API settings, parsed once at startup.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
+    pub protected_queue: Option<ProtectedQueueSettings>,
     pub database: DatabaseSettings,
     /// `VEYTOR_LISTEN_ADDR`, default `0.0.0.0:8080`.
     pub listen_addr: SocketAddr,
@@ -347,6 +383,7 @@ impl ApiConfig {
             LayerConfig::default().max_body_bytes,
         )?;
         Ok(Self {
+            protected_queue: ProtectedQueueSettings::from_lookup(&lookup)?,
             database,
             listen_addr,
             migrate_on_start,
@@ -684,7 +721,7 @@ pub struct AppState {
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
-    assessment_jobs: Arc<OnceCell<ats_core::assessments::jobs::Producer>>,
+    assessment_jobs: Arc<OnceCell<Arc<dyn ats_core::queue::AssessmentQueue>>>,
     invitation_emails: Arc<OnceCell<InvitationProducer>>,
     /// Queues `scheduling.calendar_sync`, the provider write of an interview.
     pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
@@ -1042,14 +1079,16 @@ impl AppState {
 
     pub(crate) async fn assessment_jobs(
         &self,
-    ) -> Result<&ats_core::assessments::jobs::Producer, ApiError> {
+    ) -> Result<&dyn ats_core::queue::AssessmentQueue, ApiError> {
         self.assessment_jobs
             .get_or_try_init(|| async {
                 ats_core::assessments::jobs::Producer::build(self.pool.clone())
                     .await
+                    .map(|producer| Arc::new(producer) as Arc<dyn ats_core::queue::AssessmentQueue>)
                     .map_err(ApiError::internal)
             })
             .await
+            .map(Arc::as_ref)
     }
 
     /// The producer of `offers.email`, built on first use.
@@ -1495,6 +1534,10 @@ async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
+    protected: Option<(
+        ats_core::queue::ProtectedQueueRuntime,
+        Arc<ats_core::queue::ProtectedAssessmentQueue>,
+    )>,
     assessment_mail: Option<ats_workers::assessments::Mail>,
     state: AppState,
     layers: LayerConfig,
@@ -1541,6 +1584,31 @@ impl PreparedApi {
             pool.close().await;
             return Err(err);
         }
+        // Refuse a layout mismatch before migrations, registration or any ordinary producer.
+        let protected = if let Some(settings) = &config.protected_queue {
+            let runtime = ats_core::queue::ProtectedQueueRuntime::connect(
+                pool.clone(),
+                settings.installation,
+            )
+            .await?;
+            let producer = Arc::new(ats_core::queue::ProtectedAssessmentQueue::new(
+                settings.installation,
+                settings.generation,
+                *settings.key.expose(),
+            ));
+            Some((runtime, producer))
+        } else {
+            let installed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='queue_runtime')"
+            ).fetch_one(&pool).await.map_err(DbError::from)?;
+            if installed {
+                return Err(ConfigError::Invalid {
+                    name: "VEYTOR_QUEUE_INSTALLATION_ID",
+                }
+                .into());
+            }
+            None
+        };
         // Before anything writes: an older build ignores the rules a newer version brought.
         if let Some(version) = db::first_unknown_applied_version(&pool).await? {
             pool.close().await;
@@ -1604,6 +1672,9 @@ impl PreparedApi {
             .with_upload_limits(config.admission.upload)
             .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
+        if let Some((_, producer)) = &protected {
+            state.assessment_jobs = Arc::new(OnceCell::new_with(Some(producer.clone())));
+        }
         state.analytics_statement_timeout = config.database.analytics_statement_timeout;
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
@@ -1708,6 +1779,7 @@ impl PreparedApi {
             _ => None,
         };
         Ok(Self {
+            protected,
             assessment_mail,
             talent,
             state,
@@ -1739,6 +1811,46 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
+        let workers = if let Some((runtime, producer)) = self.protected.take() {
+            runtime
+                .register_assessments()
+                .await
+                .map_err(WorkerError::ProtectedStartup)?;
+            let handler = ats_workers::assessments::ProtectedHandler::new(
+                self.state.pool.clone(),
+                producer,
+                self.assessment_mail.take(),
+                self.state.lock_timeout,
+            );
+            ServingWorkers::Protected(tokio::spawn(ats_workers::assessments::run_protected(
+                runtime, handler,
+            )))
+        } else {
+            ServingWorkers::Ordinary(self.start_ordinary().await?)
+        };
+        let app = self.router();
+        if let Ok(addr) = listener.local_addr() {
+            tracing::info!(%addr, "serving");
+        }
+        self.state.live.spawn();
+        let live = Arc::clone(&self.state.live);
+        let shutdown = async move {
+            shutdown.await;
+            live.shutdown();
+        };
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await
+            .map_err(StartupError::Serve);
+        let stopped = workers.shutdown().await.map_err(StartupError::from);
+        // Emails a request started, such as a password reset link, finish before the pool closes.
+        self.state.background.idle().await;
+        self.state.pool.close().await;
+        served.and(stopped)
+    }
+
+    async fn start_ordinary(&mut self) -> Result<Workers, StartupError> {
         let resumes = match &self.state.llm_gateway {
             Some(gateway) => {
                 let sandbox = Arc::new(SandboxExtractor::of_server(
@@ -1822,26 +1934,25 @@ impl PreparedApi {
         if let Some(jobs) = workers.resumes() {
             self.state.resume_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
-        let app = self.router();
-        if let Ok(addr) = listener.local_addr() {
-            tracing::info!(%addr, "serving");
+        Ok(workers)
+    }
+}
+
+enum ServingWorkers {
+    Ordinary(Workers),
+    Protected(tokio::task::JoinHandle<()>),
+}
+
+impl ServingWorkers {
+    async fn shutdown(self) -> Result<(), WorkerError> {
+        match self {
+            Self::Ordinary(workers) => workers.shutdown().await,
+            Self::Protected(task) => {
+                task.abort();
+                let _ = task.await;
+                Ok(())
+            }
         }
-        self.state.live.spawn();
-        let live = Arc::clone(&self.state.live);
-        let shutdown = async move {
-            shutdown.await;
-            live.shutdown();
-        };
-        let app = app.into_make_service_with_connect_info::<SocketAddr>();
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await
-            .map_err(StartupError::Serve);
-        let stopped = workers.shutdown().await.map_err(StartupError::from);
-        // Emails a request started, such as a password reset link, finish before the pool closes.
-        self.state.background.idle().await;
-        self.state.pool.close().await;
-        served.and(stopped)
     }
 }
 
