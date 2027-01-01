@@ -45,6 +45,7 @@ import {
   typedAttributes,
   type VisibleSubmission,
 } from "@/lib/pipeline/scorecards";
+import { bindToIdentity } from "@/lib/session";
 
 import { scorecardError } from "./labels";
 import { RecordedInterviews } from "./recorded-interviews";
@@ -59,6 +60,7 @@ export function ScorecardSheet({
   stageLabel,
   close,
   restoreFocus,
+  initialDraft,
 }: {
   unit: string;
   applicationId: string;
@@ -66,6 +68,7 @@ export function ScorecardSheet({
   stageLabel: string;
   close: () => void;
   restoreFocus?: () => void;
+  initialDraft?: Record<string, RatingDraft>;
 }) {
   const { t } = useTranslation();
   return (
@@ -90,13 +93,23 @@ export function ScorecardSheet({
           <SheetTitle className="font-display">{t("pipeline.scorecards.title")}</SheetTitle>
           <SheetDescription>{stageLabel}</SheetDescription>
         </SheetHeader>
-        <ScorecardBody unit={unit} applicationId={applicationId} stageId={stageId} />
+        <ScorecardBody unit={unit} applicationId={applicationId} stageId={stageId} initialDraft={initialDraft} />
       </SheetContent>
     </Sheet>
   );
 }
 
-function ScorecardBody({ unit, applicationId, stageId }: { unit: string; applicationId: string; stageId: string }) {
+function ScorecardBody({
+  unit,
+  applicationId,
+  stageId,
+  initialDraft,
+}: {
+  unit: string;
+  applicationId: string;
+  stageId: string;
+  initialDraft?: Record<string, RatingDraft>;
+}) {
   const { t } = useTranslation();
   const scorecards = useQuery(scorecardsQuery(unit, applicationId));
   if (scorecards.isPending) return <QueryLoading testId="scorecard-loading" label={t("pipeline.loading")} />;
@@ -121,30 +134,32 @@ function ScorecardBody({ unit, applicationId, stageId }: { unit: string; applica
       </p>
     );
   }
-  return <StageScorecardView unit={unit} data={scorecards.data} entry={entry} />;
+  return <StageScorecardView unit={unit} data={scorecards.data} entry={entry} initialDraft={initialDraft} />;
 }
 
 function StageScorecardView({
   unit,
   data,
   entry,
+  initialDraft,
 }: {
   unit: string;
   data: ApplicationScorecards;
   entry: StageScorecards;
+  initialDraft?: Record<string, RatingDraft>;
 }) {
   const { t } = useTranslation();
   const me = useMe();
   const own = entry.panel.find(({ user }) => user.id === me?.user?.id);
   const owing = own?.status === "requested";
   // Held here, not in the form: what was typed outlives the form when another tab submitted first.
-  const local = useScorecardDraft();
+  const local = useScorecardDraft(initialDraft);
   const drawer = useContext(DrawerDraft);
   const draft = drawer?.open === entry.stage_id ? drawer : local;
   const stored = entry.submissions.find(({ interviewer }) => interviewer.id === me?.user?.id);
   return (
     <div className="space-y-6 px-6 pb-6" data-testid="scorecard-stage" data-locked={entry.locked}>
-      {own && !drawer && (
+      {own && !drawer && !initialDraft && (
         <RecordedInterviews
           unit={unit}
           applicationId={data.application_id}
@@ -380,9 +395,9 @@ function ChoiceGroup({
 
 // Only local input survives a server snapshot reset. The application drawer
 // owns this state and is keyed by viewer, organization, unit and application.
-export function useScorecardDraft() {
+export function useScorecardDraft(initialDraft: Record<string, RatingDraft> = {}) {
   const [open, setOpen] = useState<string>();
-  const [drafts, setDrafts] = useState<Record<string, RatingDraft>>({});
+  const [drafts, setDrafts] = useState<Record<string, RatingDraft>>(initialDraft);
   const [recommendation, setRecommendation] = useState<Recommendation>();
   const [notes, setNotes] = useState("");
   return { open, setOpen, drafts, setDrafts, recommendation, setRecommendation, notes, setNotes };
@@ -407,9 +422,11 @@ function ScorecardForm({
   const client = useQueryClient();
   const { drafts, setDrafts, recommendation, setRecommendation, notes, setNotes } = draft;
   const [confirming, setConfirming] = useState(false);
+  const [sameIdentity] = useState(() => bindToIdentity());
   const mutation = useMutation({
-    mutationFn: () =>
-      submitScorecard(unit, applicationId, stageId, {
+    networkMode: "always",
+    mutationFn: async () => {
+      const result = await submitScorecard(unit, applicationId, stageId, {
         recommendation: recommendation as Recommendation,
         notes: notes.trim() || null,
         ratings: attributes.map(({ id }) => {
@@ -417,37 +434,40 @@ function ScorecardForm({
           const rating = draft?.rating && draft.rating !== NOT_ASSESSED ? draft.rating : null;
           return { attribute_id: id, rating, note: draft?.note.trim() || null };
         }),
-      }),
-    onSuccess: (result) => {
-      client.setQueryData(scorecardsKey(unit, applicationId), (previous: ApplicationScorecards | undefined) =>
-        mergeStages(previous, result),
-      );
-      setConfirming(false);
-      void client.invalidateQueries({ queryKey: pipelineKey(unit), refetchType: "inactive" });
-      void client.invalidateQueries({ queryKey: scorecardRequestsKey(unit) });
-    },
-    onError: (error) => {
-      setConfirming(false);
-      const unknown = isWriteOutcomeUnknown(error);
-      if (unknown || (isApiError(error) && error.status === 409)) {
-        void client.invalidateQueries({ queryKey: scorecardsKey(unit, applicationId) });
-      }
-      if (unknown) {
+      });
+      sameIdentity(() => {
+        client.setQueryData(scorecardsKey(unit, applicationId), (previous: ApplicationScorecards | undefined) =>
+          mergeStages(previous, result),
+        );
+        setConfirming(false);
         void client.invalidateQueries({ queryKey: pipelineKey(unit), refetchType: "inactive" });
         void client.invalidateQueries({ queryKey: scorecardRequestsKey(unit) });
-      }
+      });
     },
+    onError: (error) =>
+      sameIdentity(() => {
+        setConfirming(false);
+        const unknown = isWriteOutcomeUnknown(error);
+        if (unknown || (isApiError(error) && [401, 403, 404, 409, 410].includes(error.status))) {
+          void client.invalidateQueries({ queryKey: scorecardsKey(unit, applicationId) });
+        }
+        if (unknown) {
+          void client.invalidateQueries({ queryKey: pipelineKey(unit), refetchType: "inactive" });
+          void client.invalidateQueries({ queryKey: scorecardRequestsKey(unit) });
+        }
+      }),
   });
   const change = ({ id, name }: ScorecardAttribute, patch: Partial<RatingDraft>) =>
     setDrafts((previous) => ({ ...previous, [id]: { rating: undefined, note: "", ...previous[id], name, ...patch } }));
   const busy = mutation.isPending;
+  const tooLong = Object.values(drafts).some(({ note }) => note.length > RATING_NOTE_LIMIT);
   return (
     <form
       className="space-y-4"
       data-testid="scorecard-form"
       onSubmit={(event) => {
         event.preventDefault();
-        if (recommendation && !busy) setConfirming(true);
+        if (recommendation && !busy && !tooLong) setConfirming(true);
       }}
     >
       <h3 className="font-display text-base font-semibold">{t("pipeline.scorecards.yourScorecard")}</h3>
@@ -469,6 +489,11 @@ function ScorecardForm({
           {attribute.description && (
             <p className="text-muted-foreground text-xs break-words">
               <bdi {...USER_CONTENT}>{attribute.description}</bdi>
+            </p>
+          )}
+          {(drafts[attribute.id]?.note.length ?? 0) > RATING_NOTE_LIMIT && (
+            <p role="alert" className="text-destructive">
+              {t("interviews.recorded.synthesis.longNote", { limit: RATING_NOTE_LIMIT })}
             </p>
           )}
           <Input
@@ -511,7 +536,7 @@ function ScorecardForm({
             : scorecardError(t, mutation.error)}
         </p>
       )}
-      <Button type="submit" disabled={!recommendation || busy} data-testid="scorecard-submit">
+      <Button type="submit" disabled={!recommendation || busy || tooLong} data-testid="scorecard-submit">
         {t("pipeline.scorecards.submit")}
       </Button>
       <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>

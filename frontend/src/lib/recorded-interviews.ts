@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { apiClient, buildUrl, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components, paths } from "./api-types.gen";
 import { backgroundHeaders, liveReads } from "./background-reads";
-import type { ApplicationScorecards } from "./pipeline/scorecards";
+import type { ApplicationScorecards, RatingDraft, StageScorecards } from "./pipeline/scorecards";
 
 type Schema = components["schemas"];
 export type Interview = Schema["Interview"];
@@ -54,23 +54,78 @@ export function interviewsQuery(unit: string, application: string) {
 
 export function interviewQuery(unit: string, id: string) {
   return queryOptions({
+    ...liveReads,
     refetchOnMount: "always",
     queryKey: interviewKey(unit, id),
-    queryFn: ({ signal }) => apiClient.GET(detail, { params: { path: path(unit, id) }, signal }),
+    queryFn: (context) =>
+      apiClient.GET(detail, {
+        params: { path: path(unit, id) },
+        signal: context.signal,
+        ...backgroundHeaders(context),
+      }),
   });
 }
 
 export function transcriptQuery(unit: string, id: string, q?: string) {
   return queryOptions({
+    ...liveReads,
     refetchOnMount: "always",
     staleTime: 0,
     queryKey: [...interviewKey(unit, id), "transcript", q],
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET(`${detail}/transcript`, {
+        ...backgroundHeaders(context),
         params: { path: path(unit, id), query: { q } },
-        signal,
+        signal: context.signal,
       }),
   });
+}
+
+export const synthesisKey = (unit: string, id: string) => [...interviewKey(unit, id), "synthesis"] as const;
+
+export function synthesisQuery(unit: string, id: string) {
+  return queryOptions({
+    ...liveReads,
+    refetchOnMount: "always",
+    retry: false,
+    queryKey: synthesisKey(unit, id),
+    queryFn: (context) =>
+      apiClient.GET(`${detail}/synthesis`, {
+        params: { path: path(unit, id) },
+        ...backgroundHeaders(context),
+        signal: context.signal,
+      }),
+  });
+}
+
+export function requestSynthesis(unit: string, id: string) {
+  return apiClient.POST(`${detail}/synthesis`, { params: { path: path(unit, id) } });
+}
+
+export function scorecardDraft(
+  synthesis: Schema["InterviewSynthesis"],
+  stage: StageScorecards | undefined,
+  userId: string | undefined,
+): Record<string, RatingDraft> | undefined {
+  if (
+    synthesis.status !== "completed" ||
+    !stage?.template ||
+    !synthesis.items ||
+    !stage.panel.some(({ user, status }) => user.id === userId && status === "requested")
+  )
+    return;
+  if (stage.template.attributes.length !== synthesis.items.length) return;
+  const draft: Record<string, RatingDraft> = {};
+  for (const { id, name } of stage.template.attributes) {
+    const item = synthesis.items.find(({ attribute_id }) => attribute_id === id);
+    if (!item || !synthesis.template.some((attribute) => attribute.id === id && attribute.name === name)) return;
+    draft[id] = {
+      name,
+      rating: item.suggested_rating ?? undefined,
+      note: item.evidence.map(({ statement }) => statement).join(" "),
+    };
+  }
+  return draft;
 }
 
 export function createInterview(
@@ -125,6 +180,8 @@ export function interviewError(t: TFunction, error: unknown, upload?: "transcrip
     );
   if (isApiError(error)) {
     if (error.type === "urn:talvoro:problem:consent-required") return t("interviews.recorded.errors.consent");
+    if (error.type === "urn:talvoro:problem:synthesis-unavailable")
+      return t("interviews.recorded.synthesis.unavailable");
     if (error.status === 422) {
       const code = error.errors?.[0]?.code;
       if (code)
