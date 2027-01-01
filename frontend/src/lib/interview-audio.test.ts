@@ -83,16 +83,35 @@ it("captures one official attempt and separate answers including their final chu
   expect(stopTrack).toHaveBeenCalledTimes(1);
 });
 
-it("stops practice at three minutes and keeps the final chunk until collected", async () => {
+it("stops practice before the three-minute limit and keeps the final chunk until collected", async () => {
   const audio = await captureInterviewAudio();
   vi.advanceTimersByTime(400);
   audio.startAnswer();
   vi.advanceTimersByTime(181_000);
   expect(recorderAt(0).state).toBe("inactive");
   const result = await audio.stopAnswer();
-  expect(result).toMatchObject({ startMs: 0, endMs: 180_000 });
+  expect(result).toMatchObject({ startMs: 0, endMs: 179_750 });
   expect(await result.clip.text()).toBe("end");
   audio.cancel();
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+});
+
+it("preserves the answer and official recording when the automatic stop runs late", async () => {
+  const audio = await captureInterviewAudio();
+  audio.startAttempt();
+  recorderAt(0).chunk(new Blob(["earlier"]));
+  audio.startAnswer();
+  recorderAt(1).chunk(new Blob(["answer"]));
+
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + 25);
+  vi.advanceTimersByTime(180_000);
+  expect(recorderAt(1).state).toBe("inactive");
+  const result = await audio.stopAnswer();
+  expect(result).toMatchObject({ startMs: 0, endMs: 179_775 });
+  expect(await result.clip.text()).toBe("answerend");
+  expect(stopTrack).not.toHaveBeenCalled();
+  expect(await (await audio.finishAttempt()).text()).toBe("earlierend");
   expect(stopTrack).toHaveBeenCalledTimes(1);
 });
 

@@ -1,5 +1,7 @@
 const opus = "audio/webm;codecs=opus";
 const answerLimitMs = 180_000;
+// Allow for recorder startup and timer jitter before enforcing the hard limit.
+const automaticStopMs = answerLimitMs - 250;
 const MiB = 1024 * 1024;
 
 /** Integer milliseconds since startAttempt(), or since startAnswer() in practice. */
@@ -160,7 +162,7 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
       timer = setTimeout(() => {
         result = stop();
         void result.catch(fail);
-      }, answerLimitMs);
+      }, automaticStopMs);
     },
     async stopAnswer() {
       checkOpen();
