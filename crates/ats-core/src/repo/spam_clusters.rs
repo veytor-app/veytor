@@ -6,8 +6,9 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, JobId, SpamClusterId};
+use crate::ids::{ApplicationId, BusinessUnitId, JobId, SpamClusterId, UserId};
 use crate::repo::{micros, tenant_sql};
+use crate::spam::model::{ClusterStatus, ReviewDecision};
 use crate::tenancy::TenantTx;
 
 /// The most jobs a cluster names in a list (spec §8.5).
@@ -304,6 +305,153 @@ pub(crate) async fn recount(
         .bind(i32::from(changed))
         .bind(micros(now))
         .bind(reasons)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+const MEMBERS_AT_REVISION: &str = "\
+SELECT m.application_id, c.revision
+FROM spam_cluster_members m
+JOIN spam_clusters c ON c.organization_id = m.organization_id
+    AND c.business_unit_id = m.business_unit_id AND c.id = m.cluster_id
+WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.cluster_id = $3
+ORDER BY m.added_at, m.application_id";
+
+const STANDING_REJECTED: &str = "\
+SELECT a.id FROM applications a
+JOIN pipeline_stages s ON s.organization_id = a.organization_id
+    AND s.business_unit_id = a.business_unit_id AND s.job_id = a.job_id
+    AND s.id = a.current_stage_id
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)
+    AND s.category = 'rejected'";
+
+const REJECTION_STAGES: &str = "\
+SELECT DISTINCT ON (a.id) a.id, s.id
+FROM applications a
+JOIN pipeline_stages s ON s.organization_id = a.organization_id
+    AND s.business_unit_id = a.business_unit_id AND s.job_id = a.job_id
+WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)
+    AND s.category = 'rejected' AND s.archived_at IS NULL
+ORDER BY a.id, s.position";
+
+const CLOSE: &str = "\
+UPDATE spam_clusters SET status = $4, is_open = false, reviewed_by = $5,
+    reviewed_at = to_timestamp($6::float8 / 1000000), revision = revision + 1,
+    updated_at = to_timestamp($6::float8 / 1000000)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+
+const SET_OUTCOMES: &str = "\
+UPDATE spam_cluster_members SET
+    outcome = CASE WHEN application_id = ANY($4) THEN 'rejected' ELSE 'kept' END,
+    confirmed_spam_evidence = application_id = ANY($5)
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND cluster_id = $3";
+
+const INSERT_REVIEW: &str = "\
+INSERT INTO spam_cluster_reviews (id, cluster_id, organization_id, business_unit_id, decision,
+    revision, reviewed_by, rejected_count, kept_count, bulk_move_ids, reviewed_at)
+VALUES ($3, $4, $1, $2, $5, $6, $7, $8, $9, $10, to_timestamp($11::float8 / 1000000))";
+
+/// Every member in joining order, and the cluster revision from the same read.
+pub(crate) async fn members_at_revision(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    cluster: SpamClusterId,
+) -> Result<Vec<(Uuid, i32)>, DbError> {
+    let organization = tx.organization_id().as_uuid();
+    Ok(sqlx::query_as(&tenant_sql(MEMBERS_AT_REVISION))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(cluster.as_uuid())
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// Those of `applications` that stand in a stage of category `rejected`.
+pub(crate) async fn standing_rejected(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<Vec<Uuid>, DbError> {
+    let organization = tx.organization_id().as_uuid();
+    Ok(sqlx::query_scalar(&tenant_sql(STANDING_REJECTED))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// For each of `applications`, the first active `rejected` stage of its job.
+pub(crate) async fn rejection_stages(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    applications: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>, DbError> {
+    let organization = tx.organization_id().as_uuid();
+    Ok(sqlx::query_as(&tenant_sql(REJECTION_STAGES))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(applications)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+/// What a review writes of a cluster the caller holds `FOR UPDATE`.
+pub(crate) struct NewReview<'a> {
+    pub cluster: SpamClusterId,
+    pub decision: ReviewDecision,
+    /// The revision the reviewer saw.
+    pub revision: i32,
+    pub reviewed_by: UserId,
+    pub rejected: &'a [Uuid],
+    /// The members the review moved itself.
+    pub moved: &'a [Uuid],
+    pub kept_count: i32,
+    pub bulk_move_ids: &'a [Uuid],
+    pub at: Timestamp,
+}
+
+/// Closes the cluster, sets every member's outcome, and appends the review.
+pub(crate) async fn record_review(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    review: NewReview<'_>,
+) -> Result<(), DbError> {
+    let organization = tx.organization_id().as_uuid();
+    let status = match review.decision {
+        ReviewDecision::ConfirmSpam => ClusterStatus::ConfirmedSpam,
+        ReviewDecision::Dismiss => ClusterStatus::Dismissed,
+    };
+    sqlx::query(&tenant_sql(CLOSE))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(review.cluster.as_uuid())
+        .bind(status.as_str())
+        .bind(review.reviewed_by.as_uuid())
+        .bind(micros(review.at))
+        .execute(tx.conn())
+        .await?;
+    sqlx::query(&tenant_sql(SET_OUTCOMES))
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(review.cluster.as_uuid())
+        .bind(review.rejected)
+        .bind(review.moved)
+        .execute(tx.conn())
+        .await?;
+    sqlx::query(INSERT_REVIEW)
+        .bind(organization)
+        .bind(unit.as_uuid())
+        .bind(Uuid::new_v4())
+        .bind(review.cluster.as_uuid())
+        .bind(review.decision.as_str())
+        .bind(review.revision)
+        .bind(review.reviewed_by.as_uuid())
+        .bind(i32::try_from(review.rejected.len()).unwrap_or(i32::MAX))
+        .bind(review.kept_count)
+        .bind(review.bulk_move_ids)
+        .bind(micros(review.at))
         .execute(tx.conn())
         .await?;
     Ok(())

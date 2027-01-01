@@ -266,3 +266,50 @@ async fn a_media_lookup_with_an_unfinished_answer_is_retryable() {
         Some(MediaError::Retryable)
     );
 }
+
+#[test]
+fn media_must_match_its_metadata_and_be_bounded_ogg() {
+    let bytes = crate::ai::ogg::opus_fixture(601, &[]);
+    let digest = hex::encode(digest::digest(&digest::SHA256, &bytes));
+    let metadata = json!({"mime_type":"audio/ogg; codecs=opus", "sha256":digest});
+    assert!(validate_media(&metadata, bytes.clone()).is_ok());
+    for invalid in [
+        json!({"mime_type":"audio/mp4"}),
+        json!({"mime_type":"audio/ogg","sha256":"wrong"}),
+        json!({"mime_type":"audio/ogg","sha256":123}),
+    ] {
+        assert!(validate_media(&invalid, bytes.clone()).is_err());
+    }
+    assert!(validate_media(&metadata, b"not ogg".to_vec()).is_err());
+    let mut oversized = bytes;
+    oversized.resize(MAX_MEDIA_BYTES + 1, 0);
+    assert!(validate_media(&json!({"mime_type":"audio/ogg"}), oversized).is_err());
+}
+
+#[test]
+fn both_openings_match_the_approved_bodies_and_require_the_new_wording() {
+    let docs = include_str!("../../../../../../docs/deployment/messaging.md");
+    for (locale, heading) in [
+        (NoticeLocale::EnUs, "Opening, English"),
+        (NoticeLocale::PtBr, "Opening, Portuguese"),
+    ] {
+        let body = docs
+            .split(heading)
+            .nth(1)
+            .unwrap()
+            .split("```text\n")
+            .nth(1)
+            .unwrap()
+            .split("\n```")
+            .next()
+            .unwrap();
+        let sentence = body.lines().next().unwrap();
+        let mut template = json!({"status":"APPROVED","components":[
+            {"type":"BODY","text":body},
+            {"type":"BUTTONS","buttons":[{"type":"QUICK_REPLY","text":"1"},{"type":"QUICK_REPLY","text":"2"}]}
+        ]});
+        assert!(is_the_opening(&template, locale));
+        template["components"][0]["text"] = json!(body.replace(sentence, "Text only."));
+        assert!(!is_the_opening(&template, locale));
+    }
+}

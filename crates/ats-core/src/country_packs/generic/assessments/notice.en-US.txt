@@ -1,0 +1,5 @@
+This assessment measures your skills, experience or work preferences. A person reviews every result. A passing score may move your application forward immediately. No result moves it back or rejects it.
+
+{timing} The server counts time from the start, even if you close the page. The server allows 30 seconds for network delays and then scores your saved answers.
+
+To exercise your privacy rights, visit {portal}.

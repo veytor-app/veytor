@@ -2,6 +2,7 @@
 
 mod admission;
 pub mod app;
+pub mod assessment_contract;
 pub mod auth;
 pub mod background;
 pub mod booking_page_contract;
@@ -28,4 +29,5 @@ pub mod safe_cause;
 pub mod scheduling_contract;
 pub mod screening;
 pub mod screening_contract;
+pub mod spam_contract;
 pub mod talent_pool_contract;

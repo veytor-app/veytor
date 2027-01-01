@@ -382,6 +382,37 @@ async fn a_blocked_text_stores_nothing_and_a_warn_is_saved() {
 }
 
 #[tokio::test]
+async fn send_checks_both_packs_on_stored_text_and_returns_only_blocks() {
+    use ats_core::assessments::templates::{TemplateError, for_send};
+    use ats_core::country_packs::{CountryCode, Severity};
+
+    let org = Org::new("at-send-packs").await;
+    org.set_country("CA").await;
+    let stored = org
+        .created(questionnaire(
+            "Good appearance required.",
+            "Are you at least 18 years old?",
+        ))
+        .await;
+    let id = serde_json::from_value(stored["id"].clone()).unwrap();
+    let ca = CountryCode::parse("CA").unwrap();
+    let br = CountryCode::parse("BR").unwrap();
+    let mut tx = testing::tenant_tx(&org.app.pool, org.id).await;
+    assert!(for_send(&mut tx, org.unit, id, &[ca, ca]).await.is_ok());
+    for countries in [[ca, br], [br, ca]] {
+        let Err(TemplateError::Blocked(findings)) =
+            for_send(&mut tx, org.unit, id, &countries).await
+        else {
+            panic!("the Brazilian pack must block the stored title");
+        };
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].pointer, "/title");
+        assert!(findings[0].severity == Severity::Block);
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
 async fn both_writes_use_the_country_committed_while_they_wait_for_the_unit() {
     let org = Org::new("at-country").await;
     let stored = org.created(questionnaire("Screening", "Why?")).await;

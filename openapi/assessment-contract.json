@@ -1,0 +1,2848 @@
+{
+  "components": {
+    "schemas": {
+      "Answer": {
+        "description": "The wire format also serves as the stored answer. Avoid logging free text.",
+        "oneOf": [
+          {
+            "properties": {
+              "option_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "option_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "option_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              "revision": {
+                "format": "int64",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "option_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "revision": {
+                "format": "int64",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "text": {
+                "maxLength": 5000,
+                "type": "string"
+              }
+            },
+            "required": [
+              "revision",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "least": {
+                "type": "string"
+              },
+              "most": {
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "most",
+              "least"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Answers": {
+        "additionalProperties": {
+          "$ref": "#/components/schemas/Answer"
+        },
+        "description": "The stored JSON object uses question UUIDs or the instrument's opaque block IDs.",
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "AssessmentCancellation": {
+        "enum": [
+          "staff",
+          "candidate_erased",
+          "recipient_changed",
+          "staff_voided"
+        ],
+        "type": "string"
+      },
+      "AssessmentCandidate": {
+        "properties": {
+          "full_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "AssessmentDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AssessmentSubmission"
+          },
+          {
+            "properties": {
+              "questions": {
+                "items": {
+                  "$ref": "#/components/schemas/StaffItem"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "questions"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AssessmentKnockoutBody": {
+        "properties": {
+          "disqualifying_option_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "disqualifying_option_ids"
+        ],
+        "type": "object"
+      },
+      "AssessmentList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentSubmission"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AssessmentOptionBody": {
+        "properties": {
+          "correct": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "correct"
+        ],
+        "type": "object"
+      },
+      "AssessmentProgression": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/ProgressionOutcome"
+          },
+          "transition_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "transition_id"
+        ],
+        "type": "object"
+      },
+      "AssessmentQuestionBody": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "knockout": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentKnockoutBody"
+              }
+            ]
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentOptionBody"
+            },
+            "type": "array"
+          },
+          "points": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AssessmentQuestionTypeName"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "prompt",
+          "options",
+          "points",
+          "knockout"
+        ],
+        "type": "object"
+      },
+      "AssessmentQuestionTypeName": {
+        "description": "The schema of a question's `type`; the values are those of the core type.",
+        "enum": [
+          "single_choice",
+          "multiple_choice",
+          "free_text"
+        ],
+        "type": "string"
+      },
+      "AssessmentScore": {
+        "properties": {
+          "earned_points": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "percent_hundredths": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "total_points": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "earned_points",
+          "total_points",
+          "percent_hundredths"
+        ],
+        "type": "object"
+      },
+      "AssessmentSubmission": {
+        "properties": {
+          "advance_to_stage_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "cancel_reason": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentCancellation"
+              }
+            ]
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/AssessmentCandidate"
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disc": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DiscVectorBody"
+              }
+            ]
+          },
+          "disc_distance": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disc_incomplete": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "finalized_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "ideal_disc": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DiscVectorBody"
+              }
+            ]
+          },
+          "invitation_email": {
+            "type": "string"
+          },
+          "invited_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "invited_by": {},
+          "invited_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "knockout_flagged": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "link_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "passed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "passing_score": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "progression": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentProgression"
+              }
+            ]
+          },
+          "results_erased": {
+            "type": "boolean"
+          },
+          "results_voided": {
+            "type": "boolean"
+          },
+          "score": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentScore"
+              }
+            ]
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "template": {
+            "$ref": "#/components/schemas/AssessmentTemplate"
+          },
+          "time_limit_minutes": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "candidate",
+          "template",
+          "status",
+          "cancel_reason",
+          "invited_by",
+          "invited_at",
+          "expires_at",
+          "link_version",
+          "started_at",
+          "deadline_at",
+          "finalized_at",
+          "time_limit_minutes",
+          "invited_stage_id",
+          "passing_score",
+          "advance_to_stage_id",
+          "invitation_email",
+          "score",
+          "knockout_flagged",
+          "passed",
+          "results_erased",
+          "results_voided",
+          "progression",
+          "disc",
+          "disc_incomplete",
+          "ideal_disc",
+          "disc_distance"
+        ],
+        "type": "object"
+      },
+      "AssessmentTemplate": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "Check": {
+        "description": "One readiness check result. It never carries the failure's cause.",
+        "properties": {
+          "name": {
+            "description": "The dependency checked: `database`, `migrations`, or `storage` (when configured).",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckStatus"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CheckStatus": {
+        "enum": [
+          "pass",
+          "fail"
+        ],
+        "type": "string"
+      },
+      "DiscStatementBody": {
+        "properties": {
+          "dimension": {
+            "description": "`D`, `I`, `S`, or `C`.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dimension"
+        ],
+        "type": "object"
+      },
+      "DiscVectorBody": {
+        "description": "Four shares in hundredths of a percent that add up to 10,000.",
+        "properties": {
+          "c": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "d": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "i": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "s": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "d",
+          "i",
+          "s",
+          "c"
+        ],
+        "type": "object"
+      },
+      "FieldError": {
+        "description": "One invalid field in a `validation-failed` response.",
+        "properties": {
+          "code": {
+            "description": "A stable code the frontend translates, such as `tax_id.invalid_checksum`. Absent when the\nerror has none.",
+            "type": "string"
+          },
+          "end": {
+            "description": "UTF-16 code unit offset just past the refused part.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key_kind": {
+            "$ref": "#/components/schemas/TalentKeyKind",
+            "description": "The kind of identity key that the part reads as."
+          },
+          "message": {
+            "description": "`en-US`, safe to show to an end user. Never echoes the submitted value.",
+            "type": "string"
+          },
+          "pointer": {
+            "description": "JSON Pointer (RFC 6901) to the field in the request body. `\"\"` is the whole body.",
+            "type": "string"
+          },
+          "rule_id": {
+            "description": "The guardrail rule that the part breaks.",
+            "type": "string"
+          },
+          "start": {
+            "description": "UTF-16 code unit offset in the submitted text where the refused part starts. Absent, as\nare the members below, unless the error locates a part of a text. The text itself is\nnever returned.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pointer",
+          "message"
+        ],
+        "type": "object"
+      },
+      "KeyConflict": {
+        "description": "One key of a write that another candidate holds (ADR 0010 section 3).",
+        "properties": {
+          "candidate_id": {
+            "description": "The candidate that holds the key.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "`email`, `phone`, `tax_id` or `linkedin_url`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "candidate_id"
+        ],
+        "type": "object"
+      },
+      "ProblemDetails": {
+        "description": "An RFC 7807 Problem Details body: the body of every error response\n(`application/problem+json`).",
+        "properties": {
+          "checks": {
+            "description": "The readiness check results. Only on `not-ready`.",
+            "items": {
+              "$ref": "#/components/schemas/Check"
+            },
+            "type": "array"
+          },
+          "code": {
+            "description": "The cause, on a problem type that has more than one, such as `password-required`; on\n`webhook-url-rejected`, the URL rule.",
+            "type": "string"
+          },
+          "conflicts": {
+            "description": "The keys of the request that another candidate holds, each with that candidate, for the\nkeys the caller may see; empty when it may see none. Only on `candidate-key-held`.",
+            "items": {
+              "$ref": "#/components/schemas/KeyConflict"
+            },
+            "type": "array"
+          },
+          "detail": {
+            "description": "An `en-US` explanation that is safe to show to an end user.",
+            "type": "string"
+          },
+          "errors": {
+            "description": "The invalid fields. Only on `validation-failed`.",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "import_id": {
+            "description": "The batch of the unit that is committing. Only on `import-in-progress`.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "instance": {
+            "description": "The request path.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The HTTP status code.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short, fixed summary of the problem type.",
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "The request ID, also sent in the `x-request-id` response header.",
+            "type": "string"
+          },
+          "type": {
+            "description": "A stable URI that identifies the problem type, such as `urn:talvoro:problem:not-found`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "ProgressionOutcome": {
+        "description": "Staff view of automatic progression, including results withheld after a void.",
+        "enum": [
+          "advanced",
+          "incomplete",
+          "not_passed",
+          "knockout",
+          "stage_left",
+          "target_unavailable",
+          "job_not_open",
+          "held",
+          "erased",
+          "voided"
+        ],
+        "type": "string"
+      },
+      "ResendAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RunnerAssessment": {
+        "properties": {
+          "instructions": {
+            "type": "string"
+          },
+          "instrument": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "time_limit_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "instructions",
+          "time_limit_minutes",
+          "item_count",
+          "instrument"
+        ],
+        "type": "object"
+      },
+      "RunnerItem": {
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "$ref": "#/components/schemas/RunnerOption"
+                },
+                "type": "array"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "type": {
+                "$ref": "#/components/schemas/RunnerQuestionType"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "prompt",
+              "options"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "statements": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "statements"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "RunnerNotice": {
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "text"
+        ],
+        "type": "object"
+      },
+      "RunnerOption": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "RunnerQuestionType": {
+        "enum": [
+          "single_choice",
+          "multiple_choice",
+          "free_text"
+        ],
+        "type": "string"
+      },
+      "RunnerState": {
+        "properties": {
+          "answers": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Answers"
+              }
+            ]
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/RunnerAssessment"
+          },
+          "business_unit_name": {
+            "type": "string"
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunnerItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "notice": {
+            "$ref": "#/components/schemas/RunnerNotice"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          }
+        },
+        "required": [
+          "organization_name",
+          "business_unit_name",
+          "job_title",
+          "locale",
+          "status",
+          "assessment",
+          "notice",
+          "expires_at",
+          "started_at",
+          "deadline_at",
+          "server_now"
+        ],
+        "type": "object"
+      },
+      "SavedAnswer": {
+        "properties": {
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "saved_at",
+          "deadline_at",
+          "server_now",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "SendAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "advance_to_stage_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_in_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "passing_score": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "template_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "time_limit_minutes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "template_id"
+        ],
+        "type": "object"
+      },
+      "SendConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "submission_id": {
+                "description": "Present only for `assessment-already-sent`.",
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "SharedAssessment": {
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "StaffItem": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentQuestionBody"
+              },
+              {
+                "properties": {
+                  "answer": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Answer"
+                      }
+                    ]
+                  },
+                  "earned": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "answer",
+                  "earned"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "properties": {
+              "answer": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Answer"
+                  }
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "statements": {
+                "items": {
+                  "$ref": "#/components/schemas/DiscStatementBody"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "statements",
+              "answer"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StartAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "notice_sha256": {
+            "type": "string"
+          },
+          "notice_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "notice_version",
+          "notice_sha256"
+        ],
+        "type": "object"
+      },
+      "StartConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "notice": {
+                "$ref": "#/components/schemas/RunnerNotice",
+                "description": "The current notice for `notice-changed`."
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "Status": {
+        "enum": [
+          "invited",
+          "started",
+          "submitted",
+          "timed_out",
+          "cancelled",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "SubmitAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Answers"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SubmitStatus": {
+        "properties": {
+          "deadline_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          }
+        },
+        "required": [
+          "status",
+          "deadline_at",
+          "server_now"
+        ],
+        "type": "object"
+      },
+      "TalentKeyKind": {
+        "enum": [
+          "email",
+          "phone",
+          "tax_id",
+          "linkedin_url"
+        ],
+        "type": "string"
+      },
+      "VoidAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/VoidReason"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "VoidReason": {
+        "enum": [
+          "wrong_recipient",
+          "sent_in_error",
+          "other"
+        ],
+        "type": "string"
+      }
+    }
+  },
+  "info": {
+    "description": "",
+    "license": {
+      "identifier": "AGPL-3.0-only",
+      "name": "AGPL-3.0-only"
+    },
+    "title": "ats-api",
+    "version": "1.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/assessments/current": {
+      "get": {
+        "operationId": "getCurrentAssessment",
+        "parameters": [
+          {
+            "description": "Assessment token from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerState"
+                }
+              }
+            },
+            "description": "Assessment read successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/assessments/current/answers/{item_id}": {
+      "put": {
+        "operationId": "saveAssessmentAnswer",
+        "parameters": [
+          {
+            "description": "Assessment token from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAnswer"
+                }
+              }
+            },
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/assessments/current/start": {
+      "post": {
+        "operationId": "startAssessment",
+        "parameters": [
+          {
+            "description": "Assessment token from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAssessment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerState"
+                }
+              }
+            },
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartConflict"
+                }
+              }
+            },
+            "description": "notice-changed or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/assessments/current/submit": {
+      "post": {
+        "operationId": "submitAssessment",
+        "parameters": [
+          {
+            "description": "Assessment token from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitAssessment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerState"
+                }
+              }
+            },
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-not-started, assessment-time-over or assessment-finalized.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/assessments/current/submit-status": {
+      "get": {
+        "operationId": "getAssessmentSubmitStatus",
+        "parameters": [
+          {
+            "description": "Assessment token from the link.",
+            "in": "header",
+            "name": "Authorization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitStatus"
+                }
+              }
+            },
+            "description": "Assessment read successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments": {
+      "get": {
+        "operationId": "listApplicationAssessments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentList"
+                }
+              }
+            },
+            "description": "Assessment read successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      },
+      "post": {
+        "operationId": "sendAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendAssessment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSubmission"
+                }
+              }
+            },
+            "description": "Assessment operation successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendConflict"
+                }
+              }
+            },
+            "description": "assessment-already-sent, application-held or template-archived."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}": {
+      "get": {
+        "operationId": "getAssessmentSubmission",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentDetail"
+                }
+              }
+            },
+            "description": "Assessment read successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel": {
+      "post": {
+        "operationId": "cancelAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSubmission"
+                }
+              }
+            },
+            "description": "Assessment operation successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-finalized."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend": {
+      "post": {
+        "operationId": "resendAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendAssessment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSubmission"
+                }
+              }
+            },
+            "description": "Assessment operation successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-finalized."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share": {
+      "post": {
+        "operationId": "shareAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedAssessment"
+                }
+              }
+            },
+            "description": "Assessment operation successful.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-finalized."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "private, no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void": {
+      "post": {
+        "operationId": "voidAssessment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidAssessment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentSubmission"
+                }
+              }
+            },
+            "description": "Assessment operation successful."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Authentication required."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Resource not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "assessment-not-final or assessment-finalized."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid assessment input."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "service-unavailable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds before retry.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "assessments"
+        ],
+        "x-contract-only": true
+      }
+    }
+  }
+}

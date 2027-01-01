@@ -138,6 +138,21 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
                     &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("reviewSpamCluster"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/SpamClusterReviewConflict");
+                    let conflict = &doc["components"]["schemas"]["SpamClusterReviewConflict"];
+                    let fields = &conflict["allOf"][1]["properties"];
+                    assert_eq!(fields["revision"]["type"], "integer");
+                    assert_eq!(
+                        fields["items"]["items"]["$ref"],
+                        "#/components/schemas/StalePipelineApplication"
+                    );
+                    assert_eq!(
+                        fields["offers"]["items"]["$ref"],
+                        "#/components/schemas/LiveOfferApplication"
+                    );
+                    &conflict["allOf"][0]["$ref"]
+                }
                 (Some("createOffer"), "409") => {
                     assert_eq!(schema, "#/components/schemas/OfferProblem");
                     &doc["components"]["schemas"]["OfferProblem"]["allOf"][0]["$ref"]
@@ -399,6 +414,32 @@ fn request_schema<'a>(doc: &'a Value, operation: &'a Value) -> &'a Value {
         doc,
         &operation["requestBody"]["content"]["application/json"]["schema"],
     )
+}
+
+#[test]
+fn both_evaluation_schemas_allow_only_the_recipient_warning_for_hidden_transcriptions() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    for name in ["ExportEvaluation", "PortalAiEvaluation"] {
+        let variants = schemas[name]["oneOf"]
+            .as_array()
+            .expect("visible and hidden rows");
+        assert_eq!(variants.len(), 2);
+        let hidden = variants
+            .iter()
+            .map(|variant| resolve_schema(&doc, variant))
+            .find(|schema| schema["properties"].get("recipient_unverified").is_some())
+            .expect("recipient warning");
+        assert_eq!(
+            hidden["required"],
+            serde_json::json!(["id", "feature", "occurred_at", "recipient_unverified"])
+        );
+        assert_eq!(hidden["properties"].as_object().unwrap().len(), 4);
+        assert_eq!(
+            hidden["properties"]["recipient_unverified"]["enum"],
+            serde_json::json!([true])
+        );
+    }
 }
 
 #[test]

@@ -133,6 +133,8 @@ pub enum AuditAction {
     ScreeningCancelled,
     /// Staff confirmed the historical recipient of a session was the candidate (spec §6.2).
     ScreeningRecipientConfirmed,
+    /// Staff played a screening answer (spec §7.5).
+    ScreeningAudioAccessed,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -252,6 +254,7 @@ pub enum AuditAction {
     WebhookDeliveryRedelivered,
     ImportFinished,
     ImportConfirmed,
+    SpamClusterReviewed,
     SpamClusterDetected,
 }
 
@@ -259,6 +262,7 @@ impl AuditAction {
     pub const ALL: &'static [Self] = &[
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
+        Self::ScreeningAudioAccessed,
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -408,6 +412,7 @@ impl AuditAction {
         Self::WebhookDeliveryRedelivered,
         Self::ImportFinished,
         Self::ImportConfirmed,
+        Self::SpamClusterReviewed,
         Self::SpamClusterDetected,
     ];
 
@@ -485,6 +490,7 @@ impl AuditAction {
             Self::MessagingMessageSent => "messaging.message_sent",
             Self::ScreeningCancelled => "screening.cancelled",
             Self::ScreeningRecipientConfirmed => "screening.recipient_confirmed",
+            Self::ScreeningAudioAccessed => "screening.audio_accessed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -565,6 +571,7 @@ impl AuditAction {
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
             Self::ImportFinished => "import.finished",
             Self::ImportConfirmed => "import.confirmed",
+            Self::SpamClusterReviewed => "spam_cluster.reviewed",
             Self::SpamClusterDetected => "spam_cluster.detected",
         }
     }
@@ -1016,6 +1023,9 @@ pub enum AuditEvent {
         session_id: Uuid,
         candidate_id: CandidateId,
         confirmed_by: Uuid,
+    },
+    ScreeningAudioAccessed {
+        message_id: Uuid,
     },
     /// A contact correction withdrew a grant made in a session (spec §6.2).
     ScreeningConsentWithdrawn {
@@ -1710,6 +1720,15 @@ pub enum AuditEvent {
     ImportConfirmed {
         version: i32,
     },
+    /// A person reviewed a suspected spam cluster (analytics and spam spec §8.6): counts and
+    /// IDs only.
+    SpamClusterReviewed {
+        cluster_id: crate::ids::SpamClusterId,
+        decision: crate::spam::model::ReviewDecision,
+        rejected_count: i32,
+        kept_count: i32,
+        bulk_move_ids: Vec<Uuid>,
+    },
     /// The detector made or grew a suspected spam cluster: its totals and reasons only, no
     /// member.
     SpamClusterDetected {
@@ -1769,6 +1788,7 @@ impl AuditEvent {
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
+            Self::SpamClusterReviewed { .. } => AuditAction::SpamClusterReviewed,
             Self::SpamClusterDetected { .. } => AuditAction::SpamClusterDetected,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
@@ -1850,6 +1870,7 @@ impl AuditEvent {
             Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
             Self::ScreeningCancelled { .. } => AuditAction::ScreeningCancelled,
             Self::ScreeningRecipientConfirmed { .. } => AuditAction::ScreeningRecipientConfirmed,
+            Self::ScreeningAudioAccessed { .. } => AuditAction::ScreeningAudioAccessed,
             Self::ScreeningConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
@@ -1971,6 +1992,19 @@ impl AuditEvent {
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
             Self::ImportFinished { status } => json!({ "status": status }),
             Self::ImportConfirmed { version } => json!({ "confirmation_version": version }),
+            Self::SpamClusterReviewed {
+                cluster_id,
+                decision,
+                rejected_count,
+                kept_count,
+                bulk_move_ids,
+            } => json!({
+                "cluster_id": cluster_id.as_uuid(),
+                "decision": decision,
+                "rejected_count": rejected_count,
+                "kept_count": kept_count,
+                "bulk_move_ids": bulk_move_ids,
+            }),
             Self::SpamClusterDetected {
                 members,
                 candidates,
@@ -2024,6 +2058,7 @@ impl AuditEvent {
                 "end_reason": end_reason,
             }),
             Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
+            Self::ScreeningAudioAccessed { message_id } => json!({ "message_id": message_id }),
             Self::ScreeningRecipientConfirmed {
                 session_id,
                 candidate_id,

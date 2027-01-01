@@ -59,6 +59,7 @@ pub mod screening_page;
 pub mod screening_questions;
 pub mod screening_sessions;
 pub mod screening_webhooks;
+pub mod spam_clusters;
 pub mod sso;
 pub mod ssr_careers;
 mod ssr_discovery;

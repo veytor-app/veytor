@@ -710,10 +710,11 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 42);
+    assert_eq!(permissions.len(), 43);
     for (id, roles) in [
         ("interviews.read", json!(["recruiter", "hiring_manager"])),
         ("interviews.manage", json!(["recruiter"])),
+        ("spam.review", json!(["recruiter"])),
     ] {
         let permission = permissions.iter().find(|p| p["id"] == id).unwrap();
         assert_eq!(

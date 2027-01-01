@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 130] = [
+pub const SWITCH_STEPS: [(&str, &str); 131] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -193,6 +193,7 @@ pub const SWITCH_STEPS: [(&str, &str); 130] = [
     ("post", COPILOT),
     ("put", SPEAKERS),
     ("delete", RECORDED_INTERVIEW),
+    ("post", REVIEW_SPAM),
     (
         "post",
         "/v1/business-units/{business_unit_id}/scheduling-links/{link_id}/resend",
@@ -703,6 +704,7 @@ struct Caller {
     link_token: Option<String>,
     scheduling_link: Option<String>,
     recorded_interview: Option<String>,
+    spam_cluster: Option<String>,
     portal_token: Option<String>,
     notice: Option<(u64, String)>,
     request: Option<String>,
@@ -1103,6 +1105,7 @@ impl Caller {
                 &self.recorded_interview,
                 "recorded interview",
             ),
+            ("{cluster_id}", &self.spam_cluster, "spam cluster"),
             ("{account_id}", &self.account, "messaging account"),
             ("{session_id}", &self.screening_session, "screening session"),
             ("{invitation_id}", &self.invitation, "invitation"),
@@ -1248,6 +1251,7 @@ async fn run_switch_pass(
             link_token: None,
             scheduling_link: None,
             recorded_interview: None,
+            spam_cluster: None,
             portal_token: None,
             notice: None,
             request: None,
@@ -1326,6 +1330,7 @@ const SPEAKERS: &str =
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers";
 const RECORDED_INTERVIEW: &str =
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}";
+const REVIEW_SPAM: &str = "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review";
 
 async fn connect_calendar(pool: &PgPool, tenant: &Tenant, user: UserId) {
     ats_core::testing::system_execute(
@@ -1371,6 +1376,19 @@ async fn switch(
             200,
         ),
         ("delete", RECORDED_INTERVIEW) => (Auth::Staff, None, 204),
+        ("post", REVIEW_SPAM) => {
+            let application = Caller::id(&caller.application, "application")
+                .parse()
+                .unwrap();
+            let cluster = common::insert_spam_cluster(&app.pool, own.id, &[application]).await;
+            caller.created.insert(cluster.to_string());
+            caller.spam_cluster = Some(cluster.to_string());
+            (
+                Auth::Staff,
+                Some(json!({"decision":"dismiss", "revision":1, "reject":[]})),
+                200,
+            )
+        }
         ("post", SCHEDULING_LINKS) => (
             Auth::Staff,
             Some(json!({
@@ -2178,6 +2196,12 @@ async fn switch(
             let id = Caller::id(&caller.recorded_interview, "recorded interview");
             may_be_gone = true;
             stored = Some(("interviews", "id", id));
+        }
+        ("post", REVIEW_SPAM) => {
+            let id = Caller::id(&caller.spam_cluster, "spam cluster");
+            assert_eq!(json["cluster"]["id"], id, "{what}");
+            assert_eq!(json["cluster"]["status"], "dismissed", "{what}");
+            stored = Some(("spam_cluster_reviews", "cluster_id", id));
         }
         ("post", SCHEDULING_LINKS) => {
             let id = json["id"].as_str().expect("a link ID").to_owned();

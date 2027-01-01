@@ -189,10 +189,29 @@ impl S3Client {
         headers: &[(&'static str, String)],
         body: Vec<u8>,
     ) -> Result<S3Response, StorageError> {
-        let response = self.request(method, key, query, headers, body).await?;
+        self.send_bounded(method, key, query, headers, body, u64::MAX)
+            .await
+    }
+
+    async fn send_bounded(
+        &self,
+        method: Method,
+        key: Option<&str>,
+        query: &[(&str, &str)],
+        headers: &[(&'static str, String)],
+        body: Vec<u8>,
+        limit: u64,
+    ) -> Result<S3Response, StorageError> {
+        let mut response = self.request(method, key, query, headers, body).await?;
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(unreachable)?.to_vec();
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(unreachable)? {
+            if (body.len() as u64).saturating_add(chunk.len() as u64) > limit {
+                return Err(StorageError::TooLarge { limit });
+            }
+            body.extend_from_slice(&chunk);
+        }
         Ok(S3Response {
             status,
             headers,
@@ -530,10 +549,18 @@ impl ObjectStore for S3ObjectStore {
     }
 
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        self.get_bounded(key, u64::MAX)
+    }
+
+    fn get_bounded<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        limit: u64,
+    ) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
         Box::pin(async move {
             let response = self
                 .client
-                .send(Method::GET, Some(key.as_str()), &[], &[], Vec::new())
+                .send_bounded(Method::GET, Some(key.as_str()), &[], &[], Vec::new(), limit)
                 .await?;
             match response.status {
                 StatusCode::OK => {

@@ -673,6 +673,7 @@ pub fn screening_config() -> ats_api::screening::ScreeningConfig {
     use base64::Engine as _;
     let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     ats_api::screening::ScreeningConfig {
+        upload: Default::default(),
         page_key: ats_core::messaging::tokens::PageTokenKey::from_lookup(&|_| Some(key.clone()))
             .unwrap()
             .unwrap(),
@@ -998,4 +999,56 @@ pub async fn assert_pipeline_events(
             json!({"job_id":job,"stage_ids":stages,"application_ids":applications})
         );
     }
+}
+
+/// An open suspected spam cluster holding `applications`, joined in the given order, as the
+/// detector would have written it.
+pub async fn insert_spam_cluster(
+    pool: &PgPool,
+    org: ats_core::ids::OrganizationId,
+    applications: &[uuid::Uuid],
+) -> uuid::Uuid {
+    let cluster = uuid::Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO spam_clusters (id, organization_id, business_unit_id, status, is_open,
+            reasons, revision, member_count, candidate_count, job_count,
+            first_member_at, last_member_at, created_at, updated_at)
+         SELECT $1, organization_id, business_unit_id, 'open', true,
+            ARRAY['near_duplicate_resume'], 1, count(*), count(DISTINCT candidate_id),
+            count(DISTINCT job_id), $4::text::timestamptz, $4::text::timestamptz,
+            $4::text::timestamptz, $4::text::timestamptz
+         FROM applications WHERE organization_id = $2 AND id = ANY($3)
+         GROUP BY organization_id, business_unit_id",
+    )
+    .bind(cluster)
+    .bind(org.as_uuid())
+    .bind(applications)
+    .bind(start_time().to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO spam_cluster_members (cluster_id, organization_id, business_unit_id,
+            application_id, candidate_id, job_id, cluster_open, reasons, similarity, added_at)
+         SELECT $1, a.organization_id, a.business_unit_id, a.id, a.candidate_id, a.job_id, true,
+            ARRAY['near_duplicate_resume'], 63,
+            $4::text::timestamptz + listed.position * interval '1 second'
+         FROM unnest($3::uuid[]) WITH ORDINALITY AS listed(id, position)
+         JOIN applications a ON a.organization_id = $2 AND a.id = listed.id",
+    )
+    .bind(cluster)
+    .bind(org.as_uuid())
+    .bind(applications)
+    .bind(start_time().to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    cluster
 }

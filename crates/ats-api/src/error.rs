@@ -218,9 +218,15 @@ pub enum ApiError {
         detail: &'static str,
         current: Option<Option<ats_core::ids::CareerSiteRevisionId>>,
     },
+    /// A review of a cluster whose members changed since the reviewer read it (spec §4).
+    #[error("spam cluster changed")]
+    SpamClusterChanged { revision: i32 },
+    #[error("spam cluster already reviewed")]
+    SpamClusterReviewed,
     #[error("bulk stage conflict")]
     BulkStageConflict {
         items: Vec<crate::pipeline_contract::StalePipelineApplication>,
+        offers: Option<Vec<crate::pipeline_contract::LiveOfferApplication>>,
     },
     /// A scheduling link token that does not work, whatever the reason (interview scheduling
     /// spec §7.5).
@@ -319,6 +325,8 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    #[error("screening audio download capacity exhausted")]
+    ScreeningAudioBusy,
     /// A save of the LLM configuration replaces a state its caller has not seen.
     #[error("the LLM configuration changed since the caller read it")]
     LlmCredentialsChanged,
@@ -542,11 +550,14 @@ impl ApiError {
             Self::AddPlanChanged { .. } => &ADD_PLAN_CHANGED,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
+            Self::SpamClusterChanged { .. } => &SPAM_CLUSTER_CHANGED,
+            Self::SpamClusterReviewed => &SPAM_CLUSTER_REVIEWED,
             Self::CandidateAnonymized => &CANDIDATE_ANONYMIZED,
             Self::ConsentRequired { .. } => &CONSENT_REQUIRED,
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::ScreeningAudioBusy => &SCREENING_AUDIO_BUSY,
             Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
             Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
@@ -959,6 +970,10 @@ kinds! {
         "What adding this person would do has changed. Check the plan and confirm again.";
     STAGE_CONFLICT: "stage-conflict", CONFLICT, "Stage Conflict",
         "One or more applications changed stages. Refresh before moving them.";
+    SPAM_CLUSTER_CHANGED: "spam-cluster-changed", CONFLICT, "Spam Cluster Changed",
+        "Members joined or left this group since you read it. Load it again and decide.";
+    SPAM_CLUSTER_REVIEWED: "spam-cluster-reviewed", CONFLICT, "Spam Cluster Reviewed",
+        "This group was already reviewed.";
     CAREER_SITE_CONFLICT: "career-site-conflict", CONFLICT, "Career Site Conflict",
         "The request conflicts with the current state of the career site.";
     CONSENT_REQUIRED: "consent-required", CONFLICT, "Consent Required",
@@ -977,6 +992,8 @@ kinds! {
         "No messaging channel can reach this candidate now. See channels for the reason of each.";
     SCREENING_SESSION_ACTIVE: "screening-session-active", CONFLICT, "Screening Session Active",
         "This application already has an open screening session.";
+    SCREENING_AUDIO_BUSY: "screening-audio-busy", SERVICE_UNAVAILABLE, "Screening Audio Busy",
+        "Download capacity is in use. Retry the download.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
     LLM_CREDENTIALS_CHANGED: "llm-credentials-changed", CONFLICT, "LLM Credentials Changed",
@@ -1196,6 +1213,14 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 offers: Some(items.clone()),
             })
         }
+        ApiError::SpamClusterChanged { revision } => {
+            serde_json::to_vec(&crate::spam_contract::SpamClusterReviewConflict {
+                problem: body,
+                revision: Some(*revision),
+                items: None,
+                offers: None,
+            })
+        }
         ApiError::StageConflict {
             current_stage,
             revision,
@@ -1205,11 +1230,11 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
             revision: Some(*revision),
             offer_id: None,
         }),
-        ApiError::BulkStageConflict { items } => {
+        ApiError::BulkStageConflict { items, offers } => {
             serde_json::to_vec(&crate::pipeline_contract::BulkPipelineMoveConflict {
                 problem: body,
                 items: Some(items.clone()),
-                offers: None,
+                offers: offers.clone(),
             })
         }
         ApiError::CareerSiteConflict { current, .. } => {

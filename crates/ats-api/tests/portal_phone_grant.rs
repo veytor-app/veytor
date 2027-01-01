@@ -649,6 +649,389 @@ async fn staff_release_a_waiting_erasure_only_with_a_current_statement() {
     assert_eq!(erased.json()["request_id"].as_str().unwrap(), request);
 }
 
+impl Fixture {
+    async fn checked_request(&self, filed_by_phone: bool, phone_checked: bool) -> uuid::Uuid {
+        let (candidate, revision) = self.find("Ana").await;
+        let mut statement = json!({"identity_checked": true});
+        if phone_checked {
+            statement["phone_checked"] = json!(true);
+            statement["phone_revision"] = json!(revision);
+        }
+        let id = if filed_by_phone {
+            let cookie = self.verify().await.portal_cookie();
+            let filed = self.file(&cookie, "export").await;
+            assert_eq!(filed.status, 201, "{}", filed.text);
+            let id = filed.json()["id"].as_str().unwrap().to_owned();
+            let released = self
+                .staff(
+                    "POST",
+                    &format!("/privacy-requests/{id}/identity-check"),
+                    Some(statement),
+                )
+                .await;
+            assert_eq!(released.status, 200, "{}", released.text);
+            id
+        } else {
+            statement["kind"] = json!("export");
+            statement["received_via"] = json!("letter");
+            statement["received_on"] = json!(self.today());
+            let recorded = self
+                .staff(
+                    "POST",
+                    &format!("/candidates/{candidate}/privacy-requests"),
+                    Some(statement),
+                )
+                .await;
+            assert_eq!(recorded.status, 201, "{}", recorded.text);
+            recorded.json()["id"].as_str().unwrap().to_owned()
+        };
+        id.parse().unwrap()
+    }
+
+    async fn finish_export(&self, request: uuid::Uuid) -> Value {
+        let (candidate, _) = self.find("Ana").await;
+        let result = self
+            .staff(
+                "POST",
+                &format!("/candidates/{candidate}/export"),
+                Some(json!({"privacy_request_id": request})),
+            )
+            .await;
+        assert_eq!(result.status, 200, "{}", result.text);
+        self.request_row(request).await
+    }
+
+    async fn request_row(&self, request: uuid::Uuid) -> Value {
+        testing::snapshot(&self.app.pool, "privacy_requests")
+            .await
+            .into_iter()
+            .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+            .find(|row| row["id"] == json!(request))
+            .unwrap()
+    }
+
+    async fn eligible(&self, request: uuid::Uuid, at: impl Into<Option<jiff::Timestamp>>) -> bool {
+        let (candidate, _) = self.find("Ana").await;
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let eligible = ats_core::privacy::export::handover_eligible(
+            &mut tx,
+            self.org.unit,
+            ats_core::ids::CandidateId::from_uuid(candidate.parse().unwrap()),
+            request,
+            at.into(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        eligible
+    }
+
+    async fn correct(&self, change: Value) {
+        let (candidate, _) = self.find("Ana").await;
+        let response = self
+            .staff("PATCH", &format!("/candidates/{candidate}"), Some(change))
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+    }
+}
+
+fn assert_no_proof(row: &Value) {
+    assert_eq!(row["status"], "completed");
+    assert!(row["proof_kind"].is_null());
+    assert!(row["proof_key_digest"].is_null());
+    assert!(row["proof_phone_revision"].is_null());
+}
+
+#[tokio::test]
+async fn each_staff_handover_requires_its_own_phone_check() {
+    for filed_by_phone in [true, false] {
+        let f = fixture().await;
+        f.candidate(f.org.unit, "Ana").await;
+        let (_, revision) = f.find("Ana").await;
+        let checked = f.checked_request(filed_by_phone, true).await;
+        let first = f.finish_export(checked).await;
+        let unchecked = f.checked_request(filed_by_phone, false).await;
+        let second = f.finish_export(unchecked).await;
+        assert_ne!(checked, unchecked);
+        assert_eq!(second["identity_confirmed_via"], "staff_check");
+        assert!(second["identity_checked_phone_revision"].is_null());
+        assert_no_proof(&second);
+        assert_eq!(first["status"], "completed");
+        assert_eq!(first["identity_confirmed_via"], "staff_check");
+        assert_eq!(first["identity_checked_by"], json!(f.org.owner));
+        assert_eq!(first["identity_checked_phone_revision"], revision);
+        assert_eq!(first["proof_kind"], "identity_check");
+        assert_eq!(first["proof_phone_revision"], revision);
+        assert!(first["proof_key_digest"].is_null());
+        assert_eq!(f.request_row(checked).await, first);
+        let now = f.app.clock.now();
+        assert!(f.eligible(checked, now).await);
+        assert!(!f.eligible(unchecked, now).await);
+        assert!(!f.eligible(uuid::Uuid::new_v4(), now).await);
+        f.app.clock.advance(std::time::Duration::from_secs(1));
+        assert_eq!(f.finish_export(checked).await, first);
+        assert_eq!(f.finish_export(unchecked).await, second);
+    }
+}
+
+#[tokio::test]
+async fn staff_handover_survives_only_an_email_change() {
+    for filed_by_phone in [true, false] {
+        for phone in [json!("+14155550111"), Value::Null] {
+            let f = fixture().await;
+            f.candidate(f.org.unit, "Ana").await;
+            let checked = f.checked_request(filed_by_phone, true).await;
+            let first = f.finish_export(checked).await;
+            let stale = f.checked_request(filed_by_phone, true).await;
+            f.correct(json!({"email": "ana@example.org"})).await;
+            assert_eq!(f.request_row(checked).await, first);
+            assert!(f.eligible(checked, f.app.clock.now()).await);
+            f.correct(json!({"phone": phone})).await;
+            assert_no_proof(&f.request_row(checked).await);
+            assert!(!f.eligible(checked, f.app.clock.now()).await);
+            let completed = f.finish_export(stale).await;
+            assert_no_proof(&completed);
+            assert_eq!(
+                completed["identity_checked_phone_revision"],
+                first["proof_phone_revision"]
+            );
+            f.correct(json!({"phone": PHONE})).await;
+            assert_no_proof(&f.finish_export(checked).await);
+            assert_eq!(
+                f.request_row(checked).await["completed_at"],
+                first["completed_at"]
+            );
+            assert!(!f.eligible(stale, f.app.clock.now()).await);
+        }
+    }
+}
+
+#[tokio::test]
+async fn staff_handover_expires_at_seven_days_even_when_the_sweep_skips_a_lock() {
+    use ats_core::privacy::{erasure::Erasure, sweep};
+    use jiff::SignedDuration;
+
+    for filed_by_phone in [true, false] {
+        let f = fixture().await;
+        f.candidate(f.org.unit, "Ana").await;
+        let first = f.checked_request(filed_by_phone, true).await;
+        let row = f.finish_export(first).await;
+        let second = f.checked_request(filed_by_phone, true).await;
+        f.finish_export(second).await;
+        let pool = &f.app.pool;
+        let other = org(&f.app, "other-handover").await;
+        let created = create_candidate(
+            &f.app,
+            &other.owner_token,
+            other.unit,
+            json!({"full_name":"Bea", "phone": "+14155550122"}),
+        )
+        .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let other_id = created.json()["id"].as_str().unwrap().to_owned();
+        let recorded = common::call(
+            &f.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{other_id}/privacy-requests",
+                other.unit
+            ),
+            &other.owner_token,
+            Some(json!({"kind":"export", "received_via":"letter",
+                "received_on":f.today(), "identity_checked":true, "phone_checked":true,
+                "phone_revision":created.json()["phone_revision"]})),
+        )
+        .await;
+        assert_eq!(recorded.status, 201, "{}", recorded.text);
+        let other_request = recorded.json()["id"].as_str().unwrap().parse().unwrap();
+        let exported = common::call(
+            &f.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{other_id}/export",
+                other.unit
+            ),
+            &other.owner_token,
+            Some(json!({"privacy_request_id":other_request})),
+        )
+        .await;
+        assert_eq!(exported.status, 200, "{}", exported.text);
+        assert!(!f.eligible(other_request, f.app.clock.now()).await);
+        f.app.background.idle().await;
+        let erasure = Erasure::new(pool.clone(), testing::digest_keys());
+        let completed: jiff::Timestamp = row["completed_at"].as_str().unwrap().parse().unwrap();
+        let due = completed + SignedDuration::from_hours(168);
+        let before = due - SignedDuration::from_micros(1);
+        assert!(f.eligible(first, before).await);
+        assert!(!f.eligible(first, due).await);
+        assert!(
+            !sweep::organizations_due(pool, before)
+                .await
+                .unwrap()
+                .contains(&f.org.id)
+        );
+        sweep::sweep_organization(&erasure, f.org.id, before)
+            .await
+            .unwrap();
+        assert_eq!(f.request_row(first).await, row);
+        let mut locked = testing::tenant_tx(pool, f.org.id).await;
+        ats_core::repo::privacy_requests::find_for_update(&mut locked, f.org.unit, first)
+            .await
+            .unwrap()
+            .unwrap();
+        let organizations = sweep::organizations_due(pool, due).await.unwrap();
+        assert!(organizations.contains(&f.org.id));
+        assert!(organizations.contains(&other.id));
+        sweep::sweep_organization(&erasure, f.org.id, due)
+            .await
+            .unwrap();
+        assert_eq!(f.request_row(first).await, row);
+        assert_no_proof(&f.request_row(second).await);
+        assert_eq!(
+            f.request_row(other_request).await["proof_kind"],
+            "identity_check"
+        );
+        locked.commit().await.unwrap();
+        sweep::sweep_organization(&erasure, f.org.id, due)
+            .await
+            .unwrap();
+        assert_no_proof(&f.request_row(first).await);
+        assert!(
+            !sweep::organizations_due(pool, due)
+                .await
+                .unwrap()
+                .contains(&f.org.id)
+        );
+    }
+}
+
+#[tokio::test]
+async fn staff_handover_proof_requires_the_completed_exports_own_check() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let request = f.checked_request(false, true).await;
+    for change in [
+        "proof_kind = 'identity_check', proof_phone_revision = identity_checked_phone_revision",
+        "proof_kind = 'email', proof_key_digest = decode(repeat('ab', 32), 'hex')",
+    ] {
+        assert_invalid_proof(&f, request, change).await;
+    }
+    f.finish_export(request).await;
+    for change in [
+        "identity_checked_by = NULL, identity_confirmed_via = NULL, identity_checked_phone_revision = NULL",
+        "identity_confirmed_via = 'email_link'",
+        "identity_checked_phone_revision = NULL",
+        "proof_phone_revision = NULL",
+        "proof_phone_revision = identity_checked_phone_revision + 1",
+        "proof_key_digest = decode(repeat('ab', 32), 'hex')",
+        "proof_kind = NULL",
+        "kind = 'dispute', completeness = NULL",
+    ] {
+        assert_invalid_proof(&f, request, change).await;
+    }
+}
+
+async fn assert_invalid_proof(f: &Fixture, request: uuid::Uuid, change: &str) {
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    let error = testing::try_execute(
+        &mut tx,
+        &format!("UPDATE privacy_requests SET {change} WHERE organization_id = $1 AND id = $2"),
+        f.org.id.as_uuid(),
+        request,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.starts_with("23514") && error.contains("privacy_requests_proof_pair"),
+        "{change}: {error}"
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn staff_handover_refuses_a_scheduled_erasure_before_the_sweep() {
+    let f = fixture().await;
+    let created = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({"full_name":"Ana", "phone":PHONE, "country_code":"US"}),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let request = f.checked_request(false, true).await;
+    let row = f.finish_export(request).await;
+    assert!(f.eligible(request, f.app.clock.now()).await);
+    let (candidate, _) = f.find("Ana").await;
+    let scheduled = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({"confirm":true})),
+        )
+        .await;
+    assert_eq!(scheduled.status, 200, "{}", scheduled.text);
+    assert_eq!(scheduled.json()["status"], "scheduled");
+    assert_eq!(f.request_row(request).await, row);
+    assert!(!f.eligible(request, f.app.clock.now()).await);
+}
+
+#[tokio::test]
+async fn staff_handover_refuses_another_candidate_and_erasure() {
+    let f = fixture().await;
+    f.candidate(f.org.unit, "Ana").await;
+    let request = f.checked_request(true, true).await;
+    f.finish_export(request).await;
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    testing::try_execute(
+        &mut tx,
+        "UPDATE privacy_requests SET completed_at = clock_timestamp()
+         WHERE organization_id = $1 AND id = $2",
+        f.org.id.as_uuid(),
+        request,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(f.eligible(request, None).await);
+    let bea = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({"full_name":"Bea","phone":"+14155550111"}),
+    )
+    .await;
+    assert_eq!(bea.status, 201, "{}", bea.text);
+    let bea =
+        ats_core::ids::CandidateId::from_uuid(bea.json()["id"].as_str().unwrap().parse().unwrap());
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    assert!(
+        !ats_core::privacy::export::handover_eligible(&mut tx, f.org.unit, bea, request, None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let (candidate, _) = f.find("Ana").await;
+    let erased = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({"confirm":true})),
+        )
+        .await;
+    assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_eq!(erased.json()["status"], "completed");
+    assert_no_proof(&f.request_row(request).await);
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    let ana = ats_core::ids::CandidateId::from_uuid(candidate.parse().unwrap());
+    assert!(
+        !ats_core::privacy::export::handover_eligible(&mut tx, f.org.unit, ana, request, None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
     let f = fixture().await;

@@ -545,6 +545,41 @@ fn pipeline_plans(
             None,
             UnitPermission::ApplicationsManage,
         ),
+        // The list names no other ID: only the foreign unit is a foreign request.
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/spam-clusters"),
+                None,
+            )];
+            let permissions = Permissions::for_user(caller.role, &caller.memberships);
+            if permissions.has_in(unit, UnitPermission::SpamReview) {
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/spam-clusters"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}") => (
+            "GET",
+            format!("/spam-clusters/{}", uuid::Uuid::nil()),
+            None,
+            UnitPermission::SpamReview,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review") => (
+            "POST",
+            format!("/spam-clusters/{}/review", uuid::Uuid::nil()),
+            Some(json!({"decision": "dismiss", "revision": 1, "reject": []})),
+            UnitPermission::SpamReview,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary") => (
+            "GET",
+            format!("/jobs/{job}/spam-summary"),
+            None,
+            UnitPermission::ApplicationsManage,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             "POST",
             format!("/jobs/{job}/referral-links"),
@@ -2574,6 +2609,10 @@ fn plans(
             "get" | "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
         )
+        | (
+            "get",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+        )
         | ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}")
         | (
             "post",
@@ -2708,7 +2747,8 @@ fn screening_plans(
             "{application_id}",
             &target.pipeline.application_id.to_string(),
         )
-        .replace("{session_id}", &target.screening_session.to_string());
+        .replace("{session_id}", &target.screening_session.to_string())
+        .replace("{message_id}", &target.screening_message.to_string());
     let under = |unit: &str| path.replace("{business_unit_id}", unit);
     let mut plans: Vec<Plan> = foreign_ids(target)
         .into_iter()
