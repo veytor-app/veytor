@@ -29,6 +29,10 @@ pub(crate) struct ExportedSessionRow {
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct ExportedMessageRow {
+    pub id: Uuid,
+    pub media_seconds: Option<i64>,
+    pub media_bytes: Option<i32>,
+    pub media_sha256: Option<Vec<u8>>,
     pub transcript: Option<String>,
     pub session_id: Uuid,
     pub direction: String,
@@ -99,7 +103,10 @@ pub(crate) async fn export_messages(
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<Vec<ExportedMessageRow>, DbError> {
-    const MESSAGES: &str = "SELECT m.session_id, m.direction, m.role, m.turn, m.content_kind,
+    const MESSAGES: &str = "SELECT m.id, m.session_id, m.direction, m.role, m.turn, m.content_kind,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_seconds END AS media_seconds,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_bytes END AS media_bytes,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_sha256 END AS media_sha256,
     m.body, m.template, m.transcript,
     (extract(epoch FROM coalesce(m.received_at, m.created_at)) * 1000000)::bigint AS at_micros
 FROM messaging_messages m
@@ -170,6 +177,14 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
         now,
     )
     .await?;
+    const EXPORTS: &str = "DELETE FROM screening_audio_exports
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    sqlx::query(&tenant_sql(EXPORTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
     for statement in [SESSIONS, MESSAGES] {
         sqlx::query(&tenant_sql(statement))
             .bind(tx.organization_id().as_uuid())

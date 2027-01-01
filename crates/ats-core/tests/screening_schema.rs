@@ -184,6 +184,7 @@ async fn sessions_and_messages_keep_their_invariants_and_their_tenant() {
         "messaging_sessions",
         "messaging_messages",
         "messaging_suppressions",
+        "screening_audio_exports",
     ] {
         let forced: bool = sqlx::query_scalar(
             "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = $1::regclass",
