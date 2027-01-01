@@ -158,3 +158,30 @@ pub struct InterviewAlreadyOpen<'a> {
     #[schema(value_type = String, format = "uuid")]
     pub interview_id: Uuid,
 }
+
+/// A duplicate names the existing interview. Other conflicts carry ordinary Problem Details.
+pub struct InvitationConflict;
+
+impl utoipa::PartialSchema for InvitationConflict {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::{Ref, schema::AnyOfBuilder};
+        AnyOfBuilder::new()
+            .item(Ref::from_schema_name("InterviewAlreadyOpen"))
+            .item(Ref::from_schema_name("ProblemDetails"))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for InvitationConflict {
+    fn schemas(
+        schemas: &mut Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) {
+        schemas.push((
+            "InterviewAlreadyOpen".to_owned(),
+            <InterviewAlreadyOpen<'_> as utoipa::PartialSchema>::schema(),
+        ));
+    }
+}

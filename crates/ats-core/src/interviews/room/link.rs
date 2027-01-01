@@ -76,15 +76,10 @@ impl RoomLink {
     }
 }
 
-pub async fn authenticate(
-    pool: &PgPool,
-    key: &RoomKey,
-    authorization: &str,
-) -> Result<RoomLink, Error> {
-    let token = authorization
-        .strip_prefix("Interview ")
-        .filter(|t| t.len() == 70)
-        .ok_or(Error::InvalidToken)?;
+pub async fn authenticate(pool: &PgPool, key: &RoomKey, token: &str) -> Result<RoomLink, Error> {
+    if token.len() != 70 {
+        return Err(Error::InvalidToken);
+    }
     let bytes = URL_SAFE_NO_PAD
         .decode(token)
         .map_err(|_| Error::InvalidToken)?;
@@ -144,7 +139,7 @@ async fn take(
 pub async fn admit(
     pool: &PgPool,
     key: &RoomKey,
-    authorization: &str,
+    token: &str,
     ip: IpAddr,
     now: Timestamp,
 ) -> Result<RoomLink, Error> {
@@ -157,7 +152,7 @@ pub async fn admit(
         120,
     )
     .await?;
-    let link = authenticate(pool, key, authorization).await?;
+    let link = authenticate(pool, key, token).await?;
     take(
         pool,
         now,

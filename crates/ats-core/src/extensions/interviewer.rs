@@ -189,8 +189,8 @@ pub enum StaffResult {
     Attempts(AttemptHistory),
 }
 
-/// The provider checks the link before using any room data. The authorization
-/// value is never logged or stored.
+/// The provider checks the link before using any room data. The router removes the Interview
+/// scheme once. The bare token is never logged or stored.
 pub enum RoomOperation {
     Open,
     Consent(ConsentInput),

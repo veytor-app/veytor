@@ -1,5 +1,5 @@
+use super::revoke::Change;
 use super::*;
-use super::{revoke::Change, staff::Mail};
 use crate::{
     country_packs::{CountryPackRegistry, NoticeKind, NoticeLocale},
     extensions::interviewer::{
@@ -134,12 +134,32 @@ impl LockedRoom {
 }
 
 impl RoomLink {
-    pub async fn opt_out(&self, pool: &PgPool) -> Result<Mail, Error> {
+    pub async fn opt_out(&self, pool: &PgPool) -> Result<(), Error> {
         let mut room = self.lock_with(pool, None, true).await?;
         room.change(Change::OptOut, Actor::Candidate(self.candidate))
             .await?;
-        let mail = room.mail(true).await?;
-        room.commit().await?;
-        Ok(mail)
+        let input = OptOutNotice {
+            organization_id: self.org.as_uuid(),
+            business_unit_id: self.unit.as_uuid(),
+            interview_id: self.interview.as_uuid(),
+        };
+        crate::talent::queue::enqueue(
+            room.tx.conn(),
+            OPT_OUT_NOTICE_JOB,
+            &input,
+            std::time::Duration::ZERO,
+        )
+        .await?;
+        room.commit().await
     }
+}
+
+/// The final room worker retries this ID-only task independently of candidate access.
+pub const OPT_OUT_NOTICE_JOB: &str = "interviews.opt_out_notice";
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct OptOutNotice {
+    pub organization_id: Uuid,
+    pub business_unit_id: Uuid,
+    pub interview_id: Uuid,
 }
