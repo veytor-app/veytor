@@ -2856,6 +2856,13 @@
             },
             "type": "array"
           },
+          "spam_clusters": {
+            "description": "The candidate's own entries in suspected spam clusters.",
+            "items": {
+              "$ref": "#/components/schemas/ExportSpamEntry"
+            },
+            "type": "array"
+          },
           "status": {
             "description": "`complete`, or `partial` when `omitted` or `offers_status` says that something was left out.",
             "type": "string"
@@ -2893,6 +2900,7 @@
           "application_submissions",
           "import_rows",
           "interviews",
+          "spam_clusters",
           "status",
           "omitted"
         ],
@@ -4258,6 +4266,25 @@
             "type": "object"
           }
         ]
+      },
+      "ClusterReason": {
+        "description": "Why an application is in a cluster. The order is the order stored.",
+        "enum": [
+          "near_duplicate_resume",
+          "network_burst",
+          "application_burst",
+          "matches_confirmed_spam"
+        ],
+        "type": "string"
+      },
+      "ClusterStatus": {
+        "enum": [
+          "open",
+          "confirmed_spam",
+          "dismissed",
+          "merged"
+        ],
+        "type": "string"
       },
       "CodeChannelLanes": {
         "description": "The four lanes of the day.",
@@ -7983,6 +8010,46 @@
           "template",
           "at",
           "sender_unverified"
+        ],
+        "type": "object"
+      },
+      "ExportSpamEntry": {
+        "description": "One of the candidate's applications in a suspected spam cluster.",
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberOutcome",
+                "description": "What the review decided about the application. Null before a review."
+              }
+            ]
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterReason"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClusterStatus"
+          }
+        },
+        "required": [
+          "job_title",
+          "status",
+          "reasons",
+          "outcome",
+          "added_at"
         ],
         "type": "object"
       },
@@ -12313,6 +12380,14 @@
           "members"
         ],
         "type": "object"
+      },
+      "MemberOutcome": {
+        "description": "What the review decided about a member.",
+        "enum": [
+          "rejected",
+          "kept"
+        ],
+        "type": "string"
       },
       "MembershipBody": {
         "additionalProperties": false,

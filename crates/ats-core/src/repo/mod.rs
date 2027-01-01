@@ -56,6 +56,7 @@ pub mod reports;
 pub mod scheduling;
 pub mod screening_question_sets;
 pub mod sessions;
+pub mod spam_clusters;
 pub mod sso;
 pub mod stage_automation_runs;
 pub mod users;

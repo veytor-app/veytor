@@ -254,6 +254,7 @@ pub enum AuditAction {
     WebhookDeliveryRedelivered,
     ImportFinished,
     ImportConfirmed,
+    SpamClusterDetected,
 }
 
 impl AuditAction {
@@ -411,6 +412,7 @@ impl AuditAction {
         Self::WebhookDeliveryRedelivered,
         Self::ImportFinished,
         Self::ImportConfirmed,
+        Self::SpamClusterDetected,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -569,6 +571,7 @@ impl AuditAction {
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
             Self::ImportFinished => "import.finished",
             Self::ImportConfirmed => "import.confirmed",
+            Self::SpamClusterDetected => "spam_cluster.detected",
         }
     }
 
@@ -678,6 +681,8 @@ pub enum Subject {
     User(UserId),
     /// A batch of the migration importer.
     Import(crate::ids::ImportBatchId),
+    /// A suspected spam cluster.
+    SpamCluster(crate::ids::SpamClusterId),
     /// An assessment template (assessments spec §7.2).
     AssessmentTemplate(crate::ids::AssessmentTemplateId),
 }
@@ -693,6 +698,7 @@ impl Subject {
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
             Self::Import(_) => "import",
+            Self::SpamCluster(_) => "spam_cluster",
             Self::AssessmentTemplate(_) => "assessment_template",
         }
     }
@@ -707,6 +713,7 @@ impl Subject {
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
             Self::Import(id) => id.as_uuid(),
+            Self::SpamCluster(id) => id.as_uuid(),
             Self::AssessmentTemplate(id) => id.as_uuid(),
         }
     }
@@ -1734,6 +1741,14 @@ pub enum AuditEvent {
     ImportConfirmed {
         version: i32,
     },
+    /// The detector made or grew a suspected spam cluster: its totals and reasons only, no
+    /// member.
+    SpamClusterDetected {
+        members: i32,
+        candidates: i32,
+        jobs: i32,
+        reasons: Vec<String>,
+    },
 }
 
 impl AuditEvent {
@@ -1779,6 +1794,7 @@ impl AuditEvent {
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
+            Self::SpamClusterDetected { .. } => AuditAction::SpamClusterDetected,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobValidThroughChanged { .. } => AuditAction::JobValidThroughChanged,
@@ -1988,6 +2004,17 @@ impl AuditEvent {
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
             Self::ImportFinished { status } => json!({ "status": status }),
             Self::ImportConfirmed { version } => json!({ "confirmation_version": version }),
+            Self::SpamClusterDetected {
+                members,
+                candidates,
+                jobs,
+                reasons,
+            } => json!({
+                "members": members,
+                "candidates": candidates,
+                "jobs": jobs,
+                "reasons": reasons,
+            }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,

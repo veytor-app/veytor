@@ -89,6 +89,8 @@ pub struct CandidateExport {
     pub import_rows: Vec<ExportImportRow>,
     /// The scheduling links sent to the candidate, with their interviews.
     pub interviews: Vec<ExportInterviewLink>,
+    /// The candidate's own entries in suspected spam clusters.
+    pub spam_clusters: Vec<ExportSpamEntry>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
@@ -120,6 +122,19 @@ pub struct ExportProspect {
     pub status: ProspectStatus,
     #[schema(format = "date-time")]
     pub created_at: String,
+}
+
+/// One of the candidate's applications in a suspected spam cluster.
+#[derive(ToSchema)]
+pub struct ExportSpamEntry {
+    pub job_title: String,
+    pub status: ats_core::spam::model::ClusterStatus,
+    pub reasons: Vec<ats_core::spam::model::ClusterReason>,
+    /// What the review decided about the application. Null before a review.
+    #[schema(required = true)]
+    pub outcome: Option<ats_core::spam::model::MemberOutcome>,
+    #[schema(format = "date-time")]
+    pub added_at: String,
 }
 
 /// One row of an import that has not yet deleted its file content.

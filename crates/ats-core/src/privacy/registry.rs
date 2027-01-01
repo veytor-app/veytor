@@ -146,6 +146,9 @@ pub const PROVIDERS: &[&dyn CandidateDataProvider] = &[
     &crate::scheduling::booking::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::imports::privacy::PROVIDER,
+    // Before the applications its rows refer to, and before the submissions whose addresses
+    // its export reads and the documents its fingerprints go with.
+    &crate::spam::privacy::PROVIDER,
     // Before the applications its rows refer to.
     &crate::fast_apply::privacy::PROVIDER,
     &Outreach,

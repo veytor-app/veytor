@@ -197,7 +197,7 @@ export async function setJobValidThrough(
  * Marks the job and the unit's lists to be read again. Not awaited: the save's error shows at once,
  * and the job page shows a marked job only after a new read of it.
  */
-function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string): void {
+export function invalidateJob(queryClient: QueryClient, businessUnitId: string, jobId: string): void {
   void Promise.all([
     queryClient.invalidateQueries({ queryKey: jobQueryOptions(businessUnitId, jobId).queryKey }),
     queryClient.invalidateQueries({ queryKey: [...JOBS_QUERY_KEY, businessUnitId, "list"] }),
