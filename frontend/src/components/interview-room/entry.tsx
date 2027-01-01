@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 
 import { I18nextProvider, useTranslation } from "react-i18next";
 
@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { type ApiClient, isApiError } from "@/lib/api-client";
 import { useContentLanguage } from "@/lib/content-language";
 import { createAttemptScope, type InterviewRoom, interviewRoomApi } from "@/lib/interview-room";
-import { useLinkToken } from "@/lib/link-token";
+import { readLinkToken } from "@/lib/link-token";
 
 export type AttemptSlot = Omit<ReturnType<typeof createAttemptScope>, "stop"> & {
   room: InterviewRoom;
@@ -36,14 +36,31 @@ export type AttemptSlot = Omit<ReturnType<typeof createAttemptScope>, "stop"> & 
 };
 
 export function InterviewRoomEntry({ attempt }: { attempt?: (slot: AttemptSlot) => ReactNode }) {
-  const token = useLinkToken("/interview-room/open");
-  const hash = useRouterState({ select: (state) => state.location.hash });
+  const navigate = useNavigate();
+  const [token, setToken] = useState<string | null>();
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      void navigate({ to: "/interview-room/open", replace: true, resetScroll: false });
+      const value = readLinkToken(hash);
+      setToken(value && /^[A-Za-z0-9_-]+$/.test(value) ? value : null);
+    } else {
+      setToken((current) => current ?? null);
+    }
+    // A second invitation in the same tab needs a new room, query and capture scope.
+    const replace = () => {
+      if (window.location.hash) window.location.reload();
+    };
+    window.addEventListener("hashchange", replace);
+    return () => window.removeEventListener("hashchange", replace);
+  }, [navigate]);
   const id = useId();
   const api = useMemo(() => interviewRoomApi(token ?? ""), [token]);
   const query = useQuery({
     queryKey: ["interview-room", id],
     queryFn: ({ signal }) => api.load(signal),
-    enabled: Boolean(token && !hash && typeof window !== "undefined" && !window.location.hash),
+    enabled: Boolean(token),
     gcTime: 0,
     retry: false,
     networkMode: "always",
@@ -58,7 +75,7 @@ export function InterviewRoomEntry({ attempt }: { attempt?: (slot: AttemptSlot) 
   const refresh = () => void query.refetch();
 
   let content: ReactNode;
-  if (!token || (isApiError(query.error) && query.error.status === 401)) {
+  if (token === null || (isApiError(query.error) && query.error.status === 401)) {
     content = <p data-testid="interview-room-invalid">{t("interviewRoom.invalid")}</p>;
   } else if (query.isError) {
     content =
@@ -73,7 +90,7 @@ export function InterviewRoomEntry({ attempt }: { attempt?: (slot: AttemptSlot) 
           onRetry={refresh}
         />
       );
-  } else if (hash || query.isFetching || !query.data) {
+  } else if (query.isFetching || !query.data) {
     content = <QueryLoading testId="interview-room-loading" label={t("interviewRoom.loading")} />;
   } else {
     const room = query.data;

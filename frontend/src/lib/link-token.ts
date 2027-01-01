@@ -8,11 +8,10 @@
  *   token is not left in history, in the router's location, or in a `redirect` built from it;
  * - sends it to the API in a request body (`POST /v1/invitations/lookup`, `/accept`,
  *   `/auth/password-reset/confirm`, `/v1/portal/sessions`,
- *   `/v1/portal/application-confirmations`), never in a query string or a log line. Four pages
- *   send it in a header: `/offer/open` (offers spec §7.6) in `Authorization: Offer <token>`,
+ *   `/v1/portal/application-confirmations`), never in a query string or a log line. Three pages
+ *   send it in a header: `/offer/open` (offers spec §7.6) in `Authorization: Offer <token>`, and
  *   `/screening/open` (screening spec §7.13) in `Authorization: Screening <token>`, and
- *   `/schedule/open` (interview scheduling spec §7.5) in `Authorization: Scheduling <token>`, and
- *   `/interview-room/open` (interviews spec §7.6) in `Authorization: Interview <token>`.
+ *   `/schedule/open` (interview scheduling spec §7.5) in `Authorization: Scheduling <token>`.
  */
 import { useEffect, useState } from "react";
 
@@ -39,7 +38,6 @@ export type LinkTokenPath =
   | "/auth/accept-invitation"
   | "/auth/reset-password"
   | "/offer/open"
-  | "/interview-room/open"
   | "/schedule/open"
   | "/screening/open"
   | "/privacy/$organizationSlug/open"
@@ -69,11 +67,7 @@ export function useLinkToken(path: LinkTokenPath): string | null {
     const onHashChange = () => {
       const { hash } = window.location;
       // A candidate's page must also hear of a broken link: it replaces what the page shows.
-      const candidatePage =
-        path === "/offer/open" ||
-        path === "/schedule/open" ||
-        path === "/screening/open" ||
-        path === "/interview-room/open";
+      const candidatePage = path === "/offer/open" || path === "/schedule/open" || path === "/screening/open";
       if (read(hash) || (candidatePage && isEmptyLinkToken(hash))) {
         window.location.reload();
       }
