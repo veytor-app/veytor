@@ -550,7 +550,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     );
     assert_eq!(testing::snapshot(&pool, "audit_logs").await, audit);
     let row: serde_json::Value = serde_json::from_str(
-        &erased
+        erased
             .iter()
             .find(|row| row.contains(&pending.to_string()))
             .unwrap(),
