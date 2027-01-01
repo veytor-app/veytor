@@ -418,7 +418,15 @@ fn room_disclosure_is_published_in_every_pack_and_locale() {
                 .unwrap();
             assert_eq!(disclosure.version, 1);
             assert!(disclosure.text.contains("AI") || disclosure.text.contains("IA"));
-            assert_eq!(disclosure.sha256_hex().len(), 64);
+            let expected = match locale {
+                NoticeLocale::EnUs => {
+                    "6bcead2fae558fdc0dd5815412e6ff6e5736712306a7a16eac789600dd08f932"
+                }
+                NoticeLocale::PtBr => {
+                    "f6e27ba374096c27f8f315eeb91baab12079824729bbb0f7e730dbd2a5366bc4"
+                }
+            };
+            assert_eq!(disclosure.sha256_hex(), expected);
         }
     }
 }

@@ -69,7 +69,14 @@ impl Interviewer {
         }
     }
 
-    fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
+    /// Count the request once, before the first transaction. A provider result
+    /// reuses this identity and takes a new lock instead of counting twice.
+    pub async fn admit(&self, authorization: &str, ip: IpAddr) -> Result<RoomLink, Error> {
+        let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
+        room::admit(&self.pool, key, authorization, ip, self.clock.now()).await
+    }
+
+    pub fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
         if self
             .license
             .status(org, self.clock.now())
@@ -170,9 +177,7 @@ impl AiInterviewer for Interviewer {
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
         Box::pin(async move {
-            let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
-            let link =
-                room::admit(&self.pool, key, authorization, client_ip, self.clock.now()).await?;
+            let link = self.admit(authorization, client_ip).await?;
             let org = link.organization_id();
             match operation {
                 RoomOperation::Open => {
