@@ -25,10 +25,65 @@ function readServerHead(): PageHead {
 /** A path without its trailing slash, so `/careers/acme/` and `/careers/acme` are one page. */
 export const pagePath = (pathname: string) => pathname.replace(/(?<=.)\/$/, "");
 
-const served =
-  typeof document !== "undefined" && document.getElementById(SERVER_PAGE_ID)
-    ? { path: pagePath(window.location.pathname), head: readServerHead() }
-    : undefined;
+// Keep the original anchor connected through native click activation. A roles response can arrive
+// between pointerdown and pointerup, even before React has finished hydrating the document.
+function trackLinkPress(page: HTMLElement) {
+  const listeners = new AbortController();
+  const options = { capture: true, signal: listeners.signal };
+  let pointer: number | undefined;
+  let pending = false;
+
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!event.isPrimary) return;
+      // A new gesture also ends a touch that produced no click, such as a long press.
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (event.button === 0 && link && page.contains(link)) pointer = event.pointerId;
+      else finish();
+    },
+    options,
+  );
+
+  function finish() {
+    if (pointer === undefined) return;
+    pointer = undefined;
+    // Let the native click's default action run before removing the link.
+    if (pending) requestAnimationFrame(() => takeOverServerPage());
+  }
+  // Touch browsers can send the compatibility click after the next frame. Wait for the click
+  // itself. A mouse release outside the link may never produce one.
+  window.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerId === pointer && event.pointerType !== "touch") finish();
+    },
+    options,
+  );
+  window.addEventListener("click", finish, options);
+  window.addEventListener("contextmenu", finish, options);
+  window.addEventListener(
+    "pointercancel",
+    (event) => {
+      if (event.pointerId === pointer) finish();
+    },
+    options,
+  );
+  window.addEventListener("blur", finish, { signal: listeners.signal });
+
+  return {
+    defer() {
+      pending = pointer !== undefined;
+      return pending;
+    },
+    stop: () => listeners.abort(),
+  };
+}
+
+const serverElement = typeof document !== "undefined" ? document.getElementById(SERVER_PAGE_ID) : null;
+const press = serverElement && trackLinkPress(serverElement);
+
+const served = serverElement ? { path: pagePath(window.location.pathname), head: readServerHead() } : undefined;
 
 /** The path the server rendered a page for, if it did. */
 export const servedPath = served?.path;
@@ -58,9 +113,16 @@ export function setPageHead(pathname: string, head: PageHead | undefined): boole
  * the same frame. The scroll position stays, and focus inside the server's page moves to the same
  * link of the app's page, or to its main region.
  */
-export function takeOverServerPage(): void {
+export function takeOverServerPage(leaving = false): void {
   const serverPage = document.getElementById(SERVER_PAGE_ID);
   if (!serverPage) return;
+  if (!leaving && press?.defer()) {
+    // The app has committed its job data. Keep the pressed link, but retire the server's
+    // JobPosting before paint even if the job has since expired.
+    serverPage.querySelector('script[type="application/ld+json"]')?.remove();
+    return;
+  }
+  press?.stop();
   const focused = document.activeElement;
   const hadFocus = serverPage.contains(focused);
   const href = hadFocus && focused instanceof HTMLAnchorElement ? focused.href : undefined;

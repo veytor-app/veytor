@@ -1908,7 +1908,48 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   ]
 < }
 
-## 37. 403: a member reads a unit they no longer have a role in
+## 37. the owner reads the default outreach cap
+
+> GET /v1/organization
+> cookie: session
+< 200 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "id": "<id-1>",
+<   "name": "Acme Recruiting",
+<   "outreach_daily_cap": 40,
+<   "slug": "acme"
+< }
+
+## 38. the owner changes only the outreach cap
+
+> PATCH /v1/organization
+> cookie: session
+> {
+>   "outreach_daily_cap": 200
+> }
+< 200 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "id": "<id-1>",
+<   "name": "Acme Recruiting",
+<   "outreach_daily_cap": 200,
+<   "slug": "acme"
+< }
+
+## 39. the member reads the organization without the outreach cap
+
+> GET /v1/organization
+> cookie: session
+< 200 application/json
+< {
+<   "created_at": "<timestamp>",
+<   "id": "<id-1>",
+<   "name": "Acme Recruiting",
+<   "slug": "acme"
+< }
+
+## 40. 403: a member reads a unit they no longer have a role in
 
 > GET /v1/business-units/<id-9>/members
 > cookie: session
@@ -1922,7 +1963,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 38. 403: a member reads a unit they never had a role in
+## 41. 403: a member reads a unit they never had a role in
 
 > GET /v1/business-units/<id-6>/members
 > cookie: session
@@ -1936,7 +1977,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 39. 403: an interviewer lists the external-client unit's candidates
+## 42. 403: an interviewer lists the external-client unit's candidates
 
 > GET /v1/business-units/<id-8>/candidates
 > cookie: session
@@ -1950,7 +1991,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 40. 403: a member updates a candidate of a unit they no longer have a role in
+## 43. 403: a member updates a candidate of a unit they no longer have a role in
 
 > PATCH /v1/business-units/<id-9>/candidates/<id-12>
 > cookie: session
@@ -1967,7 +2008,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 41. 403: a member changes the organization
+## 44. 403: a member changes the organization
 
 > PATCH /v1/organization
 > cookie: session
@@ -1984,7 +2025,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 42. 403: a member invites someone
+## 45. 403: a member invites someone
 
 > POST /v1/invitations
 > cookie: session
@@ -2003,7 +2044,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 43. sign-in as the other organization's owner
+## 46. sign-in as the other organization's owner
 
 > POST /v1/auth/sessions
 > {
@@ -2090,7 +2131,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   }
 < }
 
-## 44. the other organization's business units
+## 47. the other organization's business units
 
 > GET /v1/business-units
 > cookie: session
@@ -2118,7 +2159,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   ]
 < }
 
-## 45. 404: a unit of another organization
+## 48. 404: a unit of another organization
 
 > GET /v1/business-units/<id-27>
 > cookie: session
@@ -2132,7 +2173,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 46. 404: the member directory of another organization's unit
+## 49. 404: the member directory of another organization's unit
 
 > GET /v1/business-units/<id-27>/members
 > cookie: session
@@ -2146,7 +2187,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 47. 404: the candidates of another organization's unit
+## 50. 404: the candidates of another organization's unit
 
 > GET /v1/business-units/<id-27>/candidates
 > cookie: session
@@ -2160,7 +2201,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 48. 404: a candidate of another organization
+## 51. 404: a candidate of another organization
 
 > GET /v1/business-units/<id-27>/candidates/<id-12>
 > cookie: session
@@ -2174,7 +2215,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 49. 404: a user of another organization
+## 52. 404: a user of another organization
 
 > PATCH /v1/users/<id-11>
 > cookie: session
@@ -2191,7 +2232,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:not-found"
 < }
 
-## 50. sign out
+## 53. sign out
 
 > DELETE /v1/auth/sessions/current
 > cookie: session
@@ -2199,7 +2240,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 < set-cookie: __Host-veytor_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < set-cookie: __Host-talvoro_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 51. the ended session is refused
+## 54. the ended session is refused
 
 > GET /v1/me
 > cookie: session
@@ -2213,7 +2254,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:unauthenticated"
 < }
 
-## 52. the owner creates a job for screening
+## 55. the owner creates a job for screening
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -2289,7 +2330,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "workplace_type": "onsite"
 < }
 
-## 53. the owner saves the job's screening questions
+## 56. the owner saves the job's screening questions
 
 > PUT /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
 > cookie: session
@@ -2331,7 +2372,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "updated_at": "<timestamp>"
 < }
 
-## 54. the owner reads the job's screening questions
+## 57. the owner reads the job's screening questions
 
 > GET /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
 > cookie: session
@@ -2361,7 +2402,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "updated_at": "<timestamp>"
 < }
 
-## 55. a screening question about pregnancy is refused
+## 58. a screening question about pregnancy is refused
 
 > PUT /v1/business-units/<id-9>/jobs/<id-35>/screening-questions
 > cookie: session
@@ -2394,7 +2435,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 56. the owner lists the messaging accounts
+## 59. the owner lists the messaging accounts
 
 > GET /v1/messaging/accounts
 > cookie: session
@@ -2403,7 +2444,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "items": []
 < }
 
-## 57. the owner creates a candidate for the privacy portal
+## 60. the owner creates a candidate for the privacy portal
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -2462,7 +2503,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <   "tax_id": null
 < }
 
-## 58. the candidate asks for a privacy portal link
+## 61. the candidate asks for a privacy portal link
 
 > POST /v1/portal/links
 > {
@@ -2472,7 +2513,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 < 202 -
 email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recruiting"
 
-## 59. the candidate signs in to the privacy portal
+## 62. the candidate signs in to the privacy portal
 
 > POST /v1/portal/sessions
 > {
@@ -2554,7 +2595,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "signed_in_with": "email_link"
 < }
 
-## 60. the candidate reads the privacy portal
+## 63. the candidate reads the privacy portal
 
 > GET /v1/portal/me
 > cookie: portal
@@ -2632,7 +2673,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "signed_in_with": "email_link"
 < }
 
-## 61. the candidate requests a human review
+## 64. the candidate requests a human review
 
 > POST /v1/portal/requests
 > cookie: portal
@@ -2663,7 +2704,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "open"
 < }
 
-## 62. the owner resolves the review
+## 65. the owner resolves the review
 
 > POST /v1/business-units/<id-9>/privacy-requests/<id-43>/resolve
 > cookie: session
@@ -2693,7 +2734,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "completed"
 < }
 
-## 63. the candidate reads the review response
+## 66. the candidate reads the review response
 
 > GET /v1/portal/requests/<id-43>
 > cookie: portal
@@ -2720,7 +2761,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "completed"
 < }
 
-## 64. the owner reads the completed review in the register
+## 67. the owner reads the completed review in the register
 
 > GET /v1/privacy-requests?kind=human_review&status=completed
 > cookie: session
@@ -2750,7 +2791,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 65. an export without the displayed session reference is refused
+## 68. an export without the displayed session reference is refused
 
 > GET /v1/portal/export
 > cookie: portal
@@ -2770,7 +2811,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 66. an export from a different portal session is refused
+## 69. an export from a different portal session is refused
 
 > GET /v1/portal/export
 > cookie: portal
@@ -2785,7 +2826,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:portal-session-changed"
 < }
 
-## 67. the candidate downloads their export
+## 70. the candidate downloads their export
 
 > GET /v1/portal/export
 > cookie: portal
@@ -2850,6 +2891,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "submissions": []
 <   },
 <   "screenings": [],
+<   "spam_clusters": [],
 <   "status": "complete",
 <   "talent_pool": {
 <     "desired_contract_types": [],
@@ -2860,7 +2902,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "version": 1
 < }
 
-## 68. the owner generates an export for the candidate
+## 71. the owner generates an export for the candidate
 
 > POST /v1/business-units/<id-9>/candidates/<id-41>/export
 > cookie: session
@@ -2952,6 +2994,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "submissions": []
 <   },
 <   "screenings": [],
+<   "spam_clusters": [],
 <   "status": "complete",
 <   "talent_pool": {
 <     "desired_contract_types": [],
@@ -2962,7 +3005,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "version": 1
 < }
 
-## 69. the candidate grants consent to AI scoring
+## 72. the candidate grants consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
@@ -2996,7 +3039,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "active"
 < }
 
-## 70. the candidate withdraws consent to AI scoring
+## 73. the candidate withdraws consent to AI scoring
 
 > PUT /v1/portal/consents/ai_scoring
 > cookie: portal
@@ -3030,7 +3073,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "withdrawn"
 < }
 
-## 71. the owner corrects the candidate's email address
+## 74. the owner corrects the candidate's email address
 
 > PATCH /v1/business-units/<id-9>/candidates/<id-41>
 > cookie: session
@@ -3087,7 +3130,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "tax_id": null
 < }
 
-## 72. the ended portal session is refused
+## 75. the ended portal session is refused
 
 > GET /v1/portal/me
 > cookie: portal
@@ -3101,7 +3144,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:unauthenticated"
 < }
 
-## 73. the ended portal link is refused
+## 76. the ended portal link is refused
 
 > POST /v1/portal/sessions
 > {
@@ -3117,7 +3160,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:invalid-token"
 < }
 
-## 74. the candidate signs out of the privacy portal
+## 77. the candidate signs out of the privacy portal
 
 > DELETE /v1/portal/sessions/current
 > cookie: portal
@@ -3127,7 +3170,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < set-cookie: __Host-veytor_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 < set-cookie: __Host-talvoro_confirmation=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0
 
-## 75. the owner erases the candidate
+## 78. the owner erases the candidate
 
 > POST /v1/business-units/<id-9>/candidates/<id-41>/erasure
 > cookie: session
@@ -3142,7 +3185,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "scheduled"
 < }
 
-## 76. erasing the candidate again returns the same receipt
+## 79. erasing the candidate again returns the same receipt
 
 > POST /v1/business-units/<id-9>/candidates/<id-41>/erasure
 > cookie: session
@@ -3157,7 +3200,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "status": "scheduled"
 < }
 
-## 77. create an API key
+## 80. create an API key
 
 > POST /v1/api-keys
 > cookie: session
@@ -3188,7 +3231,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "key": "<api-key>"
 < }
 
-## 78. create an organization-wide API key
+## 81. create an organization-wide API key
 
 > POST /v1/api-keys
 > cookie: session
@@ -3218,7 +3261,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "key": "<api-key>"
 < }
 
-## 79. GET /v1/me with the organization-wide API key
+## 82. GET /v1/me with the organization-wide API key
 
 > GET /v1/me
 > authorization: Bearer <api-key>
@@ -3346,7 +3389,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "user": null
 < }
 
-## 80. the organization-wide key creates a business unit without Origin
+## 83. the organization-wide key creates a business unit without Origin
 
 > POST /v1/business-units
 > authorization: Bearer <api-key>
@@ -3375,7 +3418,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "website_url": null
 < }
 
-## 81. GET /v1/edition without a session
+## 84. GET /v1/edition without a session
 
 > GET /v1/edition
 < 200 application/json
@@ -3383,7 +3426,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "edition": "<edition>"
 < }
 
-## 82. create a job draft
+## 85. create a job draft
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -3471,7 +3514,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 83. read the job draft
+## 86. read the job draft
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>
 > cookie: session
@@ -3543,7 +3586,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 84. submit the job for approval
+## 87. submit the job for approval
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/submit
 > cookie: session
@@ -3622,7 +3665,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 85. the owner approves the job
+## 88. the owner approves the job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/approve
 > cookie: session
@@ -3697,7 +3740,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "workplace_type": "onsite"
 < }
 
-## 86. the owner creates a referral link to the open job
+## 89. the owner creates a referral link to the open job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/referral-links
 > cookie: session
@@ -3709,7 +3752,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "url": "https://ats.veytor.test/careers/acme/jobs/<id-56>?ref=<referral-code>"
 < }
 
-## 87. the same request answers with the same link
+## 90. the same request answers with the same link
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/referral-links
 > cookie: session
@@ -3721,7 +3764,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "url": "https://ats.veytor.test/careers/acme/jobs/<id-56>?ref=<referral-code>"
 < }
 
-## 88. the owner lists their referral links
+## 91. the owner lists their referral links
 
 > GET /v1/business-units/<id-9>/referral-links
 > cookie: session
@@ -3742,7 +3785,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "next_cursor": null
 < }
 
-## 89. the owner creates an interviewer pool
+## 92. the owner creates an interviewer pool
 
 > POST /v1/business-units/<id-9>/interviewer-pools
 > cookie: session
@@ -3777,7 +3820,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "updated_at": "<timestamp>"
 < }
 
-## 90. list the job's default pipeline stages
+## 93. list the job's default pipeline stages
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/stages
 > cookie: session
@@ -3865,7 +3908,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 91. configure the screening stage email
+## 94. configure the screening stage email
 
 > PATCH /v1/business-units/<id-9>/jobs/<id-56>/stages/<id-63>
 > cookie: session
@@ -3900,7 +3943,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "updated_at": "<timestamp>"
 < }
 
-## 92. the owner adds a candidate to the open job
+## 95. the owner adds a candidate to the open job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/applications
 > cookie: session
@@ -3956,7 +3999,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "unconfirmed": false
 < }
 
-## 93. the owner saves screening questions on the open job
+## 96. the owner saves screening questions on the open job
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/screening-questions
 > cookie: session
@@ -3998,7 +4041,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "updated_at": "<timestamp>"
 < }
 
-## 94. the owner lists the screening channels of the application
+## 97. the owner lists the screening channels of the application
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/screening/channels
 > cookie: session
@@ -4018,7 +4061,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   ]
 < }
 
-## 95. a screening start without an available channel is refused
+## 98. a screening start without an available channel is refused
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/screening-sessions
 > cookie: session
@@ -4045,7 +4088,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "type": "urn:talvoro:problem:messaging-channel-unavailable"
 < }
 
-## 96. the owner lists the application's screening sessions
+## 99. the owner lists the application's screening sessions
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/screening-sessions
 > cookie: session
@@ -4054,7 +4097,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "items": []
 < }
 
-## 97. the organization-wide key moves the application
+## 100. the organization-wide key moves the application
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/move-stage
 > authorization: Bearer <api-key>
@@ -4134,7 +4177,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 < }
 email to ["carla@candidates.example"]: "Hello Carla Candidate"
 
-## 98. the owner drafts an offer
+## 101. the owner drafts an offer
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/offers
 > cookie: session
@@ -4213,7 +4256,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "variable_pay_target_cents": null
 < }
 
-## 99. the owner submits the offer
+## 102. the owner submits the offer
 
 > POST /v1/business-units/<id-9>/offers/<id-77>/submit
 > cookie: session
@@ -4287,7 +4330,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "variable_pay_target_cents": null
 < }
 
-## 100. the owner approves their own offer
+## 103. the owner approves their own offer
 
 > POST /v1/business-units/<id-9>/offers/<id-77>/approve
 > cookie: session
@@ -4365,7 +4408,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "variable_pay_target_cents": null
 < }
 
-## 101. the owner sends the offer
+## 104. the owner sends the offer
 
 > POST /v1/business-units/<id-9>/offers/<id-77>/send
 > cookie: session
@@ -4447,7 +4490,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "variable_pay_target_cents": null
 < }
 
-## 102. the candidate reads the offer with the link
+## 105. the candidate reads the offer with the link
 
 > GET /v1/offers/current
 > authorization: Offer <offer-token>
@@ -4487,7 +4530,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 103. give the former recruiter interview access in engineering
+## 106. give the former recruiter interview access in engineering
 
 > PUT /v1/users/<id-11>/memberships
 > cookie: session
@@ -4515,7 +4558,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "status": "active"
 < }
 
-## 104. sign-in as the interviewer
+## 107. sign-in as the interviewer
 
 > POST /v1/auth/sessions
 > {
@@ -4569,7 +4612,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 105. the owner sets a scorecard template
+## 108. the owner sets a scorecard template
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/stages/<id-63>/scorecard-template
 > cookie: session
@@ -4596,7 +4639,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "updated_at": "<timestamp>"
 < }
 
-## 106. the owner sets the panel
+## 109. the owner sets the panel
 
 > PUT /v1/business-units/<id-9>/applications/<id-70>/stages/<id-63>/panel
 > cookie: session
@@ -4630,7 +4673,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 107. the interviewer submits a final scorecard
+## 110. the interviewer submits a final scorecard
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/stages/<id-63>/scorecard
 > cookie: session
@@ -4726,7 +4769,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 108. the owner on the panel sees only status before submitting
+## 111. the owner on the panel sees only status before submitting
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/scorecards
 > cookie: session
@@ -4784,7 +4827,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 109. the organization-wide key cannot read evaluation content
+## 112. the organization-wide key cannot read evaluation content
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/scorecards
 > authorization: Bearer <api-key>
@@ -4798,7 +4841,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 110. the owner's final submission unlocks the panel
+## 113. the owner's final submission unlocks the panel
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/stages/<id-63>/scorecard
 > cookie: session
@@ -4920,7 +4963,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 111. the interviewer lists their own submitted scorecard
+## 114. the interviewer lists their own submitted scorecard
 
 > GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
 > cookie: session
@@ -4951,7 +4994,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "next_cursor": null
 < }
 
-## 112. the owner asks for the fcra pack
+## 115. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -4977,7 +5020,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 113. the owner creates an MCP key
+## 116. the owner creates an MCP key
 
 > POST /v1/me/mcp-keys
 > cookie: session
@@ -4996,7 +5039,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "name": "Parity agent"
 < }
 
-## 114. the MCP client initializes
+## 117. the MCP client initializes
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5028,7 +5071,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 115. the MCP client pings
+## 118. the MCP client pings
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5046,7 +5089,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "result": {}
 < }
 
-## 116. the MCP client lists the tools
+## 119. the MCP client lists the tools
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5757,7 +5800,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 117. the MCP client asks for more jobs than a page holds
+## 120. the MCP client asks for more jobs than a page holds
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5802,7 +5845,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 118. the MCP client calls an unknown tool
+## 121. the MCP client calls an unknown tool
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5828,13 +5871,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "jsonrpc": "2.0"
 < }
 
-## 119. the owner revokes the MCP key
+## 122. the owner revokes the MCP key
 
 > DELETE /v1/me/mcp-keys/<id-84>
 > cookie: session
 < 204 -
 
-## 120. the owner creates a webhook endpoint
+## 123. the owner creates a webhook endpoint
 
 > POST /v1/webhook-endpoints
 > cookie: session
@@ -5860,7 +5903,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "url": "https://hooks.example.com/veytor"
 < }
 
-## 121. the owner lists the candidate's resume parses
+## 124. the owner lists the candidate's resume parses
 
 > GET /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
 > cookie: session
@@ -5870,7 +5913,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "latest_parse_id": null
 < }
 
-## 122. a parse of a document the candidate does not have is refused
+## 125. a parse of a document the candidate does not have is refused
 
 > POST /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
 > cookie: session
@@ -5894,7 +5937,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 123. the owner reads the job's match settings
+## 126. the owner reads the job's match settings
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -5937,7 +5980,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 124. the owner changes the match weights
+## 127. the owner changes the match weights
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -5990,7 +6033,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 125. a save from the outdated version is refused
+## 128. a save from the outdated version is refused
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6014,7 +6057,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:match-settings-changed"
 < }
 
-## 126. the match settings still hold the first save
+## 129. the match settings still hold the first save
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6057,7 +6100,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 127. the owner reads the job's ranking
+## 130. the owner reads the job's ranking
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/ranking
 > cookie: session
@@ -6092,7 +6135,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 128. the owner reads the application's fit
+## 131. the owner reads the application's fit
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/fit
 > cookie: session
@@ -6114,7 +6157,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tier": null
 < }
 
-## 129. an evaluation without the candidate's consent is refused
+## 132. an evaluation without the candidate's consent is refused
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/fit/evaluate
 > cookie: session
@@ -6129,7 +6172,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:consent-required"
 < }
 
-## 130. the owner searches the talent pool
+## 133. the owner searches the talent pool
 
 > POST /v1/business-units/<id-9>/talent-pool/search
 > cookie: session
@@ -6146,7 +6189,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "total": 0
 < }
 
-## 131. the owner looks a candidate up by email address
+## 134. the owner looks a candidate up by email address
 
 > POST /v1/business-units/<id-9>/talent-pool/lookup
 > cookie: session
@@ -6161,7 +6204,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 132. a search in plain words needs an AI provider
+## 135. a search in plain words needs an AI provider
 
 > POST /v1/business-units/<id-9>/talent-pool/natural-search
 > cookie: session
@@ -6178,7 +6221,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "type": "urn:talvoro:problem:ai-not-configured"
 < }
 
-## 133. create a job draft in Brazil
+## 136. create a job draft in Brazil
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -6276,7 +6319,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 134. submit the Brazilian job for approval
+## 137. submit the Brazilian job for approval
 
 > POST /v1/business-units/<id-9>/jobs/<id-92>/submit
 > cookie: session
@@ -6364,7 +6407,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 135. the owner approves the Brazilian job
+## 138. the owner approves the Brazilian job
 
 > POST /v1/business-units/<id-9>/jobs/<id-92>/approve
 > cookie: session
@@ -6448,7 +6491,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 136. the owner saves screening questions on the Brazilian job
+## 139. the owner saves screening questions on the Brazilian job
 
 > PUT /v1/business-units/<id-9>/jobs/<id-92>/screening-questions
 > cookie: session
@@ -6490,7 +6533,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "updated_at": "<timestamp>"
 < }
 
-## 137. the owner adds the WhatsApp account
+## 140. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -6551,7 +6594,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-99>"
 < }
 
-## 138. the owner creates a candidate with a Brazilian phone
+## 141. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -6610,7 +6653,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 139. the owner adds the candidate to the Brazilian job
+## 142. the owner adds the candidate to the Brazilian job
 
 > POST /v1/business-units/<id-9>/jobs/<id-92>/applications
 > cookie: session
@@ -6666,7 +6709,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 140. the owner starts a screening on WhatsApp
+## 143. the owner starts a screening on WhatsApp
 
 > POST /v1/business-units/<id-9>/applications/<id-103>/screening-sessions
 > cookie: session
@@ -6739,7 +6782,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 141. the candidate reads the screening page with the link
+## 144. the candidate reads the screening page with the link
 
 > GET /v1/screening/current
 > authorization: Screening <screening-token>
@@ -6773,7 +6816,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
 < }
 
-## 142. the owner saves their scheduling preferences
+## 145. the owner saves their scheduling preferences
 
 > PUT /v1/me/scheduling-preferences
 > cookie: session
@@ -6810,7 +6853,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 143. the owner adds a candidate without an email
+## 146. the owner adds a candidate without an email
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -6868,7 +6911,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 144. the owner adds that candidate to the job
+## 147. the owner adds that candidate to the job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/applications
 > cookie: session
@@ -6924,7 +6967,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 145. the owner creates a scheduling link
+## 148. the owner creates a scheduling link
 
 > POST /v1/business-units/<id-9>/applications/<id-108>/scheduling-links
 > cookie: session
@@ -6963,7 +7006,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "title_findings": []
 < }
 
-## 146. the candidate accepts the offer
+## 149. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

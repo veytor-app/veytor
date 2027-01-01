@@ -15,6 +15,7 @@ installation, follow [Install Veytor](install.md).
 | :--- | :--- | :--- |
 | `DATABASE_URL` | A PostgreSQL connection URL that starts with `postgres://` or `postgresql://` | [Database URL](#database-url) |
 | `IDENTITY_DIGEST_KEY` | 32 random bytes in standard base64, with padding | [Identity digest key](#identity-digest-key) |
+| `SPAM_NETWORK_KEY` | At least 32 random bytes in standard base64 | [Spam network key](#spam-network-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
 | `SCHEDULING_LINK_KEY` | 32 random bytes in base64url, without padding | [Scheduling link key](#scheduling-link-key) |
@@ -86,6 +87,24 @@ interviewer adds in their own calendar between that read and the write of the in
 calendar is not seen, and the calendar then holds two events at once. Veytor never books two of its
 own interviews over each other.
 
+## Spam network key
+
+`SPAM_NETWORK_KEY` keys the network marks of the suspected spam detector. It is required. Generate
+it with `openssl rand -base64 32`, set the same value on every API instance, and keep it in the
+secret store of the deployment. The API refuses to start when it is missing, shorter than 32 bytes,
+or the same value as `IDENTITY_DIGEST_KEY`. Workers do not need it.
+
+For each public submission the API stores a mark: a keyed digest of the organization, the business
+unit, the network prefix of the client address (IPv4 `/24`, IPv6 `/48`), and the UTC date. Neither
+the address nor the prefix is stored or logged.
+
+To rotate it, restart every instance with the new value. Marks made under the old key stop matching
+new ones, so a burst that spans the rotation may go unnoticed for the rest of that day.
+
+A mark is not read once it is 72 hours old. An hourly job deletes it, so on time it is gone at most
+73 hours after it was written; when the job is late, the bound is 72 hours plus the delay. A mark is
+also deleted with its submission.
+
 ## Required by a feature
 
 Storage and email are off while `STORAGE_BACKEND` and `EMAIL_BACKEND` are unset. The
@@ -97,6 +116,10 @@ missing or invalid value below stops the startup.
 
 `STORAGE_BACKEND` is `s3` (any S3-compatible service) or `local` (a directory).
 Candidate import needs object storage and has no setting of its own.
+
+For interview recordings on S3, configure a bucket lifecycle rule to abort incomplete
+multipart uploads after one day. This removes parts left behind if the process crashes
+during an upload or all abort attempts fail. The rule applies only to incomplete uploads.
 
 | Variable | Required when | Value |
 | :--- | :--- | :--- |
@@ -186,6 +209,10 @@ by an hourly job, at 17 minutes past the hour. Until then they show as pending. 
 every organization. A call can make up to six requests with waits between them, and a background
 task is stopped after 15 minutes. With a value above about `100`, one call with all its retries can
 outlast that limit.
+
+`LLM_TRANSCRIPTION_MODEL` (default `whisper-1`) is the model that turns a voice answer into text.
+It serves every organization whose provider is `openai-compatible`, also one that stores its own
+credentials. The other providers cannot transcribe.
 
 With these variables, a change of provider account behind the same provider, endpoint, and model
 label is not detected. An organization that needs it detected stores its own configuration.

@@ -40,6 +40,7 @@ fn templates() -> Templates {
     Templates {
         opening: Some(set("screening_opening")),
         resume: Some(set("screening_resume")),
+        ..Templates::default()
     }
 }
 

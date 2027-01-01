@@ -59,7 +59,7 @@ layout.
   start, because it could change the records that are meant to be append-only.
 
 Both layouts need the pgvector extension, which only a superuser can create. PostgreSQL's usual
-limit of 100 connections is too low: one server process can open 205. **(superuser)** Raise the
+limit of 100 connections is too low: one server process can open 213. **(superuser)** Raise the
 limit, then restart PostgreSQL. [Connections](database.md#connections) shows how to size it.
 
 ```sql
@@ -120,6 +120,7 @@ PUBLIC_ORIGIN=https://ats.example.com
 VEYTOR_LISTEN_ADDR=127.0.0.1:8080
 TRUSTED_PROXY_CIDRS=127.0.0.1/32
 IDENTITY_DIGEST_KEY=$(openssl rand -base64 32)
+SPAM_NETWORK_KEY=$(openssl rand -base64 32)
 PIPELINE_CURSOR_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 OFFER_LINK_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
 SCHEDULING_LINK_KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')

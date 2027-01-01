@@ -46,11 +46,13 @@ use ats_core::queue::{
 use ats_core::scheduling::booking::change::Queues;
 use ats_core::scheduling::booking::jobs::{CalendarSyncProducer, MessageProducer};
 use ats_core::scheduling::booking::link::SchedulingLinkKey;
+use ats_core::scheduling::booking::messaging::Messaging;
 use ats_core::scheduling::calendar::adapters::{google, microsoft};
 use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSettings};
 use ats_core::scheduling::connections::CalendarProviders;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
+use ats_core::spam::network::NetworkKey;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
@@ -178,6 +180,10 @@ pub struct ApiConfig {
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
     pub identity_digest_key: Secret<String>,
+    /// `SPAM_NETWORK_KEY`: at least 32 random bytes, base64, shared by every API instance
+    /// (ADR 0021 A5). Required: the API refuses to start without it, or with the value of
+    /// `IDENTITY_DIGEST_KEY`.
+    pub spam_network_key: NetworkKey,
     /// `PIPELINE_CURSOR_KEY`: 32 bytes, base64url, shared by every API instance (ADR 0009 §5).
     /// Required: the API refuses to start without it.
     pub pipeline_cursor_key: Secret<String>,
@@ -460,6 +466,10 @@ impl ApiConfig {
             privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
                 .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
+            spam_network_key: NetworkKey::configured(
+                &lookup,
+                &DigestKeys::configured_key(&lookup)?,
+            )?,
             pipeline_cursor_key: {
                 let raw = ats_core::config::require_var(
                     &lookup,
@@ -634,6 +644,7 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    pub(crate) screening_downloads: crate::routes::screening_sessions::Downloads,
     /// The dashboards and drill-downs that run at once, shared fairly between organizations.
     pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
@@ -713,6 +724,8 @@ pub struct AppState {
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
     pub digest_keys: DigestKeys,
+    /// The key of a public submission's network bucket. Set by every served state.
+    pub spam_network_key: Option<NetworkKey>,
     /// `VEYTOR_EMAIL_SEND_DEADLINE_SECS`: the end-to-end deadline of one invitation email's send
     /// (ADR 0007 §2 step 2).
     pub email_send_deadline: std::time::Duration,
@@ -764,6 +777,7 @@ impl AppState {
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
+            spam_network_key: None,
             portal_admission: Arc::new(Semaphore::new(portal)),
             portal_waiting: Arc::new(Semaphore::new(PORTAL_WAITING_PLACES)),
             portal_wait: DEFAULT_PORTAL_WAIT,
@@ -775,6 +789,7 @@ impl AppState {
                 ANALYTICS_WAITING_PLACES,
                 ANALYTICS_PLACES_PER_ORGANIZATION,
             )),
+            screening_downloads: Default::default(),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -898,9 +913,21 @@ impl AppState {
         })
     }
 
+    /// What the interview messages by WhatsApp and SMS go through: screening's adapters and keys.
+    pub(crate) fn scheduling_messaging(&self) -> Option<Messaging> {
+        Some(Messaging {
+            channels: self.screening.as_ref()?.channels.clone(),
+            hash_key: self.screening_hash_key.clone()?,
+            secret_keys: self.secrets.clone()?,
+        })
+    }
+
     fn screening_settings(&self) -> Option<ScreeningSettings> {
         let config = self.screening.as_ref()?;
         Some(ScreeningSettings {
+            upload: config.upload,
+            storage: self.storage.as_ref().map(ConfiguredStore::store),
+            gateway: self.llm_gateway.clone(),
             hash_key: self.screening_hash_key.clone()?,
             page_key: config.page_key.clone(),
             channels: config.channels.clone(),
@@ -995,6 +1022,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             lock_timeout: self.lock_timeout,
             monotonic: Arc::new(std::time::Instant::now),
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1014,6 +1042,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
             lock_timeout: self.lock_timeout,
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1024,6 +1053,7 @@ impl AppState {
             link_key: self.scheduling_link_key.clone(),
             clock: self.clock.clone(),
             lock_timeout: self.lock_timeout,
+            messaging: self.scheduling_messaging(),
         })
     }
 
@@ -1168,8 +1198,9 @@ impl AppState {
         self
     }
 
-    pub(crate) fn scheduling_queues(&self) -> Queues<'_> {
+    pub(crate) fn scheduling_queues<'a>(&'a self, messaging: Option<&'a Messaging>) -> Queues<'a> {
         Queues {
+            messaging,
             sync: self.calendar_sync_queue.as_ref(),
             messages: self.scheduling_messages.as_ref(),
         }
@@ -1590,6 +1621,7 @@ impl PreparedApi {
             .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
         state.analytics_statement_timeout = config.database.analytics_statement_timeout;
+        state.spam_network_key = Some(config.spam_network_key.clone());
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;

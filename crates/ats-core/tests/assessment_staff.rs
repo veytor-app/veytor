@@ -24,6 +24,8 @@ use ats_core::{db, tenancy::TenantTx};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+const FIXTURE_ACTIVITY: &str = "2026-01-01T00:00:00Z";
+
 struct Fixture {
     pool: PgPool,
     org: OrganizationId,
@@ -47,7 +49,7 @@ impl Fixture {
         db::migrate(&pool).await.unwrap();
         let (org, unit) = testing::create_organization(&pool, "assessment-staff").await;
         let actor = UserId::new();
-        let at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let at = FIXTURE_ACTIVITY.parse().unwrap();
         let candidate = testing::insert_candidate(
             &pool,
             org,
@@ -2204,10 +2206,13 @@ async fn void_hides_results_preserves_the_record_and_releases_the_template() {
             profile
         });
     erasure.prepare().await.unwrap();
+    // Exercise the last day of the hold and its exact release using the candidate's activity date.
+    let activity = FIXTURE_ACTIVITY.parse().unwrap();
+    let release = ats_core::candidates::retention_until(activity, 365);
     let mut reference = CandidateRef {
         business_unit_id: fixture.unit,
         candidate_id: fixture.candidate,
-        at: jiff::Timestamp::now(),
+        at: ats_core::candidates::retention_until(activity, 364),
     };
     let mut tx = fixture.transaction().await;
     let receipt = erasure
@@ -2215,6 +2220,7 @@ async fn void_hides_results_preserves_the_record_and_releases_the_template() {
         .await
         .unwrap();
     assert_eq!(receipt.status, ErasureStatus::Scheduled);
+    assert_eq!(receipt.execute_after, Some(release));
     tx.commit().await.unwrap();
     for audience in [&portal, &staff] {
         let data = fixture.export(audience).await.unwrap();

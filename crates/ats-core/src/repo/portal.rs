@@ -198,9 +198,9 @@ pub async fn delete_session(
     Ok(deleted == 1)
 }
 
-/// Ends the portal sessions and removes the sign-in links that proved `kind`, because the
-/// candidate's key of that kind changed or was cleared (ADR 0010 section 6). The caller holds the
-/// candidate lock.
+/// Revoke credentials for the changed key under the candidate lock (ADR 0010 section 6).
+/// An export must stay revoked even if the old contact is restored. Review and dispute
+/// requests retain their filing proof for the current-key check in resumes::privacy.
 pub(crate) async fn revoke_proof(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -213,8 +213,12 @@ pub(crate) async fn revoke_proof(
     const SESSIONS: &str = "DELETE FROM portal_sessions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
           AND proof_kind = $4";
+    const EXPORTS: &str = "UPDATE privacy_requests
+        SET proof_kind = NULL, proof_key_digest = NULL
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+          AND kind = 'export' AND proof_kind = $4";
     let organization = tx.organization_id().as_uuid();
-    for query in [LINKS, SESSIONS] {
+    for query in [LINKS, SESSIONS, EXPORTS] {
         sqlx::query(&tenant_sql(query))
             .bind(organization)
             .bind(unit.as_uuid())

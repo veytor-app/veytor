@@ -1,9 +1,11 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./support/app-test";
+import { createActiveUnit, createOpenJob, publishSite, visitorOnPhone } from "./support/career-journey";
 import { careerSiteFixtureIds, serveAppShell, useCareerSiteFixture } from "./support/career-site";
 import { fastApplyForm } from "./support/fast-apply";
 import { type AppLocale, translate } from "./support/locale-bundles";
+import { OwnerApi } from "./support/team-api";
 
 /**
  * The web app takes over a careers page the API rendered (ADR 0025 §3). The API's HTML is a fixture:
@@ -75,7 +77,7 @@ async function serverRenderedJob(page: Page, locale: AppLocale, { found = true }
     description,
     heading: job.title,
     lang: "en-US",
-    extra: `<script type="application/ld+json">${JSON.stringify(posting)}</script>`,
+    extra: `<a href="${jobPath}/apply">Apply</a><script type="application/ld+json">${JSON.stringify(posting)}</script>`,
   });
   await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
   await page.route("**/v1/public/**", async (route) => {
@@ -129,6 +131,33 @@ test("takes over a server-rendered job page", async ({ page, monitor, appLocale 
   await expectApplyHead(page);
 });
 
+test("keeps one posting while the visitor holds the server's Apply link", async ({ page, appLocale }) => {
+  const api = await serverRenderedJob(page, appLocale);
+  const requested = page.waitForRequest("**/v1/public/**");
+  await page.goto(jobPath);
+  await requested;
+  const link = page.locator("#server-page").getByRole("link", { name: "Apply" });
+  await link.focus();
+  await link.scrollIntoViewIfNeeded();
+  const box = await link.boundingBox();
+  if (!box) throw new Error("The server's Apply link is missing");
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  api.release();
+  await expect(page.getByTestId("careers-job")).toBeAttached();
+  await expect(link).toBeAttached();
+  await expect(postings(page)).toHaveCount(1);
+  await expect(page.getByTestId("careers-json-ld")).toBeAttached();
+
+  await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect(page.locator("#server-page")).toHaveCount(0);
+  await expect(page.getByTestId("careers-apply")).toBeFocused();
+  await expect(postings(page)).toHaveCount(1);
+});
+
 /** The application form is another page: it must not call itself a copy of the job page. */
 async function expectApplyHead(page: Page) {
   await page.route("**/v1/public/**/application-form?*", (route) => route.fulfill({ json: fastApplyForm }));
@@ -167,6 +196,62 @@ test("leaves a visitor who scrolled before the scripts loaded where they are", a
   await expect(page.locator("#server-page")).toHaveCount(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(600);
 });
+
+for (const input of ["tap", "click"] as const) {
+  test(`the first ${input} opens a job when the roles arrive during the press`, async ({
+    app,
+    account,
+    browser,
+  }, testInfo) => {
+    const owner = await OwnerApi.signIn(app.monitor.appOrigin, account);
+    const visitor = await visitorOnPhone(browser, app, testInfo);
+    try {
+      await app.signIn();
+      const unit = await createActiveUnit(app, owner);
+      const job = await createOpenJob(app, unit, "Product Engineer");
+      const site = await publishSite(app, unit);
+      const { page } = visitor;
+      const roles = "**/v1/public/organizations/*/jobs?career_site=*";
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(roles, async (route) => {
+        await held;
+        await route.continue();
+      });
+      const requested = page.waitForRequest(roles);
+      await page.goto(site);
+      await requested;
+      const link = page.getByRole("link", { name: job.title });
+      await link.scrollIntoViewIfNeeded();
+      const box = await link.boundingBox();
+      if (!box) throw new Error("The job link is missing");
+      const touch = input === "tap" ? await page.context().newCDPSession(page) : undefined;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      if (touch) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      } else {
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+      }
+      release();
+      // Let the app render the returned roles before the visitor releases the link.
+      await expect(page.getByTestId(`career-role-${job.id}`)).toBeAttached();
+      if (touch) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } else {
+        await page.mouse.up();
+      }
+      await expect(page).toHaveURL(`/careers/${account.organizationSlug}/jobs/${job.id}`);
+      await expect(page.getByTestId("careers-apply")).toBeVisible();
+      expect(visitor.errors).toEqual([]);
+    } finally {
+      await visitor.close();
+      await owner.dispose();
+    }
+  });
+}
 
 const organizationPath = `/careers/${careerSiteFixtureIds.organizationSlug}`;
 const namedPages = [

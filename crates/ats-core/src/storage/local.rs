@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +13,8 @@ use hmac::{Hmac, Mac};
 use jiff::Timestamp;
 use sha2::Sha256;
 
+use super::ObjectStream;
+use super::streaming::{Recording, range_end};
 use super::{
     BackendFailure, BoxFuture, ContentKind, ErasureReceipt, ObjectContent, ObjectKey, ObjectStore,
     SignedUrl, StorageError, StoredObject, check_ttl, sha256_hex, validate,
@@ -154,7 +156,18 @@ fn io_error(err: &io::Error) -> StorageError {
 
 /// Reads a stored file and describes it.
 fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageError> {
-    let bytes = fs::read(path).map_err(|err| io_error(&err))?;
+    read_bounded(path, key, u64::MAX)
+}
+
+fn read_bounded(path: &Path, key: ObjectKey, limit: u64) -> Result<ObjectContent, StorageError> {
+    let file = File::open(path).map_err(|err| io_error(&err))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| io_error(&err))?;
+    if bytes.len() as u64 > limit {
+        return Err(StorageError::TooLarge { limit });
+    }
     // Only the importer stores text, under its own namespace.
     let text = || {
         key.as_str()
@@ -162,8 +175,8 @@ fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageErro
             .then(|| ContentKind::text(&bytes))
             .flatten()
     };
-    let content_kind = ContentKind::detect(&bytes)
-        .or_else(text)
+    let content_kind = text()
+        .or_else(|| ContentKind::detect(&bytes))
         .ok_or(StorageError::Backend(BackendFailure::InvalidResponse))?;
     Ok(ObjectContent {
         object: StoredObject {
@@ -178,34 +191,120 @@ fn read_object(path: &Path, key: ObjectKey) -> Result<ObjectContent, StorageErro
 
 /// Writes `bytes` to a new file at `path` without ever replacing an existing one.
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    fs::create_dir_all(directory)?;
-    if fs::symlink_metadata(path).is_ok() {
-        return Err(io::ErrorKind::AlreadyExists.into());
+    let mut temp = Temporary::create(path)?;
+    temp.file.write_all(bytes)?;
+    temp.publish(path)
+}
+
+struct Temporary {
+    path: PathBuf,
+    file: File,
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if let Err(err) = fs::remove_file(&self.path) {
+            tracing::warn!(io_kind = %err.kind(), "cannot remove a temporary upload file");
+        }
     }
-    let temp = directory.join(format!(".put-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let written = (|| {
-        let mut file = OpenOptions::new()
+}
+
+fn recording_path(path: &Path, key: &ObjectKey) -> PathBuf {
+    let digest = sha256_hex(key.as_str().as_bytes());
+    path.with_file_name(format!(".recording+{digest}.tmp"))
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+impl Temporary {
+    // Both writers and sweepers acquire the same lock, even when only the
+    // published name exists. The kernel releases it on process exit.
+    fn lock_recording(path: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        file.try_lock().map_err(io::Error::from)?;
+        // A previous holder may have unlinked and replaced the name between
+        // open and lock. Never write to a detached inode or unlink its successor.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let opened = file.metadata()?;
+            let current = fs::symlink_metadata(path).map_err(|err| {
+                if err.kind() == io::ErrorKind::NotFound {
+                    io::ErrorKind::WouldBlock.into()
+                } else {
+                    err
+                }
+            })?;
+            if (opened.dev(), opened.ino()) != (current.dev(), current.ino()) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+        }
+        Ok(file)
+    }
+
+    fn create_recording(path: &Path, temporary: PathBuf) -> io::Result<Self> {
+        fs::create_dir_all(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let file = Self::lock_recording(&temporary).map_err(|err| {
+            if err.kind() == io::ErrorKind::WouldBlock {
+                io::ErrorKind::AlreadyExists.into()
+            } else {
+                err
+            }
+        })?;
+        let upload = Self {
+            path: temporary,
+            file,
+        };
+        if path.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        upload.file.set_len(0)?;
+        Ok(upload)
+    }
+
+    fn create(path: &Path) -> io::Result<Self> {
+        let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        fs::create_dir_all(directory)?;
+        if fs::symlink_metadata(path).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let path = directory.join(format!(".put-{}.tmp", uuid::Uuid::new_v4().simple()));
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        // Atomic, and fails with `AlreadyExists` if another writer got there first.
-        fs::hard_link(&temp, path)
-    })();
-    let removed = fs::remove_file(&temp);
-    written?;
-    if let Err(err) = removed {
-        tracing::warn!(io_kind = %err.kind(), "cannot remove a temporary upload file");
+            .open(&path)?;
+        Ok(Self { path, file })
     }
-    // Persist the new directory entry. Best effort: not every platform can open a directory.
-    if let Ok(dir) = File::open(directory) {
-        let _ = dir.sync_all();
+
+    fn publish(self, path: &Path) -> io::Result<()> {
+        self.file.sync_all()?;
+        // An ordinary rename can replace a concurrent winner. Publish atomically
+        // with the same no-clobber operation as put, then unlink the temporary name.
+        fs::hard_link(&self.path, path)?;
+        drop(self);
+        if let Some(directory) = path.parent()
+            && let Ok(dir) = File::open(directory)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+fn write_error(err: io::Error) -> StorageError {
+    match err.kind() {
+        io::ErrorKind::AlreadyExists => StorageError::AlreadyExists,
+        kind => StorageError::Backend(BackendFailure::Io(kind)),
+    }
 }
 
 impl ObjectStore for LocalFsObjectStore {
@@ -228,14 +327,11 @@ impl ObjectStore for LocalFsObjectStore {
             };
             let path = self.path_of(key);
             let owned = bytes.to_vec();
-            self.blocking(move || {
-                write_new(&path, &owned).map_err(|err| match err.kind() {
-                    io::ErrorKind::AlreadyExists => StorageError::AlreadyExists,
-                    kind => StorageError::Backend(BackendFailure::Io(kind)),
-                })
-            })
-            .await
-            .inspect_err(|err| tracing::warn!(key = %key, outcome = err.kind(), "put failed"))?;
+            self.blocking(move || write_new(&path, &owned).map_err(write_error))
+                .await
+                .inspect_err(
+                    |err| tracing::warn!(key = %key, outcome = err.kind(), "put failed"),
+                )?;
             tracing::info!(
                 key = %key,
                 kind = declared.as_str(),
@@ -246,11 +342,87 @@ impl ObjectStore for LocalFsObjectStore {
         })
     }
 
+    fn put_stream<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        kind: ContentKind,
+        limit: u64,
+        stream: ObjectStream<'a>,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        Box::pin(async move {
+            let (mut recording, initial) = Recording::start(stream, kind, limit).await?;
+            let path = self.path_of(key);
+            let target = path.clone();
+            let staging = recording_path(&path, key);
+            let mut temporary = self
+                .blocking(move || {
+                    let mut temp =
+                        Temporary::create_recording(&target, staging).map_err(write_error)?;
+                    for chunk in initial {
+                        temp.file.write_all(&chunk).map_err(write_error)?;
+                    }
+                    Ok(temp)
+                })
+                .await?;
+            while let Some(chunk) = recording.next().await? {
+                temporary = self
+                    .blocking(move || {
+                        temporary.file.write_all(&chunk).map_err(write_error)?;
+                        Ok(temporary)
+                    })
+                    .await?;
+            }
+            self.blocking(move || temporary.publish(&path).map_err(write_error))
+                .await?;
+            Ok(recording.finish(key))
+        })
+    }
+
+    fn get_range<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        first: u64,
+        last: u64,
+    ) -> BoxFuture<'a, Result<Vec<u8>, crate::storage::RangeError>> {
+        Box::pin(async move {
+            let end = range_end(first, last)?;
+            let path = self.path_of(key);
+            let result = self
+                .blocking(move || {
+                    let mut file = File::open(path).map_err(|err| io_error(&err))?;
+                    let size = file.metadata().map_err(|err| io_error(&err))?.len();
+                    if first >= size {
+                        return Ok(None);
+                    }
+                    let len = (end.min(size - 1) - first + 1) as usize;
+                    file.seek(SeekFrom::Start(first))
+                        .map_err(|err| io_error(&err))?;
+                    let mut bytes = vec![0; len];
+                    file.read_exact(&mut bytes).map_err(|err| io_error(&err))?;
+                    Ok(Some(bytes))
+                })
+                .await?;
+            result.ok_or(crate::storage::RangeError::Unsatisfiable)
+        })
+    }
+
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
         Box::pin(async move {
             let path = self.path_of(key);
             let key = key.clone();
             self.blocking(move || read_object(&path, key)).await
+        })
+    }
+
+    fn get_bounded<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        limit: u64,
+    ) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
+        Box::pin(async move {
+            let path = self.path_of(key);
+            let key = key.clone();
+            self.blocking(move || read_bounded(&path, key, limit)).await
         })
     }
 
@@ -292,10 +464,17 @@ impl ObjectStore for LocalFsObjectStore {
     ) -> BoxFuture<'a, Result<ErasureReceipt, StorageError>> {
         Box::pin(async move {
             let path = self.path_of(key);
-            self.blocking(move || match fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(StorageError::Backend(BackendFailure::Io(err.kind()))),
+            let staging = recording_path(&path, key);
+            self.blocking(move || {
+                let _lock = match Temporary::lock_recording(&staging) {
+                    Ok(file) => file,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Err(err) => return Err(write_error(err)),
+                };
+                remove_if_present(&path).map_err(write_error)?;
+                // A successful erasure must account for both names, even if
+                // they were links to the same inode when the process died.
+                remove_if_present(&staging).map_err(write_error)
             })
             .await?;
             tracing::info!(key = %key, "object erased");
@@ -387,6 +566,20 @@ mod tests {
             assert_eq!(store.verify_token(&bad), None, "{bad}");
         }
         assert_eq!(store.verify_token(&token), Some(key()));
+    }
+
+    #[test]
+    fn a_bounded_read_rejects_a_larger_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("note");
+        let bytes = crate::ai::ogg::opus_fixture(1, &[]);
+        fs::write(&path, &bytes).unwrap();
+        let limit = bytes.len() as u64;
+        assert_eq!(
+            read_bounded(&path, key(), limit - 1),
+            Err(StorageError::TooLarge { limit: limit - 1 })
+        );
+        assert_eq!(read_bounded(&path, key(), limit).unwrap().bytes, bytes);
     }
 
     #[test]

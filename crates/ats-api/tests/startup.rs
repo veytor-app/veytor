@@ -24,6 +24,7 @@ fn config_with_key(
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -38,6 +39,7 @@ fn config_with_key(
 fn api_binary(envs: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ats-api"));
     command.env_clear().args(args);
+    command.env("SPAM_NETWORK_KEY", ats_core::testing::TEST_SPAM_NETWORK_KEY);
     command.env(
         "IDENTITY_DIGEST_KEY",
         ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
@@ -207,6 +209,8 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::scheduling::booking::jobs::CONFIRMATION_JOB.to_owned(),
             ats_core::scheduling::booking::jobs::REMINDER_JOB.to_owned(),
             ats_workers::scheduling::SWEEP_JOB.to_owned(),
+            ats_core::spam::detect::DETECT_QUEUE.to_owned(),
+            ats_core::spam::network::SWEEP_QUEUE.to_owned(),
             ats_core::privacy::jobs::DELETE_DUE_OBJECTS_JOB.to_owned(),
             ats_core::privacy::jobs::ENQUEUE_DUE_DELETIONS_JOB.to_owned(),
             ats_workers::NOOP_JOB.to_owned(),
@@ -349,6 +353,7 @@ fn llm_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -387,6 +392,7 @@ fn email_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -467,6 +473,7 @@ fn storage_settings_are_part_of_the_typed_configuration() {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -656,6 +663,7 @@ fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
             "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -676,6 +684,7 @@ fn screening_key_configuration_rejects_malformed_values_without_echoing_them() {
 fn live_board_requires_a_cursor_key_before_serving() {
     let output = Command::new(env!("CARGO_BIN_EXE_ats-api"))
         .env_clear()
+        .env("SPAM_NETWORK_KEY", ats_core::testing::TEST_SPAM_NETWORK_KEY)
         .env("DATABASE_URL", "postgres://localhost/unused")
         .env(
             "IDENTITY_DIGEST_KEY",
@@ -692,6 +701,38 @@ fn live_board_requires_a_cursor_key_before_serving() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("PIPELINE_CURSOR_KEY"));
 }
 
+/// Analytics and spam spec §8.3: a missing or short `SPAM_NETWORK_KEY`, or one equal to
+/// `IDENTITY_DIGEST_KEY`, stops the start, and is never echoed.
+#[test]
+fn a_missing_short_or_reused_spam_network_key_stops_the_start() {
+    let config = |raw: Option<&str>| {
+        ApiConfig::from_lookup(|name| match name {
+            "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
+            "SPAM_NETWORK_KEY" => raw.map(str::to_owned),
+            "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
+            "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
+            "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
+            "TALENT_SEARCH_CURSOR_KEY" => {
+                Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+            }
+            _ => None,
+        })
+    };
+    assert!(config(Some(ats_core::testing::TEST_SPAM_NETWORK_KEY)).is_ok());
+    for invalid in [
+        None,
+        Some("c2hvcnQ="),
+        Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY),
+    ] {
+        let error = config(invalid).unwrap_err();
+        assert!(error.to_string().contains("SPAM_NETWORK_KEY"), "{error}");
+        if let Some(value) = invalid {
+            assert!(!format!("{error:?}").contains(value));
+        }
+    }
+}
+
 /// Offers spec §7.6: a missing or short `OFFER_LINK_KEY` stops the start, and is never echoed.
 #[test]
 fn a_missing_or_short_offer_link_key_stops_the_start() {
@@ -701,6 +742,7 @@ fn a_missing_or_short_offer_link_key_stops_the_start() {
             "DATABASE_URL" => Some("postgres://localhost/veytor".to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => raw.map(str::to_owned),
+            "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
             "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -750,6 +792,7 @@ fn api_config_with(
             "IDENTITY_DIGEST_KEY" => ats_core::testing::TEST_IDENTITY_DIGEST_KEY,
             "PIPELINE_CURSOR_KEY" => ats_core::testing::TEST_PIPELINE_CURSOR_KEY,
             "OFFER_LINK_KEY" => ats_core::testing::TEST_OFFER_LINK_KEY,
+            "SPAM_NETWORK_KEY" => ats_core::testing::TEST_SPAM_NETWORK_KEY,
             "SCHEDULING_LINK_KEY" => ats_core::testing::TEST_SCHEDULING_LINK_KEY,
             "TALENT_SEARCH_CURSOR_KEY" => ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY,
             "DATABASE_URL" => &url,

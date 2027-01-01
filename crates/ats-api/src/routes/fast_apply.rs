@@ -268,6 +268,7 @@ fn intake(state: &AppState) -> Result<apply::Intake, ApiError> {
         admission: Arc::clone(&state.upload_admission),
         clock: Arc::clone(&state.clock),
         public_origin: public_origin(state).to_owned(),
+        network_key: state.spam_network_key.clone(),
     })
 }
 

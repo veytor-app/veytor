@@ -202,6 +202,24 @@ impl ObjectStore for FlakyStore {
         self.inner.put(key, bytes, declared)
     }
 
+    fn put_stream<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        kind: ContentKind,
+        limit: u64,
+        stream: crate::storage::ObjectStream<'a>,
+    ) -> BoxFuture<'a, Result<StoredObject, StorageError>> {
+        self.inner.put_stream(key, kind, limit, stream)
+    }
+    fn get_range<'a>(
+        &'a self,
+        key: &'a ObjectKey,
+        first: u64,
+        last: u64,
+    ) -> BoxFuture<'a, Result<Vec<u8>, crate::storage::RangeError>> {
+        self.inner.get_range(key, first, last)
+    }
+
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
         self.inner.get(key)
     }

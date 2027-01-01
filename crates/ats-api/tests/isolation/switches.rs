@@ -12,7 +12,7 @@
 //! - the answer has the expected status and, where it names an organization, the caller's own
 //!   ID, name and slug (names are tracked across renames);
 //! - no answer contains an ID of another organization, or an ID the other owner's steps created;
-//! - every organization's stored name and slug are the expected ones, so a rename persisted and
+//! - every organization's stored name, slug and cap are the expected ones, so a rename persisted and
 //!   reached no other organization;
 //! - the row the step created or changed is stored under the caller's organization, read in
 //!   system scope, with the intended new value, deletion or revocation;
@@ -704,8 +704,8 @@ enum Auth {
     Public,
 }
 
-/// One organization's expected name and slug.
-type Names = BTreeMap<String, (String, String)>;
+/// One organization's expected name, slug and outreach cap.
+type Settings = BTreeMap<String, (String, String, u64)>;
 
 /// Every row of `table` as JSON, read in system scope.
 async fn rows(pool: &PgPool, table: &str) -> Vec<Value> {
@@ -736,8 +736,8 @@ async fn one_row(pool: &PgPool, table: &str, column: &str, value: &str, what: &s
     found.into_iter().next().unwrap()
 }
 
-/// Every organization's stored `(name, slug)`, by ID, read in system scope.
-async fn stored_names(pool: &PgPool) -> Names {
+/// Every organization's stored `(name, slug, outreach_daily_cap)`, by ID, read in system scope.
+async fn stored_settings(pool: &PgPool) -> Settings {
     rows(pool, "organizations")
         .await
         .into_iter()
@@ -747,6 +747,7 @@ async fn stored_names(pool: &PgPool) -> Names {
                 (
                     row["name"].as_str().unwrap().to_owned(),
                     row["slug"].as_str().unwrap().to_owned(),
+                    row["outreach_daily_cap"].as_u64().unwrap(),
                 ),
             )
         })
@@ -1240,7 +1241,7 @@ async fn run_switch_pass(
         connect_calendar(&app.pool, &tenants[caller.index], caller.owner).await;
     }
     // The names the main pass left (it renames the caller's organization).
-    let mut names = stored_names(&app.pool).await;
+    let mut settings = stored_settings(&app.pool).await;
     let mut before = digest.read(&app.pool).await;
     if let Some(backend_pid) = app.backend_pid {
         assert_connection_scope_neutral(
@@ -1268,7 +1269,7 @@ async fn run_switch_pass(
                 email,
                 tenants,
                 caller,
-                &mut names,
+                &mut settings,
                 (step, method, path),
                 &other_created,
                 n,
@@ -1282,7 +1283,7 @@ async fn run_switch_pass(
                 tenants[caller.index].id
             );
             assert_others_unchanged(&before, &after_digest, &tenants[caller.index], &what);
-            assert_eq!(after, names, "stored names and slugs: {what}");
+            assert_eq!(after, settings, "stored organization settings: {what}");
             before = after_digest;
             switches += 1;
         }
@@ -1324,15 +1325,15 @@ async fn switch(
     email: &RecordingEmailSender,
     tenants: &[Tenant],
     caller: &mut Caller,
-    names: &mut Names,
+    settings: &mut Settings,
     (step, method, path): (usize, &str, &str),
     other_created: &BTreeSet<String>,
     n: u32,
     label: &str,
-) -> Names {
+) -> Settings {
     let own = &tenants[caller.index];
     let own_id = own.id.to_string();
-    let slug = names[&own_id].1.clone();
+    let slug = settings[&own_id].1.clone();
     // A link needs a connected calendar, and an earlier step disconnected the caller's.
     if (method, path) == ("post", SCHEDULING_LINKS) {
         connect_calendar(&app.pool, own, caller.owner).await;
@@ -1357,8 +1358,15 @@ async fn switch(
         ("get", "/v1/organization") | ("get", "/v1/me") => (Auth::Staff, None, 200),
         ("patch", "/v1/organization") => {
             let name = format!("Switched {n} {}", caller.index);
-            names.get_mut(&own_id).unwrap().0 = name.clone();
-            (Auth::Staff, Some(json!({ "name": name })), 200)
+            let cap = (caller.index % 200 + 1) as u64;
+            let settings = settings.get_mut(&own_id).unwrap();
+            settings.0 = name.clone();
+            settings.2 = cap;
+            (
+                Auth::Staff,
+                Some(json!({ "name": name, "outreach_daily_cap": cap })),
+                200,
+            )
         }
         ("put", "/v1/me/scheduling-preferences") => (
             Auth::Staff,
@@ -1792,7 +1800,7 @@ async fn switch(
             let token = new_mail_token(
                 &new_messages(email, mail_before_create),
                 &caller.invitee_email,
-                &names[&own_id].0.clone(),
+                &settings[&own_id].0.clone(),
                 ats_core::auth::invitations::ACCEPT_PATH,
                 &format!("{label} the invitation mailed for the lookup"),
             );
@@ -2078,7 +2086,7 @@ async fn switch(
     } else {
         response.json()
     };
-    let (name, slug) = names[&own_id].clone();
+    let (name, slug, cap) = settings[&own_id].clone();
     let organization_is_own = |organization: &Value| {
         assert_eq!(organization["id"], own_id.as_str(), "{what}");
         assert_eq!(organization["name"], name.as_str(), "{what}");
@@ -2185,7 +2193,10 @@ async fn switch(
             stored = Some(("api_keys", "id", Caller::id(&caller.mcp_key, "MCP key")));
         }
         ("post", "/mcp") => assert_eq!(json["result"], json!({}), "{what}"),
-        ("get", "/v1/organization") | ("patch", "/v1/organization") => organization_is_own(&json),
+        ("get", "/v1/organization") | ("patch", "/v1/organization") => {
+            organization_is_own(&json);
+            assert_eq!(json["outreach_daily_cap"], cap, "{what}");
+        }
         ("get", "/v1/me") => {
             assert_eq!(json["user"]["id"], caller.owner.to_string(), "{what}");
             organization_is_own(&json["organization"]);
@@ -3863,7 +3874,7 @@ async fn switch(
         }
         _ => {}
     }
-    stored_names(&app.pool).await
+    stored_settings(&app.pool).await
 }
 
 /// No response text contains one of `others`.

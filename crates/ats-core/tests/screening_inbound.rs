@@ -147,6 +147,7 @@ impl Conversation {
         let keys = ats_core::testing::digest_keys();
         let services = Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: &self.delivery,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
@@ -181,6 +182,7 @@ impl Conversation {
     async fn receive_on(&self, account: Account, id: &str, text: &str) -> Received {
         let services = Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: &self.delivery,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
@@ -320,7 +322,7 @@ async fn a_text_session_takes_the_choice_and_then_answers() {
 }
 
 #[tokio::test]
-async fn a_voice_note_is_ignored_and_a_typed_answer_still_counts() {
+async fn a_voice_note_and_a_typed_answer_both_count_without_storing_the_raw_media_id() {
     let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
     conversation.sent(CLAIMED).await;
     conversation
@@ -329,9 +331,14 @@ async fn a_voice_note_is_ignored_and_a_typed_answer_still_counts() {
     conversation.sent("2026-02-01T09:02:00Z").await;
 
     conversation
-        .receive_content("voice", Content::Audio, "2026-02-01T09:03:00Z", None)
+        .receive_content(
+            "voice",
+            Content::Audio(Secret::new("private-media-id".to_owned())),
+            "2026-02-01T09:03:00Z",
+            None,
+        )
         .await;
-    assert!(conversation.turns.enqueued.lock().unwrap().is_empty());
+    assert_eq!(conversation.turns.enqueued.lock().unwrap().len(), 1);
 
     conversation
         .receive("typed", "Because", "2026-02-01T09:04:00Z", None)
@@ -340,7 +347,7 @@ async fn a_voice_note_is_ignored_and_a_typed_answer_still_counts() {
         conversation.inbound().await,
         [
             "choice 1 true false",
-            "ignored 2 false false",
+            "answer 2 true false",
             "answer 2 true false",
         ]
     );
@@ -348,12 +355,14 @@ async fn a_voice_note_is_ignored_and_a_typed_answer_still_counts() {
         conversation
             .count(
                 "SELECT count(*) FROM messaging_messages
-                 WHERE role = 'ignored' AND content_kind = 'audio' AND body IS NULL"
+                 WHERE role = 'answer' AND content_kind = 'audio' AND body IS NULL
+                   AND transcript_status = 'pending' AND media_ref IS NOT NULL
+                   AND position(convert_to('private-media-id', 'UTF8') in media_ref) = 0"
             )
             .await,
         1
     );
-    assert_eq!(conversation.turns.enqueued.lock().unwrap().len(), 1);
+    assert_eq!(conversation.turns.enqueued.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -878,4 +887,31 @@ async fn a_start_and_an_answer_are_the_candidates_activity_and_audit_holds_no_co
     for content in ["answer-canary", PHONE, "@example.test", "Why?"] {
         assert!(!audit.contains(content), "{content}: {audit}");
     }
+}
+
+#[tokio::test]
+async fn a_voice_note_at_the_choice_records_no_grant_and_keeps_no_media_reference() {
+    let conversation = Conversation::start(ChannelKind::Whatsapp, false).await;
+    conversation.sent(CLAIMED).await;
+    conversation
+        .receive_content(
+            "voice",
+            Content::Audio(Secret::new("media".to_owned())),
+            "2026-02-01T09:01:00Z",
+            Some("opening-1"),
+        )
+        .await;
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM privacy_consents")
+            .await,
+        0
+    );
+    assert_eq!(
+        conversation
+            .count("SELECT count(*) FROM messaging_messages WHERE media_ref IS NOT NULL")
+            .await,
+        0
+    );
+    assert!(conversation.turns.enqueued.lock().unwrap().is_empty());
 }

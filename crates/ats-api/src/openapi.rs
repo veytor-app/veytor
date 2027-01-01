@@ -442,6 +442,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             screening_sessions::list_screening_sessions
         ))
         .routes(routes!(screening_sessions::get_screening_session))
+        .routes(routes!(screening_sessions::get_screening_audio))
         .routes(routes!(screening_sessions::cancel_screening_session))
         .routes(routes!(screening_sessions::confirm_screening_recipient))
 }
@@ -470,6 +471,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
             .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
             .expect("career site blocks"),
     );
+    // Both settings are optional individually, but an empty patch is invalid.
+    let patch = &mut document.components.as_mut().expect("schemas").schemas;
+    let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Object(object))) =
+        patch.get_mut("UpdateOrganization")
+    else {
+        unreachable!("organization patch schema is an object");
+    };
+    object.min_properties = Some(1);
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::offer_contract::add_to(&mut document);
