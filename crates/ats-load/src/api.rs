@@ -4,6 +4,7 @@
 //! logs with the route template and the status, never a path value (`ats-api`, `log_request`). The
 //! runner starts the API itself, so it reads those lines from the child's standard error.
 
+use base64::Engine as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -189,6 +190,15 @@ impl ApiProcess {
                 settings.db_connections.to_string(),
             )
             .env("IDENTITY_DIGEST_KEY", settings.identity_digest_key)
+            .env(
+                "SPAM_NETWORK_KEY",
+                // 32 random bytes, base64: nothing they protect outlives the run's database.
+                base64::engine::general_purpose::STANDARD.encode(
+                    [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()]
+                        .map(uuid::Uuid::into_bytes)
+                        .concat(),
+                ),
+            )
             .env(
                 "RUST_LOG",
                 "info,pipeline_commit=debug,analytics_statement=debug",

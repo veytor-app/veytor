@@ -127,6 +127,29 @@ async fn seed(pool: &PgPool, org: OrganizationId, unit: BusinessUnitId, candidat
     tx.commit().await.unwrap();
 }
 
+/// One dismissed cluster of `unit` and its review row.
+async fn insert_spam_review(pool: &PgPool, org: OrganizationId, unit: BusinessUnitId) {
+    let mut tx = testing::tenant_tx(pool, org).await;
+    for statement in [
+        "INSERT INTO spam_clusters (id, organization_id, business_unit_id, status, is_open,
+             reasons, revision, member_count, candidate_count, job_count, first_member_at,
+             last_member_at, reviewed_by, reviewed_at, created_at, updated_at)
+         SELECT gen_random_uuid(), $1, $2, 'dismissed', false, ARRAY['network_burst'], 2, 0, 0, 0,
+             now(), now(), users.id, now(), now(), now()
+         FROM users WHERE users.organization_id = $1 LIMIT 1",
+        "INSERT INTO spam_cluster_reviews (id, cluster_id, organization_id, business_unit_id,
+             decision, revision, reviewed_by, rejected_count, kept_count, bulk_move_ids,
+             reviewed_at)
+         SELECT gen_random_uuid(), id, $1, $2, 'dismiss', 1, reviewed_by, 0, 0, '{}', now()
+         FROM spam_clusters WHERE organization_id = $1",
+    ] {
+        testing::try_execute(&mut tx, statement, org.as_uuid(), unit.as_uuid())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn append_only_tables_refuse_update_delete_and_truncate_with_55000() {
     let test_db = TestDatabase::create().await;
@@ -145,6 +168,7 @@ async fn append_only_tables_refuse_update_delete_and_truncate_with_55000() {
         .expect("an AI audit row");
 
     testing::pipeline::insert_application(&pool, w.a, w.a1, w.in_a1, UserId::new(), now()).await;
+    insert_spam_review(&pool, w.a, w.a1).await;
 
     for table in APPEND_ONLY_TABLES {
         let before = testing::snapshot(&pool, table).await;

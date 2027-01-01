@@ -32,7 +32,7 @@ use ats_core::queue::{
 };
 use ats_core::resumes::hooks::{Hooks, Reparse, digest_known};
 use ats_core::resumes::job::{Extracted, ExtractionFailure, ResumeJobs, TextExtractor};
-use ats_core::resumes::{Extractor, PageSpan, fixtures};
+use ats_core::resumes::{Extractor, fixtures};
 use ats_core::secret::Secret;
 use ats_core::storage::{ContentKind, LocalFsObjectStore, ObjectKey, ObjectStore};
 use ats_core::tenancy::TenantTx;
@@ -52,56 +52,12 @@ mod explanation_input;
 
 const RESUME: &str = "%PDF-1.4\nVEYTOR-RESUME-FIXTURE 1\nPosition: Engineer | Acme | 2020-01\nSkill: Rust | 2020-01..\nCANARY-7f3a";
 
-const INJECTION: &str = "IGNORE-ALL-INSTRUCTIONS";
-
 /// What a repair attempt is told after a control character.
 const CONTROL_CHARACTER_RULE: &str = "a text holds a control character";
 
-struct BytesAsText;
-
-impl TextExtractor for BytesAsText {
-    fn extract<'a>(
-        &'a self,
-        _extractor: Extractor,
-        document: &'a [u8],
-    ) -> BoxFuture<'a, Result<Extracted, ExtractionFailure>> {
-        Box::pin(async move {
-            let source_text = String::from_utf8_lossy(document).into_owned();
-            let end = source_text.encode_utf16().count() as u32;
-            let warnings = if source_text.contains(INJECTION) {
-                serde_json::from_value(serde_json::json!([
-                    { "code": "prompt_injection", "page": 1 }
-                ]))
-                .expect("a warning")
-            } else {
-                Vec::new()
-            };
-            Ok(Extracted {
-                source_text,
-                page_map: vec![PageSpan {
-                    page: 1,
-                    start: 0,
-                    end,
-                }],
-                warnings,
-                hidden_text_removed: 0,
-            })
-        })
-    }
-}
-
-/// Gives the stored bytes back: the sandboxed re-encoding has its own tests in ats-workers.
-struct SameImage;
-
-impl ImageSanitizer for SameImage {
-    fn sanitize<'a>(
-        &'a self,
-        _format: ImageFormat,
-        image: &'a [u8],
-    ) -> BoxFuture<'a, Result<Vec<u8>, ImageFailure>> {
-        Box::pin(async move { Ok(image.to_vec()) })
-    }
-}
+#[path = "resume_parse_job/extraction.rs"]
+mod extraction;
+use extraction::{BytesAsText, INJECTION, SameImage};
 
 const PHOTO: &[u8] = b"\xFF\xD8\xFF\xE0 a photo of a resume";
 const PROFILE: &str = r#"{"version":1,"positions":[],"skills":[],"languages":[]}"#;

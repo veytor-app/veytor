@@ -55,6 +55,7 @@ const SETTINGS_PAGES = [
   { testId: "nav-settings-career-site", labelKey: "nav.settingsCareerSite" },
   { testId: "nav-settings-calendar", labelKey: "nav.settingsCalendar" },
   { testId: "nav-settings-interviewer-pools", labelKey: "nav.settingsInterviewerPools" },
+  { testId: "nav-settings-assessments", labelKey: "nav.settingsAssessments" },
   { testId: "nav-settings-license", labelKey: "nav.settingsLicense" },
 ] as const;
 

@@ -65,6 +65,8 @@ mod privacy;
 mod purge;
 #[path = "fast_apply_confirmation/referral.rs"]
 mod referral;
+#[path = "fast_apply_confirmation/spam.rs"]
+mod spam;
 #[path = "fast_apply_confirmation/talent_pool.rs"]
 mod talent_pool;
 #[path = "fast_apply_confirmation/tenants.rs"]

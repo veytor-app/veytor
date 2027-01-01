@@ -62,6 +62,8 @@ tokio = { workspace = true, features = ["fs", "sync", "time"] }
 tracing = { workspace = true }
 underway = { workspace = true }
 unicode-normalization = "0.1"
+# Word boundaries (UAX #29) for the resume shingles of the spam detector. MIT OR Apache-2.0.
+unicode-segmentation = "1"
 unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 utoipa = { workspace = true }
 uuid = { workspace = true }
