@@ -350,42 +350,14 @@ async fn insert_audio_answer(
     world: &World,
     store: Option<&dyn ats_core::storage::ObjectStore>,
 ) -> (Uuid, String, Vec<u8>) {
-    use ats_core::storage::{ContentKind, ObjectKey};
-    use sha2::{Digest, Sha256};
-
     world.questions().await;
     let started = world
         .start(&world.recruiter, json!({"channel":"email"}))
         .await;
     assert_eq!(started.status, 201);
     let session = Uuid::parse_str(started.json()["id"].as_str().unwrap()).unwrap();
-    let message = Uuid::new_v4();
-    let key = ObjectKey::for_organization(
-        world.org.as_uuid(),
-        "screening",
-        &format!("{session}/{message}.ogg"),
-    )
-    .unwrap();
-    let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
-    if let Some(store) = store {
-        store.put(&key, &bytes, ContentKind::Ogg).await.unwrap();
-    }
-    let mut tx = world.app.pool.begin().await.unwrap();
-    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
-        .bind(world.org.as_uuid().to_string())
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO messaging_messages
-        (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
-         turn, content_kind, counted, received_at, created_at, updated_at, media_object_key,
-         media_upload_state, media_bytes, media_seconds, media_sha256, transcript_status)
-        SELECT $2, organization_id, business_unit_id, id, candidate_id, 'whatsapp', 'inbound', 'answer',
-         2, 'audio', true, now(), now(), now(), $3, 'confirmed', $4, 3, $5, 'skipped_no_consent'
-        FROM messaging_sessions WHERE organization_id = $1 AND id = $6")
-        .bind(world.org.as_uuid()).bind(message).bind(key.as_str()).bind(bytes.len() as i32)
-        .bind(Sha256::digest(&bytes).to_vec()).bind(session).execute(&mut *tx).await.unwrap();
-    tx.commit().await.unwrap();
+    let (message, bytes) =
+        common::insert_audio_answer(&world.app.pool, world.org, session, store).await;
     let uri = world.uri(&format!(
         "screening-sessions/{session}/messages/{message}/audio"
     ));

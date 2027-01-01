@@ -609,24 +609,7 @@ async fn an_interrupted_portal_and_confirmed_export_each_complete_their_own_requ
 #[tokio::test]
 async fn an_interrupted_staff_fulfilment_completes_the_recorded_request_once() {
     let w = world(1).await;
-    let recorded = call(
-        &w.app.router,
-        "POST",
-        &format!(
-            "/v1/business-units/{}/candidates/{}/privacy-requests",
-            w.org.unit, w.id
-        ),
-        &w.admin_token,
-        Some(json!({
-            "kind": "export",
-            "received_via": "letter",
-            "received_on": w.app.clock.now().to_string()[..10],
-            "identity_checked": true,
-        })),
-    )
-    .await;
-    assert_eq!(recorded.status, 201, "{}", recorded.text);
-    let request = recorded.json()["id"].as_str().unwrap().to_owned();
+    let request = w.checked_export().await.to_string();
     let due = w.requests().await[0]["due_at"].clone();
 
     w.staff_download(Some(&request)).await.next().await;
@@ -1264,4 +1247,116 @@ async fn an_export_is_completed_and_audited_at_the_time_it_ends() {
         let at: jiff::Timestamp = audited["occurred_at"].as_str().unwrap().parse().unwrap();
         assert_eq!(at.as_microsecond(), ended.as_microsecond(), "{action}");
     }
+}
+
+impl World {
+    async fn checked_export(&self) -> uuid::Uuid {
+        let w = self;
+        let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+        let revision = repo::candidates::get(&mut tx, w.org.unit, w.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .phone_revision;
+        tx.commit().await.unwrap();
+        let recorded = call(
+            &w.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{}/privacy-requests",
+                w.org.unit, w.id
+            ),
+            &w.admin_token,
+            Some(json!({
+                "kind": "export",
+                "received_via": "letter",
+                "received_on": w.app.clock.now().to_string()[..10],
+                "identity_checked": true,
+                "phone_checked": true,
+                "phone_revision": revision,
+            })),
+        )
+        .await;
+        assert_eq!(recorded.status, 201, "{}", recorded.text);
+        serde_json::from_value(recorded.json()["id"].clone()).unwrap()
+    }
+
+    async fn audio(&self) -> uuid::Uuid {
+        let pool = &self.app.pool;
+        let application = testing::pipeline::insert_application(
+            pool,
+            self.org.id,
+            self.org.unit,
+            self.id,
+            self.admin,
+            self.app.clock.now(),
+        )
+        .await;
+        let (session, _) = common::world::screening_session(
+            pool,
+            self.org.id,
+            self.org.unit,
+            &application,
+            self.admin,
+        )
+        .await;
+        common::insert_audio_answer(pool, self.org.id, session, None)
+            .await
+            .0
+    }
+
+    async fn handover(&self, request: uuid::Uuid) -> Vec<uuid::Uuid> {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+        let ids = export::handover_audio(&mut tx, self.org.unit, self.id, request, None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        ids
+    }
+}
+
+fn listed_audio(document: &Value) -> Vec<uuid::Uuid> {
+    document["screenings"].as_array().unwrap().iter()
+        .filter_map(|session| session["messages"].as_array())
+        .flatten()
+        .filter(|message| !message["audio"].is_null())
+        .map(|message| {
+            let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
+            use sha2::{Digest, Sha256};
+            assert_eq!(message["audio"], json!({
+                "seconds": 3, "bytes": bytes.len(), "sha256": hex::encode(Sha256::digest(&bytes)),
+                "link": null,
+            }));
+            serde_json::from_value(message["id"].clone()).unwrap()
+        }).collect()
+}
+
+#[tokio::test]
+async fn staff_audio_membership_belongs_to_the_first_stream_to_finish() {
+    let w = world(0).await;
+    let request = w.checked_export().await;
+    let first = w.audio().await;
+    let mut interrupted = w.staff_download(Some(&request.to_string())).await;
+    assert_eq!(interrupted.next().await, Some(Ok(0)));
+    drop(interrupted);
+    assert!(w.handover(request).await.is_empty());
+
+    let mut earlier = w.staff_download(Some(&request.to_string())).await;
+    assert_eq!(earlier.next().await, Some(Ok(0)));
+    let second = w.audio().await;
+    let mut winner = w.staff_download(Some(&request.to_string())).await;
+    assert_eq!(winner.next().await, Some(Ok(0)));
+    let late = w.audio().await;
+    let (document, _) = winner.finish().await;
+    let mut expected = vec![first, second];
+    expected.sort();
+    let mut listed = listed_audio(&document);
+    listed.sort();
+    assert_eq!(listed, expected);
+    assert_eq!(w.handover(request).await, expected);
+
+    assert_eq!(listed_audio(&earlier.finish().await.0), [first]);
+    assert_eq!(w.handover(request).await, expected);
+    assert!(!expected.contains(&late));
+    assert_eq!(w.audited("export.generated").await, 1);
 }

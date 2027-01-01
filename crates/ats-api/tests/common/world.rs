@@ -597,7 +597,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
 /// A published site of `unit`, under a slug no other organization uses.
 /// Stores the rows directly: a start needs a channel adapter, and this fixture must not depend
 /// on the operation the isolation property tests.
-async fn screening_session(
+pub async fn screening_session(
     pool: &PgPool,
     organization: OrganizationId,
     unit: BusinessUnitId,
