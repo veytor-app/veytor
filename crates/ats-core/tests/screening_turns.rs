@@ -1688,3 +1688,89 @@ async fn erasure_before_upload_leaves_no_object_or_intent() {
         0
     );
 }
+
+#[tokio::test]
+async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evidence() {
+    use ats_core::privacy::consents::ConsentAction;
+    let world = World::in_loop().await;
+    let fixture = &world.fixture;
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    world.consent(ConsentAction::Granted).await;
+    let candidate = CandidateId::from_uuid(
+        fixture
+            .uuid("SELECT candidate_id FROM messaging_sessions")
+            .await,
+    );
+    ats_core::testing::ai_feature::append_consent(
+        &fixture.pool,
+        fixture.org,
+        fixture.unit,
+        candidate,
+        ats_core::country_packs::Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        None,
+        Timestamp::now(),
+    )
+    .await;
+    let criterion = fixture
+        .uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    fake.respond_for("screening.score", serde_json::json!({"vague": true, "criteria": [{
+        "criterion_id":criterion, "met":true, "evidence":[{"part":"m1","quote":"private-canary"}]
+    }]}));
+    world.voice(3).await;
+    assert!(world.run_voice(backend.store(), &fake).await);
+    world.deliver_all().await;
+    assert_eq!(world.sent("follow_up").await, 1);
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM screening_answer_scores")
+            .await,
+        0
+    );
+    world.reply("probe", "An example", None).await;
+    let gateway = ats_core::testing::ai_feature::fake_gateway(
+        fake.clone(),
+        Arc::new(ats_core::ai::SystemClock),
+    )
+    .with_authorization_pool(fixture.pool.clone());
+    let settings = ats_core::messaging::audio::Settings {
+        store: Some(backend.store()),
+        channels: &[],
+        gateway: Some(&gateway),
+        upload: Default::default(),
+    };
+    assert!(
+        ats_core::messaging::turns::handle_audio(
+            &fixture.pool,
+            &world.services(),
+            LOCK,
+            world.job(1),
+            &settings
+        )
+        .await
+        .unwrap()
+    );
+    world.deliver_all().await;
+    assert_eq!(world.sent("follow_up").await, 1);
+    assert_eq!(fake.requests().len(), 2);
+    assert!(fake.requests()[1].content.contains("An example"));
+    assert!(fake.requests()[1].content.contains("private-canary"));
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 100")
+            .await,
+        1
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM ai_scoring_audit_logs WHERE feature = 'screening.score'")
+            .await,
+        2
+    );
+    assert_eq!(fixture.count("SELECT count(*) FROM messaging_messages WHERE direction = 'outbound' AND body LIKE '%private-canary%'").await, 0);
+    world.consent(ConsentAction::Withdrawn).await;
+    assert_eq!(fixture.count("SELECT count(*) FROM screening_answer_scores WHERE reason = 'transcript_withdrawn' AND score IS NULL AND criteria_results IS NULL AND vague AND ai_audit_log_id IS NOT NULL").await, 1);
+}
