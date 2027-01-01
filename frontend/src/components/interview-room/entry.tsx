@@ -183,16 +183,8 @@ function Room({
       </p>
     );
   }
-  if (choice.isError) {
-    return (
-      <QueryError
-        error={choice.error}
-        testId="interview-room-choice-error"
-        message={t("interviewRoom.uncertain")}
-        retryLabel={t("interviewRoom.refresh")}
-        onRetry={() => refresh()}
-      />
-    );
+  if (isApiError(choice.error) && choice.error.status === 401) {
+    return <p data-testid="interview-room-invalid">{t("interviewRoom.invalid")}</p>;
   }
   if (!scope) return <QueryLoading testId="interview-room-loading" label={t("interviewRoom.loading")} />;
   const { signal, accept, registerCleanup } = scope;
@@ -208,22 +200,31 @@ function Room({
       />
       {choice.isPending ? (
         <QueryLoading testId="interview-room-saving" label={t("interviewRoom.loading")} />
-      ) : active ? (
-        <section className="bg-card shadow-card rounded-xl border p-5" data-testid="interview-room-attempt">
-          <p role="status">{t("interviewRoom.active")}</p>
-          {attempt?.({
-            room,
-            signal,
-            request: (operation) => api.request(signal, operation),
-            refresh: () => {
-              if (!signal.aborted) refresh();
-            },
-            registerCleanup,
-            accept,
-          })}
-        </section>
+      ) : choice.isError ? (
+        <QueryError
+          error={choice.error}
+          testId="interview-room-choice-error"
+          message={t("interviewRoom.uncertain")}
+          retryLabel={t("interviewRoom.refresh")}
+          onRetry={() => refresh()}
+        />
       ) : (
         <div className="flex flex-col gap-4">
+          {active && (
+            <section className="bg-card shadow-card rounded-xl border p-5" data-testid="interview-room-attempt">
+              <p role="status">{t("interviewRoom.active")}</p>
+              {attempt?.({
+                room,
+                signal,
+                request: (operation) => api.request(signal, operation),
+                refresh: () => {
+                  if (!signal.aborted) refresh();
+                },
+                registerCleanup,
+                accept,
+              })}
+            </section>
+          )}
           {changed && (
             <p role="alert" data-testid="interview-room-changed">
               {t("interviewRoom.changed")}
@@ -247,9 +248,15 @@ function Room({
               />
             ))}
           </div>
-          <Button className="self-start" data-testid="interview-room-consent" onClick={() => choice.mutate("consent")}>
-            {t("interviewRoom.consent")}
-          </Button>
+          {!active && (
+            <Button
+              className="self-start"
+              data-testid="interview-room-consent"
+              onClick={() => choice.mutate("consent")}
+            >
+              {t("interviewRoom.consent")}
+            </Button>
+          )}
         </div>
       )}
     </>
