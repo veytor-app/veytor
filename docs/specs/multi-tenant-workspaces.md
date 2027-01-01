@@ -331,14 +331,16 @@ For an active user with that slug and email, an email goes through the shared `E
 
 | Operation | Permission | Notes |
 | :--- | :--- | :--- |
-| `GET /v1/organization` | `organization.read` | `{ id, slug, name, created_at }` |
-| `PATCH /v1/organization` | `organization.manage` | `{ name }`. The slug cannot change. |
+| `GET /v1/organization` | `organization.read` | `{ id, slug, name, created_at }`. Only callers with `organization.manage` also receive `outreach_daily_cap`. |
+| `PATCH /v1/organization` | `organization.manage` | `{ name?, outreach_daily_cap? }`. Returns the updated organization including the cap. The slug cannot change. |
 | `GET /v1/business-units` | signed in | Only units the caller can read; `?include_archived=true` needs `business_units.manage`. |
 | `POST /v1/business-units` | `business_units.manage` | `{ name, country_code, tax_id?, currency_code?, distance_unit?, is_external_client?, branding_config? }`. Missing `currency_code` and `distance_unit` take the pack defaults for the country. |
 | `GET /v1/business-units/{id}` | `business_unit.read` | Through `BusinessUnitScope`. |
 | `GET /v1/business-units/{id}/members` | `business_unit.read` | Through `BusinessUnitScope`. The active people who can act in the unit: owners and admins (`access: "organization"`) and users with a membership there (`access: <role>`), each `{ user_id, display_name, email, access, masked_fields }`. Every person field passes through `PiiMasker` (§9.1); in the Community build nothing is masked and `masked_fields` is always empty. |
 | `PATCH /v1/business-units/{id}` | `business_units.manage` | Any field above. |
 | `POST /v1/business-units/{id}/archive` and `/unarchive` | `business_units.manage` | `409 conflict` when archiving the last active unit. |
+
+An organization patch must be a JSON object with one or both fields. The server applies them together and preserves omitted fields. The name must contain 1 to 120 characters after trimming and cannot contain a null character (U+0000). The integer `outreach_daily_cap` defaults to 40 and accepts 1 through 200. It limits outbound claims per sender in a rolling 24-hour window (outbound sourcing sequences §6.4). A non-object body, an empty object, a duplicate or unknown field, a null value or an invalid value returns `422 validation-failed` and leaves both settings intact.
 
 `tax_id` errors are `422 validation-failed` with pointer `/tax_id` and codes `tax_id.unsupported_kind`, `tax_id.invalid_format`, `tax_id.invalid_checksum`, or `tax_id.invalid_value` (§8).
 

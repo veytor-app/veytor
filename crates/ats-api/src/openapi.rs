@@ -485,6 +485,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
             .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
             .expect("career site blocks"),
     );
+    // Both settings are optional individually, but an empty patch is invalid.
+    let patch = &mut document.components.as_mut().expect("schemas").schemas;
+    let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Object(object))) =
+        patch.get_mut("UpdateOrganization")
+    else {
+        unreachable!("organization patch schema is an object");
+    };
+    object.min_properties = Some(1);
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::offer_contract::add_to(&mut document);

@@ -1224,6 +1224,31 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
     )
     .await;
 
+    run.call(
+        "the owner reads the default outreach cap",
+        owner,
+        Method::GET,
+        "/v1/organization",
+        Request::default(),
+    )
+    .await;
+    run.call(
+        "the owner changes only the outreach cap",
+        owner,
+        Method::PATCH,
+        "/v1/organization",
+        Request::json(json!({ "outreach_daily_cap": 200 })),
+    )
+    .await;
+    run.call(
+        "the member reads the organization without the outreach cap",
+        recruiter,
+        Method::GET,
+        "/v1/organization",
+        Request::default(),
+    )
+    .await;
+
     // 403: the caller's own organization, without the permission.
     run.call(
         "403: a member reads a unit they no longer have a role in",

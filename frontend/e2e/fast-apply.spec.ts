@@ -1,6 +1,8 @@
 // ATS-005 S5 (spec §9, criterion 5): Fast Apply against the real API, Mailpit and the recording
 // code channel.
 
+import type { Page } from "@playwright/test";
+
 import { phoneApplyAccountFor } from "./support/accounts";
 import { AppDriver, expect, test } from "./support/app-test";
 import {
@@ -11,6 +13,7 @@ import {
   expectJobPosting,
   expectOneCandidate,
   fastApply,
+  type OpenJob,
   publishSite,
   visitorOnPhone,
 } from "./support/career-journey";
@@ -19,6 +22,14 @@ import { phoneDeliveries } from "./support/phone-delivery";
 import { phoneDirectory } from "./support/phone-launch";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
 import { join } from "node:path";
+
+async function openCareerJob(page: Page, organizationSlug: string, job: OpenJob): Promise<void> {
+  // The server link can disappear between pointer down and pointer up during takeover.
+  await expect(page.locator("#server-page")).toHaveCount(0);
+  const role = page.getByTestId(`career-role-${job.id}`);
+  await role.getByRole("link", { name: job.title }).click();
+  await expect(page).toHaveURL(`/careers/${organizationSlug}/jobs/${job.id}`);
+}
 
 test("a visitor applies twice by email, once by referral, and the recruiter sees one candidate once confirmed", async ({
   app,
@@ -37,13 +48,13 @@ test("a visitor applies twice by email, once by referral, and the recruiter sees
   try {
     const { page } = visitor;
     await page.goto(path);
-    await page.getByRole("link", { name: first.title }).click();
+    await openCareerJob(page, account.organizationSlug, first);
     await expectJobPosting(page, first);
     await fastApply(page, app, applicant);
     await page.screenshot({ path: testInfo.outputPath("receipt.png") });
     // Without a code channel the form offers no phone option and asks for an email.
     await page.goto(path);
-    await page.getByRole("link", { name: second.title }).click();
+    await openCareerJob(page, account.organizationSlug, second);
     await page.getByTestId("careers-apply").click();
     await expect(page.getByTestId("apply-email")).toBeVisible();
     await expect(page.getByTestId("apply-contact-toggle")).toHaveCount(0);
@@ -143,7 +154,7 @@ test("a visitor applies with a phone only and confirms with the code", async ({ 
   try {
     const { page } = visitor;
     await page.goto(path);
-    await page.getByRole("link", { name: job.title }).click();
+    await openCareerJob(page, account.organizationSlug, job);
     const delivery = await phoneDeliveries(
       { organization_id: await owner.organizationId(), destination: phone, kind: "code" },
       () => fastApply(page, staff, applicant),

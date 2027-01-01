@@ -12582,8 +12582,20 @@
       },
       "MessagingTemplates": {
         "additionalProperties": false,
-        "description": "A WhatsApp account's approved templates: `opening` carries the pack's opening text and two\nquick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an\naccount without any, and always for `sms`.",
+        "description": "A WhatsApp account's approved templates: `opening` carries the pack's opening text and two\nquick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the\n`interview_*` templates carry the interview messages of scheduling. `{}` for an account\nwithout any, and always for `sms`.",
         "properties": {
+          "interview_cancelled": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_confirmation": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_invitation": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_reminder": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
           "opening": {
             "$ref": "#/components/schemas/MessagingTemplateSet"
           },
@@ -13864,6 +13876,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "outreach_daily_cap": {
+            "description": "First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
           },
           "slug": {
             "description": "Fixed at creation.",
@@ -22332,16 +22351,21 @@
       },
       "UpdateOrganization": {
         "additionalProperties": false,
-        "description": "The fields of the organization that may change. The slug never changes.",
+        "description": "Supply one or both settings. Omitted fields keep their current values. The slug never changes.",
+        "minProperties": 1,
         "properties": {
           "name": {
-            "description": "1 to 120 characters after trimming.",
+            "description": "1 to 120 characters after trimming, without a null character.",
             "type": "string"
+          },
+          "outreach_daily_cap": {
+            "description": "First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
           }
         },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "UpdatePipelineStage": {
@@ -34643,7 +34667,7 @@
     },
     "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
       "post": {
-        "description": "Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
+        "description": "Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
         "operationId": "cancelInterview",
         "parameters": [
           {
@@ -46610,7 +46634,7 @@
     },
     "/v1/organization": {
       "get": {
-        "description": "The caller's organization. Every signed-in user holds `organization.read`.",
+        "description": "The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.",
         "operationId": "getOrganization",
         "responses": {
           "200": {
@@ -46660,7 +46684,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `organization.manage`. The slug cannot change.",
+        "description": "Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.",
         "operationId": "updateOrganization",
         "requestBody": {
           "content": {
@@ -46681,7 +46705,7 @@
                 }
               }
             },
-            "description": "The organization after the change."
+            "description": "The organization after the change, including the sender cap."
           },
           "401": {
             "content": {
@@ -46711,7 +46735,7 @@
                 }
               }
             },
-            "description": "Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`)."
           },
           "500": {
             "content": {
@@ -46722,9 +46746,19 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying."
           }
         },
-        "summary": "Rename the organization.",
+        "summary": "Update the organization settings.",
         "tags": [
           "organization"
         ]

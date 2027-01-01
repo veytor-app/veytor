@@ -1,0 +1,1 @@
+Your interview for {job_title} is in 1 hour: {start_local}. Video link: {video_link}

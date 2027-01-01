@@ -1665,7 +1665,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an interview.
-         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         * @description Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
          *     false. With `reopen_link` the candidate may book again with the same link.
          */
         post: operations["cancelInterview"];
@@ -3724,7 +3724,7 @@ export interface paths {
         };
         /**
          * The organization.
-         * @description The caller's organization. Every signed-in user holds `organization.read`.
+         * @description The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.
          */
         get: operations["getOrganization"];
         put?: never;
@@ -3733,8 +3733,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename the organization.
-         * @description Needs `organization.manage`. The slug cannot change.
+         * Update the organization settings.
+         * @description Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.
          */
         patch: operations["updateOrganization"];
         trace?: never;
@@ -8908,10 +8908,15 @@ export interface components {
         };
         /**
          * @description A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
-         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
-         *     account without any, and always for `sms`.
+         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the
+         *     `interview_*` templates carry the interview messages of scheduling. `{}` for an account
+         *     without any, and always for `sms`.
          */
         MessagingTemplates: {
+            interview_cancelled?: components["schemas"]["MessagingTemplateSet"];
+            interview_confirmation?: components["schemas"]["MessagingTemplateSet"];
+            interview_invitation?: components["schemas"]["MessagingTemplateSet"];
+            interview_reminder?: components["schemas"]["MessagingTemplateSet"];
             opening?: components["schemas"]["MessagingTemplateSet"];
             resume?: components["schemas"]["MessagingTemplateSet"];
         };
@@ -9295,6 +9300,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.
+             */
+            outreach_daily_cap?: number;
             /** @description Fixed at creation. */
             slug: string;
         };
@@ -12006,10 +12016,15 @@ export interface components {
             templates?: null | components["schemas"]["MessagingTemplates"];
             webhook_secret?: string | null;
         };
-        /** @description The fields of the organization that may change. The slug never changes. */
+        /** @description Supply one or both settings. Omitted fields keep their current values. The slug never changes. */
         UpdateOrganization: {
-            /** @description 1 to 120 characters after trimming. */
-            name: string;
+            /** @description 1 to 120 characters after trimming, without a null character. */
+            name?: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.
+             */
+            outreach_daily_cap?: number;
         };
         UpdatePipelineStage: {
             /**
@@ -29347,7 +29362,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The organization after the change. */
+            /** @description The organization after the change, including the sender cap. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29374,7 +29389,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29385,6 +29400,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

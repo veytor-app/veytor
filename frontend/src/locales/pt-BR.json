@@ -4292,7 +4292,9 @@
       "executive": "Executivo",
       "jobs_funnel": "Vagas e funil",
       "sourcing": "Atração",
-      "talent_privacy": "Banco de talentos e privacidade"
+      "talent_privacy": "Banco de talentos e privacidade",
+      "interviews": "Entrevistas e SLA",
+      "offers": "Propostas"
     },
     "period": "Período",
     "days": "{{days}} dias",
@@ -4371,7 +4373,22 @@
       "legal_holds": "Exclusões em retenção legal",
       "anonymized": "Candidatos anonimizados",
       "retention_backlog": "Após o prazo de retenção",
-      "object_deletion_backlog": "Arquivos aguardando exclusão"
+      "object_deletion_backlog": "Arquivos aguardando exclusão",
+      "interviews_booked": "Entrevistas agendadas",
+      "interviews_held": "Entrevistas realizadas",
+      "interviews_cancelled": "Entrevistas canceladas",
+      "link_to_booking": "Tempo do link ao agendamento",
+      "links_expired_rate": "Links de agendamento expirados",
+      "feedback_requested": "Feedbacks solicitados",
+      "feedback_latency": "Tempo para dar feedback",
+      "feedback_within_sla_rate": "Feedbacks no prazo",
+      "feedback_overdue": "Feedbacks atrasados",
+      "feedback_by_job": "Feedback por vaga",
+      "offer_funnel": "Funil de propostas",
+      "offer_outcomes": "Resultado das propostas",
+      "decline_reasons": "Motivos de recusa",
+      "approval_time": "Tempo até a aprovação",
+      "time_to_answer": "Tempo até a resposta"
     },
     "columns": {
       "job": "Vaga",
@@ -4396,7 +4413,15 @@
       "completed": "Concluídas",
       "open": "Em aberto",
       "overdue": "Atrasadas",
-      "on_time_rate": "No prazo"
+      "on_time_rate": "No prazo",
+      "job_board": "Portal de vagas",
+      "reason": "Motivo",
+      "outcome": "Resultado",
+      "interviews": "Entrevistas",
+      "offers": "Propostas",
+      "requested": "Solicitados",
+      "submitted": "Enviados",
+      "within_sla_rate": "No prazo"
     },
     "sources": {
       "staff": "Adicionada pela equipe",
@@ -4417,6 +4442,42 @@
       "erasure": "Exclusão",
       "human_review": "Revisão humana",
       "dispute": "Contestação"
+    },
+    "feedbackSla": "Prazo do feedback (horas)",
+    "feedbackSlaProblem": "Informe horas inteiras de 1 a {{max}}.",
+    "unknownBoard": "Portal não informado",
+    "step": "Etapa",
+    "stepPassthrough": "Passaram para a próxima etapa",
+    "offerTotal": "Propostas:",
+    "emptyOfferList": "Nenhuma proposta.",
+    "offerMeasureGroup": "Quais propostas",
+    "offerBars": {
+      "created": "Criadas",
+      "approved": "Aprovadas",
+      "sent": "Enviadas",
+      "accepted": "Aceitas"
+    },
+    "cancelReasons": {
+      "candidate": "Canceladas pelo candidato",
+      "staff": "Canceladas pela equipe",
+      "rescheduled": "Reagendadas",
+      "candidate_erased": "Dados do candidato apagados"
+    },
+    "outcomes": {
+      "accepted": "Aceitas",
+      "declined": "Recusadas",
+      "expired": "Expiradas",
+      "withdrawn": "Retiradas"
+    },
+    "declineReasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitou outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro",
+      "unspecified": "Não registrado"
     }
   },
   "offers": {
