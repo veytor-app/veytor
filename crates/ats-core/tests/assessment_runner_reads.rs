@@ -99,6 +99,20 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         runner.start(&queue, notice.version, "stale").await,
         Err(RunnerError::NoticeChanged(_))
     ));
+    // Reject the actual queue insert and verify the entire start rolled back.
+    sqlx::query("ALTER TABLE underway.task ADD CONSTRAINT reject_finalization CHECK (task_queue_name <> 'assessments.finalize')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        runner.start(&queue, notice.version, &notice.sha256).await,
+        Err(RunnerError::Database(_))
+    ));
+    assert!(status(&token).await.unwrap().status == Status::Invited);
+    sqlx::query("ALTER TABLE underway.task DROP CONSTRAINT reject_finalization")
+        .execute(&pool)
+        .await
+        .unwrap();
     let first = runner
         .start(&queue, notice.version, &notice.sha256)
         .await
@@ -117,6 +131,32 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     .await
     .unwrap();
     assert_eq!(jobs, 1);
+    let cutoff =
+        first.expires_at.parse::<jiff::Timestamp>().unwrap() + jiff::SignedDuration::from_secs(30);
+    let job = ats_core::queue::AssessmentFinalization {
+        organization_id: org.as_uuid(),
+        submission_id: final_id,
+    };
+    let scheduled = async |job: ats_core::queue::AssessmentFinalization| {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT (extract(epoch FROM created_at + delay)*1000000)::bigint
+             FROM underway.task WHERE task_queue_name='assessments.finalize'
+         AND input->'step_input' = $1::jsonb ORDER BY created_at + delay",
+        )
+        .bind(sqlx::types::Json(job))
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(scheduled(job).await, [cutoff.as_microsecond()]);
+    runner::at_test_time(cutoff, queue.run_finalization(&pool, job, timeout))
+        .await
+        .unwrap();
+    assert_eq!(
+        scheduled(job).await,
+        [cutoff.as_microsecond(), cutoff.as_microsecond() + 1_000_000]
+    );
+    assert!(status(&token).await.unwrap().status == Status::Started);
     let answer = serde_json::from_value(json!({"revision":2,"option_id":option})).unwrap();
     let saved = runner.save(&question.to_string(), answer).await.unwrap();
     assert_eq!(saved.revision, 2);
@@ -129,7 +169,31 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
             .revision,
         2
     );
-    let final_state = runner.submit(None).await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET invitation_email='sending', attempts=1,
+         claimed_until=now()+interval '1 minute', claim_token=gen_random_uuid(),
+         frozen_delivery=jsonb_build_object('recipient','{email}')
+         WHERE organization_id='{org}' AND business_unit_id='{unit}' AND id='{final_id}'"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let final_state = runner::at_test_time(cutoff, runner.submit(None))
+        .await
+        .unwrap();
+    let rows = testing::snapshot(&pool, "assessment_submissions").await;
+    let row = rows
+        .iter()
+        .find(|row| row.contains(&final_id.to_string()))
+        .unwrap();
+    let row: serde_json::Value = serde_json::from_str(row).unwrap();
+    assert_eq!(row["invitation_email"], "failed");
+    for field in ["claimed_until", "claim_token", "frozen_delivery"] {
+        assert!(row[field].is_null());
+    }
     assert!(final_state.status == Status::Submitted);
     assert!(final_state.answers.is_none() && final_state.items.is_none());
     assert!(matches!(
@@ -210,7 +274,17 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         submission_id: submission,
     };
     let early = runner::finalize_due(&pool, job, timeout).await.unwrap();
-    assert!(matches!(early, runner::Due::Defer(_)));
+    let cutoff = started["deadline_at"]
+        .as_str()
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        + jiff::SignedDuration::from_secs(30);
+    let second = jiff::SignedDuration::from_secs(1);
+    assert!(matches!(
+        early,
+        runner::Due::Defer { cutoff: stored, retry_at } if stored == cutoff && retry_at == cutoff + second
+    ));
     update(
         submission,
         "UPDATE assessment_submissions SET deadline_at=clock_timestamp()-interval '31 seconds'
@@ -230,16 +304,35 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     let mut admitted = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))")
         .bind(submission).execute(&mut *admitted).await.unwrap();
-    let deferred = runner::finalize_due(&pool, job, timeout).await.unwrap();
-    let runner::Due::Defer(retry_at) = deferred else {
+    let cutoff = status(&token)
+        .await
+        .unwrap()
+        .deadline_at
+        .unwrap()
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        + jiff::SignedDuration::from_secs(30);
+    let deferred = runner::at_test_time(observed, runner::finalize_due(&pool, job, timeout))
+        .await
+        .unwrap();
+    let runner::Due::Defer {
+        cutoff: stored,
+        retry_at,
+    } = deferred
+    else {
         panic!("an admitted save must defer finalization")
     };
-    let now: i64 =
-        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp())*1000000)::bigint")
-            .fetch_one(&pool)
+    assert_eq!(stored, cutoff);
+    assert_eq!(retry_at, observed + second);
+    let retry = async |at: jiff::Timestamp, timeout| {
+        runner::at_test_time(at, queue.run_finalization(&pool, job, timeout))
             .await
             .unwrap();
-    assert!(retry_at.as_microsecond() > now);
+        let due = *scheduled(job).await.last().unwrap();
+        assert_eq!(due, at.as_microsecond() + 1_000_000);
+        jiff::Timestamp::from_microsecond(due).unwrap()
+    };
+    let retry_at = retry(retry_at, timeout).await;
     ats_core::assessments::jobs::sweep(&pool, org, timeout)
         .await
         .unwrap();
@@ -257,12 +350,17 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     sqlx::query("SELECT id FROM candidates WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3 FOR UPDATE")
         .bind(org.as_uuid()).bind(unit.as_uuid()).bind(candidate.as_uuid())
         .fetch_one(&mut *locked).await.unwrap();
+    let deferred = runner::at_test_time(
+        retry_at,
+        runner::finalize_due(&pool, job, Duration::from_millis(50)),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
-        runner::finalize_due(&pool, job, Duration::from_millis(50))
-            .await
-            .unwrap(),
-        runner::Due::Defer(_)
+        deferred,
+        runner::Due::Defer { cutoff: stored, retry_at: next } if stored == cutoff && next == retry_at + second
     ));
+    retry(retry_at, Duration::from_millis(50)).await;
     locked.rollback().await.unwrap();
     let candidate_runner = runner::Runner {
         pool: &pool,
@@ -329,6 +427,16 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     };
     let keys = ats_core::privacy::registry::CurrentKeys::default();
     let (foreign, _) = testing::create_organization(&pool, "runner-foreign").await;
+    let wrong_tenant = ats_core::queue::AssessmentFinalization {
+        organization_id: foreign.as_uuid(),
+        submission_id: submission,
+    };
+    assert!(matches!(
+        runner::finalize_due(&pool, wrong_tenant, timeout)
+            .await
+            .unwrap(),
+        runner::Due::Done
+    ));
     let mut tx = testing::tenant_tx(&pool, foreign).await;
     provider.erase(&mut tx, &reference, &keys).await.unwrap();
     tx.commit().await.unwrap();

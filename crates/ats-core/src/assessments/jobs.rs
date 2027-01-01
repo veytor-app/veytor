@@ -2,13 +2,19 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 use underway::{Job, To, task::RetryPolicy};
+use uuid::Uuid;
 
+use super::runner::{Due, finalize_due};
 use crate::db::DbError;
+use crate::ids::OrganizationId;
 use crate::queue::{AssessmentFinalization, AssessmentInvitation, AssessmentQueue};
+use crate::repo::tenant_sql;
+use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 pub const INVITATION: &str = "assessments.invitation_email";
 pub const FINALIZE: &str = "assessments.finalize";
@@ -99,13 +105,14 @@ impl AssessmentQueue for Producer {
         cutoff: Timestamp,
     ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
         Box::pin(async move {
-            let now: i64 = sqlx::query_scalar(
-                "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint",
+            // Underway checks created_at + delay, with created_at defaulting to now().
+            let created_at: i64 = sqlx::query_scalar(
+                "SELECT (extract(epoch FROM transaction_timestamp()) * 1000000)::bigint",
             )
             .fetch_one(&mut *connection)
             .await?;
             let delay = jiff::Span::new()
-                .try_microseconds((cutoff.as_microsecond() - now).max(0))
+                .try_microseconds((cutoff.as_microsecond() - created_at).max(0))
                 .map_err(failed)?;
             self.finalization
                 .enqueue_after_using(connection, &input, delay)
@@ -115,13 +122,6 @@ impl AssessmentQueue for Producer {
         })
     }
 }
-
-use super::runner::{Due, finalize_due};
-use crate::ids::OrganizationId;
-use crate::repo::tenant_sql;
-use crate::tenancy::{SystemTx, TenantScope, TenantTx};
-use std::time::Duration;
-use uuid::Uuid;
 
 pub async fn organizations(pool: &PgPool) -> Result<Vec<OrganizationId>, DbError> {
     let mut tx = SystemTx::begin(pool).await?;
@@ -224,14 +224,14 @@ impl Producer {
         job: AssessmentFinalization,
         timeout: Duration,
     ) -> Result<(), DbError> {
-        if let Due::Defer(at) = finalize_due(pool, job, timeout).await? {
+        if let Due::Defer { retry_at, .. } = finalize_due(pool, job, timeout).await? {
             let mut tx = TenantTx::begin_guarded(
                 pool,
                 &TenantScope::new(OrganizationId::from_uuid(job.organization_id)),
                 timeout,
             )
             .await?;
-            self.finalize(tx.conn(), job, at).await?;
+            self.finalize(tx.conn(), job, retry_at).await?;
             tx.commit().await?;
         }
         Ok(())
