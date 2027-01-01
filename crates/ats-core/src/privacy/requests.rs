@@ -196,10 +196,16 @@ mod tests {
             prop_assert!(check.checked_current_phone(Some(checked)));
             prop_assert_eq!(check.checked_current_phone(Some(other)), checked == other);
             prop_assert!(!check.checked_current_phone(None));
-            prop_assert!(!Intake { identity_checked_phone_revision: None, ..check }.checked_current_phone(None));
-            prop_assert!(!Intake { identity_checked_by: None, ..check }.checked_current_phone(Some(checked)));
-            prop_assert!(!Intake { identity_confirmed_via: Some(IdentityConfirmedVia::EmailLink), ..check }
-                .checked_current_phone(Some(checked)));
+            let without_phone = Intake { identity_checked_phone_revision: None, ..check };
+            prop_assert!(!without_phone.checked_current_phone(None));
+            prop_assert!(!without_phone.checked_current_phone(Some(checked)));
+            let without_checker = Intake { identity_checked_by: None, ..check };
+            prop_assert!(!without_checker.checked_current_phone(Some(checked)));
+            let by_email = Intake {
+                identity_confirmed_via: Some(IdentityConfirmedVia::EmailLink),
+                ..check
+            };
+            prop_assert!(!by_email.checked_current_phone(Some(checked)));
         }
     }
 }
