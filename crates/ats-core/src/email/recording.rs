@@ -1,6 +1,7 @@
 //! The in-memory fake sender, the default in unit tests.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::email::{
@@ -8,10 +9,19 @@ use crate::email::{
 };
 
 /// One message the fake accepted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RecordedEmail {
     pub message_id: String,
     pub email: OutboundEmail,
+}
+
+impl fmt::Debug for RecordedEmail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordedEmail")
+            .field("message_id", &"[REDACTED]")
+            .field("email", &self.email)
+            .finish()
+    }
 }
 
 /// Stores every message it is asked to send, in order, and sends nothing. Failures can be

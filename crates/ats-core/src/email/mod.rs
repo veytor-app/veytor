@@ -13,7 +13,8 @@
 //!
 //! Senders log one line per send with the message ID, the idempotency key, the recipient
 //! count, and the outcome. No log line, error, or `Debug` output contains an address, a display
-//! name, the subject, or a body (REL-08).
+//! name, the subject, an unsubscribe URI, or a body (REL-08). One-click messages also
+//! suppress delivery identifiers.
 
 mod mime;
 mod recording;
@@ -126,10 +127,7 @@ impl Mailbox {
     /// name, or one over [`MAX_DISPLAY_NAME_CHARS`] is [`EmailError::InvalidHeader`].
     pub fn with_name(address: &str, display_name: &str) -> Result<Self, EmailError> {
         let address = validate_address(address)?;
-        let chars = display_name.chars().count();
-        if chars == 0 || chars > MAX_DISPLAY_NAME_CHARS || has_control(display_name) {
-            return Err(EmailError::InvalidHeader);
-        }
+        validate_display_name(display_name)?;
         Ok(Self {
             address,
             display_name: Some(display_name.to_owned()),
@@ -181,6 +179,13 @@ impl fmt::Debug for Mailbox {
 
 fn has_control(value: &str) -> bool {
     value.chars().any(char::is_control)
+}
+
+fn validate_display_name(name: &str) -> Result<(), EmailError> {
+    if name.is_empty() || name.chars().count() > MAX_DISPLAY_NAME_CHARS || has_control(name) {
+        return Err(EmailError::InvalidHeader);
+    }
+    Ok(())
 }
 
 fn validate_address(raw: &str) -> Result<String, EmailError> {
@@ -259,6 +264,8 @@ impl EmailTag {
 #[derive(Clone, PartialEq, Eq)]
 pub struct OutboundEmail {
     to: Vec<Mailbox>,
+    from_name: Option<String>,
+    list_unsubscribe: Option<String>,
     reply_to: Option<Mailbox>,
     subject: String,
     text_body: String,
@@ -288,6 +295,8 @@ impl OutboundEmail {
         }
         Ok(Self {
             to,
+            from_name: None,
+            list_unsubscribe: None,
             reply_to: None,
             subject,
             text_body: text_body.into(),
@@ -296,6 +305,55 @@ impl OutboundEmail {
             tags: Vec::new(),
             message_id: None,
             log_delivery_ids: true,
+        })
+    }
+
+    /// Overrides only the display name of the configured sender.
+    pub fn with_from_name(mut self, name: impl Into<String>) -> Result<Self, EmailError> {
+        let name = name.into();
+        validate_display_name(&name)?;
+        self.from_name = Some(name);
+        Ok(self)
+    }
+
+    /// Sets the single HTTPS target for RFC 8058 one-click unsubscribe.
+    pub fn with_list_unsubscribe(mut self, uri: impl Into<String>) -> Result<Self, EmailError> {
+        let uri = uri.into();
+        if !valid_unsubscribe_uri(&uri) {
+            return Err(EmailError::InvalidHeader);
+        }
+        self.list_unsubscribe = Some(uri);
+        // The Message-ID can carry a signed outreach capability.
+        Ok(self.without_delivery_id_logs())
+    }
+
+    pub fn from_name(&self) -> Option<&str> {
+        self.from_name.as_deref()
+    }
+
+    pub fn list_unsubscribe(&self) -> Option<&str> {
+        self.list_unsubscribe.as_deref()
+    }
+
+    fn sender_mailbox<'a>(&self, configured: &'a Mailbox) -> std::borrow::Cow<'a, Mailbox> {
+        match &self.from_name {
+            Some(name) => std::borrow::Cow::Owned(Mailbox {
+                address: configured.address.clone(),
+                display_name: Some(name.clone()),
+            }),
+            None => std::borrow::Cow::Borrowed(configured),
+        }
+    }
+
+    fn unsubscribe_headers(&self) -> impl Iterator<Item = (&'static str, String)> {
+        self.list_unsubscribe().into_iter().flat_map(|uri| {
+            [
+                ("List-Unsubscribe", format!("<{uri}>")),
+                (
+                    "List-Unsubscribe-Post",
+                    "List-Unsubscribe=One-Click".to_owned(),
+                ),
+            ]
         })
     }
 
@@ -368,12 +426,50 @@ impl OutboundEmail {
     }
 }
 
+/// Check the original spelling before URL parsing can trim controls or repair malformed input.
+/// The angle brackets and the header name must fit the RFC 5322 hard limit on one line.
+fn valid_unsubscribe_uri(uri: &str) -> bool {
+    if uri.len() > 998 - "List-Unsubscribe: <>".len()
+        || !uri
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"<>\"\\^\x60{|}".contains(&b))
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // URL parsing accepts raw brackets in paths and queries. Only an IPv6 host
+    // may use them in the original URI we emit.
+    if rest[authority.len()..].contains(['[', ']']) {
+        return false;
+    }
+    if !scheme.eq_ignore_ascii_case("https") || authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if !reqwest::Url::parse(uri).is_ok_and(|url| url.has_host()) {
+        return false;
+    }
+    uri.split('%').skip(1).all(|escape| {
+        escape
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .is_some_and(|byte| !byte.is_ascii_control())
+    })
+}
+
 /// Shows counts and any identifiers permitted in logs.
 impl fmt::Debug for OutboundEmail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const REDACTED: &str = "[REDACTED]";
         f.debug_struct("OutboundEmail")
             .field("recipients", &self.to.len())
+            .field("from_name", &self.from_name.as_ref().map(|_| REDACTED))
+            .field(
+                "list_unsubscribe",
+                &self.list_unsubscribe.as_ref().map(|_| REDACTED),
+            )
             .field("reply_to", &self.reply_to.as_ref().map(|_| REDACTED))
             .field("subject", &format_args!("{REDACTED}"))
             .field("text_body", &format_args!("{REDACTED}"))
@@ -392,11 +488,19 @@ impl fmt::Debug for OutboundEmail {
 }
 
 /// A message the server or provider accepted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SentEmail {
     /// The `Message-ID` header of the message, without the angle brackets
     /// (`<hash of the idempotency key>@<sender domain>`, unless the caller set it).
     pub message_id: String,
+}
+
+impl fmt::Debug for SentEmail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SentEmail")
+            .field("message_id", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Sends transactional email. Callers can retry `Rejected { permanent: false }` with the same
@@ -469,6 +573,7 @@ pub(crate) fn log_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::strategy::Strategy;
 
     #[test]
     fn email_from_accepts_a_bare_address_or_a_named_one() {
@@ -485,18 +590,73 @@ mod tests {
         assert!(Mailbox::parse_from("<>").is_err());
     }
 
+    fn message() -> OutboundEmail {
+        OutboundEmail::new(
+            vec![Mailbox::new("ana@example.com").unwrap()],
+            "Subject",
+            "Body",
+            IdempotencyKey::new("k").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn outreach_headers_are_optional_and_reject_invalid_values() {
+        assert_eq!(message().from_name(), None);
+        assert_eq!(message().list_unsubscribe(), None);
+        for name in ["", "Ada\rBcc: hidden", "Ada\n", "Ada\t", "Ada\u{85}"] {
+            assert_eq!(
+                message().with_from_name(name),
+                Err(EmailError::InvalidHeader)
+            );
+        }
+        for uri in [
+            "http://example.org/stop",
+            "mailto:stop@example.org",
+            "https:///stop",
+            "https://",
+            "https://example.org:99999/stop",
+            "https://user@example.org/stop",
+            "https://example.org/stop>, <https://other.org/stop",
+            "https://example.org/stop\r\nBcc: hidden",
+            "https://example.org/stop\n",
+            "https://example.org/stop\t",
+            "https://example.org/stop\0",
+            "https://example.org/stop%0D%0A",
+            "https://example.org/stop%xx",
+            "https://example.org/stop[bad]",
+            "https://example.org?token=[bad]",
+            "https://[::1]/stop#bad]",
+            "https://example.org\\other",
+        ] {
+            assert_eq!(
+                message().with_list_unsubscribe(uri),
+                Err(EmailError::InvalidHeader)
+            );
+        }
+    }
+
+    #[test]
+    fn outreach_preserves_escaped_path_on_an_ipv6_host() {
+        let uri = "https://[2001:db8::1]:8443/stop%5Bok%5D?token=a%2Fb";
+        let email = message().with_list_unsubscribe(uri).unwrap();
+        assert_eq!(email.list_unsubscribe(), Some(uri));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn outreach_headers_reject_every_control(
+            control in proptest::char::range('\0', '\u{9f}').prop_filter("control", |c| c.is_control())
+        ) {
+            proptest::prop_assert_eq!(message().with_from_name(format!("Ada{control}")), Err(EmailError::InvalidHeader));
+            proptest::prop_assert_eq!(message().with_list_unsubscribe(format!("https://example.org/stop?token=a{control}b")), Err(EmailError::InvalidHeader));
+        }
+    }
+
     #[test]
     fn a_preset_message_id_is_used_and_validated() {
         let from = Mailbox::new("no-reply@veytor.test").unwrap();
-        let email = || {
-            OutboundEmail::new(
-                vec![Mailbox::new("ana@example.com").unwrap()],
-                "Subject",
-                "Body",
-                IdempotencyKey::new("k").unwrap(),
-            )
-            .unwrap()
-        };
+        let email = message;
         let derived = message_id_for(&email(), &from);
         assert_eq!(message_id_for(&email(), &from), derived);
         assert!(derived.ends_with("@veytor.test"), "{derived}");
