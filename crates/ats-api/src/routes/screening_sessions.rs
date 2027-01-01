@@ -667,15 +667,16 @@ impl Access<'_> {
     ) -> Result<(TenantTx, BusinessUnitId, audio::Playback), ApiError> {
         let (mut tx, unit, session) = match self {
             Self::Portal(org, request) => {
-                let scope = ats_core::tenancy::TenantScope::new(
+                let (tx, unit, reference) = audio::portal_recording(
+                    &state.pool,
                     ats_core::ids::OrganizationId::from_uuid(*org),
-                );
-                let mut tx =
-                    TenantTx::begin_guarded(&state.pool, &scope, state.lock_timeout).await?;
-                let (unit, reference) =
-                    audio::portal_recording(&mut tx, *request, message, &state.digest_keys)
-                        .await?
-                        .ok_or(ApiError::NotFound)?;
+                    state.lock_timeout,
+                    *request,
+                    message,
+                    &state.digest_keys,
+                )
+                .await?
+                .ok_or(ApiError::NotFound)?;
                 return Ok((tx, unit, reference));
             }
             Self::Playback(scope, session) => {
