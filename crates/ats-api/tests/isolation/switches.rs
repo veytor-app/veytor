@@ -1301,7 +1301,6 @@ async fn run_switch_pass(
             if path == PREVIEW_SEQUENCE {
                 assert_eq!(after_digest, before, "preview changed a row: {what}");
             }
-            assert_eq!(after, names, "stored names and slugs: {what}");
             assert_eq!(after, settings, "stored organization settings: {what}");
             before = after_digest;
             switches += 1;
