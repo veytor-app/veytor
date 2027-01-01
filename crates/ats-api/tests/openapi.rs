@@ -33,6 +33,28 @@ fn operations(doc: &Value) -> Vec<(String, String, Value)> {
 }
 
 #[test]
+fn organization_settings_document_optional_non_null_fields_and_the_cap_range() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    let patch = &schemas["UpdateOrganization"];
+    assert_eq!(patch["additionalProperties"], false);
+    assert_eq!(patch["minProperties"], 1);
+    for schema in [&schemas["Organization"], patch] {
+        let cap = &schema["properties"]["outreach_daily_cap"];
+        assert_eq!(cap["type"], "integer");
+        assert_eq!(cap["minimum"], 1);
+        assert_eq!(cap["maximum"], 200);
+        assert!(
+            !schema["required"]
+                .as_array()
+                .is_some_and(|fields| fields.contains(&"outreach_daily_cap".into()))
+        );
+    }
+    assert_eq!(patch["properties"]["name"]["type"], "string");
+    assert!(patch["required"].as_array().is_none_or(Vec::is_empty));
+}
+
+#[test]
 fn the_document_is_openapi_3_1_with_the_health_routes_and_the_problem_details_schema() {
     let doc = document();
 

@@ -181,11 +181,14 @@ export function DurationCard({ widget }: { widget: WidgetOf<"duration"> }) {
 
 export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; drill: Drill }) {
   const { t, i18n } = useTranslation();
+  const offers = widget.key === "offer_funnel";
+  const stepLabel = t(offers ? "analytics.step" : "analytics.stage");
+  const passthroughLabel = t(offers ? "analytics.stepPassthrough" : "analytics.passthrough");
   const max = Math.max(1, ...widget.bars.map(({ reached }) => reached));
   const rate = (value: string | null | undefined) =>
     value == null ? <NoValue /> : formatDecimal(i18n.language, value, "percent");
   const open = (bar: WidgetOf<"funnel">["bars"][number], opener: HTMLElement) =>
-    drill({ bar: bar.key, label: barLabel(t, bar), measure: "reached", count: bar.reached, opener });
+    drill({ bar: bar.key, label: barLabel(t, widget.key, bar), measure: "reached", count: bar.reached, opener });
   return (
     <ChartCard
       widgetKey={widget.key}
@@ -200,7 +203,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
                 className="focus-visible:ring-ring/50 hover:bg-muted grid w-full cursor-pointer grid-cols-[minmax(0,6rem)_1fr_2.5rem] items-center gap-2 sm:grid-cols-[minmax(6rem,10rem)_1fr_4rem] sm:gap-3 rounded-md p-1 text-left text-sm outline-none focus-visible:ring-[3px]"
               >
                 <span className="truncate" {...(bar.label ? USER_CONTENT : {})}>
-                  {barLabel(t, bar)}
+                  {barLabel(t, widget.key, bar)}
                 </span>
                 <span aria-hidden="true" className="bg-muted h-5 rounded-sm">
                   <span
@@ -218,7 +221,7 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
               </button>
               {index < widget.bars.length - 1 ? (
                 <p className="text-muted-foreground flex gap-2 py-0.5 pl-1 text-xs">
-                  {t("analytics.passthrough")}
+                  {passthroughLabel}
                   <span {...USER_CONTENT} data-testid={`analytics-rate-${bar.key}`} className={NUMBER}>
                     {rate(bar.passthrough_rate)}
                   </span>
@@ -232,21 +235,21 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t("analytics.stage")}</TableHead>
+              <TableHead>{stepLabel}</TableHead>
               <TableHead className="text-end">{t("analytics.columns.reached")}</TableHead>
-              <TableHead className="text-end">{t("analytics.passthrough")}</TableHead>
+              <TableHead className="text-end">{passthroughLabel}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {widget.bars.map((bar, index) => (
               <TableRow key={bar.stage_id ?? bar.key}>
-                <TableCell {...(bar.label ? USER_CONTENT : {})}>{barLabel(t, bar)}</TableCell>
+                <TableCell {...(bar.label ? USER_CONTENT : {})}>{barLabel(t, widget.key, bar)}</TableCell>
                 <TableCell {...USER_CONTENT} className={cn(NUMBER, "text-end")}>
                   <button
                     type="button"
                     className={DRILL_BUTTON}
                     onClick={(event) => open(bar, event.currentTarget)}
-                    data-testid={`analytics-cell-funnel-${bar.key}`}
+                    data-testid={`analytics-cell-${widget.key}-${bar.key}`}
                   >
                     {formatCount(i18n.language, bar.reached)}
                   </button>
@@ -263,13 +266,34 @@ export function FunnelCard({ widget, drill }: { widget: WidgetOf<"funnel">; dril
   );
 }
 
+/** The breakdowns whose row keys are API values, and the group of their labels. */
+const ROW_LABELS: Record<string, "purposes" | "requestKinds" | "cancelReasons" | "outcomes" | "declineReasons"> = {
+  consents: "purposes",
+  privacy_requests: "requestKinds",
+  interviews_cancelled: "cancelReasons",
+  offer_outcomes: "outcomes",
+  decline_reasons: "declineReasons",
+};
+
+/** The heading of a breakdown's first column; a source otherwise. */
+const FIRST_COLUMNS: Record<string, string> = {
+  jobs: "job",
+  feedback_by_job: "job",
+  consents: "purpose",
+  privacy_requests: "request",
+  job_boards: "job_board",
+  interviews_cancelled: "reason",
+  decline_reasons: "reason",
+  offer_outcomes: "outcome",
+};
+
 function useRowLabel(widgetKey: string) {
   const { t } = useTranslation();
   return (row: WidgetOf<"breakdown">["rows"][number]): string => {
     if (row.label != null) return row.label;
-    if (widgetKey === "consents") return analyticsLabel(t, "purposes", row.key);
-    if (widgetKey === "privacy_requests") return analyticsLabel(t, "requestKinds", row.key);
-    return analyticsLabel(t, "sources", row.key);
+    // A board's row is the name the applicant's link carried, so only the missing one is translated.
+    if (widgetKey === "job_boards") return row.key === "(unknown)" ? t("analytics.unknownBoard") : row.key;
+    return analyticsLabel(t, ROW_LABELS[widgetKey] ?? "sources", row.key);
   };
 }
 
@@ -304,17 +328,15 @@ export function BreakdownCard({
     "opened",
     "completed",
     "open",
+    "requested",
+    "submitted",
+    "within_sla_rate",
     "overdue",
     "on_time_rate",
+    "interviews",
+    "offers",
   ].filter((column) => columns.includes(column));
-  const firstColumn =
-    widget.key === "jobs"
-      ? "job"
-      : widget.key === "consents"
-        ? "purpose"
-        : widget.key === "privacy_requests"
-          ? "request"
-          : "source";
+  const firstColumn = FIRST_COLUMNS[widget.key] ?? "source";
 
   function cell(row: WidgetOf<"breakdown">["rows"][number], column: string) {
     const value: MetricValue | undefined = row.values[column];
@@ -384,6 +406,8 @@ export function BreakdownCard({
                   >
                     <bdi {...USER_CONTENT}>{row.label}</bdi>
                   </Link>
+                ) : row.label != null || (widget.key === "job_boards" && row.key !== "(unknown)") ? (
+                  <bdi {...USER_CONTENT}>{rowLabel(row)}</bdi>
                 ) : (
                   rowLabel(row)
                 )}
