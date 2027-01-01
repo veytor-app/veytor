@@ -159,8 +159,15 @@ for (const edition of ["CE", "EE"] as const) {
         const column = (id: string) => page.getByTestId(`pipeline-column-${id}`);
         const card = (id: string) => `pipeline-card-${id}`;
         const drawer = page.getByTestId("pipeline-application-sheet");
-        const open = (id: string) => page.getByTestId(`application-open-${id}`).click();
-        const close = () => page.getByTestId("pipeline-application-close").click();
+        const open = async (id: string) => {
+          await page.getByTestId(`application-open-${id}`).click();
+          await expect(page).toHaveURL((url) => url.searchParams.get("application") === id);
+          await expect(drawer).toBeVisible();
+        };
+        const close = async () => {
+          await page.getByTestId("pipeline-application-close").click();
+          await expect(drawer).toBeHidden();
+        };
         const send = async (id: string) => {
           await page.getByTestId("assessment-send").click();
           await choose(page, "assessment-template", `assessment-template-${id}`);
@@ -188,7 +195,8 @@ for (const edition of ["CE", "EE"] as const) {
         await send(disc);
         await run((await emailedAssessmentLink(firstEmail, 2)).href, "disc");
         await page.reload();
-        await open(first);
+        // The application in the URL restores the open drawer on reload.
+        await expect(drawer).toBeVisible();
         await expect(drawer.getByTestId(/^disc-polygon-/)).toHaveCount(2);
         await expect(drawer.getByTestId("disc-distance")).toBeVisible();
         await expect(drawer).toContainText(app.t("assessments.staff.selfReport"));
