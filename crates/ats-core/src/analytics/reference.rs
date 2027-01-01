@@ -57,12 +57,15 @@ pub struct Application {
     pub job: Uuid,
     pub candidate: Uuid,
     pub source: &'static str,
+    /// The job board of a `job_board` application.
+    pub detail: Option<&'static str>,
     /// The stages entered with their times, in time order; the first is the creation.
     pub moves: Vec<(Uuid, Timestamp)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Opening {
+    pub id: Uuid,
     pub job: Uuid,
     /// `open`, `filled`, or `cancelled`.
     pub status: &'static str,
@@ -101,6 +104,54 @@ pub struct PrivacyRequest {
     pub origin: Option<&'static str>,
 }
 
+/// An offer with the history of its approvals.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub id: Uuid,
+    pub application: Uuid,
+    /// The opening it holds, one of [`FoldInput::openings`] of the job.
+    pub opening: Uuid,
+    pub status: &'static str,
+    pub created_at: Timestamp,
+    pub submitted_at: Option<Timestamp>,
+    pub approved_at: Option<Timestamp>,
+    /// `(revision, decision, decided_at)` of each approver's row.
+    pub approvals: Vec<(i32, Option<&'static str>, Option<Timestamp>)>,
+    pub sent_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub answered_at: Option<Timestamp>,
+    pub withdrawn_at: Option<Timestamp>,
+    pub decline_reason: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub id: Uuid,
+    pub application: Uuid,
+    pub status: &'static str,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub link: Uuid,
+    pub booked_at: Timestamp,
+    /// On the 15-minute grid.
+    pub ends_at: Timestamp,
+    /// Set exactly when the event is cancelled.
+    pub cancelled: Option<(&'static str, Timestamp)>,
+}
+
+/// The status and the times of a scorecard: all that analytics reads of one. [`seed`] does not
+/// write these; only the scorecard tests may write that table.
+#[derive(Debug, Clone)]
+pub struct Scorecard {
+    pub application: Uuid,
+    pub requested_at: Timestamp,
+    pub submitted_at: Option<Timestamp>,
+}
+
 /// The rows of one organization.
 #[derive(Debug, Clone, Default)]
 pub struct FoldInput {
@@ -111,6 +162,10 @@ pub struct FoldInput {
     pub applications: Vec<Application>,
     pub openings: Vec<Opening>,
     pub approvals: Vec<Approval>,
+    pub offers: Vec<Offer>,
+    pub links: Vec<Link>,
+    pub events: Vec<Event>,
+    pub scorecards: Vec<Scorecard>,
     pub consents: Vec<Consent>,
     pub requests: Vec<PrivacyRequest>,
     /// The due times of pending object deletions, each with the erasure request that wrote it.
@@ -131,24 +186,47 @@ fn rate(numerator: i64, denominator: i64) -> Option<Decimal2> {
     Decimal2::from_ratio(i128::from(numerator) * 100, i128::from(denominator))
 }
 
-fn median_days(mut values: Vec<i128>) -> Option<Decimal2> {
+fn median(mut values: Vec<i128>, unit: i128) -> Option<Decimal2> {
     values.sort_unstable();
     let n = values.len();
     if n == 0 {
         return None;
     }
-    Decimal2::from_ratio(values[(n - 1) / 2] + values[n / 2], 2 * 86_400)
+    Decimal2::from_ratio(values[(n - 1) / 2] + values[n / 2], 2 * unit)
 }
 
-fn duration(key: &str, values: Vec<i128>) -> Widget {
+fn duration(key: &str, unit: MeasureUnit, values: Vec<i128>) -> Widget {
+    let size = if unit == MeasureUnit::Hours {
+        3_600
+    } else {
+        86_400
+    };
     let count = values.len() as i64;
-    let mean = Decimal2::from_ratio(values.iter().sum(), i128::from(count) * 86_400);
+    let mean = Decimal2::from_ratio(values.iter().sum(), i128::from(count) * size);
     Widget::Duration {
         key: key.to_owned(),
-        unit: MeasureUnit::Days,
-        median: median_days(values),
+        unit,
+        median: median(values, size),
         mean,
         count,
+    }
+}
+
+fn percent(key: &str, numerator: usize, denominator: usize) -> Widget {
+    Widget::Kpi {
+        key: key.to_owned(),
+        value: MetricValue::Decimal(rate(numerator as i64, denominator as i64)),
+        unit: MeasureUnit::Percent,
+        numerator: Some(numerator as i64),
+        denominator: Some(denominator as i64),
+    }
+}
+
+fn breakdown(key: &str, rows: Vec<BreakdownRow>, drillable: bool) -> Widget {
+    Widget::Breakdown {
+        key: key.to_owned(),
+        rows,
+        drillable,
     }
 }
 
@@ -175,6 +253,26 @@ fn row(key: &str, label: Option<String>, values: Vec<(&str, MetricValue)>) -> Br
 
 fn count(value: usize) -> MetricValue {
     MetricValue::Count(value as i64)
+}
+
+/// The columns of a row of `sources` and of `job_boards`.
+fn source_values(of_row: &[&Progress], all_hires: i64) -> Vec<(&'static str, MetricValue)> {
+    let applications = of_row.len() as i64;
+    let interview = of_row.iter().filter(|p| p.rank >= Some(3)).count();
+    let hires = of_row.iter().filter(|p| p.hired).count();
+    vec![
+        ("applications", MetricValue::Count(applications)),
+        ("reached_interview", count(interview)),
+        ("hires", count(hires)),
+        (
+            "conversion_rate",
+            MetricValue::Decimal(rate(hires as i64, applications)),
+        ),
+        (
+            "share_of_hires",
+            MetricValue::Decimal(rate(hires as i64, all_hires)),
+        ),
+    ]
 }
 
 /// What one application of the cohort reached.
@@ -426,12 +524,14 @@ impl<'a> Fold<'a> {
             kpi("hires", hires.len()),
             duration(
                 "time_to_hire",
+                MeasureUnit::Days,
                 hires
                     .iter()
                     .map(|(a, at)| seconds(a.moves[0].1, *at))
                     .collect(),
             ),
-            duration("time_to_fill", self.fill_seconds(None)),
+            duration("time_to_fill", MeasureUnit::Days, self.fill_seconds(None)),
+            self.acceptance_rate(),
             self.organization_funnel(),
             self.weekly(
                 request,
@@ -482,7 +582,7 @@ impl<'a> Fold<'a> {
                     ),
                     (
                         "time_to_fill",
-                        MetricValue::Decimal(median_days(self.fill_seconds(Some(j.id)))),
+                        MetricValue::Decimal(median(self.fill_seconds(Some(j.id)), 86_400)),
                     ),
                     ("open_openings", count(open)),
                 ];
@@ -517,39 +617,300 @@ impl<'a> Fold<'a> {
                 .iter()
                 .filter(|p| p.application.source == source)
                 .collect();
-            let applications = of_source.len() as i64;
-            let interview = of_source.iter().filter(|p| p.rank >= Some(3)).count();
             let hires = of_source.iter().filter(|p| p.hired).count();
             by_source.push(row(source, None, vec![("hires", count(hires))]));
-            rows.push(row(
-                source,
-                None,
-                vec![
-                    ("applications", MetricValue::Count(applications)),
-                    ("reached_interview", count(interview)),
-                    ("hires", count(hires)),
-                    (
-                        "conversion_rate",
-                        MetricValue::Decimal(rate(hires as i64, applications)),
-                    ),
-                    (
-                        "share_of_hires",
-                        MetricValue::Decimal(rate(hires as i64, all_hires)),
-                    ),
-                ],
-            ));
+            rows.push(row(source, None, source_values(&of_source, all_hires)));
         }
+        let boards: BTreeSet<(bool, Option<&str>)> = cohort
+            .iter()
+            .filter(|p| p.application.source == "job_board")
+            .map(|p| (p.application.detail.is_none(), p.application.detail))
+            .collect();
+        let boards = boards
+            .into_iter()
+            .map(|(_, board)| {
+                let of_board: Vec<&Progress> = cohort
+                    .iter()
+                    .filter(|p| {
+                        p.application.source == "job_board" && p.application.detail == board
+                    })
+                    .collect();
+                row(
+                    board.unwrap_or("(unknown)"),
+                    board.map(str::to_owned),
+                    source_values(&of_board, all_hires),
+                )
+            })
+            .collect();
         vec![
-            Widget::Breakdown {
-                key: "sources".to_owned(),
-                rows,
-                drillable: true,
+            breakdown("sources", rows, true),
+            breakdown("job_boards", boards, true),
+            breakdown("hires_by_source", by_source, true),
+        ]
+    }
+
+    fn application(&self, id: Uuid) -> &'a Application {
+        self.input
+            .applications
+            .iter()
+            .find(|application| application.id == id)
+            .expect("the application of a row")
+    }
+
+    fn offers(&self) -> impl Iterator<Item = &'a Offer> {
+        self.input
+            .offers
+            .iter()
+            .filter(|offer| self.included(self.application(offer.application).job))
+    }
+
+    fn during(&self, at: Option<Timestamp>) -> Option<Timestamp> {
+        at.filter(|at| self.in_period(*at))
+    }
+
+    /// The offers that ended in the period: accepted, declined, expired, withdrawn.
+    fn outcomes(&self) -> [usize; 4] {
+        let ended = |status: &str, at: fn(&Offer) -> Option<Timestamp>| {
+            self.offers()
+                .filter(|o| o.status == status && self.during(at(o)).is_some())
+                .count()
+        };
+        [
+            ended("accepted", |o| o.answered_at),
+            ended("declined", |o| o.answered_at),
+            ended("sent_to_candidate", |o| o.expires_at),
+            ended("withdrawn", |o| o.withdrawn_at),
+        ]
+    }
+
+    fn acceptance_rate(&self) -> Widget {
+        let [accepted, declined, expired, _] = self.outcomes();
+        percent(
+            "offer_acceptance_rate",
+            accepted,
+            accepted + declined + expired,
+        )
+    }
+
+    /// When the offer was approved: now, or in the latest revision every approver approved.
+    fn approved(offer: &Offer) -> Option<Timestamp> {
+        offer.approved_at.or_else(|| {
+            let revisions: BTreeSet<i32> = offer.approvals.iter().map(|a| a.0).collect();
+            revisions.into_iter().rev().find_map(|revision| {
+                let of_revision = || offer.approvals.iter().filter(move |a| a.0 == revision);
+                of_revision()
+                    .all(|a| a.1 == Some("approved"))
+                    .then(|| of_revision().filter_map(|a| a.2).max())
+                    .flatten()
+            })
+        })
+    }
+
+    fn offers_dashboard(&self) -> Vec<Widget> {
+        let offers_row = |key: &str, offers: usize| row(key, None, vec![("offers", count(offers))]);
+        let cohort: Vec<&Offer> = self
+            .offers()
+            .filter(|o| self.in_period(o.created_at))
+            .collect();
+        let reached = [
+            cohort.len(),
+            cohort
+                .iter()
+                .filter(|o| Self::approved(o).is_some())
+                .count(),
+            cohort.iter().filter(|o| o.sent_at.is_some()).count(),
+            cohort.iter().filter(|o| o.status == "accepted").count(),
+        ];
+        let bars = ["created", "approved", "sent", "accepted"]
+            .iter()
+            .enumerate()
+            .map(|(i, key)| FunnelBar {
+                key: (*key).to_owned(),
+                stage_id: None,
+                label: None,
+                reached: reached[i] as i64,
+                passthrough_rate: reached
+                    .get(i + 1)
+                    .and_then(|next| rate(*next as i64, reached[i] as i64)),
+            })
+            .collect();
+        let outcomes = ["accepted", "declined", "expired", "withdrawn"]
+            .iter()
+            .zip(self.outcomes())
+            .map(|(key, offers)| offers_row(key, offers))
+            .collect();
+        let mut reasons = BTreeMap::new();
+        for offer in self
+            .offers()
+            .filter(|o| o.status == "declined" && self.during(o.answered_at).is_some())
+        {
+            *reasons
+                .entry(offer.decline_reason.unwrap_or("unspecified"))
+                .or_insert(0) += 1;
+        }
+        let approval: Vec<i128> = self
+            .offers()
+            .filter_map(|o| Some(seconds(o.submitted_at?, self.during(o.approved_at)?)))
+            .collect();
+        let answer: Vec<i128> = self
+            .offers()
+            .filter(|o| matches!(o.status, "accepted" | "declined"))
+            .filter_map(|o| Some(seconds(o.sent_at?, self.during(o.answered_at)?)))
+            .collect();
+        vec![
+            self.acceptance_rate(),
+            Widget::Funnel {
+                key: "offer_funnel".to_owned(),
+                bars,
             },
-            Widget::Breakdown {
-                key: "hires_by_source".to_owned(),
-                rows: by_source,
-                drillable: true,
-            },
+            breakdown("offer_outcomes", outcomes, false),
+            breakdown(
+                "decline_reasons",
+                reasons
+                    .into_iter()
+                    .map(|(reason, offers)| offers_row(reason, offers))
+                    .collect(),
+                false,
+            ),
+            duration("approval_time", MeasureUnit::Hours, approval),
+            duration("time_to_answer", MeasureUnit::Days, answer),
+        ]
+    }
+
+    fn interviews(&self, sla_hours: u16) -> Vec<Widget> {
+        let link = |id: Uuid| {
+            self.input
+                .links
+                .iter()
+                .find(|link| link.id == id)
+                .expect("the link of an event")
+        };
+        let included = |application: Uuid| self.included(self.application(application).job);
+        let events: Vec<&Event> = self
+            .input
+            .events
+            .iter()
+            .filter(|e| included(link(e.link).application))
+            .collect();
+        let booked = events
+            .iter()
+            .filter(|e| self.in_period(e.booked_at))
+            .count();
+        let held = events
+            .iter()
+            .filter(|e| e.cancelled.is_none() && self.in_period(e.ends_at))
+            .count();
+        let mut cancelled = BTreeMap::new();
+        for (reason, at) in events.iter().filter_map(|e| e.cancelled) {
+            if self.in_period(at) {
+                *cancelled.entry(reason).or_insert(0) += 1;
+            }
+        }
+        let links: Vec<&Link> = self
+            .input
+            .links
+            .iter()
+            .filter(|l| included(l.application))
+            .collect();
+        let to_booking: Vec<i128> = links
+            .iter()
+            .filter_map(|l| {
+                let first = events
+                    .iter()
+                    .filter(|e| e.link == l.id)
+                    .map(|e| e.booked_at)
+                    .min()?;
+                self.in_period(first).then(|| seconds(l.created_at, first))
+            })
+            .collect();
+        let expiring: Vec<&&Link> = links
+            .iter()
+            .filter(|l| l.expires_at >= self.from && l.expires_at < self.end)
+            .collect();
+        let expired = expiring.iter().filter(|l| l.status == "expired").count();
+
+        let cards: Vec<&Scorecard> = self
+            .input
+            .scorecards
+            .iter()
+            .filter(|s| included(s.application))
+            .collect();
+        let sla = i128::from(sla_hours) * 3_600;
+        let tally = |cards: &[&Scorecard]| {
+            let requested = cards
+                .iter()
+                .filter(|s| self.in_period(s.requested_at))
+                .count();
+            let latencies: Vec<i128> = cards
+                .iter()
+                .filter_map(|s| Some(seconds(s.requested_at, self.during(s.submitted_at)?)))
+                .collect();
+            let within = latencies.iter().filter(|l| **l <= sla).count();
+            let overdue = cards
+                .iter()
+                .filter(|s| {
+                    s.submitted_at.is_none()
+                        && s.requested_at + i64::from(sla_hours).hours() < self.as_of
+                })
+                .count();
+            (requested, latencies, within, overdue)
+        };
+        let (requested, latencies, within, overdue) = tally(&cards);
+        let submitted = latencies.len();
+        let mut jobs: Vec<(usize, &str, Uuid, BreakdownRow)> = self
+            .input
+            .jobs
+            .iter()
+            .filter_map(|job| {
+                let of_job: Vec<&Scorecard> = cards
+                    .iter()
+                    .copied()
+                    .filter(|s| self.application(s.application).job == job.id)
+                    .collect();
+                let (requested, latencies, within, overdue) = tally(&of_job);
+                if requested + latencies.len() + overdue == 0 {
+                    return None;
+                }
+                let values = vec![
+                    ("requested", count(requested)),
+                    ("submitted", count(latencies.len())),
+                    (
+                        "within_sla_rate",
+                        MetricValue::Decimal(rate(within as i64, latencies.len() as i64)),
+                    ),
+                    ("overdue", count(overdue)),
+                ];
+                Some((
+                    requested,
+                    job.title.as_str(),
+                    job.id,
+                    row(&job.id.to_string(), Some(job.title.clone()), values),
+                ))
+            })
+            .collect();
+        jobs.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)).then(a.2.cmp(&b.2)));
+        vec![
+            kpi("interviews_booked", booked),
+            kpi("interviews_held", held),
+            breakdown(
+                "interviews_cancelled",
+                cancelled
+                    .into_iter()
+                    .map(|(reason, n)| row(reason, None, vec![("interviews", count(n))]))
+                    .collect(),
+                false,
+            ),
+            duration("link_to_booking", MeasureUnit::Hours, to_booking),
+            percent("links_expired_rate", expired, expiring.len()),
+            kpi("feedback_requested", requested),
+            duration("feedback_latency", MeasureUnit::Hours, latencies),
+            percent("feedback_within_sla_rate", within, submitted),
+            kpi("feedback_overdue", overdue),
+            breakdown(
+                "feedback_by_job",
+                jobs.into_iter().map(|r| r.3).collect(),
+                false,
+            ),
         ]
     }
 
@@ -732,6 +1093,8 @@ pub fn fold(input: &FoldInput, request: &DashboardRequest, as_of: Timestamp) -> 
         Dashboard::JobsFunnel => fold.jobs_funnel(request.job.map(|job| job.as_uuid())),
         Dashboard::Sourcing => fold.sourcing(),
         Dashboard::TalentPrivacy => fold.talent_privacy(),
+        Dashboard::Interviews => fold.interviews(request.feedback_sla_hours),
+        Dashboard::Offers => fold.offers_dashboard(),
     }
 }
 
@@ -885,9 +1248,9 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         sqlx::query(
             "INSERT INTO applications (id, organization_id, business_unit_id, job_id, \
              candidate_id, current_stage_id, source, stage_entered_at, created_at, updated_at, \
-             created_by, referral_link_id) \
+             created_by, referral_link_id, source_detail) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::timestamptz, $9::text::timestamptz, \
-             $8::text::timestamptz, $10, $11)",
+             $8::text::timestamptz, $10, $11, $12)",
         )
         .bind(application.id)
         .bind(organization)
@@ -900,6 +1263,7 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         .bind(text(*created))
         .bind(&actor)
         .bind((application.source == "referral").then(|| referral_links[&application.job]))
+        .bind(application.detail)
         .execute(tx.conn())
         .await?;
         let mut from = None;
@@ -926,7 +1290,7 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         sqlx::query(
             "INSERT INTO job_openings (id, organization_id, business_unit_id, job_id, status, \
              created_at, filled_at, cancelled_at) \
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::text::timestamptz, \
+             VALUES ($7, $1, $2, $3, $4, $5::text::timestamptz, \
              $6::text::timestamptz, CASE WHEN $4 = 'cancelled' THEN $5::text::timestamptz END)",
         )
         .bind(organization)
@@ -935,9 +1299,12 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
         .bind(opening.status)
         .bind(text(opening.created_at))
         .bind(optional(opening.filled_at))
+        .bind(opening.id)
         .execute(tx.conn())
         .await?;
     }
+    seed_offers(&mut tx, organization, referrer, input, &unit_of_job).await?;
+    seed_interviews(&mut tx, organization, referrer, input, &unit_of_job).await?;
     for approval in &input.approvals {
         sqlx::query(
             "INSERT INTO job_approvals (id, organization_id, business_unit_id, job_id, \
@@ -1011,6 +1378,173 @@ pub async fn seed(pool: &PgPool, input: &FoldInput) -> Result<TenantScope, DbErr
     }
     tx.commit().await?;
     Ok(TenantScope::new(OrganizationId::from_uuid(organization)))
+}
+
+/// Writes the offers as erased rows, which need none of the letter and signature fields.
+async fn seed_offers(
+    tx: &mut SystemTx,
+    organization: Uuid,
+    approver: Uuid,
+    input: &FoldInput,
+    unit_of_job: &BTreeMap<Uuid, Uuid>,
+) -> Result<(), DbError> {
+    let actor = serde_json::json!({ "kind": "user", "id": Uuid::nil() });
+    let optional = |t: Option<Timestamp>| t.map(|t| t.to_string());
+    for offer in &input.offers {
+        let Some(application) = input
+            .applications
+            .iter()
+            .find(|a| a.id == offer.application)
+        else {
+            continue;
+        };
+        let unit = unit_of_job[&application.job];
+        sqlx::query(
+            "INSERT INTO job_offers (id, organization_id, business_unit_id, job_id, \
+             application_id, candidate_id, job_opening_id, status, contract_type, created_by, \
+             created_at, updated_at, erased_at, submitted_at, approved_at, sent_at, expires_at, \
+             link_version, answered_at, answer_proof, decline_reason, withdrawn_at, \
+             withdrawn_reason, base_salary_cents, currency, salary_period, start_date, \
+             signed_disclosure_sha256, signed_disclosure_pack, signed_disclosure_version) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'permanent', $9, $10::text::timestamptz, \
+             $10::text::timestamptz, $10::text::timestamptz, $11::text::timestamptz, \
+             $12::text::timestamptz, $13::text::timestamptz, $14::text::timestamptz, \
+             CASE WHEN $13 IS NULL THEN 0 ELSE 1 END, $15::text::timestamptz, \
+             CASE WHEN $15 IS NOT NULL THEN 'email_link' END, $16, $17::text::timestamptz, \
+             CASE WHEN $17 IS NOT NULL THEN 'staff' END, \
+             CASE WHEN $8 = 'draft' THEN NULL ELSE 100 END, 'USD', 'year', '2027-01-01', \
+             CASE WHEN $8 = 'accepted' THEN decode(repeat('00', 32), 'hex') END, \
+             CASE WHEN $8 = 'accepted' THEN 'us' END, CASE WHEN $8 = 'accepted' THEN 1 END)",
+        )
+        .bind(offer.id)
+        .bind(organization)
+        .bind(unit)
+        .bind(application.job)
+        .bind(application.id)
+        .bind(application.candidate)
+        .bind(offer.opening)
+        .bind(offer.status)
+        .bind(&actor)
+        .bind(offer.created_at.to_string())
+        .bind(optional(offer.submitted_at))
+        .bind(optional(offer.approved_at))
+        .bind(optional(offer.sent_at))
+        .bind(optional(offer.expires_at))
+        .bind(optional(offer.answered_at))
+        .bind(offer.decline_reason)
+        .bind(optional(offer.withdrawn_at))
+        .execute(tx.conn())
+        .await?;
+        for (revision, decision, decided_at) in &offer.approvals {
+            sqlx::query(
+                "INSERT INTO offer_approvals (id, organization_id, business_unit_id, offer_id, \
+                 revision, approver_user_id, erased_at, decision, decided_at) \
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6::text::timestamptz, $7, \
+                 $8::text::timestamptz)",
+            )
+            .bind(organization)
+            .bind(unit)
+            .bind(offer.id)
+            .bind(revision)
+            .bind(approver)
+            .bind(offer.created_at.to_string())
+            .bind(decision)
+            .bind(optional(*decided_at))
+            .execute(tx.conn())
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes the links and their events. Each event has an interviewer of its own, so no two
+/// overlap.
+async fn seed_interviews(
+    tx: &mut SystemTx,
+    organization: Uuid,
+    interviewer: Uuid,
+    input: &FoldInput,
+    unit_of_job: &BTreeMap<Uuid, Uuid>,
+) -> Result<(), DbError> {
+    let actor = serde_json::json!({ "kind": "user", "id": Uuid::nil() });
+    let application = |id: Uuid| {
+        input
+            .applications
+            .iter()
+            .find(|a| a.id == id)
+            .expect("the application of a link")
+    };
+    for link in &input.links {
+        let application = application(link.application);
+        sqlx::query(
+            "INSERT INTO scheduling_links (id, organization_id, business_unit_id, job_id, \
+             application_id, candidate_id, stage_id, interviewer_user_id, duration_minutes, \
+             status, cancel_reason, expires_at, invitation_channel, invitation_delivery, \
+             created_by, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 30, $9, \
+             CASE WHEN $9 = 'cancelled' THEN 'staff' END, $10::text::timestamptz, 'none', \
+             'no_channel', $11, $12::text::timestamptz, $12::text::timestamptz)",
+        )
+        .bind(link.id)
+        .bind(organization)
+        .bind(unit_of_job[&application.job])
+        .bind(application.job)
+        .bind(application.id)
+        .bind(application.candidate)
+        .bind(application.moves.first().map(|(stage, _)| *stage))
+        .bind(interviewer)
+        .bind(link.status)
+        .bind(link.expires_at.to_string())
+        .bind(&actor)
+        .bind(link.created_at.to_string())
+        .execute(tx.conn())
+        .await?;
+    }
+    for event in &input.events {
+        let link = input
+            .links
+            .iter()
+            .find(|l| l.id == event.link)
+            .expect("the link of an event");
+        let application = application(link.application);
+        let user = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO users (id, organization_id, email, display_name, org_role, status, \
+             created_at) VALUES ($1, $2, $1::text || '@example.test', 'Interviewer', 'member', \
+             'active', '2020-01-01Z')",
+        )
+        .bind(user)
+        .bind(organization)
+        .execute(tx.conn())
+        .await?;
+        sqlx::query(
+            "INSERT INTO scheduled_events (id, organization_id, business_unit_id, job_id, \
+             application_id, link_id, candidate_id, interviewer_user_id, provider, \
+             provider_account_id, starts_at, ends_at, blocked_range, interviewer_time_zone, \
+             status, cancel_reason, cancelled_at, calendar_sync, sync_operation, \
+             reminder_channel, confirmation_delivery, booked_at) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, 'google', $7::text, \
+             $8::text::timestamptz - interval '30 minutes', $8::text::timestamptz, \
+             tstzrange($8::text::timestamptz - interval '30 minutes', $8::text::timestamptz), \
+             'UTC', CASE WHEN $9 IS NULL THEN 'confirmed' ELSE 'cancelled' END, $9, \
+             $10::text::timestamptz, 'pending', 'create', 'none', 'pending', \
+             $11::text::timestamptz)",
+        )
+        .bind(organization)
+        .bind(unit_of_job[&application.job])
+        .bind(application.job)
+        .bind(application.id)
+        .bind(link.id)
+        .bind(application.candidate)
+        .bind(user)
+        .bind(event.ends_at.to_string())
+        .bind(event.cancelled.map(|(reason, _)| reason))
+        .bind(event.cancelled.map(|(_, at)| at.to_string()))
+        .bind(event.booked_at.to_string())
+        .execute(tx.conn())
+        .await?;
+    }
+    Ok(())
 }
 
 /// The units of `input`, as a request names them.

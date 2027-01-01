@@ -255,11 +255,30 @@ pub async fn end_guarded<T>(
     outcome: Result<T, ApiError>,
     lock_timeout: std::time::Duration,
 ) -> Result<T, ApiError> {
+    finish_guarded(tx, outcome, |error| database_error(error, lock_timeout)).await
+}
+
+/// As for a guarded write, but report an unacknowledged commit separately from a lock timeout.
+pub async fn end_guarded_write<T>(
+    tx: TenantTx,
+    outcome: Result<T, ApiError>,
+    lock_timeout: std::time::Duration,
+) -> Result<T, ApiError> {
+    finish_guarded(tx, outcome, |error| match error {
+        DbError::LockTimeout => ApiError::lock_timeout(lock_timeout),
+        other => ApiError::commit_failed(other),
+    })
+    .await
+}
+
+async fn finish_guarded<T>(
+    tx: TenantTx,
+    outcome: Result<T, ApiError>,
+    commit_error: impl FnOnce(DbError) -> ApiError,
+) -> Result<T, ApiError> {
     match outcome {
         Ok(value) => {
-            tx.commit()
-                .await
-                .map_err(|error| database_error(error, lock_timeout))?;
+            tx.commit().await.map_err(commit_error)?;
             Ok(value)
         }
         Err(refusal) => {

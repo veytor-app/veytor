@@ -395,7 +395,7 @@ A provider of the candidate data registry (ATS-002 S7) claims `resume_fingerprin
 
 ## 9. Slices and acceptance criteria
 
-Each slice is one ticket and one pull request. Order: **S1 → (S3, S4) → S5**, and **S2 after S4**; S2 is scheduled after v1. Backend engineers take S1 and S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards, which are all S4 ships), and S5 after S3. S2 adds its two dashboards as an additive contract change, with their pages.
+Each slice is one ticket and one pull request. Order: **S1 → (S3, S4) → S5**, and **S2 after S4**. Backend engineers take S1 and S3; the frontend engineer takes S4 as soon as S1 is merged (S1 delivers the dashboard contract and four dashboards, which are all S4 ships), and S5 after S3. S2 adds its two dashboards as an additive contract change, with their pages.
 
 "Backend" below means the slice adds no page; S2 has a backend part and a UI part. Every slice that adds or changes an API operation regenerates `openapi/openapi.json` and `frontend/src/lib/api-types.gen.ts`, so it changes `frontend/` and passes the full gate, existing E2E suite included (§10).
 
@@ -436,7 +436,7 @@ Depends on: ATS-004 S1, ATS-003 S3. Delivers the dashboard contract that S4 buil
 
 Depends on: S1, S4 (the pages it extends), ATS-004 S3, ATS-012 S3, ATS-015 S2, ATS-005 S3.
 
-1. The `interviews` dashboard of §7.6 with `feedback_sla_hours` (1 to 336, default 48), reading scorecards through the counts-and-statuses repository only (the pipeline spec's source test still passes unchanged).
+1. The `interviews` dashboard of §7.6 with `feedback_sla_hours` (1 to 336, default 48), reading scorecards through the counts-and-statuses repository only (the pipeline spec's source test still passes; its rules are unchanged, and the new status-only statements are added to its reviewed list).
 2. The `offers` dashboard of §7.7, with expiry derived at `as_of` (tests with the injectable clock: an offer just before and just after `expires_at`, a revived offer, a withdrawn one).
 3. `offer_acceptance_rate` on the Executive dashboard, and `job_boards` on the Sourcing dashboard (§7.5).
 4. The drill-down of §7.9 for the offer funnel and `job_boards`.

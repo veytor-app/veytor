@@ -321,6 +321,15 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS candidates_anonymized_idx
     WHERE anonymized_at IS NOT NULL;
 ```
 
+A later migration builds `job_offers_analytics_idx` the same way, which blocks writes to
+`job_offers` while it builds:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS job_offers_analytics_idx
+    ON job_offers (organization_id, business_unit_id, status, answered_at)
+    INCLUDE (expires_at, sent_at);
+```
+
 The ranking lookup migration builds `applications_candidate_lookup_idx` and
 `audit_logs_failed_ai_call_idx` with plain `CREATE INDEX`, which blocks writes to `applications`
 and to `audit_logs` while it builds. Nearly every staff action writes an audit row, so for a

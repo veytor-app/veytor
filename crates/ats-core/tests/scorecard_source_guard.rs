@@ -58,6 +58,51 @@ WHERE /*tenant*/s.organization_id = $1 AND s.business_unit_id = $2 AND s.intervi
        (to_timestamp($5::bigint / 1000000) + ($5 % 1000000) * interval '1 microsecond', $6))
 ORDER BY s.requested_at DESC, s.id DESC
 LIMIT $7"#,
+    // The feedback metrics of the analytics dashboard: counts, rates, and durations.
+    r#"
+WITH counted AS (
+    SELECT job_id,
+           count(*) FILTER (WHERE requested_at >= to_timestamp($3::float8 / 1000000)
+               AND requested_at < to_timestamp($4::float8 / 1000000)
+               AND requested_at <= to_timestamp($5::float8 / 1000000)) AS requested,
+           count(*) FILTER (WHERE status = 'submitted'
+               AND submitted_at >= to_timestamp($3::float8 / 1000000)
+               AND submitted_at < to_timestamp($4::float8 / 1000000)
+               AND submitted_at <= to_timestamp($5::float8 / 1000000)) AS submitted,
+           count(*) FILTER (WHERE status = 'submitted'
+               AND submitted_at >= to_timestamp($3::float8 / 1000000)
+               AND submitted_at < to_timestamp($4::float8 / 1000000)
+               AND submitted_at <= to_timestamp($5::float8 / 1000000)
+               AND floor(extract(epoch FROM submitted_at) - extract(epoch FROM requested_at))
+                   <= $6::int * 3600) AS within_sla,
+           count(*) FILTER (WHERE status = 'requested'
+               AND requested_at + $6::int * interval '1 hour'
+                   < to_timestamp($5::float8 / 1000000)) AS overdue
+    FROM scorecard_submissions
+    WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2)
+    GROUP BY GROUPING SETS ((job_id), ())
+)
+SELECT c.job_id, j.title, c.requested, c.submitted,
+       veytor_round2(c.within_sla * 100, c.submitted) AS within_sla_rate, c.within_sla, c.overdue
+FROM counted c
+LEFT JOIN jobs j ON j.organization_id = $1 AND j.business_unit_id = ANY($2) AND j.id = c.job_id
+WHERE c.job_id IS NULL OR c.requested + c.submitted + c.overdue > 0
+ORDER BY c.job_id IS NOT NULL, c.requested DESC, j.title COLLATE "C", c.job_id
+LIMIT 501"#,
+    r#"
+SELECT n, veytor_round2(sorted[(n + 1) / 2] + sorted[n / 2 + 1], 2 * 3600) AS median,
+       veytor_round2(total, n * 3600) AS mean
+FROM (
+    SELECT array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n, sum(seconds) AS total
+    FROM (
+        SELECT floor(extract(epoch FROM submitted_at) - extract(epoch FROM requested_at)) AS seconds
+        FROM scorecard_submissions
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = ANY($2) AND status = 'submitted'
+          AND submitted_at >= to_timestamp($3::float8 / 1000000)
+          AND submitted_at < to_timestamp($4::float8 / 1000000)
+          AND submitted_at <= to_timestamp($5::float8 / 1000000)
+    ) latencies
+) d"#,
 ];
 
 // These exact test files contain guard fixtures, deliberately invalid schema writes,

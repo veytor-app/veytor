@@ -1,0 +1,1 @@
+{organization_name} convida você a agendar sua entrevista para {job_title}: {link}

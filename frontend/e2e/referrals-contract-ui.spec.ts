@@ -71,6 +71,7 @@ const openJob: Schema["JobBody"] = {
   scorecard_template: { attributes: [] },
   workplace_type: "remote",
   valid_through: null,
+  ideal_disc_vector: null,
 };
 
 scenario("lists the caller's links and copies one", async ({ page, context, appLocale, baseURL }, testInfo) => {

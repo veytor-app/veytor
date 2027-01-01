@@ -12,7 +12,7 @@ use ats_core::scheduling::booking::calendar_file::{CalendarEntry, calendar_file}
 use ats_core::scheduling::booking::change::{Change, ChangeError, RESCHEDULES, change_booking};
 use ats_core::scheduling::booking::link::LinkToken;
 use ats_core::scheduling::booking::offer::{self, OfferError, Wanted};
-use ats_core::scheduling::booking::state::{self, State as LinkState};
+use ats_core::scheduling::booking::state::{self, MessagingChoice, State as LinkState};
 use ats_core::scheduling::booking::{ReminderChannel, SchedulingLinkStatus};
 use ats_core::scheduling::tz;
 use axum::extract::rejection::QueryRejection;
@@ -82,9 +82,15 @@ fn private<T: IntoResponse>(body: T) -> Response {
 }
 
 async fn current(state: &AppState, context: &SchedulingContext) -> Result<LinkState, ApiError> {
-    state::read(&state.pool, context)
-        .await?
-        .ok_or(ApiError::SchedulingLinkInvalid)
+    let messaging = state.scheduling_messaging();
+    state::read(
+        &state.pool,
+        context,
+        messaging.as_ref(),
+        &state.scheduling_link_key,
+    )
+    .await?
+    .ok_or(ApiError::SchedulingLinkInvalid)
 }
 
 #[utoipa::path(
@@ -226,20 +232,14 @@ pub async fn book_scheduling_slot(
         SchedulingReminderChannel::Whatsapp => ReminderChannel::Whatsapp,
         SchedulingReminderChannel::Sms => ReminderChannel::Sms,
     };
-    let offered = matches!(
+    let needs_no_offer = matches!(
         reminder_channel,
         ReminderChannel::Email | ReminderChannel::None
     );
-    if offered && request.reminder_offer.is_some() {
+    if needs_no_offer == request.reminder_offer.is_some() {
         return Err(invalid(
             "/reminder_offer",
             "scheduling.reminder_offer_refused",
-        ));
-    }
-    if !offered {
-        return Err(invalid(
-            "/reminder_channel",
-            "scheduling.reminder_channel_unavailable",
         ));
     }
     let trace = TraceId::parse(trace_id(&request_id));
@@ -247,17 +247,21 @@ pub async fn book_scheduling_slot(
     let found = offer::offer(context, &link.context, Wanted::Start(start))
         .await
         .map_err(offer_error)?;
+    let messaging = state.scheduling_messaging();
     let booking = Booking {
         pool: &state.pool,
         queue: state.calendar_sync_queue.as_ref(),
         reminders: state.scheduling_reminders.as_ref(),
         seam: &DatabaseSeam,
+        messaging: messaging.as_ref(),
+        link_key: &state.scheduling_link_key,
         lock_timeout: state.lock_timeout,
     };
     let asked = BookingRequest {
         starts_at: start,
         candidate_time_zone: request.time_zone,
         reminder_channel,
+        reminder_offer: request.reminder_offer,
         snapshot: found.free_at(start),
         trace_id: trace.clone(),
     };
@@ -296,7 +300,7 @@ async fn change(
     let before = current(&state, &link.context).await?;
     let done = change_booking(
         &state.pool,
-        state.scheduling_queues(),
+        state.scheduling_queues(state.scheduling_messaging().as_ref()),
         &link.context,
         change,
         ScheduledEventId::from_uuid(booking),
@@ -437,6 +441,35 @@ fn channel(channel: ReminderChannel) -> SchedulingReminderChannel {
     }
 }
 
+/// Email, or none without an address, then each messaging channel that reaches the number.
+fn reminder_options(
+    has_email: bool,
+    messaging: Vec<MessagingChoice>,
+) -> Vec<SchedulingReminderOption> {
+    let first = SchedulingReminderOption {
+        channel: if has_email {
+            SchedulingReminderChannel::Email
+        } else {
+            SchedulingReminderChannel::None
+        },
+        destination_hint: None,
+        reminder_offer: None,
+        consent_text: None,
+    };
+    std::iter::once(first)
+        .chain(
+            messaging
+                .into_iter()
+                .map(|choice| SchedulingReminderOption {
+                    channel: channel(choice.channel),
+                    destination_hint: Some(choice.destination_hint),
+                    reminder_offer: Some(choice.reminder_offer),
+                    consent_text: Some(choice.consent_text),
+                }),
+        )
+        .collect()
+}
+
 fn body(state: &AppState, current: LinkState) -> Result<SchedulingState, ApiError> {
     let malformed = || ApiError::internal("a stored scheduling link is malformed");
     let status = match current.status {
@@ -464,17 +497,7 @@ fn body(state: &AppState, current: LinkState) -> Result<SchedulingState, ApiErro
             .checked_add(horizon)
             .map_err(|_| malformed())?
             .to_string(),
-        // The messaging channels join with their reminders.
-        reminder_channels: vec![SchedulingReminderOption {
-            channel: if current.has_email {
-                SchedulingReminderChannel::Email
-            } else {
-                SchedulingReminderChannel::None
-            },
-            destination_hint: None,
-            reminder_offer: None,
-            consent_text: None,
-        }],
+        reminder_channels: reminder_options(current.has_email, current.messaging),
         booking: current.booking.map(|booking| SchedulingBooking {
             id: booking.id,
             starts_at: booking.starts_at.to_string(),

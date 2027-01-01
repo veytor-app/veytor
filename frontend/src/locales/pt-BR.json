@@ -2431,6 +2431,10 @@
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
         },
+        "assessments": {
+          "read": "Ver avaliações e resultados",
+          "manage": "Gerenciar e enviar avaliações"
+        },
         "imports": {
           "manage": "Importar candidatos"
         },
@@ -4288,7 +4292,9 @@
       "executive": "Executivo",
       "jobs_funnel": "Vagas e funil",
       "sourcing": "Atração",
-      "talent_privacy": "Banco de talentos e privacidade"
+      "talent_privacy": "Banco de talentos e privacidade",
+      "interviews": "Entrevistas e SLA",
+      "offers": "Propostas"
     },
     "period": "Período",
     "days": "{{days}} dias",
@@ -4353,6 +4359,8 @@
       "hires": "Contratações",
       "time_to_hire": "Tempo até a contratação",
       "time_to_fill": "Tempo de preenchimento",
+      "offer_acceptance_rate": "Aceitação de ofertas",
+      "job_boards": "Sites de vagas",
       "funnel": "Funil de contratação",
       "applications_per_week": "Candidaturas por semana",
       "hires_per_week": "Contratações por semana",
@@ -4365,7 +4373,22 @@
       "legal_holds": "Exclusões em retenção legal",
       "anonymized": "Candidatos anonimizados",
       "retention_backlog": "Após o prazo de retenção",
-      "object_deletion_backlog": "Arquivos aguardando exclusão"
+      "object_deletion_backlog": "Arquivos aguardando exclusão",
+      "interviews_booked": "Entrevistas agendadas",
+      "interviews_held": "Entrevistas realizadas",
+      "interviews_cancelled": "Entrevistas canceladas",
+      "link_to_booking": "Tempo do link ao agendamento",
+      "links_expired_rate": "Links de agendamento expirados",
+      "feedback_requested": "Feedbacks solicitados",
+      "feedback_latency": "Tempo para dar feedback",
+      "feedback_within_sla_rate": "Feedbacks no prazo",
+      "feedback_overdue": "Feedbacks atrasados",
+      "feedback_by_job": "Feedback por vaga",
+      "offer_funnel": "Funil de propostas",
+      "offer_outcomes": "Resultado das propostas",
+      "decline_reasons": "Motivos de recusa",
+      "approval_time": "Tempo até a aprovação",
+      "time_to_answer": "Tempo até a resposta"
     },
     "columns": {
       "job": "Vaga",
@@ -4390,7 +4413,15 @@
       "completed": "Concluídas",
       "open": "Em aberto",
       "overdue": "Atrasadas",
-      "on_time_rate": "No prazo"
+      "on_time_rate": "No prazo",
+      "job_board": "Portal de vagas",
+      "reason": "Motivo",
+      "outcome": "Resultado",
+      "interviews": "Entrevistas",
+      "offers": "Propostas",
+      "requested": "Solicitados",
+      "submitted": "Enviados",
+      "within_sla_rate": "No prazo"
     },
     "sources": {
       "staff": "Adicionada pela equipe",
@@ -4398,7 +4429,8 @@
       "job_board": "Portal de vagas",
       "referral": "Indicação",
       "email": "E-mail",
-      "talent_rediscovery": "Redescoberta de talentos"
+      "talent_rediscovery": "Redescoberta de talentos",
+      "(unknown)": "Site não identificado"
     },
     "purposes": {
       "ai_scoring": "Avaliação por IA",
@@ -4410,6 +4442,42 @@
       "erasure": "Exclusão",
       "human_review": "Revisão humana",
       "dispute": "Contestação"
+    },
+    "feedbackSla": "Prazo do feedback (horas)",
+    "feedbackSlaProblem": "Informe horas inteiras de 1 a {{max}}.",
+    "unknownBoard": "Portal não informado",
+    "step": "Etapa",
+    "stepPassthrough": "Passaram para a próxima etapa",
+    "offerTotal": "Propostas:",
+    "emptyOfferList": "Nenhuma proposta.",
+    "offerMeasureGroup": "Quais propostas",
+    "offerBars": {
+      "created": "Criadas",
+      "approved": "Aprovadas",
+      "sent": "Enviadas",
+      "accepted": "Aceitas"
+    },
+    "cancelReasons": {
+      "candidate": "Canceladas pelo candidato",
+      "staff": "Canceladas pela equipe",
+      "rescheduled": "Reagendadas",
+      "candidate_erased": "Dados do candidato apagados"
+    },
+    "outcomes": {
+      "accepted": "Aceitas",
+      "declined": "Recusadas",
+      "expired": "Expiradas",
+      "withdrawn": "Retiradas"
+    },
+    "declineReasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitou outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro",
+      "unspecified": "Não registrado"
     }
   },
   "offers": {
@@ -5123,6 +5191,108 @@
     "skip": {
       "already_imported": "Já está no Veytor ou em uma linha anterior deste arquivo. Nada a fazer.",
       "no_change": "O candidato já tem tudo desta linha. Nada a fazer."
+    }
+  },
+  "assessments": {
+    "disc": {
+      "v1": {
+        "b01s1": "Mantém a calma quando os planos mudam",
+        "b01s2": "Trabalha com método",
+        "b01s3": "Fala sem rodeios",
+        "b01s4": "Gosta de reunir as pessoas",
+        "b02s1": "Prepara tudo com antecedência",
+        "b02s2": "Divide o mérito com prazer",
+        "b02s3": "Puxa conversa com facilidade",
+        "b02s4": "Não desiste fácil de um objetivo",
+        "b03s1": "Organiza o trabalho com capricho",
+        "b03s2": "Mostra o que sente",
+        "b03s3": "Se adapta às preferências do grupo",
+        "b03s4": "Tem pouca paciência para demora",
+        "b04s1": "Não abre mão da qualidade",
+        "b04s2": "Tem um jeito tranquilo",
+        "b04s3": "Cobra entregas de peso",
+        "b04s4": "Conta experiências pessoais sem receio",
+        "b05s1": "Gosta de competir",
+        "b05s2": "Argumenta com lógica",
+        "b05s3": "Espera o melhor do que vem",
+        "b05s4": "Demora a perder a calma",
+        "b06s1": "Encara escolhas difíceis",
+        "b06s2": "Trabalha em ritmo constante",
+        "b06s3": "É exigente com a exatidão dos fatos",
+        "b06s4": "Mantém a alegria em dias parados",
+        "b07s1": "Se motiva com reconhecimento",
+        "b07s2": "Trata as pessoas com delicadeza",
+        "b07s3": "Decide com rapidez",
+        "b07s4": "Investiga como as coisas funcionam",
+        "b08s1": "Apoia colegas quando precisam",
+        "b08s2": "Gosta de estar com gente",
+        "b08s3": "Segue padrões com rigor",
+        "b08s4": "Age antes dos outros",
+        "b09s1": "Ouve com atenção até o fim",
+        "b09s2": "Mantém a posição sob pressão",
+        "b09s3": "Trata temas delicados com cautela",
+        "b09s4": "Pensa em voz alta com os outros",
+        "b10s1": "Pondera prós e contras",
+        "b10s2": "Lida bem com o risco",
+        "b10s3": "Conquista apoio para o que propõe",
+        "b10s4": "Dá para contar sempre",
+        "b11s1": "Elogia sem economia",
+        "b11s2": "Gosta de regras claras",
+        "b11s3": "Cumpre o combinado dia após dia",
+        "b11s4": "Contesta o que não faz sentido",
+        "b12s1": "Fica à vontade diante de uma plateia",
+        "b12s2": "Assume a decisão final",
+        "b12s3": "Percebe erros com facilidade",
+        "b12s4": "Percebe do que os outros precisam",
+        "b13s1": "Planeja cada passo",
+        "b13s2": "Defende ideias com vigor",
+        "b13s3": "Se sente bem com uma rotina conhecida",
+        "b13s4": "Convence contando histórias",
+        "b14s1": "Tem pressa de chegar ao fim",
+        "b14s2": "Leva bom humor ao trabalho",
+        "b14s3": "Gosta de se aprofundar em dados",
+        "b14s4": "Prefere mudanças feitas aos poucos",
+        "b15s1": "Ajuda sem chamar atenção",
+        "b15s2": "Levanta o astral da equipe",
+        "b15s3": "Quer sair na frente",
+        "b15s4": "Registra tudo por escrito",
+        "b16s1": "Toma a frente sem esperar",
+        "b16s2": "Analisa tudo antes de decidir",
+        "b16s3": "Espera até haver acordo",
+        "b16s4": "Recebe bem quem acaba de chegar",
+        "b17s1": "Define metas ousadas",
+        "b17s2": "Quer ter a palavra",
+        "b17s3": "Termina o que os outros esperam",
+        "b17s4": "Escolhe as palavras com precisão",
+        "b18s1": "Revisa até o trabalho ficar bom",
+        "b18s2": "Age com espontaneidade",
+        "b18s3": "Foca no resultado",
+        "b18s4": "Fala do próprio trabalho com modéstia",
+        "b19s1": "Explica com exemplos cheios de vida",
+        "b19s2": "Discorda abertamente quando precisa",
+        "b19s3": "Cuida de como os outros se sentem",
+        "b19s4": "Cuida dos detalhes",
+        "b20s1": "É leal à equipe",
+        "b20s2": "Busca desafios difíceis",
+        "b20s3": "Se empolga com ideias novas",
+        "b20s4": "Desconfia de afirmações sem prova",
+        "b21s1": "É gentil mesmo falando pouco",
+        "b21s2": "Evita atalhos",
+        "b21s3": "Anima qualquer grupo",
+        "b21s4": "Prefere resolver por conta própria",
+        "b22s1": "Tira obstáculos do caminho",
+        "b22s2": "Tem paciência com avanços lentos",
+        "b22s3": "Conversa bastante",
+        "b22s4": "Organiza informações em categorias",
+        "b23s1": "Confia logo no primeiro contato",
+        "b23s2": "Reflete antes de falar",
+        "b23s3": "Se inquieta com a rotina",
+        "b23s4": "Procura evitar conflitos",
+        "b24s1": "Faz amizades rápido",
+        "b24s2": "Persiste em tarefas longas",
+        "b24s3": "Confere mais de uma vez",
+        "b24s4": "Aponta problemas na hora"
+      }
     }
   }
 }

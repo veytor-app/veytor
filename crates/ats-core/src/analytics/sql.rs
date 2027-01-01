@@ -172,14 +172,16 @@ macro_rules! fills {
     };
 }
 
-/// The count, median, and mean in days of the `seconds` of a relation, the median exact
-/// (ADR 0021 A2). Selects from `{relation}`.
-macro_rules! duration_in_days {
-    ($relation:literal) => {
+/// The count, median, and mean of the `seconds` of a relation in a unit of `$unit` seconds, the
+/// median exact (ADR 0021 A2). Selects from `{relation}`.
+macro_rules! duration_in {
+    ($unit:literal, $relation:literal) => {
         concat!(
-            "SELECT n, veytor_round2(sorted[(n + 1) / 2] + sorted[n / 2 + 1], 2 * 86400), \
-             veytor_round2(total, n * 86400) \
-             FROM (SELECT array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n, \
+            "SELECT n, veytor_round2(sorted[(n + 1) / 2] + sorted[n / 2 + 1], 2 * ",
+            $unit,
+            "), veytor_round2(total, n * ",
+            $unit,
+            ") FROM (SELECT array_agg(seconds ORDER BY seconds) AS sorted, count(*) AS n, \
              sum(seconds) AS total FROM ",
             $relation,
             ") AS d"
@@ -187,6 +189,4 @@ macro_rules! duration_in_days {
     };
 }
 
-pub(super) use {
-    cohort, created_and_reached, duration_in_days, fills, hires, moves, reached, stages,
-};
+pub(super) use {cohort, created_and_reached, duration_in, fills, hires, moves, reached, stages};

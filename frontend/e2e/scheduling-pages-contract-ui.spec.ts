@@ -158,6 +158,8 @@ scenario("schedules, shares a link once, and cancels from the drawer", async ({ 
   await expect(page.getByTestId("scheduling-missing")).toBeVisible();
   await page.getByTestId("scheduling-interviewer").click();
   await page.getByTestId(`scheduling-interviewer-${schedulingFixtureIds.interviewer}`).click();
+  // The select restores focus to its trigger on close, before the next field can take focus.
+  await expect(page.getByTestId("scheduling-interviewer")).toBeFocused();
   await page.getByTestId("scheduling-title").fill("Portfolio review");
   await captureWidths(page, "schedule-dialog", (file) => testInfo.outputPath(file));
   await page.getByTestId("scheduling-submit").click();
@@ -233,21 +235,24 @@ scenario("explains refused schedules, then resends and cancels a link", async ({
   await page.getByTestId("scheduling-open").click();
   await page.getByTestId("scheduling-interviewer").click();
   await page.getByTestId(`scheduling-interviewer-${schedulingFixtureIds.interviewer}`).click();
+  await expect(page.getByTestId("scheduling-interviewer")).toBeFocused();
   await page.getByTestId("scheduling-title").fill("Portfolio review");
 
   const notice = page.getByTestId("scheduling-min_notice_hours");
   await notice.fill("");
   await page.getByTestId("scheduling-submit").click();
+  await expect(notice).toHaveValue("");
   await expect(notice).toHaveAttribute("aria-invalid", "true");
   await expect(notice).toBeFocused();
   await expect(notice).toHaveAccessibleDescription(translate(appLocale, "interviews.scheduling.form.numberRequired"));
   expect(fixture.writes).toEqual([]);
-  await notice.fill("12");
+  await notice.fill("6");
 
   await page.getByTestId("scheduling-submit").click();
   await expect(page.getByTestId("scheduling-ineligible")).toContainText(
     `Sam Interviewer: ${translate(appLocale, "interviews.scheduling.eligibility.needs_reconnect")}`,
   );
+  expect(fixture.writes).toMatchObject([{ path: "create", body: { min_notice_minutes: 360 } }]);
   await page.getByTestId("scheduling-submit").click();
   const title = page.getByTestId("scheduling-title");
   await expect(title).toHaveAttribute("aria-invalid", "true");
