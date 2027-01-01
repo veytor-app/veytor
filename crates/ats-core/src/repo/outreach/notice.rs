@@ -399,7 +399,7 @@ pub async fn bounce_at(
     }
     let candidate = sqlx::query_scalar::<_, Uuid>(&tenant_sql(
         "SELECT candidate_id FROM candidate_sourcing_profiles
-         WHERE /*tenant*/organization_id=$1 AND privacy_notice_backstop->>'send_id'=$2",
+         WHERE /*tenant*/organization_id = $1 AND privacy_notice_backstop->>'send_id'=$2",
     ))
     .bind(org.as_uuid())
     .bind(id.to_string())
@@ -432,7 +432,7 @@ async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbErro
              privacy_notice_claimed_at=NULL, privacy_notice_backstop=jsonb_set(privacy_notice_backstop,'{undelivered_at}', to_jsonb(clock_timestamp())),
              privacy_notice_given_at=NULL, privacy_notice_via=NULL, privacy_notice_version=NULL,
              privacy_notice_address_kind=NULL, privacy_notice_address_hash=NULL
-         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2
+         WHERE /*tenant*/organization_id = $1 AND candidate_id=$2
            AND privacy_notice_backstop->>'send_id'=$3 AND privacy_notice_backstop->>'link_key_id'=$4
            AND privacy_notice_backstop->>'email_hash'=$5 AND privacy_notice_backstop->>'undelivered_at' IS NULL
            AND (privacy_notice_given_at IS NULL OR privacy_notice_via='notice_email')"))
@@ -480,7 +480,7 @@ pub async fn schedule(
     };
     sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_scheduled_at=to_timestamp($3::float8/1000000)
-         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_given_at IS NULL"))
+         WHERE /*tenant*/organization_id = $1 AND candidate_id=$2 AND privacy_notice_given_at IS NULL"))
         .bind(input.organization_id).bind(input.candidate_id).bind(at.as_microsecond()).execute(tx.conn()).await?;
     let live: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name=$1
@@ -514,7 +514,7 @@ pub(crate) async fn expedite_at(
 ) -> Result<(), DbError> {
     let at = sqlx::query_scalar::<_,i64>(&tenant_sql(
         "SELECT (extract(epoch FROM least(privacy_notice_scheduled_at, to_timestamp($3::float8/1000000)))*1000000)::bigint
-         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1
+         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1
          AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL"))
         .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(now.as_microsecond()).fetch_optional(tx.conn()).await?;
     if let Some(at) = at {
@@ -530,7 +530,7 @@ pub(super) async fn reschedule(
 ) -> Result<(), DbError> {
     let due = sqlx::query_scalar::<_, i64>(&tenant_sql(
         "SELECT (extract(epoch FROM privacy_notice_due_at)*1000000)::bigint
-         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1 AND candidate_id=$2",
+         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND candidate_id=$2",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(candidate.as_uuid())
@@ -547,7 +547,7 @@ pub(crate) async fn wake_stage(tx: &mut TenantTx, candidate: CandidateId) -> Res
     let transitions = sqlx::query_scalar::<_, Uuid>(&tenant_sql(
         "SELECT DISTINCT r.transition_id FROM stage_automation_runs r
          JOIN applications a ON a.organization_id=r.organization_id AND a.business_unit_id=r.business_unit_id AND a.id=r.application_id
-         WHERE /*tenant*/r.organization_id=$1 AND a.candidate_id=$2
+         WHERE /*tenant*/r.organization_id = $1 AND a.candidate_id=$2
          AND r.status='pending' AND automation_json->>'type'='send_candidate_email'",
     ))
     .bind(org)
@@ -648,7 +648,7 @@ impl Backstop {
         else {
             let busy:bool=sqlx::query_scalar(&tenant_sql(
                 "SELECT coalesce(privacy_notice_backstop->>'send_id' IS NOT NULL AND privacy_notice_backstop->>'undelivered_at' IS NULL,false)
-                 FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1 AND candidate_id=$2"))
+                 FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND candidate_id=$2"))
                 .bind(org.as_uuid()).bind(candidate.as_uuid()).fetch_one(tx.conn()).await?;
             if busy {
                 return Ok(());
@@ -713,7 +713,7 @@ impl Backstop {
         let retries:i32=sqlx::query_scalar(&tenant_sql(
             "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop=privacy_notice_backstop-'send_id',privacy_notice_claimed_at=NULL,
              privacy_notice_failures=privacy_notice_failures+1
-             WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 RETURNING privacy_notice_failures"))
+             WHERE /*tenant*/organization_id = $1 AND candidate_id=$2 RETURNING privacy_notice_failures"))
             .bind(org.as_uuid()).bind(candidate.as_uuid()).fetch_one(tx.conn()).await?;
         let retry_at = now
             .checked_add(jiff::SignedDuration::from_secs(30 << retries.min(5)))
@@ -754,7 +754,7 @@ impl Backstop {
         }
         let active: bool = sqlx::query_scalar(&tenant_sql(
             "SELECT privacy_notice_claimed_at IS NOT NULL FROM candidate_sourcing_profiles
-             WHERE /*tenant*/organization_id=$1 AND candidate_id=$2",
+             WHERE /*tenant*/organization_id = $1 AND candidate_id=$2",
         ))
         .bind(tx.organization_id().as_uuid())
         .bind(candidate.as_uuid())
@@ -823,7 +823,7 @@ impl Backstop {
         sqlx::query(&tenant_sql(
             "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL,
              privacy_notice_backstop=privacy_notice_backstop-'send_id'
-             WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at IS NOT NULL"))
+             WHERE /*tenant*/organization_id = $1 AND candidate_id=$2 AND privacy_notice_claimed_at IS NOT NULL"))
             .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).execute(tx.conn()).await?;
         repo::privacy_notice::put(
             &mut tx,
@@ -877,7 +877,7 @@ impl Backstop {
             let candidates=sqlx::query_scalar::<_,Uuid>(&tenant_sql(
                 "SELECT p.candidate_id FROM candidate_sourcing_profiles p
                  JOIN candidates c ON c.organization_id=p.organization_id AND c.id=p.candidate_id
-                 WHERE /*tenant*/p.organization_id=$1 AND p.privacy_notice_given_at IS NULL
+                 WHERE /*tenant*/p.organization_id = $1 AND p.privacy_notice_given_at IS NULL
                  AND (coalesce(p.privacy_notice_scheduled_at,p.privacy_notice_due_at-interval '7 days') <= to_timestamp($2::float8/1000000)
                       OR p.privacy_notice_claimed_at <= to_timestamp($2::float8/1000000)-interval '1 hour')
                  AND c.privacy_notice_status='pending' AND c.privacy_notice_outcome IS DISTINCT FROM 'phone'
@@ -887,7 +887,7 @@ impl Backstop {
             for candidate in candidates {
                 let stale=sqlx::query_scalar::<_,Uuid>(&tenant_sql(
                     "UPDATE candidate_sourcing_profiles SET privacy_notice_claimed_at=NULL
-                     WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_claimed_at<=to_timestamp($3::float8/1000000)-interval '1 hour'
+                     WHERE /*tenant*/organization_id = $1 AND candidate_id=$2 AND privacy_notice_claimed_at<=to_timestamp($3::float8/1000000)-interval '1 hour'
                      RETURNING business_unit_id"))
                     .bind(org).bind(candidate).bind(now.as_microsecond()).fetch_optional(tx.conn()).await?;
                 let candidate = CandidateId::from_uuid(candidate);
@@ -951,7 +951,7 @@ pub(crate) async fn contact_changed(
     }
     let started: bool = sqlx::query_scalar(&tenant_sql(
         "SELECT privacy_notice_backstop IS NOT NULL OR privacy_notice_failures>0
-         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id=$1 AND candidate_id=$2",
+         FROM candidate_sourcing_profiles WHERE /*tenant*/organization_id = $1 AND candidate_id=$2",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(candidate.as_uuid())
@@ -977,7 +977,7 @@ pub(crate) async fn contact_changed(
             privacy_notice_version=NULL,privacy_notice_address_kind=NULL,privacy_notice_address_hash=NULL,
             privacy_notice_redelivery=privacy_notice_redelivery OR privacy_notice_given_at IS NOT NULL,
             privacy_notice_backstop=CASE WHEN $3 THEN NULL ELSE privacy_notice_backstop END,privacy_notice_claimed_at=NULL,privacy_notice_failures=0
-         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2"))
+         WHERE /*tenant*/organization_id = $1 AND candidate_id=$2"))
         .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(email_changed).execute(tx.conn()).await?;
     repo::privacy_notice::put(
         tx,
@@ -1050,7 +1050,7 @@ pub(crate) async fn record_other(
     sqlx::query(&tenant_sql(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_given_at=to_timestamp($3::float8/1000000),
          privacy_notice_via=$4,privacy_notice_version=$5,privacy_notice_address_kind=$6,privacy_notice_address_hash=$7
-         WHERE /*tenant*/organization_id=$1 AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL"))
+         WHERE /*tenant*/organization_id = $1 AND candidate_id=$2 AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL"))
         .bind(tx.organization_id().as_uuid()).bind(candidate.as_uuid()).bind(at.as_microsecond())
         .bind(if phone.is_some(){"notice_phone"}else{"recorded"}).bind(version)
         .bind(phone.map(|_|"phone")).bind(digest.as_ref().map(|d|d.as_slice()))

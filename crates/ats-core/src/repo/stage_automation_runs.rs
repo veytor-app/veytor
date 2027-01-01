@@ -424,7 +424,7 @@ pub(crate) async fn hold(
     sqlx::query(&tenant_sql(
         "UPDATE stage_automation_runs
         SET status='pending', claim_token=NULL, claimed_until=NULL
-        WHERE /*tenant*/organization_id=$1 AND id=$2 AND claim_token=$3 AND status='sending'",
+        WHERE /*tenant*/organization_id = $1 AND id=$2 AND claim_token=$3 AND status='sending'",
     ))
     .bind(tx.organization_id().as_uuid())
     .bind(id.as_uuid())
