@@ -838,12 +838,13 @@ async fn imported_notice_signed_bounce_before_or_after_acceptance_uses_one_phone
             else {
                 panic!("expected permanent bounce")
             };
-            backstop::bounce(
+            backstop::bounce_at(
                 &w.pool,
                 worker.links.as_ref().unwrap(),
                 worker.hash.as_ref().unwrap(),
                 original_message_id,
                 recipient,
+                w.now(),
             )
             .await
             .unwrap();
