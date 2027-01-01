@@ -1565,34 +1565,142 @@ fn staff_audio_membership_is_isolated_by_tenant_unit_candidate_and_request() {
         }).unwrap();
 }
 
-#[tokio::test]
-async fn handover_routes_release_only_the_checked_exports_recordings() {
-    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+async fn audio_world(s3: bool) -> (World, ats_core::storage::ConfiguredStore, tempfile::TempDir) {
+    use ats_core::storage::{
+        ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore, S3ObjectStore,
+    };
     let mut w = world(0).await;
     let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(LocalFsObjectStore::new(
-        root.path().to_owned(),
-        vec![1; 32].into(),
-        DEFAULT_MAX_OBJECT_BYTES,
-        Arc::new(ats_core::ai::SystemClock),
-    ));
-    w.app
-        .configure_scheduling(|state| state.with_storage(ConfiguredStore::Local(store.clone())));
+    let clock = Arc::new(ats_core::ai::SystemClock);
+    let store = if s3 {
+        let prefix = testing::s3::S3TestPrefix::new();
+        ConfiguredStore::S3(Arc::new(
+            S3ObjectStore::new(prefix.settings(), DEFAULT_MAX_OBJECT_BYTES, clock).unwrap(),
+        ))
+    } else {
+        ConfiguredStore::Local(Arc::new(LocalFsObjectStore::new(
+            root.path().to_owned(),
+            vec![1; 32].into(),
+            DEFAULT_MAX_OBJECT_BYTES,
+            clock,
+        )))
+    };
+    w.app.configure_scheduling(|mut state| {
+        state.screening = Some(common::screening_config());
+        state.with_storage(store.clone())
+    });
+    (w, store, root)
+}
+
+impl World {
+    async fn checked_phone_request(&self, checked: bool) -> uuid::Uuid {
+        let filed = self.file_by_phone().await;
+        assert_eq!(filed.status, 201, "{}", filed.text);
+        let id = filed.json()["id"].as_str().unwrap().to_owned();
+        let mut statement = json!({"identity_checked": true});
+        if checked {
+            let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
+            let revision = repo::candidates::get(&mut tx, self.org.unit, self.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .phone_revision;
+            tx.commit().await.unwrap();
+            statement["phone_checked"] = json!(true);
+            statement["phone_revision"] = json!(revision);
+        }
+        let released = call(
+            &self.app.router,
+            "POST",
+            &format!(
+                "/v1/business-units/{}/privacy-requests/{id}/identity-check",
+                self.org.unit
+            ),
+            &self.admin_token,
+            Some(statement),
+        )
+        .await;
+        assert_eq!(released.status, 200, "{}", released.text);
+        id.parse().unwrap()
+    }
+
+    async fn clear_audio(&self, store: &dyn ats_core::storage::ObjectStore) {
+        for row in testing::snapshot(&self.app.pool, "messaging_messages").await {
+            let row: Value = serde_json::from_str(&row).unwrap();
+            if let Some(key) = row["media_object_key"].as_str() {
+                store
+                    .delete_permanently(&ats_core::storage::ObjectKey::parse_stored(key).unwrap())
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn handover_routes_release_only_the_checked_exports_recordings() {
+    for s3 in [false, true] {
+        for phone in [false, true] {
+            handover_routes(s3, phone).await;
+        }
+    }
+}
+
+async fn handover_routes(s3: bool, phone: bool) {
+    let (w, configured, _root) = audio_world(s3).await;
+    let store = configured.store();
     let message = w.audio_in(Some(store.as_ref())).await;
-    let request = w.checked_export().await;
+    let request = if phone {
+        w.checked_phone_request(true).await
+    } else {
+        w.checked_export().await
+    };
     w.staff_download(Some(&request.to_string()))
         .await
         .finish()
         .await;
+    let unchecked = if phone {
+        let id = w.checked_phone_request(false).await;
+        w.staff_download(Some(&id.to_string())).await.finish().await;
+        id
+    } else {
+        w.staff_download(None).await.finish().await;
+        serde_json::from_value(
+            w.requests()
+                .await
+                .into_iter()
+                .find(|row| row["id"] != request.to_string())
+                .unwrap()["id"]
+                .clone(),
+        )
+        .unwrap()
+    };
     w.sql(
         "UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'",
     )
     .await;
+    w.sql(&format!("UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '7 days' + interval '1 second' WHERE id = '{request}'")).await;
     let later = w.audio_in(Some(store.as_ref())).await;
     let path = format!(
         "/v1/business-units/{}/privacy-requests/{request}/screening-audio",
         w.org.unit
     );
+    let other = path.replace(&request.to_string(), &unchecked.to_string());
+    assert_eq!(
+        call(&w.app.router, "GET", &other, &w.admin_token, None)
+            .await
+            .json()["items"],
+        json!([])
+    );
+    let missing = call(
+        &w.app.router,
+        "GET",
+        &format!("{other}/{message}"),
+        &w.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, 404);
     let list = call(&w.app.router, "GET", &path, &w.admin_token, None).await;
     assert_eq!(list.status, 200, "{}", list.text);
     assert_eq!(list.json()["items"].as_array().unwrap().len(), 1);
@@ -1631,24 +1739,43 @@ async fn handover_routes_release_only_the_checked_exports_recordings() {
     )
     .await;
     assert_eq!(refused.status, 404);
+    w.sql(&format!("UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '7 days' WHERE id = '{request}'")).await;
+    assert_eq!(
+        call(&w.app.router, "GET", &path, &w.admin_token, None)
+            .await
+            .json()["items"],
+        json!([])
+    );
+    let expired = call(
+        &w.app.router,
+        "GET",
+        &format!("{path}/{message}"),
+        &w.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(expired.status, 404);
+    for response in [refused, expired] {
+        let mut body = response.json();
+        body.as_object_mut().unwrap().remove("trace_id");
+        let mut expected = missing.json();
+        expected.as_object_mut().unwrap().remove("trace_id");
+        assert_eq!(body, expected);
+    }
     assert_eq!(w.audited("screening.audio_accessed").await, 1);
+    w.clear_audio(store.as_ref()).await;
 }
 
 #[tokio::test]
 async fn portal_audio_is_bound_to_the_winning_export_and_its_original_deadline() {
-    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
-    let mut w = world(0).await;
-    let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(LocalFsObjectStore::new(
-        root.path().to_owned(),
-        vec![1; 32].into(),
-        DEFAULT_MAX_OBJECT_BYTES,
-        Arc::new(ats_core::ai::SystemClock),
-    ));
-    w.app.configure_scheduling(|mut state| {
-        state.screening = Some(common::screening_config());
-        state.with_storage(ConfiguredStore::Local(store.clone()))
-    });
+    for s3 in [false, true] {
+        portal_audio(s3).await;
+    }
+}
+
+async fn portal_audio(s3: bool) {
+    let (w, configured, _root) = audio_world(s3).await;
+    let store = configured.store();
     let message = w.audio_in(Some(store.as_ref())).await;
     let mut stream = w.portal_download().await;
     stream.next().await;
@@ -1673,7 +1800,7 @@ async fn portal_audio_is_bound_to_the_winning_export_and_its_original_deadline()
     assert!(path.starts_with("/v1/export-files/screening-audio/"));
     assert!(!document.to_string().contains("/v1/files/"));
     w.sql(
-        "UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'",
+        "UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '1 hour' + interval '1 second' WHERE status = 'completed'",
     )
     .await;
     let response = w
@@ -1700,4 +1827,5 @@ async fn portal_audio_is_bound_to_the_winning_export_and_its_original_deadline()
     assert_eq!(expired.status, 404);
     assert!(!expired.text.contains(path));
     assert_eq!(w.audited("screening.audio_accessed").await, 1);
+    w.clear_audio(store.as_ref()).await;
 }
