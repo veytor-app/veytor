@@ -1986,6 +1986,25 @@
   },
   "interviews": {
     "recorded": {
+      "synthesis": {
+        "title": "Síntese da entrevista",
+        "request": "Solicitar síntese",
+        "locked": "Envie sua avaliação para ver a síntese de outra pessoa que entrevistou a candidata ou o candidato.",
+        "pending": "Preparando a síntese…",
+        "empty": "Solicite uma síntese para revisar as evidências da transcrição.",
+        "failed": "Não foi possível preparar a síntese. Solicite novamente.",
+        "skipped_no_consent": "A pessoa candidata não autorizou a gravação.",
+        "discarded_consent_changed": "O consentimento mudou. Confira a autorização antes de solicitar outra síntese.",
+        "disclaimer": "Este rascunho da IA usa as palavras da pessoa candidata. Você decide a nota.",
+        "truncated": "O rascunho cobre apenas parte da transcrição.",
+        "draft": "Usar como meu rascunho",
+        "rating": "Nota sugerida",
+        "unrated": "Sem sugestão",
+        "supporting": "Evidência favorável",
+        "contradicting": "Evidência contrária",
+        "longNote": "Reduza esta observação para {{limit}} caracteres antes de enviar.",
+        "unavailable": "Confira os papéis de quem falou e o modelo de avaliação da etapa antes de solicitar a síntese."
+      },
       "page": "Entrevista",
       "title": "Entrevistas gravadas",
       "upload": "Enviar entrevista",
