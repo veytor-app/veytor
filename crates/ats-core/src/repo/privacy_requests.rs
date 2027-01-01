@@ -531,16 +531,23 @@ pub async fn release(
         .transpose()
 }
 
-/// Completes an `open` export request at `now`.
+/// Completes an open export. Only the winning staff completion can bind its own checked phone.
 pub async fn complete_export(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: Uuid,
     now: Timestamp,
+    staff_phone_revision: Option<i32>,
 ) -> Result<Option<PrivacyRequest>, DbError> {
     const COMPLETE: &str = concat!(
         "UPDATE privacy_requests
-         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000)
+         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000),
+             proof_kind = CASE WHEN $5 IS NOT NULL AND identity_confirmed_via = 'staff_check'
+                 AND identity_checked_by IS NOT NULL AND identity_checked_phone_revision = $5
+                 THEN 'identity_check' ELSE proof_kind END,
+             proof_phone_revision = CASE WHEN $5 IS NOT NULL AND identity_confirmed_via = 'staff_check'
+                 AND identity_checked_by IS NOT NULL AND identity_checked_phone_revision = $5
+                 THEN identity_checked_phone_revision END
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
            AND kind = 'export' AND status = 'open'
          RETURNING ",
@@ -551,6 +558,7 @@ pub async fn complete_export(
         .bind(unit.as_uuid())
         .bind(id)
         .bind(micros(now))
+        .bind(staff_phone_revision)
         .fetch_optional(tx.conn())
         .await?
         .map(read)

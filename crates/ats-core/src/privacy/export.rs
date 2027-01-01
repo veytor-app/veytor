@@ -523,7 +523,7 @@ pub async fn finish(
     let reference = &export.reference;
     let unit = reference.business_unit_id;
     let id = export.request_id;
-    hold_authority(tx, reference, caller.audience, context).await?;
+    let candidate = hold_authority(tx, reference, caller.audience, context).await?;
     // The client sets the pace of the stream, so the export began arbitrarily long ago.
     let now = context.clock.now();
     let mut omitted = export.omitted.clone();
@@ -538,8 +538,12 @@ pub async fn finish(
     } else {
         ExportCompleteness::Partial
     };
+    let checked_phone = match caller.audience {
+        ExportAudience::Staff(_) if candidate.phone.is_some() => Some(candidate.phone_revision),
+        _ => None,
+    };
     let completed = !export.redelivery
-        && repo::privacy_requests::complete_export(tx, unit, id, now)
+        && repo::privacy_requests::complete_export(tx, unit, id, now, checked_phone)
             .await?
             .is_some();
     if completed {
