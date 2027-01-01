@@ -200,7 +200,12 @@ test("a recruiter and a panelist review the same interview stage with and withou
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 720 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByTestId("interview-page").evaluate((node) => node.scrollIntoView({ block: "start" }));
     await page.screenshot({ path: info.outputPath(`interview-${width}.png`) });
+    if (width < 1024) {
+      await page.getByTestId("interview-synthesis").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`synthesis-${width}.png`) });
+    }
   }
   if (viewport) await page.setViewportSize(viewport);
 
@@ -288,7 +293,7 @@ test("a recruiter and a panelist review the same interview stage with and withou
     const detailUrl = new URL(`/v1/business-units/${unit}${panelPath}`, origin).href;
     app.monitor.expectErrorResponse({ url: detailUrl, status: 403 });
     await page.goBack();
-    await expect(page.getByTestId("interview-error")).toBeVisible();
+    await expect(page.getByTestId("forbidden-page")).toBeVisible();
     await expect(page.getByTestId("interview-page")).toHaveCount(0);
     await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
     await expect(citation).toHaveCount(0);
