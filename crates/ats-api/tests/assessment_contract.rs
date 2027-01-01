@@ -1,5 +1,7 @@
 //! The live routes must preserve the assessment consumer contract.
 
+mod common;
+
 use ats_api::assessment_contract;
 use serde_json::Value;
 
@@ -76,25 +78,24 @@ fn progression_contract_preserves_the_send_target_and_all_staff_outcomes() {
 
 #[tokio::test]
 async fn a_configured_key_requires_a_runner_credential() {
-    use ats_api::app::{AppState, LayerConfig, router};
     use ats_core::assessments::credential::AssessmentLinkKey;
     use ats_core::testing;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;
 
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .connect_lazy("postgres://localhost/unused")
-        .unwrap();
-    let mut state = AppState::new(pool, testing::digest_keys());
-    state.assessment_link_key =
-        Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
-    let app = router(state, LayerConfig::default());
+    // Invalid credentials consume the IP rate limit before returning 401.
+    let mut app = common::AuthApp::new().await;
+    app.configure_scheduling(|mut state| {
+        state.assessment_link_key =
+            Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
+        state
+    });
     let request = Request::get("/v1/assessments/current")
         .body(Body::empty())
         .unwrap();
     assert_eq!(
-        app.oneshot(request).await.unwrap().status(),
+        app.router.oneshot(request).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
 }
