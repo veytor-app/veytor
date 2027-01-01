@@ -18,8 +18,8 @@ import type { ApplicationScorecards } from "@/lib/pipeline/scorecards";
 import {
   type Interview,
   interviewError,
-  interviewKey,
   listKey,
+  recheckInterview,
   requestSynthesis,
   scorecardDraft,
   synthesisKey,
@@ -63,13 +63,10 @@ export function InterviewSynthesis({
   const request = useMutation({
     networkMode: "always",
     mutationFn: async () => {
-      const pending = await requestSynthesis(unit, id);
+      await requestSynthesis(unit, id);
       sameIdentity(() => {
-        client.setQueryData(
-          interviewKey(unit, id),
-          (previous: Interview | undefined) => previous && { ...previous, synthesis: pending },
-        );
-        void client.resetQueries({ queryKey: synthesisKey(unit, id) });
+        // Only a new detail GET can authorize the interview after a delayed write.
+        void recheckInterview(client, unit, id);
         void client.invalidateQueries({ queryKey: listKey(unit, application_id) });
       });
     },
@@ -79,7 +76,7 @@ export function InterviewSynthesis({
           isApiError(error) &&
           ([401, 403, 404, 410].includes(error.status) || error.type === "urn:talvoro:problem:consent-required")
         ) {
-          void client.resetQueries({ queryKey: interviewKey(unit, id) });
+          void recheckInterview(client, unit, id);
         }
       }),
   });
@@ -216,6 +213,7 @@ export function InterviewSynthesis({
                   applicationId={application_id}
                   stageId={stage_id}
                   initialDraft={draft}
+                  onSubmitDenied={() => void recheckInterview(client, unit, id)}
                   stageLabel={stageName(t, label)}
                   close={() => setOpen(false)}
                 />

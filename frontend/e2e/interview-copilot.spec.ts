@@ -271,48 +271,105 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await expect(page.getByTestId("interview-synthesis-locked")).toBeVisible();
   await expect(citation).toHaveCount(0);
   await expect(page.getByTestId("interview-use-draft")).toHaveCount(0);
-  await signInAs(page, origin, panelist);
-  await app.open(panelPath);
-  await expect(page.getByTestId("interview-use-draft")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId(`synthesis-attribute-${missing}`)).toContainText(
-    app.t("interviews.recorded.synthesis.unrated"),
-  );
-  await page.getByTestId("interview-use-draft").click();
-  await expect(page.getByTestId(`scorecard-note-${attribute}`)).toHaveValue("Described the design tradeoff.");
-  await expect(page.getByTestId(`scorecard-rating-${attribute}-yes`).locator("input")).toBeChecked();
-  await expect(page.getByTestId(`scorecard-note-${missing}`)).toHaveValue("");
-  await expect(page.locator(`input[name="rating-${missing}"]:checked`)).toHaveCount(0);
-  // Keep the panelist's query cache alive across the navigation.
-  await page.getByTestId("scorecard-close").click();
-  await page.getByTestId("nav-interviews").click();
-  await expect(page.getByTestId("page-interviews")).toBeVisible();
   const staff = await request.newContext({ baseURL: origin, storageState: recruiterSession });
-  try {
-    const removal = await staff.put(`${application}/stages/${stage}/panel`, { headers, data: { user_ids: [] } });
-    expect(removal.status()).toBe(200);
-    const detailUrl = new URL(`/v1/business-units/${unit}${panelPath}`, origin).href;
-    app.monitor.expectErrorResponse({ url: detailUrl, status: 403 });
-    await page.goBack();
-    await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  const setPanel = async (user_ids: string[]) => {
+    const result = await staff.put(`${application}/stages/${stage}/panel`, { headers, data: { user_ids } });
+    expect(result.status()).toBe(200);
+  };
+  const detailUrl = new URL(`/v1/business-units/${unit}${panelPath}`, origin).href;
+  const scorecardsUrl = new URL(`${application}/scorecards`, origin).href;
+  const synthesisUrl = `${detailUrl}/synthesis`;
+  const expectCleared = async () => {
     await expect(page.getByTestId("interview-page")).toHaveCount(0);
     await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
+    await expect(player).toHaveCount(0);
     await expect(citation).toHaveCount(0);
     await expect(page.getByTestId("scorecard-sheet")).toHaveCount(0);
-    const restored = await staff.put(`${application}/stages/${stage}/panel`, {
-      headers,
-      data: { user_ids: [panelist.id, manager.id] },
-    });
-    expect(restored.status()).toBe(200);
+    await expect(page.getByTestId("scorecard-confirm-dialog")).toHaveCount(0);
+  };
+
+  try {
+    // The same manager joins the panel while the server's full answer is held.
+    await setPanel([panelist.id]);
+    const full = await holdRequest(page, synthesisUrl, (_body, method) => method === "GET");
+    await app.open(panelPath);
+    await full.answered;
+    try {
+      await setPanel([panelist.id, manager.id]);
+      const rechecked = page.waitForResponse((r) => r.url() === synthesisUrl && r.ok());
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+      await expect(page.getByTestId("interview-synthesis-locked")).toBeVisible();
+      expect(await (await rechecked).json()).toEqual({ locked: true });
+    } finally {
+      await full.release();
+    }
+    await expect(page.getByTestId("interview-synthesis-locked")).toBeVisible();
+    await expect(page.getByTestId("interview-use-draft")).toHaveCount(0);
+    await expect(citation).toHaveCount(0);
+    await expect(page.getByTestId("interview-synthesis")).not.toContainText("Described the design tradeoff.");
+    await signInAs(page, origin, panelist);
+    await app.open(panelPath);
+    await expect(page.getByTestId("interview-use-draft")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId(`synthesis-attribute-${missing}`)).toContainText(
+      app.t("interviews.recorded.synthesis.unrated"),
+    );
+    await page.getByTestId("interview-use-draft").click();
+    await expect(page.getByTestId(`scorecard-note-${attribute}`)).toHaveValue("Described the design tradeoff.");
+    await expect(page.getByTestId(`scorecard-rating-${attribute}-yes`).locator("input")).toBeChecked();
+    await expect(page.getByTestId(`scorecard-note-${missing}`)).toHaveValue("");
+    await expect(page.locator(`input[name="rating-${missing}"]:checked`)).toHaveCount(0);
+    // Keep the same account and cache through removal, a denied revisit and the late POST.
+    await page.getByTestId("scorecard-close").click();
+    const late = await holdRequest(page, synthesisUrl, (_body, method) => method === "POST");
+    await page.getByTestId("interview-request-synthesis").click();
+    await late.answered;
+    try {
+      await page.getByTestId("nav-interviews").click();
+      await expect(page.getByTestId("page-interviews")).toBeVisible();
+      await setPanel([]);
+      app.monitor.expectErrorResponse({ url: detailUrl, status: 403 });
+      await page.goBack();
+      await expect(page.getByTestId("forbidden-page")).toBeVisible();
+      await expectCleared();
+    } finally {
+      const recheck = page.waitForResponse((r) => r.url() === detailUrl && r.status() === 403);
+      await late.release();
+      await recheck;
+    }
+    await expect(page.getByTestId("forbidden-page")).toBeVisible();
+    await expectCleared();
+
+    const confirmDraft = async () => {
+      await setPanel([panelist.id, manager.id]);
+      await app.open(panelPath);
+      await page.getByTestId("interview-use-draft").click({ timeout: 30_000 });
+      const submit = page.getByTestId("scorecard-submit");
+      await expect(submit).toBeDisabled();
+      await page.getByTestId("scorecard-recommendation-choice-yes").click();
+      await submit.click();
+      await expect(page.getByTestId("scorecard-confirm-dialog")).toBeVisible();
+    };
+    await confirmDraft();
+    await setPanel([]);
+    const submitUrl = new URL(`${application}/stages/${stage}/scorecard`, origin).href;
+    app.monitor.expectErrorResponse({ url: submitUrl, status: 403 });
+    app.monitor.expectErrorResponse({ url: scorecardsUrl, status: 404 });
+    const denied = page.waitForResponse((r) => r.url() === submitUrl && r.status() === 403);
+    const detail = await holdRequest(page, detailUrl, (_body, method) => method === "GET");
+    await page.getByTestId("scorecard-confirm").click();
+    expect((await (await denied).json()).type).toBe("urn:talvoro:problem:not-a-panelist");
+    await detail.answered;
+    try {
+      await expectCleared();
+    } finally {
+      await detail.release();
+    }
+    await expect(page.getByTestId("forbidden-page")).toBeVisible();
+    await expectCleared();
+    await confirmDraft();
   } finally {
     await staff.dispose();
   }
-  await app.open(panelPath);
-  await page.getByTestId("interview-use-draft").click();
-  const submit = page.getByTestId("scorecard-submit");
-  await expect(submit).toBeDisabled();
-  await page.getByTestId("scorecard-recommendation-choice-yes").click();
-  await submit.click();
-  await expect(page.getByTestId("scorecard-confirm-dialog")).toBeVisible();
   const response = page.waitForResponse((r) => r.url().endsWith("/scorecard") && r.request().method() === "POST");
   await page.getByTestId("scorecard-confirm").click();
   const submitted = await response;
