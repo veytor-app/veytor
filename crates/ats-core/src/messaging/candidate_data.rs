@@ -34,7 +34,7 @@ impl CandidateDataProvider for Screenings {
         &'a self,
         tx: &'a mut TenantTx,
         reference: &'a CandidateRef,
-        audience: &'a ExportAudience,
+        _audience: &'a ExportAudience,
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
@@ -52,8 +52,7 @@ impl CandidateDataProvider for Screenings {
                     "template": row.template.map(|template| template.0),
                     "at": from_micros(row.at_micros).to_string(),
                 });
-                if matches!(audience, ExportAudience::Staff(_))
-                    && row.content_kind == "audio"
+                if row.content_kind == "audio"
                     && let (Some(seconds), Some(bytes), Some(sha256)) =
                         (row.media_seconds, row.media_bytes, row.media_sha256)
                 {
@@ -143,7 +142,7 @@ impl CandidateDataProvider for Screenings {
 
 /// Capture only audio in the assembled document. On redelivery, keep the timeline
 /// but strip recordings outside the original request's currently visible membership.
-pub(crate) fn staff_audio(
+pub(crate) fn export_audio(
     document: &mut ExportSection,
     original: Option<&[Uuid]>,
 ) -> Result<Vec<Uuid>, DbError> {

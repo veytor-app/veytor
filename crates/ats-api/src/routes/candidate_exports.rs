@@ -345,7 +345,14 @@ pub struct ExportScreeningAudio {
     pub bytes: i32,
     pub sha256: String,
     #[schema(required = true)]
-    pub link: Option<String>,
+    pub link: Option<ExportAudioLink>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportAudioLink {
+    pub url: String,
+    #[schema(format = "date-time")]
+    pub expires_at: String,
 }
 
 /// One application the candidate sent through a public form and confirmed.
@@ -598,6 +605,7 @@ enum Step {
         after: i64,
         omitted: u64,
         first: bool,
+        screenings: Option<Value>,
     },
     Done,
 }
@@ -644,6 +652,7 @@ impl ExportStream {
             after,
             omitted,
             first,
+            mut screenings,
         } = step
         else {
             return Ok((Vec::new(), Step::Done));
@@ -670,6 +679,7 @@ impl ExportStream {
                 after,
                 omitted,
                 first,
+                screenings,
             };
             return Ok((bytes, next));
         }
@@ -680,7 +690,47 @@ impl ExportStream {
             actor: self.actor,
             trace_id: self.trace_id.clone(),
         };
-        let closing = export::finish(&mut tx, &self.export, &caller, omitted, &context).await?;
+        let mut closing = export::finish(&mut tx, &self.export, &caller, omitted, &context).await?;
+        if let (Some(mut sessions), ExportAudience::Candidate(principal)) =
+            (screenings.take(), &self.audience)
+        {
+            let request = self.export.request_id();
+            let expiry = export::portal_audio(
+                &mut tx,
+                principal.business_unit_id,
+                principal.candidate_id,
+                request,
+                &self.state.digest_keys,
+                false,
+            )
+            .await?;
+            if let (Some(expiry), Some(config), Some(origin)) = (
+                expiry,
+                &self.state.screening,
+                &self.state.auth.public_origin,
+            ) {
+                for entry in sessions.as_array_mut().into_iter().flatten() {
+                    if let Some(messages) = entry.get_mut("messages").and_then(Value::as_array_mut)
+                    {
+                        for message in messages {
+                            if message.get("audio").is_some() {
+                                let id: Uuid = serde_json::from_value(message["id"].clone())?;
+                                let token = config.page_key.export_audio(
+                                    self.organization_id().as_uuid(),
+                                    request,
+                                    id,
+                                );
+                                message["audio"]["link"] = serde_json::json!({
+                                    "url": format!("{origin}/v1/export-files/screening-audio/{}", token.expose()),
+                                    "expires_at": expiry.to_string()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            closing.insert("screenings".into(), sessions);
+        }
         tx.commit().await?;
         // The array ends, and the closing members replace the opening brace of their object.
         bytes.extend_from_slice(b"],");
@@ -693,11 +743,18 @@ impl ExportStream {
 /// check that fails on the way ends the body there, so the document stays unclosed.
 pub(crate) fn attachment(
     mut stream: ExportStream,
-    sections: Map<String, Value>,
+    mut sections: Map<String, Value>,
 ) -> Result<Response, ApiError> {
     if let ExportSessionContext::Portal(ctx) = &mut stream.session {
         ctx.release_admission();
     }
+    // Only the winning completion knows the exact expiry. Keep the original snapshot
+    // until the last page, without buffering the unbounded audit history.
+    let screenings = if matches!(stream.audience, ExportAudience::Candidate(_)) {
+        sections.remove("screenings")
+    } else {
+        None
+    };
     let mut opening = serde_json::to_vec(&sections).map_err(ApiError::internal)?;
     // The sections are never empty, so the history follows them after a comma.
     opening.pop();
@@ -706,6 +763,7 @@ pub(crate) fn attachment(
         after: 0,
         omitted: 0,
         first: true,
+        screenings,
     };
     let rest = stream::try_unfold((stream, first), async |(stream, step)| {
         if matches!(step, Step::Done) {
