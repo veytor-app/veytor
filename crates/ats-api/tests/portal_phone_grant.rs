@@ -925,7 +925,7 @@ async fn staff_handover_proof_requires_the_completed_exports_own_check() {
         "proof_phone_revision = identity_checked_phone_revision + 1",
         "proof_key_digest = decode(repeat('ab', 32), 'hex')",
         "proof_kind = NULL",
-        "kind = 'dispute'",
+        "kind = 'dispute', completeness = NULL",
     ] {
         assert_invalid_proof(&f, request, change).await;
     }
@@ -1022,7 +1022,14 @@ async fn staff_handover_refuses_another_candidate_and_erasure() {
     assert_eq!(erased.status, 200, "{}", erased.text);
     assert_eq!(erased.json()["status"], "completed");
     assert_no_proof(&f.request_row(request).await);
-    assert!(!f.eligible(request, None).await);
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    let ana = ats_core::ids::CandidateId::from_uuid(candidate.parse().unwrap());
+    assert!(
+        !ats_core::privacy::export::handover_eligible(&mut tx, f.org.unit, ana, request, None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
 }
 
 #[tokio::test]
