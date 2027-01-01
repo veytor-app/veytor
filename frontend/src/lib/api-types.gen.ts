@@ -3428,7 +3428,7 @@ export interface paths {
         };
         /**
          * The organization.
-         * @description The caller's organization. Every signed-in user holds `organization.read`.
+         * @description The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.
          */
         get: operations["getOrganization"];
         put?: never;
@@ -3437,8 +3437,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename the organization.
-         * @description Needs `organization.manage`. The slug cannot change.
+         * Update the organization settings.
+         * @description Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.
          */
         patch: operations["updateOrganization"];
         trace?: never;
@@ -8721,6 +8721,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.
+             */
+            outreach_daily_cap?: number;
             /** @description Fixed at creation. */
             slug: string;
         };
@@ -11298,10 +11303,15 @@ export interface components {
             templates?: null | components["schemas"]["MessagingTemplates"];
             webhook_secret?: string | null;
         };
-        /** @description The fields of the organization that may change. The slug never changes. */
+        /** @description Supply one or both settings. Omitted fields keep their current values. The slug never changes. */
         UpdateOrganization: {
-            /** @description 1 to 120 characters after trimming. */
-            name: string;
+            /** @description 1 to 120 characters after trimming, without a null character. */
+            name?: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.
+             */
+            outreach_daily_cap?: number;
         };
         UpdatePipelineStage: {
             /**
@@ -26950,7 +26960,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The organization after the change. */
+            /** @description The organization after the change, including the sender cap. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26977,7 +26987,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26988,6 +26998,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
