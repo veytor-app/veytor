@@ -78,6 +78,14 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             )),
         ),
         (
+            ats_core::spam::detect::DETECT_QUEUE,
+            value(serde_json::to_value(ats_core::spam::detect::DetectInput {
+                organization_id: org,
+                business_unit_id: id,
+                application_id: id,
+            })),
+        ),
+        (
             ats_core::imports::commit::COMMIT_QUEUE,
             value(serde_json::to_value(CommitJob {
                 organization_id: org,
@@ -364,6 +372,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         ats_workers::scheduling::SWEEP_JOB,
         "fit.reconcile_rescore_runs",
         "fit.reconcile_embedding_digests",
+        ats_core::spam::network::SWEEP_QUEUE,
     ] {
         inputs.insert(queue, empty());
     }
@@ -499,6 +508,7 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "ASSESSMENT_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),
@@ -629,6 +639,7 @@ async fn serve_without_the_delete_grant_runs_its_jobs_and_names_the_grant() {
         "IDENTITY_DIGEST_KEY" => Some(testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "VEYTOR_MIGRATE_ON_START" => Some("false".to_owned()),

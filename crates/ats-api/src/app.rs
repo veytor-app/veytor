@@ -52,6 +52,7 @@ use ats_core::scheduling::calendar::{CalendarProvider, OAuthClient, ProviderSett
 use ats_core::scheduling::connections::CalendarProviders;
 use ats_core::secret::Secret;
 use ats_core::secrets::SecretKeys;
+use ats_core::spam::network::NetworkKey;
 use ats_core::storage::{ConfiguredStore, StorageError, StorageSettings};
 use ats_core::webhooks::WebhookQueue;
 use ats_core::webhooks::settings::WebhookSettings;
@@ -215,6 +216,10 @@ pub struct ApiConfig {
     /// refuses to start without a valid one, and refuses to run with one that is not the key the
     /// database was first started with.
     pub identity_digest_key: Secret<String>,
+    /// `SPAM_NETWORK_KEY`: at least 32 random bytes, base64, shared by every API instance
+    /// (ADR 0021 A5). Required: the API refuses to start without it, or with the value of
+    /// `IDENTITY_DIGEST_KEY`.
+    pub spam_network_key: NetworkKey,
     /// `PIPELINE_CURSOR_KEY`: 32 bytes, base64url, shared by every API instance (ADR 0009 §5).
     /// Required: the API refuses to start without it.
     pub pipeline_cursor_key: Secret<String>,
@@ -498,6 +503,10 @@ impl ApiConfig {
             privacy_notice_recovery_origin: lookup_var(&lookup, "PRIVACY_NOTICE_RECOVERY_ORIGIN")
                 .and_then(|origin| parse_origin(&origin, "PRIVACY_NOTICE_RECOVERY_ORIGIN").ok()),
             identity_digest_key: DigestKeys::configured_key(&lookup)?,
+            spam_network_key: NetworkKey::configured(
+                &lookup,
+                &DigestKeys::configured_key(&lookup)?,
+            )?,
             pipeline_cursor_key: {
                 let raw = ats_core::config::require_var(
                     &lookup,
@@ -752,6 +761,8 @@ pub struct AppState {
     /// at startup. Every digest the API computes (a tax ID, a portal credential's binding) comes
     /// from here.
     pub digest_keys: DigestKeys,
+    /// The key of a public submission's network bucket. Set by every served state.
+    pub spam_network_key: Option<NetworkKey>,
     /// `VEYTOR_EMAIL_SEND_DEADLINE_SECS`: the end-to-end deadline of one invitation email's send
     /// (ADR 0007 §2 step 2).
     pub email_send_deadline: std::time::Duration,
@@ -803,6 +814,7 @@ impl AppState {
         Self {
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
+            spam_network_key: None,
             portal_admission: Arc::new(Semaphore::new(portal)),
             portal_waiting: Arc::new(Semaphore::new(PORTAL_WAITING_PLACES)),
             portal_wait: DEFAULT_PORTAL_WAIT,
@@ -1704,6 +1716,7 @@ impl PreparedApi {
             state.assessment_jobs = Arc::new(OnceCell::new_with(Some(producer.clone())));
         }
         state.analytics_statement_timeout = config.database.analytics_statement_timeout;
+        state.spam_network_key = Some(config.spam_network_key.clone());
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
         state.storage = storage;
