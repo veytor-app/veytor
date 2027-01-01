@@ -123,8 +123,10 @@ pub async fn for_session(
         FROM screening_answer_scores a
         JOIN messaging_sessions s ON s.organization_id = a.organization_id
             AND s.business_unit_id = a.business_unit_id AND s.id = a.session_id
+        JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+            (a.organization_id, a.business_unit_id, a.candidate_id)
         WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.session_id = $3
-          AND s.recipient_unverified_at IS NULL";
+          AND s.recipient_unverified_at IS NULL AND c.anonymized_at IS NULL";
     Ok(sqlx::query_as(&tenant_sql(SCORES))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
@@ -133,13 +135,13 @@ pub async fn for_session(
         .await?)
 }
 
-/// Session and message rows carry funnel counts. No linked evaluation survives erasure.
+/// Retain the scored outcome for funnel counts and clear the evidence on erasure.
 pub(crate) async fn erase(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<(), DbError> {
-    const ERASE: &str = "DELETE FROM screening_answer_scores
+    const ERASE: &str = "UPDATE screening_answer_scores SET criteria_results = NULL
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     sqlx::query(&tenant_sql(ERASE))
         .bind(tx.organization_id().as_uuid())

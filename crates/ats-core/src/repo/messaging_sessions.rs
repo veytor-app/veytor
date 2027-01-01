@@ -1620,8 +1620,10 @@ pub(crate) async fn view(
     const VIEW: &str = "SELECT id, application_id, candidate_id, channel, status, end_reason,
     CASE WHEN recipient_unverified_at IS NULL THEN (
         SELECT round(avg(a.score))::integer FROM screening_answer_scores a
+        JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+            (a.organization_id, a.business_unit_id, a.candidate_id)
         WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2
-          AND a.session_id = messaging_sessions.id
+          AND a.session_id = messaging_sessions.id AND c.anonymized_at IS NULL
     ) END AS overall_score,
     recipient_unverified_at IS NOT NULL AS recipient_unverified, recipient_confirmed, ai_review,
     ai_review_refusal, locale, started_by,

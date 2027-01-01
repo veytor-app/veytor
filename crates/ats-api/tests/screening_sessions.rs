@@ -427,7 +427,7 @@ async fn insert_audio_answer(
 }
 
 #[tokio::test]
-async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
+async fn erasure_keeps_the_score_without_evidence_and_hides_both_staff_reads() {
     use ats_core::ai::{AiCallContext, CandidateRequest, Clock, FakeProvider, NoFurtherCheck};
     use ats_core::country_packs::Purpose;
     use ats_core::ids::CandidateId;
@@ -575,6 +575,19 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
     .unwrap();
     tx.commit().await.unwrap();
 
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    assert_eq!(
+        testing::try_execute(
+            &mut tx,
+            "UPDATE messaging_sessions SET status = 'completed', ended_at = now(), reply_due_at = NULL
+             WHERE id = $1 AND candidate_id = $2",
+            session,
+            candidate.as_uuid(),
+        ).await.unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+
     let detail = world.uri(&format!("screening-sessions/{session}"));
     let list = world.application_uri("screening-sessions");
     let read = world.get(&world.recruiter, &detail).await;
@@ -595,12 +608,21 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
             .any(|m| m["audio"].is_object())
     );
 
+    let original: Uuid = world.scalar("SELECT id FROM screening_answer_scores").await;
     world.erase().await;
+    let retained: Value = world
+        .scalar(&format!(
+            "SELECT jsonb_build_object('status', status, 'score', score, 'vague', vague,
+             'evidence_cleared', criteria_results IS NULL)
+         FROM screening_answer_scores WHERE id = '{original}'"
+        ))
+        .await;
     assert_eq!(
-        world
-            .scalar::<i64>("SELECT count(*) FROM screening_answer_scores")
-            .await,
-        0
+        retained,
+        json!({
+            "status": score.status, "score": score.score, "vague": score.vague,
+            "evidence_cleared": true,
+        })
     );
     assert_eq!(
         world
@@ -642,6 +664,7 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
     assert_eq!(read.status, 200);
     let after = read.json();
     assert_eq!(after["id"], session.to_string());
+    assert_eq!(after["status"], "completed");
     assert_eq!(after["questions"][0]["score"], Value::Null);
     assert_eq!(after["overall_score"], Value::Null);
     assert!(
