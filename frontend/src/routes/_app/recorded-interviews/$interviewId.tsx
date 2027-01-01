@@ -34,6 +34,7 @@ import {
   recordingUrl,
   type SpeakerRole,
   saveSpeakers,
+  synthesisAccess,
   synthesisKey,
   synthesisQuery,
   transcriptQuery,
@@ -86,8 +87,10 @@ function Detail({ unit, id }: { unit: string; id: string }) {
       />
     );
   if (!interview) return <QueryLoading testId="interview-loading" label={t("pipeline.loading")} />;
+  const scorecards = currentRead(panel);
+  const access = synthesisAccess(interview, me?.user?.id, scorecards);
   const awaiting = interview.status === "awaiting_speakers";
-  const canManage = manage || isPanelInterviewer(interview, me?.user?.id, currentRead(panel));
+  const canManage = manage || isPanelInterviewer(interview, me?.user?.id, scorecards);
   const canEdit = (awaiting || interview.status === "ready") && canManage;
   return (
     <div data-testid="interview-page">
@@ -121,7 +124,18 @@ function Detail({ unit, id }: { unit: string; id: string }) {
       {canEdit && (awaiting || editing) ? (
         <Roles interview={interview} unit={unit} done={() => setEditing(false)} />
       ) : interview.has_transcript ? (
-        <Transcript unit={unit} interview={interview} canRequest={canManage && !awaiting} panel={currentRead(panel)} />
+        panel.isEnabled && !scorecards && !panel.isError ? (
+          <QueryLoading testId="synthesis-loading" label={t("pipeline.loading")} />
+        ) : (
+          <Transcript
+            key={access.key}
+            locked={access.locked}
+            unit={unit}
+            interview={interview}
+            canRequest={canManage && !awaiting}
+            panel={scorecards}
+          />
+        )
       ) : (
         <EmptyState
           icon={FileText}
@@ -244,6 +258,7 @@ function useCaptions(segments: components["schemas"]["Segment"][] | undefined) {
 }
 
 function Transcript({
+  locked,
   unit,
   interview,
   canRequest,
@@ -251,6 +266,7 @@ function Transcript({
 }: {
   unit: string;
   interview: Interview;
+  locked: boolean;
   canRequest: boolean;
   panel: components["schemas"]["ApplicationScorecards"] | undefined;
 }) {
@@ -264,7 +280,8 @@ function Transcript({
     select: (candidate) => candidate.consents.interview_recording.status,
   });
   const status = currentRead(consent);
-  const synthesis = interview.synthesis ? currentRead(query) : undefined;
+  // A panel change remounts this observer. An older full response cannot override the blind lock.
+  const synthesis = locked ? { locked: true } : interview.synthesis ? currentRead(query) : undefined;
   if (status && status !== "active")
     return (
       <EmptyState
