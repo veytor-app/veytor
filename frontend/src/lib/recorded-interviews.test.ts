@@ -11,6 +11,8 @@ import {
   interviewQuery,
   isPanelInterviewer,
   isResubmitUnsafe,
+  scorecardDraft,
+  synthesisQuery,
   transcriptQuery,
 } from "./recorded-interviews";
 
@@ -40,31 +42,84 @@ it("requires the named interviewer to have a panel row for this application and 
   expect(isPanelInterviewer(interview, "another", scorecards)).toBe(false);
 });
 
-it.each(["detail", "transcript"])("withholds cached %s while rechecking access and after denial", async (kind) => {
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
-  const status = kind === "detail" ? 403 : 410;
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(Response.json({ private: "previous read" }))
-    .mockResolvedValueOnce(Response.json({ status, title: "Denied" }, { status }));
-  vi.stubGlobal("fetch", fetch);
-  if (kind === "detail") await client.fetchQuery(interviewQuery("unit", "id"));
-  else await client.fetchQuery(transcriptQuery("unit", "id"));
-  const observer =
-    kind === "detail"
-      ? new QueryObserver(client, interviewQuery("unit", "id"))
-      : new QueryObserver(client, transcriptQuery("unit", "id"));
-  const stop = observer.subscribe(() => {});
-  try {
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(currentRead<unknown>(observer.getCurrentResult())).toBeUndefined();
-    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
-    expect(currentRead<unknown>(observer.getCurrentResult())).toBeUndefined();
-  } finally {
-    stop();
-    client.clear();
-  }
+it("prefills only the requested panelist’s current template and leaves missing ratings blank", () => {
+  const user = { id: "panelist", name: "Reviewer" };
+  const attributes = [{ id: "one", name: "Teamwork", description: "", criterion_id: null }];
+  const stage = {
+    stage_id: "stage",
+    locked: true,
+    submissions: [],
+    panel: [{ user, status: "requested" as const, requested_at: "2026-12-30", submitted_at: null }],
+    template: { id: "template", stage_id: "stage", attributes, created_at: "", updated_at: "" },
+  };
+  const synthesis = {
+    id: "draft",
+    status: "completed" as const,
+    template: attributes,
+    truncated: false,
+    completed_at: "",
+    created_at: "",
+    dropped_items: 0,
+    model: null,
+    prompt_version: "",
+    disclaimer: "",
+    items: [
+      {
+        attribute_id: "one",
+        suggested_rating: null,
+        evidence: [
+          { polarity: "supporting" as const, statement: "Worked together.", citations: [] },
+          { polarity: "contradicting" as const, statement: "Missed a handoff.", citations: [] },
+        ],
+      },
+    ],
+  };
+  expect(scorecardDraft(synthesis, stage, user.id)).toEqual({
+    one: { name: "Teamwork", rating: undefined, note: "Worked together. Missed a handoff." },
+  });
+  expect(scorecardDraft(synthesis, stage, "other")).toBeUndefined();
+  expect(
+    scorecardDraft(
+      synthesis,
+      { ...stage, panel: [{ user, requested_at: "2026-12-30", submitted_at: "2026-12-31", status: "submitted" }] },
+      user.id,
+    ),
+  ).toBeUndefined();
+  expect(scorecardDraft(synthesis, { ...stage, template: null }, user.id)).toBeUndefined();
+  expect(scorecardDraft({ ...synthesis, status: "pending" }, stage, user.id)).toBeUndefined();
 });
+
+it.each(["detail", "transcript", "synthesis"])(
+  "withholds cached %s while rechecking access and after denial",
+  async (kind) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: false } } });
+    const status = kind === "detail" ? 403 : 410;
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ private: "previous read" }))
+      .mockResolvedValueOnce(Response.json({ status, title: "Denied" }, { status }));
+    vi.stubGlobal("fetch", fetch);
+    if (kind === "synthesis") await client.fetchQuery(synthesisQuery("unit", "id"));
+    else if (kind === "detail") await client.fetchQuery(interviewQuery("unit", "id"));
+    else await client.fetchQuery(transcriptQuery("unit", "id"));
+    const observer =
+      kind === "synthesis"
+        ? new QueryObserver(client, synthesisQuery("unit", "id"))
+        : kind === "detail"
+          ? new QueryObserver(client, interviewQuery("unit", "id"))
+          : new QueryObserver(client, transcriptQuery("unit", "id"));
+    const stop = observer.subscribe(() => {});
+    try {
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(currentRead<unknown>(observer.getCurrentResult())).toBeUndefined();
+      await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+      expect(currentRead<unknown>(observer.getCurrentResult())).toBeUndefined();
+    } finally {
+      stop();
+      client.clear();
+    }
+  },
+);
 
 it("sends a typeless file as WebVTT and distinguishes transcript and recording errors", async () => {
   const fetch = vi.fn(async (request: Request) => {
