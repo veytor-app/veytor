@@ -7059,53 +7059,14 @@
         "type": "object"
       },
       "ExportEvaluation": {
-        "properties": {
-          "consent_id": {
-            "format": "uuid",
-            "type": "string"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisibleExportEvaluation"
           },
-          "feature": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "outcome": {
-            "description": "The evaluation payload while it exists. Its shape depends on the feature."
-          },
-          "prompt_version": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "purpose": {
-            "type": "string"
-          },
-          "weights": {
-            "$ref": "#/components/schemas/WeightsBody"
+          {
+            "$ref": "#/components/schemas/RecipientUnverifiedEvaluation"
           }
-        },
-        "required": [
-          "id",
-          "consent_id",
-          "purpose",
-          "feature",
-          "provider",
-          "model",
-          "prompt_version",
-          "weights",
-          "occurred_at"
-        ],
-        "type": "object"
+        ]
       },
       "ExportFile": {
         "properties": {
@@ -14943,37 +14904,14 @@
       },
       "PortalAiEvaluation": {
         "description": "An AI evaluation of the candidate's data, from the AI audit log.",
-        "properties": {
-          "feature": {
-            "type": "string"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisiblePortalAiEvaluation"
           },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "purpose": {
-            "$ref": "#/components/schemas/PurposeBody"
+          {
+            "$ref": "#/components/schemas/RecipientUnverifiedEvaluation"
           }
-        },
-        "required": [
-          "id",
-          "occurred_at",
-          "purpose",
-          "feature",
-          "provider",
-          "model"
-        ],
-        "type": "object"
+        ]
       },
       "PortalAiEvaluationList": {
         "properties": {
@@ -16959,6 +16897,35 @@
           "version",
           "locale",
           "sha256"
+        ],
+        "type": "object"
+      },
+      "RecipientUnverifiedEvaluation": {
+        "description": "A transcription from a previous contact. Only staff confirmation restores the details.",
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recipient_unverified": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "feature",
+          "occurred_at",
+          "recipient_unverified"
         ],
         "type": "object"
       },
@@ -22580,6 +22547,88 @@
         },
         "required": [
           "code"
+        ],
+        "type": "object"
+      },
+      "VisibleExportEvaluation": {
+        "properties": {
+          "consent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "The evaluation payload while it exists. Its shape depends on the feature."
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/WeightsBody"
+          }
+        },
+        "required": [
+          "id",
+          "consent_id",
+          "purpose",
+          "feature",
+          "provider",
+          "model",
+          "prompt_version",
+          "weights",
+          "occurred_at"
+        ],
+        "type": "object"
+      },
+      "VisiblePortalAiEvaluation": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/PurposeBody"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "purpose",
+          "feature",
+          "provider",
+          "model"
         ],
         "type": "object"
       },
@@ -42222,6 +42271,118 @@
           }
         },
         "summary": "Confirm that a session's historical recipient was the candidate.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio": {
+      "get": {
+        "operationId": "getScreeningAudio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The verified Ogg audio.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Audio unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Download capacity is in use. Retry the download."
+          }
+        },
+        "summary": "Play a screening answer. Each read checks the current recipient and staff access.",
         "tags": [
           "screening"
         ]

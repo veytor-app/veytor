@@ -313,6 +313,8 @@ pub enum ApiError {
     ScreeningSessionActive { session_id: uuid::Uuid },
     #[error("screening is not configured")]
     ScreeningNotConfigured,
+    #[error("screening audio download capacity exhausted")]
+    ScreeningAudioBusy,
     /// A save of the LLM configuration replaces a state its caller has not seen.
     #[error("the LLM configuration changed since the caller read it")]
     LlmCredentialsChanged,
@@ -540,6 +542,7 @@ impl ApiError {
             Self::MessagingChannelUnavailable { .. } => &MESSAGING_CHANNEL_UNAVAILABLE,
             Self::ScreeningSessionActive { .. } => &SCREENING_SESSION_ACTIVE,
             Self::ScreeningNotConfigured => &SCREENING_NOT_CONFIGURED,
+            Self::ScreeningAudioBusy => &SCREENING_AUDIO_BUSY,
             Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
             Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
@@ -949,6 +952,8 @@ kinds! {
         "No messaging channel can reach this candidate now. See channels for the reason of each.";
     SCREENING_SESSION_ACTIVE: "screening-session-active", CONFLICT, "Screening Session Active",
         "This application already has an open screening session.";
+    SCREENING_AUDIO_BUSY: "screening-audio-busy", SERVICE_UNAVAILABLE, "Screening Audio Busy",
+        "Download capacity is in use. Retry the download.";
     SCREENING_NOT_CONFIGURED: "screening-not-configured", CONFLICT, "Screening Not Configured",
         "This job has no screening questions, or the messaging account has no opening template.";
     LLM_CREDENTIALS_CHANGED: "llm-credentials-changed", CONFLICT, "LLM Credentials Changed",

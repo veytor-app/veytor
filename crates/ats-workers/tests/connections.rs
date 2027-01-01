@@ -76,6 +76,9 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         send_deadline: lock_timeout,
     });
     settings.screening = Some(ScreeningSettings {
+        upload: Default::default(),
+        storage: None,
+        gateway: None,
         hash_key: fixture.hash_key.clone(),
         page_key: fixture.page_key.clone(),
         channels: vec![Arc::new(FakeChannel::new(ChannelKind::Whatsapp))],

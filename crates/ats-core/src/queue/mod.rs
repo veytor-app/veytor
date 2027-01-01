@@ -123,6 +123,36 @@ pub trait MessageDeliveryQueue: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
 }
 
+/// Identity of an assessment issuance. Delivery derives the credential at handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssessmentInvitation {
+    pub organization_id: Uuid,
+    pub submission_id: Uuid,
+    pub signing_generation: i64,
+    pub link_version: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssessmentFinalization {
+    pub organization_id: Uuid,
+    pub submission_id: Uuid,
+}
+
+pub trait AssessmentQueue: Send + Sync {
+    fn invite<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    fn finalize<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentFinalization,
+        cutoff: jiff::Timestamp,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+}
+
 /// The identity of one email of an offer to deliver (offers spec §7.8). No address, no link, and
 /// no body are carried in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

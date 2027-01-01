@@ -135,7 +135,7 @@ fn counter_key(scope: &[u8], value: &[u8]) -> [u8; 32] {
 
 /// Takes one use of the window of `length` that holds `now`, or says how long it lasts still.
 pub(crate) async fn take(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     key: [u8; 32],
     limit: i32,
     length: Duration,
@@ -147,7 +147,7 @@ pub(crate) async fn take(
             now.as_second().rem_euclid(seconds),
         ))
         .unwrap_or(now);
-    if take_window(pool, &key, start, limit).await? {
+    if take_window(executor, &key, start, limit).await? {
         Ok(Ok(()))
     } else {
         Ok(Err(clock::until(now, clock::add(start, length))))

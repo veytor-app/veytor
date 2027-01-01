@@ -3986,6 +3986,7 @@
       "evaluationHint": "Opcional: escolha a avaliação que você quer revisar.",
       "noEvaluations": "Nenhuma avaliação de IA dos seus dados foi registrada. Você ainda pode pedir a revisão de como a sua candidatura foi tratada.",
       "anyEvaluation": "Nenhuma avaliação específica",
+      "unverifiedRecipient": "Triagem com destinatário não confirmado",
       "messageLabel": "Sua mensagem",
       "messageHint": "Explique o que você quer revisar ou o que está errado. Até {{max}} caracteres.",
       "validation": {
@@ -4028,6 +4029,8 @@
       "purpose": "Finalidade",
       "occurredAt": "Quando",
       "model": "Recurso, provedor e modelo",
+      "screeningTranscription": "Transcrição da triagem",
+      "recipientUnverified": "Esta triagem foi enviada a um contato anterior. Os detalhes ficam ocultos até a equipe confirmar quem respondeu.",
       "older": {
         "load": "Carregar avaliações mais antigas",
         "loading": "Carregando avaliações mais antigas…",

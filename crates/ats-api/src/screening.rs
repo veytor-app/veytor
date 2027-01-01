@@ -15,6 +15,7 @@ const DEBOUNCE: &str = "SCREENING_TURN_DEBOUNCE_SECONDS";
 
 #[derive(Clone)]
 pub struct ScreeningConfig {
+    pub upload: ats_core::messaging::audio::UploadSettings,
     /// `SCREENING_PAGE_TOKEN_KEY`. Without it screening messaging is not configured.
     pub page_key: PageTokenKey,
     /// `SCREENING_REPLY_DAYS`, 1 to 30.
@@ -60,6 +61,7 @@ impl ScreeningConfig {
         };
         let whatsapp: Arc<dyn MessagingChannel> = Arc::new(whatsapp(lookup)?);
         Ok(Some(Self {
+            upload: ats_core::messaging::audio::UploadSettings::from_lookup(lookup)?,
             page_key,
             reply_days,
             turn_debounce: Duration::from_secs(debounce),

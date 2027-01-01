@@ -1043,9 +1043,28 @@ pub async fn list(
         .collect())
 }
 
+/// Resolve only transcription entries on this page. The chain and payloads stay intact.
+pub(super) async fn hidden_transcriptions<'a>(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    rows: impl Iterator<Item = &'a ChainRow>,
+) -> Result<std::collections::HashSet<Uuid>, DbError> {
+    let mut entries: std::collections::HashSet<_> = rows
+        .filter(|row| row.feature == "screening.transcription")
+        .map(|row| row.id)
+        .collect();
+    let ids: Vec<_> = entries.iter().copied().collect();
+    let verified =
+        repo::messaging_sessions::verified_transcriptions(tx, unit, candidate, &ids).await?;
+    entries.retain(|id| !verified.contains(id));
+    Ok(entries)
+}
+
 /// An AI evaluation of a candidate, as the privacy portal lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiEvaluationSummary {
+    pub recipient_unverified: bool,
     pub id: AiAuditEntryId,
     pub occurred_at: Timestamp,
     pub purpose: Option<Purpose>,
@@ -1126,9 +1145,11 @@ pub async fn for_candidate(
         occurred_at_micros: last.occurred_at_micros,
         id: last.id,
     });
+    let hidden = hidden_transcriptions(tx, unit, candidate, rows.iter()).await?;
     let items = rows
         .into_iter()
         .map(|row| AiEvaluationSummary {
+            recipient_unverified: hidden.contains(&row.id),
             id: AiAuditEntryId::from_uuid(row.id),
             occurred_at: Timestamp::from_microsecond(row.occurred_at_micros)
                 .unwrap_or(Timestamp::MAX),

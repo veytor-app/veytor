@@ -159,12 +159,14 @@ pub struct TemplatePatch {
 }
 
 /// A template's validated content.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
     pub title: String,
     pub language: JobLanguage,
     pub instructions: String,
+    #[serde(default)]
     pub time_limit_minutes: Option<u16>,
+    #[serde(default)]
     pub questions: Vec<Question>,
 }
 
@@ -697,6 +699,15 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
 FOR UPDATE"
 );
 
+const GET_FOR_SHARE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    "
+FROM assessment_templates
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+FOR SHARE"
+);
+
 const LIST: &str = concat!(
     "SELECT ",
     columns!(),
@@ -760,6 +771,32 @@ pub async fn get(
     id: crate::ids::AssessmentTemplateId,
 ) -> Result<Option<Template>, DbError> {
     fetch(tx, GET, unit, id).await
+}
+
+/// Keep the snapshot stable through the invitation insert, including against archive.
+pub async fn for_send(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: crate::ids::AssessmentTemplateId,
+    countries: &[CountryCode; 2],
+) -> Result<Template, TemplateError> {
+    let template = fetch(tx, GET_FOR_SHARE, unit, id)
+        .await?
+        .ok_or(TemplateError::NotFound)?;
+    if template.archived_at.is_some() {
+        return Err(TemplateError::Archived);
+    }
+    let report = check(&template.content, countries);
+    if report.blocking {
+        return Err(TemplateError::Blocked(
+            report
+                .findings
+                .into_iter()
+                .filter(|f| f.severity == Severity::Block)
+                .collect(),
+        ));
+    }
+    Ok(template)
 }
 
 /// The unit's templates, newest first, archived ones only when asked for.

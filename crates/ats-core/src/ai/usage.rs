@@ -114,6 +114,7 @@ pub trait UsageStore: Send + Sync {
 pub enum Operation {
     Structured,
     Embed,
+    Transcribe,
 }
 
 impl Operation {
@@ -121,6 +122,7 @@ impl Operation {
         match self {
             Self::Structured => "structured",
             Self::Embed => "embed",
+            Self::Transcribe => "transcribe",
         }
     }
 }

@@ -504,7 +504,34 @@ pub struct ExportNoticeIdentity {
 }
 
 #[derive(ToSchema)]
-pub struct ExportEvaluation {
+#[serde(untagged)]
+pub enum ExportEvaluation {
+    Visible(Box<VisibleExportEvaluation>),
+    RecipientUnverified(RecipientUnverifiedEvaluation),
+}
+
+/// A transcription from a previous contact. Only staff confirmation restores the details.
+#[derive(Debug, Clone, serde::Serialize, ToSchema)]
+pub struct RecipientUnverifiedEvaluation {
+    #[schema(format = "uuid")]
+    pub id: String,
+    pub feature: String,
+    #[schema(format = "date-time")]
+    pub occurred_at: String,
+    #[schema(schema_with = unverified)]
+    pub recipient_unverified: bool,
+}
+
+fn unverified() -> utoipa::openapi::Object {
+    use utoipa::openapi::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::Boolean)
+        .enum_values(Some([true]))
+        .build()
+}
+
+#[derive(ToSchema)]
+pub struct VisibleExportEvaluation {
     #[schema(format = "uuid")]
     pub id: String,
     #[schema(format = "uuid")]
