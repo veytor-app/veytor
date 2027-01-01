@@ -137,6 +137,21 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
                     &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("reviewSpamCluster"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/SpamClusterReviewConflict");
+                    let conflict = &doc["components"]["schemas"]["SpamClusterReviewConflict"];
+                    let fields = &conflict["allOf"][1]["properties"];
+                    assert_eq!(fields["revision"]["type"], "integer");
+                    assert_eq!(
+                        fields["items"]["items"]["$ref"],
+                        "#/components/schemas/StalePipelineApplication"
+                    );
+                    assert_eq!(
+                        fields["offers"]["items"]["$ref"],
+                        "#/components/schemas/LiveOfferApplication"
+                    );
+                    &conflict["allOf"][0]["$ref"]
+                }
                 (Some("createOffer"), "409") => {
                     assert_eq!(schema, "#/components/schemas/OfferProblem");
                     &doc["components"]["schemas"]["OfferProblem"]["allOf"][0]["$ref"]
