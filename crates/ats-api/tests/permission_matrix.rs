@@ -824,6 +824,30 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/fit/evaluate",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters") => (
+            Unit(UnitPermission::SpamReview),
+            "GET",
+            "/v1/business-units/{u}/spam-clusters",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}") => (
+            Unit(UnitPermission::SpamReview),
+            "GET",
+            "/v1/business-units/{u}/spam-clusters/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review") => (
+            Unit(UnitPermission::SpamReview),
+            "POST",
+            "/v1/business-units/{u}/spam-clusters/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({"decision":"dismiss","revision":1,"reject":[]})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary") => (
+            Unit(UnitPermission::ApplicationsManage),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/spam-summary",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             Unit(UnitPermission::ReferralsCreate),
             "POST",
@@ -2343,6 +2367,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored cluster.
+                            (_, path) if path.contains("/spam-clusters/{cluster_id}") => 404,
                             // The matrix names no stored suggestion.
                             (_, path) if path.contains("/rediscovery-suggestions/") => 404,
                             // The matrix names no stored document.
