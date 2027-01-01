@@ -4288,7 +4288,9 @@
       "executive": "Executive",
       "jobs_funnel": "Jobs & funnel",
       "sourcing": "Sourcing",
-      "talent_privacy": "Talent pool & privacy"
+      "talent_privacy": "Talent pool & privacy",
+      "interviews": "Interviews & SLA",
+      "offers": "Offers"
     },
     "period": "Period",
     "days": "{{days}} days",
@@ -4367,7 +4369,22 @@
       "legal_holds": "Erasures on legal hold",
       "anonymized": "Candidates anonymized",
       "retention_backlog": "Past retention date",
-      "object_deletion_backlog": "Files waiting for deletion"
+      "object_deletion_backlog": "Files waiting for deletion",
+      "interviews_booked": "Interviews booked",
+      "interviews_held": "Interviews held",
+      "interviews_cancelled": "Cancelled interviews",
+      "link_to_booking": "Time from link to booking",
+      "links_expired_rate": "Scheduling links expired",
+      "feedback_requested": "Feedback requested",
+      "feedback_latency": "Time to give feedback",
+      "feedback_within_sla_rate": "Feedback on time",
+      "feedback_overdue": "Feedback overdue",
+      "feedback_by_job": "Feedback by job",
+      "offer_funnel": "Offer funnel",
+      "offer_outcomes": "Offer outcomes",
+      "decline_reasons": "Reasons for declining",
+      "approval_time": "Time to approve",
+      "time_to_answer": "Time to answer"
     },
     "columns": {
       "job": "Job",
@@ -4392,7 +4409,15 @@
       "completed": "Completed",
       "open": "Open now",
       "overdue": "Overdue",
-      "on_time_rate": "On time"
+      "on_time_rate": "On time",
+      "job_board": "Job board",
+      "reason": "Reason",
+      "outcome": "Outcome",
+      "interviews": "Interviews",
+      "offers": "Offers",
+      "requested": "Requested",
+      "submitted": "Submitted",
+      "within_sla_rate": "On time"
     },
     "sources": {
       "staff": "Added by staff",
@@ -4413,6 +4438,42 @@
       "erasure": "Erasure",
       "human_review": "Human review",
       "dispute": "Dispute"
+    },
+    "feedbackSla": "Feedback due within (hours)",
+    "feedbackSlaProblem": "Enter whole hours from 1 to {{max}}.",
+    "unknownBoard": "Unknown board",
+    "step": "Step",
+    "stepPassthrough": "Passed to the next step",
+    "offerTotal": "Offers:",
+    "emptyOfferList": "No offers.",
+    "offerMeasureGroup": "Which offers",
+    "offerBars": {
+      "created": "Created",
+      "approved": "Approved",
+      "sent": "Sent",
+      "accepted": "Accepted"
+    },
+    "cancelReasons": {
+      "candidate": "Cancelled by the candidate",
+      "staff": "Cancelled by staff",
+      "rescheduled": "Rescheduled",
+      "candidate_erased": "Candidate data erased"
+    },
+    "outcomes": {
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "expired": "Expired",
+      "withdrawn": "Withdrawn"
+    },
+    "declineReasons": {
+      "compensation": "Compensation",
+      "accepted_other_offer": "Accepted another offer",
+      "role_or_scope": "Role or scope",
+      "location_or_remote": "Location or remote work",
+      "start_date": "Start date",
+      "personal": "Personal reasons",
+      "other": "Other",
+      "unspecified": "Not recorded"
     }
   },
   "offers": {
