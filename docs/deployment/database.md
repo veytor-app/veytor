@@ -2454,15 +2454,15 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 202;
+- the job workers', of 218;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 100 connections while idle: one notification listener for each job
-worker (up to 56 workers), and an advisory lock and a listener for each scheduler of a scheduled job
-(up to 22 schedulers). The other 102 serve the jobs that run: 18 of them are sized for the match
-score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, 4 for the spam
-detector, and 64 for
-webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
+The workers' pool keeps up to 108 connections while idle, one notification listener for each of
+up to 60 workers and an advisory lock and a listener for each of up to 24 schedulers.
+The other 110 connections serve running jobs. The pool allocates 10 for general work, 18 for
+match scores and explanations, 4 for talent profile refreshes, 2 for Google Indexing, 4 for
+spam detection, 8 for assessment invitations, finalization, recovery and overdue monitoring,
+and 64 for webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
 task's connection until the endpoint answers, for at most 10 seconds, and uses a second one for its
 own short transactions. The workers have their own pool, so they never take a connection that the
 API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
@@ -2470,14 +2470,15 @@ API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 203 connections: 213 with the
-default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
+The three pools use up to `VEYTOR_DB_MAX_CONNECTIONS` + 219 connections per API process, or 229
+with the default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 213 = 639 connections, plus
-the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
+API processes with the default pool, deployed one at a time, need 3 × 229 = 687 connections during
+the rollout. Add connections for other clients, server reserves and any in-process index work.
+Even one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
 starts, with both numbers; it counts only itself.
