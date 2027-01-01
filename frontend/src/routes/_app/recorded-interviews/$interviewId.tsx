@@ -70,6 +70,8 @@ function Detail({ unit, id }: { unit: string; id: string }) {
   const manage = hasUnitPermission(me, unit, "interviews.manage");
   const panel = useQuery({
     ...scorecardsQuery(unit, interview?.application_id ?? ""),
+    // The application ID arrives after mount. Recheck even a fresh drawer snapshot.
+    staleTime: 0,
     enabled: !!interview && !!me?.user && (interview.has_transcript || interview.interviewer?.id === me.user.id),
     refetchOnMount: "always",
   });
