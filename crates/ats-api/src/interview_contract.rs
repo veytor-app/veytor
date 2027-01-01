@@ -155,6 +155,6 @@ pub struct Transcript {
 pub struct InterviewAlreadyOpen<'a> {
     #[serde(flatten)]
     pub problem: crate::error::ProblemDetails<'a>,
-    #[schema(format = "uuid")]
+    #[schema(value_type = String, format = "uuid")]
     pub interview_id: Uuid,
 }
