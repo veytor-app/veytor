@@ -243,7 +243,7 @@ function Room({
                       : "interviewRoom.recording",
                 )}
                 text={room.notices[key].text}
-                className="min-w-0 break-words"
+                className="min-w-0 break-words md:max-h-80 md:overflow-y-auto"
               />
             ))}
           </div>

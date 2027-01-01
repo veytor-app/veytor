@@ -1,5 +1,7 @@
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
+import { translate } from "./support/locale-bundles";
+import { readFileSync } from "node:fs";
 
 test.use({ trace: "off", screenshot: "off" });
 
@@ -25,17 +27,34 @@ test("the invitation is removed before the room read and the candidate sees all 
   appLocale,
 }, testInfo) => {
   const locale = appLocale === "en-US" ? "pt-BR" : "en-US";
+  const noticeText = (purpose: "privacy" | "interview_recording") =>
+    readFileSync(
+      new URL(`../../crates/ats-core/src/country_packs/br/notices/${purpose}.${locale}.md`, import.meta.url),
+      "utf8",
+    )
+      .split("---")
+      .at(-1)
+      ?.trim()
+      .replaceAll("{organization_name}", "Northwind")
+      .replaceAll("{business_unit_name}", "Operations") ?? "";
+  const notices = {
+    ai_disclosure: { ...room.notices.ai_disclosure, text: translate(locale, "interviewRoom.ai") },
+    privacy: { ...room.notices.privacy, text: noticeText("privacy") },
+    interview_recording: { ...room.notices.interview_recording, text: noticeText("interview_recording") },
+  };
   const requests: string[] = [];
   await page.route("**/v1/interview-room", async (route) => {
     requests.push(new URL(page.url()).hash, route.request().headers().authorization ?? "");
-    await route.fulfill({ json: { ...room, locale } });
+    await route.fulfill({ json: { ...room, locale, notices } });
   });
   await page.goto(`${path}#token=synthetic`);
   await expect(page.getByTestId("interview-room-consent")).toBeVisible();
   expect(requests).toEqual(["", "Interview synthetic"]);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
-  for (const [key, notice] of Object.entries(room.notices)) {
-    await expect(page.getByTestId(`interview-room-${key}`)).toHaveText(notice.text);
+  for (const [key, notice] of Object.entries(notices)) {
+    const region = page.getByTestId(`interview-room-${key}`);
+    await expect(region).toHaveAttribute("lang", locale);
+    await expect(region).toContainText(notice.text.replace(/^# /, "").split("\n", 1)[0] ?? "");
   }
   await expect(page.getByTestId("interview-room-human")).toBeVisible();
   for (const width of [1440, 1280, 1024, 768, 390]) {
