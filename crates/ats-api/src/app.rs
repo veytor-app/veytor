@@ -121,6 +121,8 @@ pub struct ApiConfig {
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
     pub screening: Option<ScreeningConfig>,
+    /// The optional key shared by all instances for candidate assessment links.
+    pub assessment_link_key: Option<ats_core::assessments::credential::AssessmentLinkKey>,
     /// The WhatsApp adapter, which also checks an account before it is stored.
     pub whatsapp: WhatsappCloud,
     /// Transactional email (`EMAIL_BACKEND`, `EMAIL_FROM`, `SMTP_*`, `RESEND_*`). `None` when
@@ -369,6 +371,13 @@ impl ApiConfig {
             google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
+            assessment_link_key: {
+                use ats_core::assessments::credential::{AssessmentLinkKey, KEY_VARIABLE};
+                lookup(KEY_VARIABLE)
+                    .map(|value| AssessmentLinkKey::parse(&value))
+                    .transpose()
+                    .map_err(|_| ConfigError::Invalid { name: KEY_VARIABLE })?
+            },
             whatsapp: crate::screening::whatsapp(&lookup)?,
             web_app_shell_path: lookup_var(&lookup, "WEB_APP_SHELL_PATH").map(PathBuf::from),
             postal_codes_path: lookup_var(&lookup, "POSTAL_CODES_PATH").map(PathBuf::from),
@@ -635,6 +644,7 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    pub(crate) screening_downloads: crate::routes::screening_sessions::Downloads,
     /// The dashboards and drill-downs that run at once, shared fairly between organizations.
     pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
@@ -696,6 +706,7 @@ pub struct AppState {
     pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
     pub offer_link_key: OfferLinkKey,
+    pub assessment_link_key: Option<ats_core::assessments::credential::AssessmentLinkKey>,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
     pub geocoder: Arc<dyn PostalGeocoder>,
     resume_queues: Arc<OnceCell<ResumeQueues>>,
@@ -778,6 +789,7 @@ impl AppState {
                 ANALYTICS_WAITING_PLACES,
                 ANALYTICS_PLACES_PER_ORGANIZATION,
             )),
+            screening_downloads: Default::default(),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -816,6 +828,7 @@ impl AppState {
             offer_emails: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
+            assessment_link_key: None,
             invitation_emails: Arc::default(),
             calendar_sync_queue: Arc::new(NoSchedulingJobs),
             scheduling_messages: Arc::new(NoSchedulingJobs),
@@ -912,6 +925,9 @@ impl AppState {
     fn screening_settings(&self) -> Option<ScreeningSettings> {
         let config = self.screening.as_ref()?;
         Some(ScreeningSettings {
+            upload: config.upload,
+            storage: self.storage.as_ref().map(ConfiguredStore::store),
+            gateway: self.llm_gateway.clone(),
             hash_key: self.screening_hash_key.clone()?,
             page_key: config.page_key.clone(),
             channels: config.channels.clone(),
@@ -1620,6 +1636,7 @@ impl PreparedApi {
         state.google_indexing = config.google_indexing.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
+        state.assessment_link_key = config.assessment_link_key.clone();
         state = state.with_account_validators(
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),

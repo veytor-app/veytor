@@ -2622,6 +2622,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Play a screening answer. Each read checks the current recipient and staff access. */
+        get: operations["getScreeningAudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
         parameters: {
             query?: never;
@@ -7047,22 +7064,7 @@ export interface components {
             purpose: string;
             source: string;
         };
-        ExportEvaluation: {
-            /** Format: uuid */
-            consent_id: string;
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
-            outcome?: unknown;
-            prompt_version: string;
-            provider: string;
-            purpose: string;
-            weights: components["schemas"]["WeightsBody"];
-        };
+        ExportEvaluation: components["schemas"]["VisibleExportEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         ExportFile: {
             /** Format: date-time */
             expires_at: string;
@@ -9331,16 +9333,7 @@ export interface components {
             id: string;
         };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
-        PortalAiEvaluation: {
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            provider: string;
-            purpose: components["schemas"]["PurposeBody"];
-        };
+        PortalAiEvaluation: components["schemas"]["VisiblePortalAiEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         PortalAiEvaluationList: {
             /** @description Newest first. */
             items: components["schemas"]["PortalAiEvaluation"][];
@@ -9968,6 +9961,16 @@ export interface components {
             text?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A transcription from a previous contact. Only staff confirmation restores the details. */
+        RecipientUnverifiedEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @enum {boolean} */
+            recipient_unverified: true;
         };
         /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
         RecordPrivacyNotice: {
@@ -11675,6 +11678,32 @@ export interface components {
         UserStatusName: "active" | "deactivated";
         VerifyOfferProof: {
             code: string;
+        };
+        VisibleExportEvaluation: {
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
+            outcome?: unknown;
+            prompt_version: string;
+            provider: string;
+            purpose: string;
+            weights: components["schemas"]["WeightsBody"];
+        };
+        VisiblePortalAiEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            provider: string;
+            purpose: components["schemas"]["PurposeBody"];
         };
         /** @description Submitted content can be constructed only after the blind rule permits its reader. */
         VisibleSubmission: {
@@ -24464,6 +24493,77 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getScreeningAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The verified Ogg audio. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Audio unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Download capacity is in use. Retry the download. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

@@ -203,6 +203,18 @@ pub trait CountryPack: Send + Sync {
     /// The pack's ID, such as `us`, `eu`, `br`, or `generic`.
     fn id(&self) -> PackId;
 
+    /// The default assessment notice is shared by packs without a local refinement.
+    fn assessment_notice(&self, locale: NoticeLocale) -> &'static str {
+        match locale {
+            NoticeLocale::EnUs => include_str!("generic/assessments/notice.en-US.txt"),
+            NoticeLocale::PtBr => include_str!("generic/assessments/notice.pt-BR.txt"),
+        }
+    }
+
+    fn assessment_timing(&self, locale: NoticeLocale, minutes: Option<u16>) -> String {
+        generic::assessment_timing(locale, minutes)
+    }
+
     /// The countries this pack covers. Every assigned code is covered by exactly one pack.
     fn countries(&self) -> &'static [CountryCode];
 

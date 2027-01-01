@@ -174,6 +174,7 @@ impl World {
     fn services(&self) -> Services<'_> {
         Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: &self.queue,
             turns: &self.turns,
             page_key: &self.fixture.page_key,

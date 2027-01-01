@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde_json::Value;
 
 use crate::ai::credentials::ProviderConfig;
-use crate::ai::{BoxFuture, ImagePayload, LlmError, TokenUsage};
+use crate::ai::{AudioInput, BoxFuture, ImagePayload, LlmError, TokenUsage};
 
 /// The provider families the gateway knows. The real adapters live in [`crate::ai::adapters`];
 /// [`ProviderKind::Fake`] is the deterministic test provider.
@@ -149,6 +149,35 @@ pub struct ProviderEmbeddings {
     pub usage: TokenUsage,
 }
 
+/// One transcription attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderTranscribeRequest {
+    pub purpose: &'static str,
+    pub model: String,
+    /// The audio; its `Debug` shows sizes only.
+    pub audio: AudioInput,
+}
+
+/// The provider's transcription.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProviderTranscription {
+    pub text: String,
+    pub language: Option<String>,
+    pub model: String,
+    /// Zero when the provider reports no tokens; the gateway then counts its estimate.
+    pub usage: TokenUsage,
+}
+
+impl fmt::Debug for ProviderTranscription {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderTranscription")
+            .field("text_chars", &self.text.chars().count())
+            .field("usage", &self.usage)
+            .field("model", &self.model)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A failed provider call, with the tokens the provider reported as used before it failed (for
 /// example an answer whose body the adapter could not read). The gateway settles `billed` like
 /// the usage of a successful answer, so a failure never hides spent tokens from the budget.
@@ -210,6 +239,27 @@ pub trait LlmProvider: Send + Sync {
         config: &'a ProviderConfig,
         request: &'a ProviderEmbedRequest,
     ) -> BoxFuture<'a, Result<ProviderEmbeddings, ProviderError>>;
+
+    /// Whether this provider turns speech into text. The gateway asks before any I/O and
+    /// answers `Unsupported { capability: "transcription" }` when it does not.
+    fn supports_transcription(&self) -> bool {
+        false
+    }
+
+    /// Transcribes one audio with one request. A provider without transcription returns
+    /// `Unsupported { capability: "transcription" }` without a network call.
+    fn transcribe<'a>(
+        &'a self,
+        _config: &'a ProviderConfig,
+        _request: &'a ProviderTranscribeRequest,
+    ) -> BoxFuture<'a, Result<ProviderTranscription, ProviderError>> {
+        Box::pin(async {
+            Err(LlmError::Unsupported {
+                capability: "transcription",
+            }
+            .into())
+        })
+    }
 }
 
 /// The deterministic token estimate: one token per four characters, rounded up.

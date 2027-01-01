@@ -30,9 +30,9 @@ const BATCH: i64 = 200;
 
 /// What a turn job read, and the claim it holds. IDs only.
 pub struct Plan {
-    input: ScreeningTurnInput,
-    token: Uuid,
-    messages: Vec<(Uuid, bool)>,
+    pub(super) input: ScreeningTurnInput,
+    pub(super) token: Uuid,
+    pub(super) messages: Vec<(Uuid, bool)>,
 }
 
 /// Handles one turn: nothing happens when a newer message, an end, or an advance overtook it.
@@ -49,13 +49,37 @@ pub async fn handle(
     }
 }
 
+/// Handle the slow steps before the ordinary fenced turn decision.
+pub async fn handle_audio(
+    pool: &PgPool,
+    services: &Services<'_>,
+    lock_timeout: Duration,
+    input: ScreeningTurnInput,
+    audio: &super::audio::Settings<'_>,
+) -> Result<bool, DbError> {
+    let Some(plan) = plan(pool, lock_timeout, input).await? else {
+        return Ok(false);
+    };
+    if !super::audio::process(pool, services, lock_timeout, &plan, audio).await? {
+        return Ok(false);
+    }
+    commit(pool, services, lock_timeout, plan).await
+}
+
 /// The session of the turn under its locks, when it still waits for this turn's decision.
-async fn current(tx: &mut TenantTx, input: &ScreeningTurnInput) -> Result<Option<Held>, DbError> {
+pub(super) async fn current(
+    tx: &mut TenantTx,
+    input: &ScreeningTurnInput,
+) -> Result<Option<Held>, DbError> {
     let Some(subject) = sessions::session_subject(tx, input.session_id).await? else {
         return Ok(None);
     };
     let held = inbound::load(tx, &subject).await?;
-    if !held.status.is_open() || held.anonymized || held.turn != input.turn {
+    if !held.status.is_open()
+        || held.anonymized
+        || held.recipient_unverified
+        || held.turn != input.turn
+    {
         return Ok(None);
     }
     // A disabled account commits nothing; the sweep expires its sessions (ADR 0018 A4).
@@ -213,17 +237,20 @@ pub async fn sweep_all(
     pool: &PgPool,
     services: &Services<'_>,
     lock_timeout: Duration,
+    upload: super::audio::UploadSettings,
 ) -> Result<Swept, DbError> {
     let mut total = Swept::default();
     let mut first_error = None;
     for id in sessions::organizations_with_open_work(pool).await? {
         let organization = OrganizationId::from_uuid(id);
-        let outcome = async {
+        let outcome: Result<Swept, DbError> = async {
             let scope = TenantScope::new(organization);
             let mut tx = TenantTx::begin(pool, &scope).await?;
             let now = sessions::database_now(&mut tx).await?;
             tx.commit().await?;
-            sweep(pool, services, lock_timeout, organization, now).await
+            let swept = sweep(pool, services, lock_timeout, organization, now).await?;
+            sweep_audio(pool, lock_timeout, organization, now, upload).await?;
+            Ok(swept)
         }
         .await;
         match outcome {
@@ -238,6 +265,24 @@ pub async fn sweep_all(
         }
     }
     first_error.map_or(Ok(total), Err)
+}
+
+/// Reconcile abandoned uploads and expire attempts for one organization at the sweep clock.
+pub async fn sweep_audio(
+    pool: &PgPool,
+    lock_timeout: Duration,
+    organization: OrganizationId,
+    now: Timestamp,
+    upload: super::audio::UploadSettings,
+) -> Result<(), DbError> {
+    super::audio::sweep(
+        pool,
+        &TenantScope::new(organization),
+        lock_timeout,
+        now,
+        upload,
+    )
+    .await
 }
 
 /// Maintains one organization's sessions at `now`: expires the silent ones and those of disabled

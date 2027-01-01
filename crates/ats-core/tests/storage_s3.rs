@@ -129,6 +129,17 @@ async fn ac9_put_head_get_and_a_signed_url_return_the_same_bytes() {
         let stored = backend.store().put(&key, sample, kind).await.expect("put");
         assert_eq!(backend.store().head(&key).await.expect("head"), stored);
         assert_eq!(backend.store().get(&key).await.expect("get").bytes, sample);
+        let limit = sample.len() as u64;
+        let bounded = backend
+            .store()
+            .get_bounded(&key, limit)
+            .await
+            .expect("bounded get");
+        assert_eq!(bounded.bytes, sample);
+        assert!(matches!(
+            backend.store().get_bounded(&key, limit - 1).await,
+            Err(StorageError::TooLarge { limit: actual }) if actual == limit - 1
+        ));
 
         let before = Timestamp::now();
         let signed = backend
