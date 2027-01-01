@@ -406,6 +406,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
     "migrations/20270102002500_interview_room.sql",
+    "migrations/20270102002600_interview_opt_out_notice.sql",
 ];
 
 fn interview_table(sql: &str) -> bool {
