@@ -270,37 +270,9 @@ fn service(app: &common::EnterpriseApp, key: Option<RoomKey>) -> Interviewer {
 
 #[tokio::test]
 async fn room_invite_consent_and_opt_out() {
-    use ats_core::auth::sessions::{SessionToken, resolve};
     let app = common::EnterpriseApp::new().await;
-    let candidate = testing::insert_candidate(
-        &app.pool,
-        app.organization,
-        app.unit,
-        app.owner,
-        "Candidate",
-        "candidate@example.test",
-        common::now(),
-    )
-    .await;
-    let fixture = pipeline::insert_application(
-        &app.pool,
-        app.organization,
-        app.unit,
-        candidate,
-        app.owner,
-        common::now(),
-    )
-    .await;
-    let staff = resolve(
-        &app.pool,
-        &SessionToken::from_cookie_value(&app.owner_session).unwrap(),
-        common::now(),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .1
-    .unwrap();
+    let (staff, fixture) = staff_application(&app).await;
+    let candidate = fixture.candidate_id;
     let invite = || {
         StaffOperation::Invite(
             ApplicationId::from_uuid(fixture.application_id),
@@ -324,7 +296,7 @@ async fn room_invite_consent_and_opt_out() {
     ));
     assert!(matches!(
         provider.staff(&staff, app.unit, invite()).await,
-        Err(Error::AlreadyOpen)
+        Err(Error::AlreadyOpen(_))
     ));
     let sent = app.email.sent();
     assert_eq!(sent.len(), 1);
@@ -449,4 +421,170 @@ fn room_disclosure_is_published_in_every_pack_and_locale() {
             assert_eq!(disclosure.sha256_hex().len(), 64);
         }
     }
+}
+
+async fn staff_application(
+    app: &common::EnterpriseApp,
+) -> (
+    ats_core::auth::sessions::StaffPrincipal,
+    pipeline::PipelineApplicationFixture,
+) {
+    use ats_core::auth::sessions::{SessionToken, resolve};
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        app.organization,
+        app.unit,
+        app.owner,
+        "Candidate",
+        "candidate@example.test",
+        common::now(),
+    )
+    .await;
+    let fixture = pipeline::insert_application(
+        &app.pool,
+        app.organization,
+        app.unit,
+        candidate,
+        app.owner,
+        common::now(),
+    )
+    .await;
+    let staff = resolve(
+        &app.pool,
+        &SessionToken::from_cookie_value(&app.owner_session).unwrap(),
+        common::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .1
+    .unwrap();
+    (staff, fixture)
+}
+
+#[tokio::test]
+async fn room_mailpit_resend_and_cancel_revoke_tokens() {
+    use ats_core::{
+        email::{Mailbox, SmtpSender},
+        testing::mailpit::Mailpit,
+    };
+    use sha2::{Digest, Sha256};
+    let app = common::EnterpriseApp::new().await;
+    let (staff, fixture) = staff_application(&app).await;
+    let mailpit = Mailpit::from_env();
+    let sender = SmtpSender::new(
+        &mailpit.smtp_settings(),
+        Mailbox::new("interviews@example.test").unwrap(),
+    )
+    .unwrap();
+    let key = RoomKey::new([7; 32]);
+    let license = common::license_key(
+        app.organization,
+        &common::ALL_MODULES,
+        "2099-01-01T00:00:00Z",
+    );
+    let provider = Interviewer::new(
+        app.pool.clone(),
+        common::licensed_extensions(&license).license,
+        Some(key.clone()),
+        std::sync::Arc::new(sender),
+        common::ORIGIN.to_owned(),
+        app.clock.clone(),
+    );
+    let operation = StaffOperation::Invite(
+        ApplicationId::from_uuid(fixture.application_id),
+        Invitation {
+            stage_id: fixture.interview_stage_id,
+            question_count: 5,
+            expires_in_days: 7,
+            locale: None,
+        },
+    );
+    let StaffResult::Interview(meta) = provider.staff(&staff, app.unit, operation).await.unwrap()
+    else {
+        panic!()
+    };
+    let id = InterviewId::from_uuid(meta.id);
+    let auth = |version| format!("Interview {}", key.token(app.organization, id, version));
+    let ip = "192.0.2.4".parse().unwrap();
+    for version in [1, 2] {
+        if version == 2 {
+            provider
+                .staff(&staff, app.unit, StaffOperation::Resend(id))
+                .await
+                .unwrap();
+            assert!(matches!(
+                provider.room(&auth(1), ip, RoomOperation::Open).await,
+                Err(Error::InvalidToken)
+            ));
+        }
+        let message_id = format!(
+            "{:x}@example.test",
+            Sha256::digest(format!("interview.{id}.{version}"))
+        );
+        let message = mailpit
+            .find_by_message_id(&message_id, std::time::Duration::from_secs(10))
+            .await;
+        assert_eq!(message.to[0].address, "candidate@example.test");
+        assert!(message.text.contains(&format!(
+            "/interview-room/open#token={}",
+            key.token(app.organization, id, version)
+        )));
+        assert!(message.text.contains("human interview"));
+        assert!(matches!(
+            provider.room(&auth(version), ip, RoomOperation::Open).await,
+            Ok(RoomResult::Open(_))
+        ));
+    }
+    provider
+        .staff(&staff, app.unit, StaffOperation::Cancel(id))
+        .await
+        .unwrap();
+    assert!(matches!(
+        provider.room(&auth(2), ip, RoomOperation::Open).await,
+        Err(Error::InvalidToken)
+    ));
+    assert!(matches!(
+        provider
+            .staff(&staff, app.unit, StaffOperation::Cancel(id))
+            .await,
+        Err(Error::StateConflict)
+    ));
+}
+
+#[tokio::test]
+async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, _) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE interviews SET expires_at = clock_timestamp() - interval '1 minute'
+        WHERE organization_id = '{}' AND id = '{id}'",
+            app.organization
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let locked = link.lock(&app.pool, None).await.unwrap();
+    assert!(matches!(locked.require_start(), Err(Error::StateConflict)));
+    locked.commit().await.unwrap();
+    assert!(
+        ats_ee::interviewer::expire(&app.pool, app.organization, app.unit, id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !ats_ee::interviewer::expire(&app.pool, app.organization, app.unit, id)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        link.lock(&app.pool, None).await,
+        Err(Error::InvalidToken)
+    ));
 }

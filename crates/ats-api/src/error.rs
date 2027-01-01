@@ -244,7 +244,7 @@ pub enum ApiError {
     #[error("invalid interview link")]
     InvalidInterviewLink,
     #[error("interview already open")]
-    InterviewAlreadyOpen,
+    InterviewAlreadyOpen { interview_id: uuid::Uuid },
     #[error("attempts exhausted")]
     AttemptsExhausted,
     #[error("attempt in progress")]
@@ -590,7 +590,7 @@ impl ApiError {
             Self::ApplicationHeld => &APPLICATION_HELD,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
-            Self::InterviewAlreadyOpen => &INTERVIEW_ALREADY_OPEN,
+            Self::InterviewAlreadyOpen { .. } => &INTERVIEW_ALREADY_OPEN,
             Self::AttemptsExhausted => &ATTEMPTS_EXHAUSTED,
             Self::AttemptInProgress => &ATTEMPT_IN_PROGRESS,
             Self::AttemptTimeOver => &ATTEMPT_TIME_OVER,
@@ -1188,6 +1188,12 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         },
     };
     match error {
+        ApiError::InterviewAlreadyOpen { interview_id } => {
+            serde_json::to_vec(&crate::interview_contract::InterviewAlreadyOpen {
+                problem: body,
+                interview_id: *interview_id,
+            })
+        }
         ApiError::ApplicationExists { application_id } => {
             serde_json::to_vec(&crate::pipeline_contract::PipelineIntakeConflict {
                 problem: body,

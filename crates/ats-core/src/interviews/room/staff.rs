@@ -141,20 +141,27 @@ pub async fn invite(
             u64::from(input.expires_in_days) * 86400,
         ))
         .map_err(|_| Error::Unavailable)?;
-    let result = sqlx::query(&tenant_sql(
+    let existing: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
+        "SELECT id FROM interviews WHERE /*tenant*/organization_id = $1
+          AND business_unit_id = $2 AND application_id = $3 AND kind = 'ai_autonomous_voice'
+          AND status IN ('invited','in_progress') ORDER BY id LIMIT 1",
+    ))
+    .bind(org.as_uuid())
+    .bind(unit.as_uuid())
+    .bind(application.as_uuid())
+    .fetch_optional(tx.conn())
+    .await?;
+    if let Some(existing) = existing {
+        return Err(Error::AlreadyOpen(InterviewId::from_uuid(existing)));
+    }
+    sqlx::query(&tenant_sql(
         "INSERT INTO interviews (organization_id,business_unit_id,id,job_id,application_id,candidate_id,
           stage_id,kind,status,locale,created_by,question_count,created_at,expires_at)
-        SELECT $1,$2,$3,$4,$5,$6,$7,'ai_autonomous_voice','invited',$8,$9,$10,$11::text::timestamptz,$12::text::timestamptz
-        WHERE NOT EXISTS (SELECT 1 FROM interviews WHERE /*tenant*/organization_id = $1
-          AND business_unit_id = $2 AND application_id = $5 AND kind = 'ai_autonomous_voice'
-          AND status IN ('invited','in_progress'))"))
-        .bind(org.as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid()).bind(app.job_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'ai_autonomous_voice','invited',$8,$9,$10,$11::text::timestamptz,$12::text::timestamptz
+        )")).bind(org.as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid()).bind(app.job_id)
         .bind(application.as_uuid()).bind(candidate_id.as_uuid()).bind(input.stage_id)
         .bind(locale.as_str()).bind(user.as_uuid()).bind(i16::from(input.question_count))
         .bind(now.to_string()).bind(expires_at.to_string()).execute(tx.conn()).await?;
-    if result.rows_affected() == 0 {
-        return Err(Error::AlreadyOpen);
-    }
     repo::audit_logs::append(
         &mut tx,
         &crate::privacy::audit::NewAuditEntry {
