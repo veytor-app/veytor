@@ -588,3 +588,110 @@ async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
         Err(Error::InvalidToken)
     ));
 }
+
+#[tokio::test]
+async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, application) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    let (org, unit) = (app.organization, app.unit);
+    let active = Uuid::new_v4();
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    for (number, attempt, status, end) in [
+        (1, Uuid::new_v4(), "timed_out", "clock_timestamp()"),
+        (2, active, "in_progress", "NULL"),
+    ] {
+        let key = format!(
+            "orgs/{org}/interviews/{id}/attempts/{attempt}/recordings/{}",
+            Uuid::new_v4()
+        );
+        testing::execute_plain(&mut tx,&format!(
+            "INSERT INTO interview_attempts (id, organization_id,business_unit_id,interview_id,
+                mode,number,status,started_at,deadline_at,ended_at,recording_object_key,recording_size_bytes,plan)
+             VALUES ('{attempt}','{org}','{unit}','{id}','official',{number},'{status}',clock_timestamp(),
+                clock_timestamp() + interval '1 minute',{end},'{key}',1,'[]')")).await;
+        testing::execute_plain(&mut tx,&format!(
+            "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id,seq,
+                kind, question_id, text, start_ms,end_ms,created_at)
+             VALUES (gen_random_uuid(),'{org}','{unit}','{attempt}',1,'answer','1','Answer',0,1,clock_timestamp())")).await;
+    }
+    tx.commit().await.unwrap();
+    let digest = ats_core::testing::TenantDigest::for_tables(
+        [
+            "applications",
+            "stage_transitions",
+            "scorecard_submissions",
+            "application_fit_evaluations",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    );
+    let before = digest.read(&app.pool).await;
+    let provider = service(&app, Some(key));
+    let ip = "192.0.2.4".parse().unwrap();
+    let attempt_id = ats_core::ids::InterviewAttemptId::from_uuid(active);
+    let locked = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
+    assert_eq!(locked.application_id(), application);
+    assert_eq!(locked.active_attempt(), Some(attempt_id));
+    assert!(matches!(
+        locked.require_active(attempt_id),
+        Err(Error::ConsentRequired)
+    ));
+    locked.commit().await.unwrap();
+    assert!(
+        !ats_ee::interviewer::expire(&app.pool, org, unit, id)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        provider.room(&auth, ip, RoomOperation::OptOut).await,
+        Ok(RoomResult::OptedOut(_))
+    ));
+    assert!(matches!(
+        link.lock(&app.pool, Some(attempt_id)).await,
+        Err(Error::InvalidToken)
+    ));
+    let state = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT concat_ws('|',status,plan IS NULL, recording_object_key IS NULL,
+            (SELECT count(*) FROM interview_turns WHERE organization_id = '{org}'),
+            (SELECT count(*) FROM object_deletions WHERE organization_id = '{org}'))
+         FROM interview_attempts WHERE organization_id = '{org}' AND id = '{active}'"
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(state, "ended_by_candidate|t|t|0|2");
+    assert_eq!(digest.read(&app.pool).await, before);
+}
+
+#[tokio::test]
+async fn room_refuses_an_unlicensed_organization_and_a_foreign_attempt() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, _) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    assert!(matches!(
+        link.lock(&app.pool, Some(ats_core::ids::InterviewAttemptId::new()))
+            .await,
+        Err(Error::StateConflict)
+    ));
+    let provider = Interviewer::new(
+        app.pool.clone(),
+        common::licensed_extensions("").license,
+        Some(key),
+        app.email.clone(),
+        common::ORIGIN.to_owned(),
+        app.clock.clone(),
+    );
+    assert!(matches!(
+        provider
+            .room(&auth, "192.0.2.1".parse().unwrap(), RoomOperation::Open)
+            .await,
+        Err(Error::Disabled)
+    ));
+}
