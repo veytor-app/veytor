@@ -7,15 +7,15 @@
 mod download;
 pub(crate) use download::Downloads;
 
-use ats_core::auth::permissions::{BusinessUnitFilter, UnitPermission};
+use ats_core::auth::permissions::{BusinessUnitFilter, OrgPermission, UnitPermission};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
-use ats_core::messaging::ChannelKind;
 use ats_core::messaging::guard::{self, Caller, GuardError};
 use ats_core::messaging::operations::{self, OperationError};
 use ats_core::messaging::routing::{self, CallerScope};
 use ats_core::messaging::start::{self, Services, Start, StartError};
 use ats_core::messaging::view;
+use ats_core::messaging::{ChannelKind, audio};
 use ats_core::privacy::audit::TraceId;
 use ats_core::repo;
 use ats_core::tenancy::TenantTx;
@@ -87,6 +87,18 @@ async fn guarded(
     unit: BusinessUnitId,
     permissions: &[UnitPermission],
 ) -> Result<(TenantTx, jiff::Timestamp), ApiError> {
+    let (tx, checked) = recheck(state, ctx, unit).await?;
+    for permission in permissions {
+        checked.permissions.require_in(unit, *permission)?;
+    }
+    Ok((tx, checked.now))
+}
+
+async fn recheck(
+    state: &AppState,
+    ctx: &AuthContext,
+    unit: BusinessUnitId,
+) -> Result<(TenantTx, guard::Rechecked), ApiError> {
     let caller = match ctx.session() {
         Some(session) => Caller::Session {
             user_id: session.user_id(),
@@ -106,10 +118,7 @@ async fn guarded(
         .map_err(|error| guard_error(error, state))?;
     let current_unit = repo::business_units::get(&mut tx, unit).await?;
     scope::resolve(&checked.permissions, current_unit)?;
-    for permission in permissions {
-        checked.permissions.require_in(unit, *permission)?;
-    }
-    Ok((tx, checked.now))
+    Ok((tx, checked))
 }
 
 fn timestamp(at: jiff::Timestamp) -> String {
@@ -563,21 +572,160 @@ pub async fn get_screening_audio(
     scope: BusinessUnitScope,
     Path((_, session, message)): Path<(String, String, String)>,
 ) -> Result<axum::response::Response, ApiError> {
-    use ats_core::messaging::audio;
-    use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject};
-    use axum::response::IntoResponse;
     let unit = scope.business_unit.id;
-    let permission = [UnitPermission::ScreeningRead];
-    scope.ctx.require_in(unit, permission[0])?;
-    if !reveals(&state, &scope) {
-        return Err(ApiError::NotFound);
+    scope.ctx.require_in(unit, UnitPermission::ScreeningRead)?;
+    download_audio(
+        &state,
+        &request_id,
+        Access::Playback(&scope, id(&session)?),
+        id(&message)?,
+    )
+    .await
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct HandoverList {
+    items: Vec<HandoverItem>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct HandoverItem {
+    #[schema(value_type = String, format = "uuid")]
+    message_id: Uuid,
+    #[schema(value_type = String, format = "uuid")]
+    session_id: Uuid,
+    seconds: i64,
+    bytes: i32,
+    sha256: String,
+}
+
+async fn handover_tx(state: &AppState, scope: &BusinessUnitScope) -> Result<TenantTx, ApiError> {
+    if scope.ctx.session().is_none() {
+        return Err(ApiError::Forbidden);
     }
-    let (session, message) = (id(&session)?, id(&message)?);
-    let (mut tx, _) = guarded(&state, &scope.ctx, unit, &permission).await?;
-    let organization = tx.organization_id();
-    let reference = audio::playback(&mut tx, unit, session, message)
+    scope.ctx.require(OrgPermission::PrivacyManage)?;
+    let (tx, checked) = recheck(state, &scope.ctx, scope.business_unit.id).await?;
+    checked.permissions.require(OrgPermission::PrivacyManage)?;
+    Ok(tx)
+}
+
+/// List the recordings still available from an identity-checked export.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio",
+    tag = "screening", operation_id = "listScreeningHandoverAudio",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("request_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "Available recordings.", body = HandoverList),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Request unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_handover_audio(
+    State(state): State<AppState>,
+    scope: BusinessUnitScope,
+    Path((_, request)): Path<(String, String)>,
+) -> Result<Json<HandoverList>, ApiError> {
+    let mut tx = handover_tx(&state, &scope).await?;
+    let rows = audio::handover(&mut tx, scope.business_unit.id, id(&request)?)
         .await?
         .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    Ok(Json(HandoverList {
+        items: rows
+            .into_iter()
+            .map(|row| HandoverItem {
+                message_id: row.message_id,
+                session_id: row.session_id,
+                seconds: row.seconds,
+                bytes: row.bytes,
+                sha256: row.sha256,
+            })
+            .collect(),
+    }))
+}
+
+/// Download a recording for staff handover within seven days of completion.
+#[utoipa::path(
+    get, path = "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}",
+    tag = "screening", operation_id = "downloadScreeningHandoverAudio",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("request_id" = String, Path, format = "uuid"), ("message_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The verified Ogg attachment.", body = String, content_type = "audio/ogg", headers(("Cache-Control" = String), ("Referrer-Policy" = String), ("Content-Disposition" = String))),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Audio unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Download capacity is in use.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn download_handover_audio(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, request, message)): Path<(String, String, String)>,
+) -> Result<axum::response::Response, ApiError> {
+    scope.ctx.require(OrgPermission::PrivacyManage)?;
+    download_audio(
+        &state,
+        &request_id,
+        Access::Handover(&scope, id(&request)?),
+        id(&message)?,
+    )
+    .await
+}
+
+enum Access<'a> {
+    Playback(&'a BusinessUnitScope, Uuid),
+    Handover(&'a BusinessUnitScope, Uuid),
+}
+
+impl Access<'_> {
+    async fn authorize(
+        &self,
+        state: &AppState,
+        message: Uuid,
+    ) -> Result<(TenantTx, BusinessUnitId, audio::Playback), ApiError> {
+        let (mut tx, unit, session) = match self {
+            Self::Playback(scope, session) => {
+                let unit = scope.business_unit.id;
+                let (tx, _) =
+                    guarded(state, &scope.ctx, unit, &[UnitPermission::ScreeningRead]).await?;
+                if !reveals(state, scope) {
+                    return Err(ApiError::NotFound);
+                }
+                (tx, unit, *session)
+            }
+            Self::Handover(scope, request) => {
+                let unit = scope.business_unit.id;
+                let mut tx = handover_tx(state, scope).await?;
+                let session = audio::handover(&mut tx, unit, *request)
+                    .await?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|row| row.message_id == message)
+                    .ok_or(ApiError::NotFound)?
+                    .session_id;
+                (tx, unit, session)
+            }
+        };
+        let reference = audio::playback(&mut tx, unit, session, message)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        Ok((tx, unit, reference))
+    }
+}
+
+async fn download_audio(
+    state: &AppState,
+    request_id: &Option<Extension<RequestId>>,
+    access: Access<'_>,
+    message: Uuid,
+) -> Result<axum::response::Response, ApiError> {
+    use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject};
+    use axum::response::IntoResponse;
+    let (tx, _, reference) = access.authorize(state, message).await?;
+    let organization = tx.organization_id();
     tx.commit().await?;
     let permit = state
         .screening_downloads
@@ -588,36 +736,38 @@ pub async fn get_screening_audio(
         .read(store.as_ref(), organization)
         .await
         .map_err(|_| ApiError::NotFound)?;
-    let (mut tx, now) = guarded(&state, &scope.ctx, unit, &permission)
-        .await
-        .map_err(|error| match error {
-            ApiError::Forbidden | ApiError::Unauthenticated => ApiError::NotFound,
-            other => other,
-        })?;
-    if !reveals(&state, &scope)
-        || audio::playback(&mut tx, unit, session, message)
-            .await?
-            .as_ref()
-            != Some(&reference)
-    {
+    let (mut tx, unit, current) =
+        access
+            .authorize(state, message)
+            .await
+            .map_err(|error| match error {
+                ApiError::Forbidden | ApiError::Unauthenticated => ApiError::NotFound,
+                other => other,
+            })?;
+    if current != reference {
         return Err(ApiError::NotFound);
     }
+    let (actor, request) = match access {
+        Access::Playback(scope, _) => (scope.ctx.actor(), None),
+        Access::Handover(scope, id) => (scope.ctx.actor(), Some(id)),
+    };
     repo::audit_logs::append(
         &mut tx,
         &NewAuditEntry {
             business_unit_id: Some(unit),
-            actor: scope.ctx.actor(),
+            actor,
             subject: Subject::Candidate(reference.candidate()),
             event: AuditEvent::ScreeningAudioAccessed {
                 message_id: message,
+                request_id: request,
             },
-            trace_id: TraceId::parse(trace_id(&request_id)),
-            occurred_at: now,
+            trace_id: TraceId::parse(trace_id(request_id)),
+            occurred_at: state.clock.now(),
         },
     )
     .await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
-    Ok((
+    let mut response = (
         [
             (axum::http::header::CONTENT_TYPE, "audio/ogg"),
             (axum::http::header::CACHE_CONTROL, "no-store"),
@@ -625,5 +775,12 @@ pub async fn get_screening_audio(
         ],
         download::body(bytes, permit),
     )
-        .into_response())
+        .into_response();
+    if request.is_some() {
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_DISPOSITION,
+            axum::http::HeaderValue::from_static("attachment"),
+        );
+    }
+    Ok(response)
 }

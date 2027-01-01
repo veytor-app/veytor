@@ -500,3 +500,29 @@ pub(crate) async fn exported(
         .fetch_all(tx.conn())
         .await?)
 }
+
+/// Metadata only for the already authorized intersection, never a storage reference.
+pub(crate) async fn recordings(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    ids: &[Uuid],
+) -> Result<Vec<crate::messaging::audio::Recording>, DbError> {
+    const QUERY: &str = "SELECT m.id AS message_id, m.session_id, m.media_seconds AS seconds,
+        m.media_bytes AS bytes, encode(m.media_sha256, 'hex') AS sha256
+        FROM messaging_messages m
+        JOIN messaging_sessions s ON (s.organization_id, s.business_unit_id, s.candidate_id, s.id)
+          = (m.organization_id, m.business_unit_id, m.candidate_id, m.session_id)
+        WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candidate_id = $3
+          AND m.id = ANY($4) AND m.counted AND m.content_kind = 'audio'
+          AND m.media_upload_state = 'confirmed' AND m.media_object_key IS NOT NULL
+          AND s.recipient_unverified_at IS NULL AND s.status <> 'opted_out'
+        ORDER BY m.id";
+    Ok(sqlx::query_as(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(ids)
+        .fetch_all(tx.conn())
+        .await?)
+}
