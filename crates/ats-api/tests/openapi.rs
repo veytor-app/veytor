@@ -100,6 +100,14 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/ScreeningStartConflict");
                     &doc["components"]["schemas"]["ScreeningStartConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("inviteAiInterview"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/InterviewAlreadyOpen");
+                    let conflict = &doc["components"]["schemas"]["InterviewAlreadyOpen"];
+                    let interview_id = &conflict["allOf"][1]["properties"]["interview_id"];
+                    assert_eq!(interview_id["type"], "string");
+                    assert_eq!(interview_id["format"], "uuid");
+                    &conflict["allOf"][0]["$ref"]
+                }
                 (Some("createPipelineApplication"), "409") => {
                     assert_eq!(schema, "#/components/schemas/PipelineIntakeConflict");
                     let conflict = &doc["components"]["schemas"]["PipelineIntakeConflict"];
