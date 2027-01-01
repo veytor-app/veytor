@@ -318,7 +318,9 @@ impl Turn<'_> {
                         return Err(invalid("screening transcription in progress"));
                     };
                     tx.commit().await?;
-                    return self.dispatch(&held, message, row, seconds, ticket, deadline).await;
+                    return self
+                        .dispatch(&held, message, row, seconds, ticket, deadline)
+                        .await;
                 }
                 None => {
                     ai_audit::record_skip(
