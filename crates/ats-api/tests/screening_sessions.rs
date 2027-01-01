@@ -533,6 +533,21 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
         ai_audit_log_id: Some(audit.as_uuid()),
         scored_at: now,
     };
+    let mut extra_criterion = results.clone();
+    extra_criterion[0]["transcript"] = json!("private");
+    let mut extra_evidence = results.clone();
+    extra_evidence[0]["evidence"][0]["quote"] = json!("private");
+    for invalid in [extra_criterion, extra_evidence] {
+        let rejected = AnswerScore {
+            criteria_results: Some(invalid),
+            ..score.clone()
+        };
+        assert!(
+            store(&mut tx, world.unit, candidate, session, question, &rejected)
+                .await
+                .is_err()
+        );
+    }
     assert!(
         store(&mut tx, world.unit, candidate, session, question, &score)
             .await
@@ -543,6 +558,21 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
             .await
             .unwrap()
     );
+    tx.commit().await.unwrap();
+
+    // A row from an earlier version may carry extra fields. Never echo them to staff.
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    testing::try_execute(
+        &mut tx,
+        "UPDATE screening_answer_scores SET criteria_results = jsonb_set(
+            jsonb_set(criteria_results, '{0,transcript}', '\"private\"'),
+            '{0,evidence,0,quote}', '\"private\"')
+         WHERE session_id = $1 AND question_id = $2",
+        session,
+        question,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 
     let detail = world.uri(&format!("screening-sessions/{session}"));

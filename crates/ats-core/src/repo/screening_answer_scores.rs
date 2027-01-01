@@ -1,6 +1,7 @@
 //! Final results for a screening question (async screening §5.5).
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -10,7 +11,36 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId};
 use crate::tenancy::TenantTx;
 
+/// Only identifiers and character offsets belong in a stored evaluation.
+#[derive(Serialize, Deserialize)]
+pub struct Evidence {
+    pub message_id: Uuid,
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CriterionResult {
+    pub criterion_id: Uuid,
+    pub met: bool,
+    pub unverified: bool,
+    pub evidence: Vec<Evidence>,
+}
+
+/// Older rows may contain extra fields. Project only the typed fields on read, but
+/// reject any input that would lose a member at either level before writing it.
+fn checked_results(input: &Value) -> Result<Vec<CriterionResult>, DbError> {
+    let invalid = || DbError::Query("invalid screening criteria results".into());
+    let results: Vec<CriterionResult> =
+        serde_json::from_value(input.clone()).map_err(|_| invalid())?;
+    if serde_json::to_value(&results).map_err(|_| invalid())? != *input {
+        return Err(invalid());
+    }
+    Ok(results)
+}
+
 /// The caller supplies the result of the winning turn, including its audit reference.
+#[derive(Clone)]
 pub struct AnswerScore {
     pub status: String,
     pub reason: Option<String>,
@@ -31,6 +61,11 @@ pub async fn store(
     question: Uuid,
     result: &AnswerScore,
 ) -> Result<bool, DbError> {
+    let criteria = result
+        .criteria_results
+        .as_ref()
+        .map(checked_results)
+        .transpose()?;
     if super::candidates::get_for_update(tx, unit, candidate)
         .await?
         .is_none_or(|row| row.is_anonymized())
@@ -57,7 +92,7 @@ pub async fn store(
         .bind(&result.status)
         .bind(&result.reason)
         .bind(result.score)
-        .bind(result.criteria_results.as_ref().map(Json))
+        .bind(criteria.map(Json))
         .bind(result.vague)
         .bind(result.ai_audit_log_id)
         .bind(micros(result.scored_at))
@@ -74,7 +109,7 @@ pub struct QuestionScore {
     pub status: String,
     pub reason: Option<String>,
     pub score: Option<i16>,
-    pub criteria_results: Option<Json<Vec<Value>>>,
+    pub criteria_results: Option<Json<Vec<CriterionResult>>>,
     pub vague: Option<bool>,
 }
 
