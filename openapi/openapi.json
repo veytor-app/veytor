@@ -10675,6 +10675,16 @@
         ],
         "type": "string"
       },
+      "InvitationConflict": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/InterviewAlreadyOpen"
+          },
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          }
+        ]
+      },
       "InvitationDelivery": {
         "enum": [
           "pending",
@@ -25392,11 +25402,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InterviewAlreadyOpen"
+                  "$ref": "#/components/schemas/InvitationConflict"
                 }
               }
             },
-            "description": "interview-already-open"
+            "description": "interview-already-open includes interview_id. interview-state-conflict has no interview_id."
           },
           "410": {
             "content": {
