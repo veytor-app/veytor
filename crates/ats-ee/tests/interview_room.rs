@@ -373,8 +373,8 @@ async fn room_limits_count_invalid_ips_and_verified_interviews_separately() {
         provider.room(&auth, ip, RoomOperation::Open).await,
         Err(Error::RateLimited(_))
     ));
-    for n in 0..600 {
-        let peer = std::net::Ipv4Addr::new(192, 0, 2, 2 + n / 120).into();
+    for n in 0..600u16 {
+        let peer = std::net::Ipv4Addr::new(192, 0, 2, 2 + (n / 120) as u8).into();
         assert!(matches!(
             provider.room(&auth, peer, RoomOperation::Open).await,
             Ok(RoomResult::Open(_))
