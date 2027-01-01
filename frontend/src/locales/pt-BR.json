@@ -2431,6 +2431,10 @@
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
         },
+        "assessments": {
+          "read": "Ver avaliações e resultados",
+          "manage": "Gerenciar e enviar avaliações"
+        },
         "imports": {
           "manage": "Importar candidatos"
         },

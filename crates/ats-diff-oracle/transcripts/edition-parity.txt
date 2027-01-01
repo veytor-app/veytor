@@ -123,7 +123,9 @@ exit 0
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
-<         "imports.manage"
+<         "imports.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ]
 <     },
 <     "organization": [
@@ -202,7 +204,9 @@ exit 0
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
-<         "imports.manage"
+<         "imports.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ]
 <     },
 <     "organization": [
@@ -807,6 +811,38 @@ exit 0
 <         "admin"
 <       ],
 <       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter",
+<         "hiring_manager"
+<       ],
+<       "id": "assessments.read",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
+<     },
+<     {
+<       "api_key_grants": [
+<         "admin",
+<         "recruiter"
+<       ],
+<       "business_unit_roles": [
+<         "recruiter"
+<       ],
+<       "id": "assessments.manage",
+<       "organization_roles": [
+<         "owner",
+<         "admin"
+<       ],
+<       "scope": "business_unit"
 <     }
 <   ]
 < }
@@ -1064,7 +1100,9 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
-<         "imports.manage"
+<         "imports.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2061,7 +2099,9 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "referrals.create",
 <         "scheduling.read",
 <         "scheduling.manage",
-<         "imports.manage"
+<         "imports.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ]
 <     },
 <     "organization": [
@@ -2256,6 +2296,7 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <     "total": 1
 <   },
 <   "id": "<id-35>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -3289,7 +3330,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "screening.read",
 <         "analytics.read",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ],
 <       "<id-8>": [
 <         "business_unit.read",
@@ -3306,7 +3349,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "screening.read",
 <         "analytics.read",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ],
 <       "<id-9>": [
 <         "business_unit.read",
@@ -3323,7 +3368,9 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "screening.read",
 <         "analytics.read",
 <         "scheduling.read",
-<         "scheduling.manage"
+<         "scheduling.manage",
+<         "assessments.read",
+<         "assessments.manage"
 <       ]
 <     },
 <     "organization": [
@@ -3423,6 +3470,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "total": 1
 <   },
 <   "id": "<id-56>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -3494,6 +3542,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "total": 1
 <   },
 <   "id": "<id-56>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -3565,6 +3614,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "total": 1
 <   },
 <   "id": "<id-56>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -3646,6 +3696,7 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <     "total": 1
 <   },
 <   "id": "<id-56>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -6224,6 +6275,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "total": 1
 <   },
 <   "id": "<id-92>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -6304,6 +6356,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "total": 1
 <   },
 <   "id": "<id-92>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {
@@ -6394,6 +6447,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "total": 1
 <   },
 <   "id": "<id-92>",
+<   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
 <   "location": {

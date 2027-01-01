@@ -226,6 +226,8 @@ pub enum ApiError {
     SchedulingLinkInvalid,
     #[error("application held")]
     ApplicationHeld,
+    #[error("template archived")]
+    TemplateArchived,
     /// No interviewer a new scheduling link names can be booked.
     #[error("calendar not connected")]
     CalendarNotConnected {
@@ -565,6 +567,7 @@ impl ApiError {
             Self::SelfApprovalNotAllowed | Self::OfferSelfApproval => &SELF_APPROVAL_NOT_ALLOWED,
             Self::SchedulingLinkInvalid => &INVALID_SCHEDULING_LINK,
             Self::ApplicationHeld => &APPLICATION_HELD,
+            Self::TemplateArchived => &TEMPLATE_ARCHIVED,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
             Self::CalendarUnavailable => &CALENDAR_UNAVAILABLE,
@@ -888,6 +891,8 @@ kinds! {
         "The link is not valid. It may have expired, been used, or been replaced by a newer one.";
     APPLICATION_HELD: "application-held", CONFLICT, "Application Held",
         "The application is not confirmed yet, so nothing is sent to it.";
+    TEMPLATE_ARCHIVED: "template-archived", CONFLICT, "Template Archived",
+        "The template is archived, so it cannot be edited or sent.";
     CALENDAR_NOT_CONNECTED: "calendar-not-connected", CONFLICT, "Calendar Not Connected",
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
