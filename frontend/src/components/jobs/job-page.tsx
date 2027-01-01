@@ -153,18 +153,29 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
                 : t("jobs.editor.readOnlyNoPermission")
         }
       />
-      {hasUnitPermission(me, unit.id, "applications.read") && (
+      {(hasUnitPermission(me, unit.id, "applications.read") || hasUnitPermission(me, unit.id, "outreach.read")) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link to="/jobs/$jobId/pipeline" params={{ jobId }} search={{}} data-testid="job-pipeline-link">
-              {t("nav.pipeline")}
-            </Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/jobs/$jobId/matches" params={{ jobId }} search={{}} data-testid="job-matches-link">
-              {t("jobs.matching.pageTitle")}
-            </Link>
-          </Button>
+          {hasUnitPermission(me, unit.id, "outreach.read") && (
+            <Button asChild variant="outline" size="sm">
+              <Link to="/jobs/$jobId/sourcing" params={{ jobId }} search={{}} data-testid="job-sourcing-link">
+                {t("sourcing.title")}
+              </Link>
+            </Button>
+          )}
+          {hasUnitPermission(me, unit.id, "applications.read") && (
+            <>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/jobs/$jobId/pipeline" params={{ jobId }} search={{}} data-testid="job-pipeline-link">
+                  {t("nav.pipeline")}
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/jobs/$jobId/matches" params={{ jobId }} search={{}} data-testid="job-matches-link">
+                  {t("jobs.matching.pageTitle")}
+                </Link>
+              </Button>
+            </>
+          )}
         </div>
       )}
       {job.data.status === "open" && hasUnitPermission(me, unit.id, "referrals.create") && (

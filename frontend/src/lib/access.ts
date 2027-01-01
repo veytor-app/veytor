@@ -39,6 +39,8 @@ export type UnitPermission =
   | "scheduling.read"
   | "scheduling.manage"
   | "jobs.manage"
+  | "outreach.read"
+  | "outreach.manage"
   | "applications.read"
   | "applications.manage"
   | "jobs.approve"
