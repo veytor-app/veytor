@@ -694,6 +694,8 @@ enum Interruption {
     Stop,
     Erasure,
     BeforeDispatch(bool),
+    CompetingPlan,
+    ShortDeadline,
     LostAfterPut,
     Gate {
         started: Arc<tokio::sync::Notify>,
@@ -747,12 +749,19 @@ impl ObjectStore for GatedStore<'_> {
             if matches!(self.interruption, Interruption::LostAfterPut) {
                 return Err(StorageError::NotFound);
             }
-            if matches!(self.interruption, Interruption::BeforeDispatch(_)) {
+            if matches!(
+                self.interruption,
+                Interruption::BeforeDispatch(_)
+                    | Interruption::CompetingPlan
+                    | Interruption::ShortDeadline
+            ) {
                 return Ok(object);
             }
             assert_eq!(self.world.fixture.text("SELECT media_upload_state FROM messaging_messages WHERE content_kind = 'audio'").await, "pending");
             match self.interruption {
                 Interruption::Gate { .. }
+                | Interruption::CompetingPlan
+                | Interruption::ShortDeadline
                 | Interruption::BeforeDispatch(_)
                 | Interruption::LostAfterPut => unreachable!(),
                 Interruption::Stop => self.world.reply("stop", "STOP", None).await,
@@ -766,6 +775,16 @@ impl ObjectStore for GatedStore<'_> {
     fn get<'a>(&'a self, key: &'a ObjectKey) -> BoxFuture<'a, Result<ObjectContent, StorageError>> {
         Box::pin(async move {
             let content = self.store.get(key).await?;
+            if matches!(self.interruption, Interruption::CompetingPlan) {
+                let plan = ats_core::messaging::turns::plan(
+                    &self.world.fixture.pool,
+                    LOCK,
+                    self.world.job(0),
+                )
+                .await
+                .unwrap();
+                assert!(plan.is_some());
+            }
             if let Interruption::BeforeDispatch(correct) = self.interruption {
                 if correct {
                     correct_phone(self.world, "+15551239999").await;
@@ -1444,6 +1463,52 @@ async fn failed_media_fetch_advances_the_turn() {
     assert!(fake.transcribe_requests().is_empty());
     assert!(backend.stored().await.is_empty());
     assert_eq!(world.fixture.count("SELECT count(*) FROM messaging_messages WHERE transcript_status = 'failed' AND media_ref IS NULL").await, 1);
+}
+
+#[tokio::test]
+async fn an_unsent_refusal_leaves_the_audio_retryable() {
+    for interruption in [Interruption::CompetingPlan, Interruption::ShortDeadline] {
+        let world = World::in_loop().await;
+        world
+            .consent(ats_core::privacy::consents::ConsentAction::Granted)
+            .await;
+        world.voice(4).await;
+        let f = &world.fixture;
+        // Shorten the original claim atomically, without changing its identity after dispatch starts.
+        if matches!(interruption, Interruption::ShortDeadline) {
+            f.run("CREATE FUNCTION short_audio_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN NEW.transcription_deadline := clock_timestamp() + interval '30 seconds'; RETURN NEW; END $$").await;
+            f.run("CREATE TRIGGER short_audio_claim BEFORE UPDATE OF transcription_deadline ON messaging_messages
+                FOR EACH ROW WHEN (OLD.transcription_deadline IS NULL AND NEW.transcription_deadline IS NOT NULL)
+                EXECUTE FUNCTION short_audio_claim()").await;
+        }
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        let store = GatedStore {
+            world: &world,
+            store: backend.store(),
+            interruption,
+        };
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        assert!(!world.run_voice(&store, &fake).await);
+        assert!(fake.transcribe_requests().is_empty());
+        assert_eq!(f.text("SELECT transcript_status FROM messaging_messages WHERE content_kind = 'audio' AND transcription_deadline IS NULL").await, "pending");
+        assert_eq!(
+            f.count("SELECT count(*) FROM ai_scoring_audit_logs").await,
+            0
+        );
+        if matches!(store.interruption, Interruption::ShortDeadline) {
+            f.run("DROP TRIGGER short_audio_claim ON messaging_messages")
+                .await;
+            f.run("DROP FUNCTION short_audio_claim()").await;
+        }
+        assert!(world.run_voice(backend.store(), &fake).await);
+        assert_eq!(fake.transcribe_requests().len(), 1);
+        assert_eq!(f.text("SELECT transcript FROM messaging_messages WHERE content_kind = 'audio' AND transcript_status = 'done'").await, "private-canary");
+        assert_eq!(
+            f.count("SELECT count(*) FROM ai_scoring_audit_logs").await,
+            1
+        );
+    }
 }
 
 #[tokio::test]
