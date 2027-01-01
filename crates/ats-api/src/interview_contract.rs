@@ -149,3 +149,12 @@ pub struct Transcript {
     /// The `segment_id`s that contain every word of `q`, in transcript order. Empty without `q`.
     pub matches: Vec<u32>,
 }
+
+/// A second invitation for the same application identifies its existing interview.
+#[derive(Serialize, ToSchema)]
+pub struct InterviewAlreadyOpen<'a> {
+    #[serde(flatten)]
+    pub problem: crate::error::ProblemDetails<'a>,
+    #[schema(format = "uuid")]
+    pub interview_id: Uuid,
+}

@@ -57,9 +57,8 @@ pub enum AttemptMode {
     Official,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-#[derive(Deserialize)]
 pub enum AttemptStatus {
     InProgress,
     Completed,
@@ -238,7 +237,7 @@ pub enum Error {
     Disabled,
     InvalidToken,
     NotFound,
-    AlreadyOpen,
+    AlreadyOpen(InterviewId),
     Anonymized,
     NoEmail,
     NoticeChanged,
