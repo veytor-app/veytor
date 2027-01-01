@@ -27,6 +27,7 @@ use crate::referrals;
 use crate::repo::jobs::Job;
 use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
 use crate::repo::{self, business_units, jobs, micros, record_query, tenant_sql};
+use crate::spam::network::NetworkKey;
 use crate::storage::ObjectKey;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -55,6 +56,12 @@ pub(super) struct SubmissionRow<'a> {
     pub referral: Option<ReferralLinkId>,
     pub now: Timestamp,
 }
+
+/// The submission's network mark (ADR 0021 A6): written here, never read.
+const INSERT_NETWORK_MARK: &str = "INSERT INTO intake_network_marks
+    (submission_id, organization_id, business_unit_id, network_bucket, created_at)
+SELECT $2, $1, $3, $4, to_timestamp($5::float8 / 1000000)
+WHERE /*tenant*/$1::uuid IS NOT NULL";
 
 pub(super) struct PublicIntakeTx {
     tx: TenantTx,
@@ -111,6 +118,30 @@ impl PublicIntakeTx {
     /// Read after the job's row is shared.
     pub(super) async fn unit_archived(&mut self, unit: BusinessUnitId) -> Result<bool, DbError> {
         business_units::is_archived(&mut self.tx, unit).await
+    }
+
+    /// Writes the mark of the submission just stored, unless its address is unspecified.
+    pub(super) async fn mark_network(
+        &mut self,
+        key: &NetworkKey,
+        unit: BusinessUnitId,
+        submission: Uuid,
+        ip: IpAddr,
+        now: Timestamp,
+    ) -> Result<(), DbError> {
+        let organization = self.tx.organization_id();
+        let Some(bucket) = key.bucket(organization, unit, ip, now) else {
+            return Ok(());
+        };
+        sqlx::query(&tenant_sql(INSERT_NETWORK_MARK))
+            .bind(organization.as_uuid())
+            .bind(submission)
+            .bind(unit.as_uuid())
+            .bind(bucket.as_bytes())
+            .bind(micros(now))
+            .execute(self.tx.conn())
+            .await?;
+        Ok(())
     }
 
     /// Takes one place under both limits, or neither: a dropped submission does not count.

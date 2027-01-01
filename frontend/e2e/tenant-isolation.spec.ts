@@ -65,6 +65,7 @@ test.describe("Tenant isolation", () => {
         app.t("nav.settingsCareerSite"),
         app.t("nav.settingsCalendar"),
         app.t("nav.settingsInterviewerPools"),
+        app.t("nav.settingsAssessments"),
       ]);
       await expect(page.getByTestId("nav-settings-business-units")).toHaveCount(0);
       // A member who may read the directory sees it, without any action.
