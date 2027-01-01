@@ -370,6 +370,15 @@ function gate() {
   return { release, wait };
 }
 
+// Headless Chromium keeps both pages visible after bringToFront(). Drive the
+// browser visibility signal directly while exercising the real runner and requests.
+function setTabHidden(page: Page, hidden: boolean) {
+  return page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
 for (const mode of ["tab", "history"]) {
   test(`hides saved answers on ${mode} restoration until the credential is rechecked`, async ({ page, appLocale }) => {
     const state = { ...fixture(appLocale), answers: { one: { revision: 1, option_id: "a" } } };
@@ -383,12 +392,10 @@ for (const mode of ["tab", "history"]) {
     });
     await expect(page.getByTestId("assessment-option-0")).toBeChecked();
     if (mode === "tab") {
-      const other = await page.context().newPage();
-      await other.bringToFront();
-      await expect.poll(() => page.evaluate(() => document.hidden)).toBe(true);
+      await setTabHidden(page, true);
+      expect(await page.evaluate(() => document.hidden)).toBe(true);
       await expect(page.getByTestId("assessment-question")).toHaveCount(0);
-      await page.bringToFront();
-      await other.close();
+      await setTabHidden(page, false);
     } else {
       await page.goto("about:blank");
       await page.goBack();
@@ -421,11 +428,9 @@ test("an earlier tab interval cannot restore answers after a fresh 401", async (
   await expect(page.getByTestId("assessment-question")).toBeVisible();
   await page.clock.fastForward(20000);
   await expect.poll(() => reads).toBe(2);
-  const other = await page.context().newPage();
-  await other.bringToFront();
+  await setTabHidden(page, true);
   await expect(page.getByTestId("assessment-question")).toHaveCount(0);
-  await page.bringToFront();
-  await other.close();
+  await setTabHidden(page, false);
   await expect(page.getByTestId("assessment-invalid")).toBeVisible();
   const delivered = page.waitForResponse((response) => response.url().endsWith(root) && response.ok());
   late.release();
