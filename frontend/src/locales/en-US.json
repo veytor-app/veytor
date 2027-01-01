@@ -5397,6 +5397,7 @@
       "distance": "Distance to the ideal profile {{value}}",
       "selfReport": "DISC is a self-report. It informs hiring decisions and never decides them.",
       "discIncomplete": "Incomplete DISC profile",
+      "discUnavailable": "DISC profile unavailable",
       "automatedMove": "Automated move",
       "assessmentMove": "Moved by assessment",
       "assessmentMoveTitle": "Moved by assessment · {{title}}",

@@ -9,7 +9,12 @@ import { DiscRadarChart } from "./disc-radar-chart";
 function DiscResult({ item }: { item: Submission }) {
   const { t } = useTranslation();
   if (item.disc_incomplete) return <p>{t("assessments.staff.discIncomplete")}</p>;
-  if (!item.disc) return null;
+  if (!item.disc) {
+    if (item.status === "submitted" || item.status === "timed_out") {
+      return <p>{t("assessments.staff.discUnavailable")}</p>;
+    }
+    return null;
+  }
   const profiles = [{ label: t("assessments.staff.candidateProfile"), vector: item.disc }];
   if (item.ideal_disc) profiles.push({ label: t("assessments.staff.idealProfile"), vector: item.ideal_disc });
   return (
