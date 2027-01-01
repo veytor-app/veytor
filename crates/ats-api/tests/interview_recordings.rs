@@ -573,8 +573,9 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     let erasure = ats_core::privacy::erasure::Erasure::new(pool.clone(), testing::digest_keys());
     erasure.prepare().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let receipt = erasure
-        .erase(
+    // Keep the full erasure workflow off the playback test's stack.
+    let receipt = Box::pin(
+        erasure.erase(
             &mut tx,
             &ats_core::privacy::registry::CandidateRef {
                 business_unit_id: unit,
@@ -585,9 +586,10 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
             },
             ats_core::privacy::erasure::Requester::Staff(owner),
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
         receipt.status,
