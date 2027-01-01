@@ -106,6 +106,12 @@ pub enum UnitPermission {
     /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
     /// only, never an API key or an MCP key.
     ImportsManage,
+    /// Reads the unit's assessment templates, answer keys included, submissions, and results
+    /// (assessments spec §7.1). Never `interviewer` or `client_reviewer`.
+    AssessmentsRead,
+    /// Creates, edits, and archives assessment templates; sends, resends, and cancels
+    /// assessments.
+    AssessmentsManage,
 }
 
 impl OrgPermission {
@@ -194,6 +200,8 @@ impl UnitPermission {
         Self::SchedulingRead,
         Self::SchedulingManage,
         Self::ImportsManage,
+        Self::AssessmentsRead,
+        Self::AssessmentsManage,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -222,6 +230,8 @@ impl UnitPermission {
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
             Self::ImportsManage => "imports.manage",
+            Self::AssessmentsRead => "assessments.read",
+            Self::AssessmentsManage => "assessments.manage",
         }
     }
 
@@ -473,6 +483,8 @@ pub const MATRIX: [MatrixRow; 40] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
+    unit(UnitPermission::AssessmentsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::AssessmentsManage, &[Recruiter]),
 ];
 
 fn row(permission: Permission) -> &'static MatrixRow {

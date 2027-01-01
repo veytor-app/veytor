@@ -311,7 +311,32 @@ WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2 AND r.id = $3
     Ok(())
 }
 
-/// Erasure keeps counts and dispositions and clears both free-text fields.
+/// Clear only completed exports. The proof on a review or dispute still governs its visibility.
+pub(crate) async fn clear_expired_export_proofs(
+    tx: &mut TenantTx,
+    cutoff: Timestamp,
+    limit: i64,
+) -> Result<u64, DbError> {
+    const CLEAR: &str = "WITH expired AS (
+    SELECT id FROM privacy_requests
+    WHERE /*tenant*/organization_id = $1 AND kind = 'export' AND status = 'completed'
+      AND proof_kind IS NOT NULL AND completed_at <= to_timestamp($2::float8 / 1000000)
+    ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+)
+UPDATE privacy_requests r
+SET proof_kind = NULL, proof_key_digest = NULL
+FROM expired
+WHERE /*tenant*/r.organization_id = $1 AND r.id = expired.id";
+    Ok(sqlx::query(&tenant_sql(CLEAR))
+        .bind(tx.organization_id().as_uuid())
+        .bind(micros(cutoff))
+        .bind(limit)
+        .execute(tx.conn())
+        .await?
+        .rows_affected())
+}
+
+/// Erasure keeps counts and dispositions and clears free text and all filing proofs.
 pub(crate) async fn erase_text(
     tx: &mut TenantTx,
     unit: BusinessUnitId,

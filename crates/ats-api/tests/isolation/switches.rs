@@ -12,7 +12,7 @@
 //! - the answer has the expected status and, where it names an organization, the caller's own
 //!   ID, name and slug (names are tracked across renames);
 //! - no answer contains an ID of another organization, or an ID the other owner's steps created;
-//! - every organization's stored name and slug are the expected ones, so a rename persisted and
+//! - every organization's stored name, slug and cap are the expected ones, so a rename persisted and
 //!   reached no other organization;
 //! - the row the step created or changed is stored under the caller's organization, read in
 //!   system scope, with the intended new value, deletion or revocation;
@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 131] = [
+pub const SWITCH_STEPS: [(&str, &str); 136] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -108,10 +108,30 @@ pub const SWITCH_STEPS: [(&str, &str); 131] = [
         "post",
         "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
     ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-templates",
+    ),
+    (
+        "patch",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+    ),
     ("post", "/v1/business-units/{business_unit_id}/jobs"),
     (
         "patch",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+    ),
+    (
+        "delete",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
     ),
     (
         "put",
@@ -651,6 +671,7 @@ struct Caller {
     screening_session: Option<String>,
     applied: Option<String>,
     stage: Option<String>,
+    assessment_template: Option<String>,
     scorecard_template: Option<String>,
     scorecard_attribute: Option<String>,
     opening: Option<String>,
@@ -694,8 +715,8 @@ enum Auth {
     Public,
 }
 
-/// One organization's expected name and slug.
-type Names = BTreeMap<String, (String, String)>;
+/// One organization's expected name, slug and outreach cap.
+type Settings = BTreeMap<String, (String, String, u64)>;
 
 /// Every row of `table` as JSON, read in system scope.
 async fn rows(pool: &PgPool, table: &str) -> Vec<Value> {
@@ -726,8 +747,8 @@ async fn one_row(pool: &PgPool, table: &str, column: &str, value: &str, what: &s
     found.into_iter().next().unwrap()
 }
 
-/// Every organization's stored `(name, slug)`, by ID, read in system scope.
-async fn stored_names(pool: &PgPool) -> Names {
+/// Every organization's stored `(name, slug, outreach_daily_cap)`, by ID, read in system scope.
+async fn stored_settings(pool: &PgPool) -> Settings {
     rows(pool, "organizations")
         .await
         .into_iter()
@@ -737,6 +758,7 @@ async fn stored_names(pool: &PgPool) -> Names {
                 (
                     row["name"].as_str().unwrap().to_owned(),
                     row["slug"].as_str().unwrap().to_owned(),
+                    row["outreach_daily_cap"].as_u64().unwrap(),
                 ),
             )
         })
@@ -1059,6 +1081,11 @@ impl Caller {
             ("{candidate_id}", &self.candidate, "candidate"),
             ("{prospect_id}", &self.prospect, "prospect"),
             ("{sequence_id}", &self.sequence, "sequence"),
+            (
+                "{template_id}",
+                &self.assessment_template,
+                "assessment template",
+            ),
             ("{job_id}", &self.job, "job"),
             ("{application_id}", &self.application, "application"),
             ("{stage_id}", &self.stage, "stage"),
@@ -1192,6 +1219,7 @@ async fn run_switch_pass(
             screening_session: None,
             applied: None,
             stage: None,
+            assessment_template: None,
             scorecard_template: None,
             scorecard_attribute: None,
             opening: None,
@@ -1228,7 +1256,7 @@ async fn run_switch_pass(
         connect_calendar(&app.pool, &tenants[caller.index], caller.owner).await;
     }
     // The names the main pass left (it renames the caller's organization).
-    let mut names = stored_names(&app.pool).await;
+    let mut settings = stored_settings(&app.pool).await;
     let mut before = digest.read(&app.pool).await;
     if let Some(backend_pid) = app.backend_pid {
         assert_connection_scope_neutral(
@@ -1256,7 +1284,7 @@ async fn run_switch_pass(
                 email,
                 tenants,
                 caller,
-                &mut names,
+                &mut settings,
                 (step, method, path),
                 &other_created,
                 n,
@@ -1274,6 +1302,7 @@ async fn run_switch_pass(
                 assert_eq!(after_digest, before, "preview changed a row: {what}");
             }
             assert_eq!(after, names, "stored names and slugs: {what}");
+            assert_eq!(after, settings, "stored organization settings: {what}");
             before = after_digest;
             switches += 1;
         }
@@ -1331,15 +1360,15 @@ async fn switch(
     email: &RecordingEmailSender,
     tenants: &[Tenant],
     caller: &mut Caller,
-    names: &mut Names,
+    settings: &mut Settings,
     (step, method, path): (usize, &str, &str),
     other_created: &BTreeSet<String>,
     n: u32,
     label: &str,
-) -> Names {
+) -> Settings {
     let own = &tenants[caller.index];
     let own_id = own.id.to_string();
-    let slug = names[&own_id].1.clone();
+    let slug = settings[&own_id].1.clone();
     // A link needs a connected calendar, and an earlier step disconnected the caller's.
     if (method, path) == ("post", SCHEDULING_LINKS) {
         connect_calendar(&app.pool, own, caller.owner).await;
@@ -1400,8 +1429,15 @@ async fn switch(
         ("get", "/v1/organization") | ("get", "/v1/me") => (Auth::Staff, None, 200),
         ("patch", "/v1/organization") => {
             let name = format!("Switched {n} {}", caller.index);
-            names.get_mut(&own_id).unwrap().0 = name.clone();
-            (Auth::Staff, Some(json!({ "name": name })), 200)
+            let cap = (caller.index % 200 + 1) as u64;
+            let settings = settings.get_mut(&own_id).unwrap();
+            settings.0 = name.clone();
+            settings.2 = cap;
+            (
+                Auth::Staff,
+                Some(json!({ "name": name, "outreach_daily_cap": cap })),
+                200,
+            )
         }
         ("put", "/v1/me/scheduling-preferences") => (
             Auth::Staff,
@@ -1690,6 +1726,28 @@ async fn switch(
             })),
             200,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => (
+            Auth::Staff,
+            Some(json!({"kind": "disc", "title": format!("Profile {}", caller.index)})),
+            201,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}") => (
+            Auth::Staff,
+            Some(json!({"title": format!("Updated profile {}", caller.index)})),
+            200,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => (Auth::Staff, None, 200),
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => (
+            Auth::Staff,
+            Some(json!({"d": 1, "i": caller.index, "s": 0, "c": 0})),
+            200,
+        ),
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            (Auth::Staff, None, 204)
+        }
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/valid-through") => (
             Auth::Staff,
             Some(json!({ "valid_through": format!("2030-01-{:02}T00:00:00Z", n % 28 + 1) })),
@@ -1813,7 +1871,7 @@ async fn switch(
             let token = new_mail_token(
                 &new_messages(email, mail_before_create),
                 &caller.invitee_email,
-                &names[&own_id].0.clone(),
+                &settings[&own_id].0.clone(),
                 ats_core::auth::invitations::ACCEPT_PATH,
                 &format!("{label} the invitation mailed for the lookup"),
             );
@@ -2099,7 +2157,7 @@ async fn switch(
     } else {
         response.json()
     };
-    let (name, slug) = names[&own_id].clone();
+    let (name, slug, cap) = settings[&own_id].clone();
     let organization_is_own = |organization: &Value| {
         assert_eq!(organization["id"], own_id.as_str(), "{what}");
         assert_eq!(organization["name"], name.as_str(), "{what}");
@@ -2269,7 +2327,10 @@ async fn switch(
             stored = Some(("api_keys", "id", Caller::id(&caller.mcp_key, "MCP key")));
         }
         ("post", "/mcp") => assert_eq!(json["result"], json!({}), "{what}"),
-        ("get", "/v1/organization") | ("patch", "/v1/organization") => organization_is_own(&json),
+        ("get", "/v1/organization") | ("patch", "/v1/organization") => {
+            organization_is_own(&json);
+            assert_eq!(json["outreach_daily_cap"], cap, "{what}");
+        }
         ("get", "/v1/me") => {
             assert_eq!(json["user"]["id"], caller.owner.to_string(), "{what}");
             organization_is_own(&json["organization"]);
@@ -2514,6 +2575,27 @@ async fn switch(
                     .map(|row| row["id"].as_str().unwrap().to_owned()),
             );
             stored = Some(("applications", "id", id));
+        }
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            let id = json["id"].as_str().expect("a template ID").to_owned();
+            caller.created.insert(id.clone());
+            caller.assessment_template = Some(id.clone());
+            stored = Some(("assessment_templates", "id", id));
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}")
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => {
+            let id = Caller::id(&caller.assessment_template, "assessment template");
+            assert_eq!(json["id"], id.as_str(), "{what}");
+            stored = Some(("assessment_templates", "id", id));
+        }
+        (
+            "put" | "delete",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+        ) => {
+            stored = Some(("jobs", "id", Caller::id(&caller.job, "job")));
         }
         ("post", "/v1/business-units/{business_unit_id}/jobs") => {
             let id = json["id"].as_str().expect("a job ID").to_owned();
@@ -3210,6 +3292,30 @@ async fn switch(
             )
             .await;
             assert_eq!(stored["status"], "completed", "{what}");
+        }
+        (_, path) if path.contains("/assessment-templates") => {
+            let id = Caller::id(&caller.assessment_template, "assessment template");
+            let row = one_row(&app.pool, "assessment_templates", "id", &id, &what).await;
+            assert_eq!(row["business_unit_id"], caller.unit(), "{what}");
+            let title = if path.ends_with("/assessment-templates") {
+                format!("Profile {}", caller.index)
+            } else {
+                format!("Updated profile {}", caller.index)
+            };
+            assert_eq!(row["title"], title, "{what}");
+            assert_eq!(
+                row["archived_at"].is_string(),
+                path.ends_with("/archive"),
+                "{what}"
+            );
+        }
+        (
+            "put" | "delete",
+            "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+        ) => {
+            let job = Caller::id(&caller.job, "job");
+            let row = one_row(&app.pool, "jobs", "id", &job, &what).await;
+            assert_eq!(row["ideal_disc_vector"], json, "{what}");
         }
         ("patch", "/v1/business-units/{business_unit_id}/jobs/{job_id}") => {
             let row = one_row(
@@ -3949,7 +4055,7 @@ async fn switch(
         }
         _ => {}
     }
-    stored_names(&app.pool).await
+    stored_settings(&app.pool).await
 }
 
 /// No response text contains one of `others`.

@@ -1,0 +1,1 @@
+Enviar os dois lembretes desta entrevista para o meu telefone com final {destination_hint}. Posso responder PARAR para não receber mais mensagens.

@@ -1,0 +1,1 @@
+Send the two reminders of this interview to my phone number ending {destination_hint}. I can reply STOP to stop these messages.

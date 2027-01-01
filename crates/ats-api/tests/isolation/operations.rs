@@ -127,6 +127,8 @@ struct Plan {
     body: Option<Value>,
     /// The path or the body carries an ID of another organization: `404`, nothing changes.
     foreign: bool,
+    /// A local write whose body must fail validation before changing a row.
+    invalid_body: bool,
 }
 
 impl Plan {
@@ -136,6 +138,14 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: false,
+            invalid_body: false,
+        }
+    }
+
+    fn invalid_body(method: &'static str, uri: impl Into<String>, body: Value) -> Self {
+        Self {
+            invalid_body: true,
+            ..Self::own(method, uri, Some(body))
         }
     }
 
@@ -145,6 +155,7 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: true,
+            invalid_body: false,
         }
     }
 }
@@ -1009,6 +1020,61 @@ fn scheduling_plans(
     Some(plans)
 }
 
+/// Deterministic fixture IDs for the template and its first option.
+fn assessment_template_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 5)
+}
+
+fn assessment_option_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 6)
+}
+
+fn rejected_template_bodies(method: &'static str, uri: &str, target: &Tenant) -> Vec<Plan> {
+    let mut bodies = vec![
+        json!({"title": "Changed", "business_unit_id": target.units[0].id}),
+        json!({"title": "Changed", "organization_id": target.id}),
+        json!({"title": "Changed", "questions": [{
+            "type": "single_choice", "prompt": "Why?",
+            "options": [{"label": "Yes"}, {"label": "No"}],
+            "knockout": {"disqualifying_option_ids": [assessment_option_id(target)]}
+        }]}),
+    ];
+    if method == "POST" {
+        bodies[0]["kind"] = json!("disc");
+        bodies[1]["kind"] = json!("disc");
+        bodies[2]["kind"] = json!("questionnaire");
+    }
+    bodies
+        .into_iter()
+        .map(|body| Plan::invalid_body(method, uri, body))
+        .collect()
+}
+
+/// A real template in the first unit, so a lookup by ID alone would find a foreign row.
+async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    ats_core::testing::try_execute(
+        &mut tx,
+        &format!("INSERT INTO assessment_templates
+            (id, organization_id, business_unit_id, kind, title, language, instructions,
+             instrument, questions, created_by, created_at, updated_at)
+         VALUES ($1, talvoro_current_organization(), $2, 'questionnaire', 'Profile', 'en-US', '',
+                 NULL, jsonb_build_array(jsonb_build_object(
+                     'id', gen_random_uuid(), 'type', 'single_choice', 'prompt', 'Why?', 'points', 1,
+                     'options', jsonb_build_array(
+                         jsonb_build_object('id', '{}'::uuid, 'label', 'Yes', 'correct', true),
+                         jsonb_build_object('id', gen_random_uuid(), 'label', 'No')))),
+                 jsonb_build_object('kind', 'user', 'id',
+                 (SELECT id FROM users WHERE organization_id = talvoro_current_organization() LIMIT 1)),
+                 now(), now())", assessment_option_id(tenant)),
+        assessment_template_id(tenant),
+        tenant.units[0].id.as_uuid(),
+    )
+    .await
+    .expect("seed an assessment template");
+    tx.commit().await.expect("commit");
+}
+
 /// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
 fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
     ImportBatchId::from_uuid(uuid::Uuid::from_u128(
@@ -1837,6 +1903,94 @@ fn plans(
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.
+        ("get", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            per_foreign("GET", "/assessment-templates", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            let mut plans = per_foreign(
+                "POST",
+                "/assessment-templates",
+                Some(json!({"kind": "disc", "title": "Profile"})),
+            );
+            if caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates",
+                    own.units[0].id
+                );
+                plans.extend(rejected_template_bodies("POST", &uri, target));
+            }
+            plans
+        }
+        ("get", "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1") => {
+            per_foreign("GET", "/assessment-instruments/talvoro-disc-v1", None)
+        }
+        (
+            "get" | "patch",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => {
+            let (verb, suffix, body) = match method {
+                "get" => ("GET", "", None),
+                "patch" => ("PATCH", "", Some(json!({"title": "Changed"}))),
+                _ => ("POST", "/archive", None),
+            };
+            let template = assessment_template_id(target);
+            let mut plans = per_foreign(
+                verb,
+                &format!("/assessment-templates/{template}{suffix}"),
+                body.clone(),
+            );
+            if let Some(unit) = readable_unit(own, caller) {
+                for id in [template, target.id.as_uuid(), target.units[0].id.as_uuid()] {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!("/v1/business-units/{unit}/assessment-templates/{id}{suffix}"),
+                        body.clone(),
+                    ));
+                }
+                if unit != own.units[0].id {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!(
+                            "/v1/business-units/{unit}/assessment-templates/{}{suffix}",
+                            assessment_template_id(own)
+                        ),
+                        body,
+                    ));
+                }
+            }
+            if method == "patch" && caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates/{}",
+                    own.units[0].id,
+                    assessment_template_id(own)
+                );
+                plans.extend(rejected_template_bodies("PATCH", &uri, target));
+            }
+            plans
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            let mut weights = json!({"d": 3, "i": 1, "s": 1, "c": 1});
+            let mut plans = per_job("PUT", "/ideal-disc-profile", Some(weights.clone()));
+            if caller.role != ats_core::auth::OrgRole::Member {
+                weights["job_id"] = json!(target.open_job.id);
+                plans.push(Plan::invalid_body(
+                    "PUT",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/ideal-disc-profile",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    weights,
+                ));
+            }
+            plans
+        }
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            per_job("DELETE", "/ideal-disc-profile", None)
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs") => {
             let mut plans = per_foreign_job_unit("GET", "/jobs", None);
             plans.push(Plan::foreign(
@@ -3109,6 +3263,7 @@ async fn run_case(
         store_webhooks(&app.pool, tenant).await;
         seed_imports(&app.pool, tenant).await;
         seed_outreach(&app.pool, tenant).await;
+        seed_assessment_template(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -3131,6 +3286,7 @@ async fn run_case(
                 .ids()
                 .into_iter()
                 .chain(webhooks.map(|id| id.to_string()))
+                .chain([assessment_template_id(tenant).to_string()])
                 .chain(
                     tenant
                         .units
@@ -3237,7 +3393,27 @@ async fn run_case(
                                     || path.ends_with("/sourcing-profile") && method == "get")
                                     && !permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
                     });
-            if plan.foreign && unmanaged {
+            // Within a readable unit, template permissions precede the template lookup.
+            let unmanaged = unmanaged
+                || path.contains("/assessment-templates/{template_id}")
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        let permission = match method {
+                            "get" => UnitPermission::AssessmentsRead,
+                            _ => UnitPermission::AssessmentsManage,
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && !Permissions::for_user(caller.role, &caller.memberships)
+                                .has_in(unit, permission)
+                    });
+            if plan.invalid_body {
+                assert_eq!(response.status, 422, "{what}");
+                assert_eq!(after, before, "a row changed: {what}");
+            } else if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
                     response.json()["type"],
@@ -4075,6 +4251,7 @@ fn check(seed: u64, cases: u32) {
         "ai_audit_payloads",
         "ai_scoring_audit_logs",
         "api_keys",
+        "assessment_templates",
         "audit_logs",
         "candidates",
         "invitations",

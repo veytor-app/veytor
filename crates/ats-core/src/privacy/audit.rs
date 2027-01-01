@@ -123,6 +123,11 @@ pub enum AuditAction {
     MessagingAccountDisabled,
     /// A job's screening questions were saved (async screening spec §7.4).
     ScreeningQuestionsUpdated,
+    /// Assessment templates and a job's ideal DISC profile (assessments spec §7.2).
+    AssessmentTemplateCreated,
+    AssessmentTemplateUpdated,
+    AssessmentTemplateArchived,
+    JobIdealDiscProfileChanged,
     /// A job's match settings were saved (resume matching spec §7.5).
     JobMatchSettingsUpdated,
     /// Staff started a screening session (async screening spec §7.5).
@@ -322,6 +327,10 @@ impl AuditAction {
         Self::MessagingAccountUpdated,
         Self::MessagingAccountDisabled,
         Self::ScreeningQuestionsUpdated,
+        Self::AssessmentTemplateCreated,
+        Self::AssessmentTemplateUpdated,
+        Self::AssessmentTemplateArchived,
+        Self::JobIdealDiscProfileChanged,
         Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
         Self::ScreeningStatusChanged,
@@ -473,6 +482,10 @@ impl AuditAction {
             Self::MessagingAccountUpdated => "messaging.account_updated",
             Self::MessagingAccountDisabled => "messaging.account_disabled",
             Self::ScreeningQuestionsUpdated => "screening.questions_updated",
+            Self::AssessmentTemplateCreated => "assessment.template_created",
+            Self::AssessmentTemplateUpdated => "assessment.template_updated",
+            Self::AssessmentTemplateArchived => "assessment.template_archived",
+            Self::JobIdealDiscProfileChanged => "job.ideal_disc_profile_changed",
             Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
             Self::ScreeningStatusChanged => "screening.status_changed",
@@ -662,6 +675,8 @@ pub enum Subject {
     User(UserId),
     /// A batch of the migration importer.
     Import(crate::ids::ImportBatchId),
+    /// An assessment template (assessments spec §7.2).
+    AssessmentTemplate(crate::ids::AssessmentTemplateId),
 }
 
 impl Subject {
@@ -675,6 +690,7 @@ impl Subject {
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
             Self::Import(_) => "import",
+            Self::AssessmentTemplate(_) => "assessment_template",
         }
     }
 
@@ -688,6 +704,7 @@ impl Subject {
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
             Self::Import(id) => id.as_uuid(),
+            Self::AssessmentTemplate(id) => id.as_uuid(),
         }
     }
 
@@ -943,6 +960,14 @@ pub enum AuditEvent {
         fields: Vec<&'static str>,
     },
     MessagingAccountDisabled,
+    AssessmentTemplateCreated,
+    /// The names of the fields that changed, never their values.
+    AssessmentTemplateUpdated {
+        fields: Vec<&'static str>,
+    },
+    AssessmentTemplateArchived,
+    /// The subject names the job; the profile itself is not recorded.
+    JobIdealDiscProfileChanged,
     /// A job's screening questions were saved: the job and how many questions it has now,
     /// never a text.
     ScreeningQuestionsUpdated {
@@ -1619,6 +1644,9 @@ pub enum AuditEvent {
         link_id: crate::ids::SchedulingLinkId,
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
+        reminder_channel: &'static str,
+        /// The pack text shown for a messaging channel, by name. Nothing of the number.
+        consent_text: Option<&'static str>,
     },
     SchedulingRescheduled {
         event_id: crate::ids::ScheduledEventId,
@@ -1667,6 +1695,8 @@ pub enum AuditEvent {
         event_id: crate::ids::ScheduledEventId,
         reminder_id: Uuid,
         channel: &'static str,
+        /// `sent`, or why it went by email instead.
+        outcome: &'static str,
     },
     SchedulingConfirmationSent {
         event_id: crate::ids::ScheduledEventId,
@@ -1748,6 +1778,10 @@ impl AuditEvent {
             Self::MessagingAccountUpdated { .. } => AuditAction::MessagingAccountUpdated,
             Self::MessagingAccountDisabled => AuditAction::MessagingAccountDisabled,
             Self::ScreeningQuestionsUpdated { .. } => AuditAction::ScreeningQuestionsUpdated,
+            Self::AssessmentTemplateCreated => AuditAction::AssessmentTemplateCreated,
+            Self::AssessmentTemplateUpdated { .. } => AuditAction::AssessmentTemplateUpdated,
+            Self::AssessmentTemplateArchived => AuditAction::AssessmentTemplateArchived,
+            Self::JobIdealDiscProfileChanged => AuditAction::JobIdealDiscProfileChanged,
             Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
             Self::CareerSiteRevisionCreated { .. } => AuditAction::CareerSiteRevisionCreated,
@@ -1949,9 +1983,13 @@ impl AuditEvent {
                 delivery_id,
                 redelivery_of,
             } => json!({ "delivery_id": delivery_id, "redelivery_of": redelivery_of }),
-            Self::CandidateCreated | Self::JobCreated | Self::MessagingAccountDisabled => {
-                json!({})
-            }
+            Self::CandidateCreated
+            | Self::JobCreated
+            | Self::MessagingAccountDisabled
+            | Self::AssessmentTemplateCreated
+            | Self::AssessmentTemplateArchived
+            | Self::JobIdealDiscProfileChanged => json!({}),
+            Self::AssessmentTemplateUpdated { fields } => json!({ "fields": fields }),
             Self::MessagingAccountCreated { kind } => json!({ "kind": kind }),
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
@@ -2249,11 +2287,15 @@ impl AuditEvent {
                 link_id,
                 interviewer_user_id,
                 pool_id,
+                reminder_channel,
+                consent_text,
             } => json!({
                 "event_id": event_id,
                 "link_id": link_id,
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
+                "reminder_channel": reminder_channel,
+                "consent_text": consent_text,
             }),
             Self::SchedulingCalendarSynced { event_id }
             | Self::SchedulingCalendarConflict { event_id }
@@ -2269,11 +2311,12 @@ impl AuditEvent {
                 event_id,
                 reminder_id,
                 channel,
+                outcome,
             } => json!({
                 "event_id": event_id,
                 "reminder_id": reminder_id,
                 "channel": channel,
-                "outcome": "sent",
+                "outcome": outcome,
             }),
             Self::SchedulingConfirmationSent {
                 event_id,
@@ -2844,6 +2887,10 @@ mod tests {
             let events = [
                 AuditEvent::CandidateCreated,
                 AuditEvent::JobCreated,
+                AuditEvent::AssessmentTemplateCreated,
+                AuditEvent::AssessmentTemplateUpdated { fields: vec!["title"] },
+                AuditEvent::AssessmentTemplateArchived,
+                AuditEvent::JobIdealDiscProfileChanged,
                 AuditEvent::McpKeyCreated { api_key_id: ApiKeyId::new() },
                 AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: Some(UserId::new()) },
                 AuditEvent::McpKeyRevoked { api_key_id: ApiKeyId::new(), revoked_by: None },
@@ -2902,7 +2949,7 @@ mod tests {
                     || Pack::parse(text).is_some()
                     || text.parse::<Timestamp>().is_ok()
                     || text.parse::<Date>().is_ok()
-                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", crate::career_site::generate::PURPOSE].contains(&text)
+                    || ["full_name", "email", "phone", "country_code", "locale", "sign_in", "privacy_notice", "changed", "email", "no_address", "channel_unavailable", "phone_call", "erasure", "letter", "staff", "staff_check", "in_person", "refine", "fake", "fake-model", "success", "title", crate::career_site::generate::PURPOSE].contains(&text)
             };
             for event in events {
                 let details = event.details();

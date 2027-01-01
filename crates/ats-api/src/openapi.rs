@@ -29,14 +29,14 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, booking_page,
-    business_units, calendar_connection, candidate_exports, candidates, career_site, code_channel,
-    compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports,
-    inbound_email, invitations, job_workflow, jobs, license, llm_credentials, match_settings,
-    mcp_keys, messaging_accounts, offer_page, offers, organization, outreach, password_reset,
-    phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
-    scheduling, scheduling_links, scorecards, screening_page, screening_questions,
+    ai_audit_logs, analytics, api_keys, application_submissions, assessments, audit_logs, auth,
+    booking_page, business_units, calendar_connection, candidate_exports, candidates, career_site,
+    code_channel, compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals,
+    imports, inbound_email, invitations, job_workflow, jobs, license, llm_credentials,
+    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, outreach,
+    password_reset, phone_enrollment, pipeline, portal, portal_applications, portal_codes,
+    privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery, referral_links,
+    resumes, roles, scheduling, scheduling_links, scorecards, screening_page, screening_questions,
     screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
     users, webhooks,
 };
@@ -77,6 +77,7 @@ use crate::routes::{
         (name = "portal", description = "The candidate privacy portal: sign-in by magic link, the candidate's overview, and consent with receipts."),
         (name = "privacy", description = "The compliance audit trail, the hash-chained AI audit log, and the privacy registers."),
         (name = "messaging", description = "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets."),
+        (name = "assessments", description = "Assessment templates and a job's ideal DISC profile."),
         (name = "screening", description = "Asynchronous screening: a job's screening questions."),
         (name = "llm-credentials", description = "The organization's own LLM provider configuration and key (bring your own key)."),
     ),
@@ -194,6 +195,20 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::get_scorecards))
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
+        .routes(routes!(
+            assessments::list_assessment_templates,
+            assessments::create_assessment_template
+        ))
+        .routes(routes!(
+            assessments::get_assessment_template,
+            assessments::update_assessment_template
+        ))
+        .routes(routes!(assessments::archive_assessment_template))
+        .routes(routes!(assessments::get_disc_instrument))
+        .routes(routes!(
+            assessments::put_ideal_disc_profile,
+            assessments::delete_ideal_disc_profile
+        ))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
@@ -468,6 +483,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
             .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
             .expect("career site blocks"),
     );
+    // Both settings are optional individually, but an empty patch is invalid.
+    let patch = &mut document.components.as_mut().expect("schemas").schemas;
+    let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Object(object))) =
+        patch.get_mut("UpdateOrganization")
+    else {
+        unreachable!("organization patch schema is an object");
+    };
+    object.min_properties = Some(1);
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::offer_contract::add_to(&mut document);
