@@ -33,24 +33,42 @@ function trackLinkPress(page: HTMLElement) {
   let pointer: number | undefined;
   let pending = false;
 
-  page.addEventListener(
+  window.addEventListener(
     "pointerdown",
     (event) => {
-      if (event.isPrimary && event.button === 0 && event.target instanceof Element && event.target.closest("a[href]")) {
-        pointer = event.pointerId;
-      }
+      if (!event.isPrimary) return;
+      // A new gesture also ends a touch that produced no click, such as a long press.
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (event.button === 0 && link && page.contains(link)) pointer = event.pointerId;
+      else finish();
     },
     options,
   );
 
-  function finish(event: PointerEvent | FocusEvent) {
-    if (pointer === undefined || (event instanceof PointerEvent && event.pointerId !== pointer)) return;
+  function finish() {
+    if (pointer === undefined) return;
     pointer = undefined;
-    // The browser dispatches click after pointerup. Let its default action run before removing the link.
+    // Let the native click's default action run before removing the link.
     if (pending) requestAnimationFrame(() => takeOverServerPage());
   }
-  window.addEventListener("pointerup", finish, options);
-  window.addEventListener("pointercancel", finish, options);
+  // Touch browsers can send the compatibility click after the next frame. Wait for the click
+  // itself. A mouse release outside the link may never produce one.
+  window.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerId === pointer && event.pointerType !== "touch") finish();
+    },
+    options,
+  );
+  window.addEventListener("click", finish, options);
+  window.addEventListener("contextmenu", finish, options);
+  window.addEventListener(
+    "pointercancel",
+    (event) => {
+      if (event.pointerId === pointer) finish();
+    },
+    options,
+  );
   window.addEventListener("blur", finish, { signal: listeners.signal });
 
   return {
