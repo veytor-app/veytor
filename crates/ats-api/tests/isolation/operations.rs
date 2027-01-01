@@ -2548,6 +2548,13 @@ fn plans(
         ("get", "/v1/offers/current") => {
             vec![Plan::own("GET", "/v1/offers/current", None)]
         }
+        ("get", "/v1/export-files/screening-audio/{token}") => {
+            vec![Plan::own(
+                "GET",
+                format!("/v1/export-files/screening-audio/{}", target.id),
+                None,
+            )]
+        }
         ("get", "/v1/screening/current") => {
             vec![Plan::own("GET", "/v1/screening/current", None)]
         }
@@ -2941,6 +2948,30 @@ fn privacy_request_plans(
                     format!("/v1/business-units/{unit}/candidates/{foreign_id}/export"),
                     None,
                 ));
+            }
+            plans
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio",
+        )
+        | (
+            "get",
+            "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}",
+        ) => {
+            let suffix = if path.ends_with("{message_id}") {
+                format!("/{foreign_id}")
+            } else {
+                String::new()
+            };
+            let uri = |unit| {
+                format!(
+                    "/v1/business-units/{unit}/privacy-requests/{foreign_id}/screening-audio{suffix}"
+                )
+            };
+            let mut plans = vec![Plan::foreign("GET", uri(foreign_unit), None)];
+            if let Some(unit) = readable_unit(own, caller) {
+                plans.push(Plan::foreign("GET", uri(unit), None));
             }
             plans
         }
@@ -3762,6 +3793,7 @@ fn key_open(method: &str, path: &str) -> bool {
             // Its link token names the only session it reads: `screening_page.rs` covers a
             // second organization.
             | ("get", "/v1/screening/current")
+            | ("get", "/v1/export-files/screening-audio/{token}")
     )
 }
 
