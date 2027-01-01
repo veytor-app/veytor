@@ -479,3 +479,31 @@ fn no_api_key_grant_carries_jobs_approve() {
         );
     }
 }
+
+/// A review that rejects needs both (spam spec §8.6), and no role has one without the other. A
+/// role that breaks this needs a route test for "can dismiss but not reject".
+#[test]
+fn every_holder_of_spam_review_also_holds_applications_manage() {
+    let unit = BusinessUnitId::new();
+    let spam_review = MATRIX
+        .iter()
+        .find(|row| row.permission == Permission::BusinessUnit(UnitPermission::SpamReview))
+        .unwrap();
+    let manage = MATRIX
+        .iter()
+        .find(|row| row.permission == Permission::BusinessUnit(UnitPermission::ApplicationsManage))
+        .unwrap();
+    assert!(
+        spam_review
+            .organization_roles
+            .iter()
+            .all(|role| manage.organization_roles.contains(role))
+    );
+    for role in spam_review.business_unit_roles {
+        let permissions = Permissions::for_user(OrgRole::Member, &BTreeMap::from([(unit, *role)]));
+        assert!(
+            permissions.has_in(unit, UnitPermission::ApplicationsManage),
+            "{role:?}"
+        );
+    }
+}
