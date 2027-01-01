@@ -102,6 +102,16 @@ pub struct Intake {
     pub identity_checked_phone_revision: Option<i32>,
 }
 
+impl Intake {
+    /// Only the statement on this request can authorize a handover for this phone.
+    pub(super) fn checked_current_phone(self, current: Option<i32>) -> bool {
+        self.identity_confirmed_via == Some(IdentityConfirmedVia::StaffCheck)
+            && self.identity_checked_by.is_some()
+            && current.is_some()
+            && self.identity_checked_phone_revision == current
+    }
+}
+
 /// A stored request. The message and response may contain personal data.
 #[derive(Clone)]
 pub struct PrivacyRequest {
@@ -165,4 +175,37 @@ pub fn deadlines(
     let unit_country = CountryCode::parse(unit_country)
         .ok_or_else(|| DbError::Query("a business unit holds an unknown country code".into()))?;
     Ok(candidates::effective_profile(unit_country, candidate_country).response_days)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn only_the_checked_revision_can_authorize_a_handover(
+            checked in any::<i32>(), other in any::<i32>()
+        ) {
+            let check = Intake {
+                identity_checked_by: Some(UserId::new()),
+                identity_confirmed_via: Some(IdentityConfirmedVia::StaffCheck),
+                identity_checked_phone_revision: Some(checked),
+                ..Intake::default()
+            };
+            prop_assert!(check.checked_current_phone(Some(checked)));
+            prop_assert_eq!(check.checked_current_phone(Some(other)), checked == other);
+            prop_assert!(!check.checked_current_phone(None));
+            let without_phone = Intake { identity_checked_phone_revision: None, ..check };
+            prop_assert!(!without_phone.checked_current_phone(None));
+            prop_assert!(!without_phone.checked_current_phone(Some(checked)));
+            let without_checker = Intake { identity_checked_by: None, ..check };
+            prop_assert!(!without_checker.checked_current_phone(Some(checked)));
+            let by_email = Intake {
+                identity_confirmed_via: Some(IdentityConfirmedVia::EmailLink),
+                ..check
+            };
+            prop_assert!(!by_email.checked_current_phone(Some(checked)));
+        }
+    }
 }

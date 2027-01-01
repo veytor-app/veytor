@@ -37,7 +37,7 @@ use crate::routes::{
     organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery,
     referral_links, resumes, roles, scheduling, scheduling_links, scorecards, screening_page,
-    screening_questions, screening_sessions, screening_webhooks, sso, staff_intake,
+    screening_questions, screening_sessions, screening_webhooks, spam_clusters, sso, staff_intake,
     submission_erasure, talent_pool, users, webhooks,
 };
 
@@ -251,6 +251,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
+        .routes(routes!(spam_clusters::list_spam_clusters))
+        .routes(routes!(spam_clusters::get_spam_cluster))
+        .routes(routes!(spam_clusters::review_spam_cluster))
+        .routes(routes!(spam_clusters::get_job_spam_summary))
         .routes(routes!(referral_links::create_referral_link))
         .routes(routes!(referral_links::list_referral_links))
         .routes(routes!(
