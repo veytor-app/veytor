@@ -35,18 +35,36 @@ function vint(view: DataView, offset: number, keepMarker = false) {
   return { width, value, unknown };
 }
 
+function readElement(view: DataView, start: number, end: number) {
+  const id = vint(view, start, true);
+  requireValid(id.width <= 4);
+  const size = vint(view, start + id.width);
+  const data = start + id.width + size.width;
+  const next = size.unknown ? end : data + size.value;
+  requireValid(data <= next && next <= end);
+  return { id: id.value, start, data, end: next, unknown: size.unknown };
+}
+
 function* elements(view: DataView, offset: number, end: number) {
   let start = offset;
   while (start < end) {
-    const id = vint(view, start, true);
-    requireValid(id.width <= 4);
-    const size = vint(view, start + id.width);
-    const data = start + id.width + size.width;
-    requireValid(!size.unknown || id.value === segmentId);
-    const next = size.unknown ? end : data + size.value;
-    requireValid(data <= next && next <= end);
-    yield { id: id.value, start, data, end: next };
-    start = next;
+    const item = readElement(view, start, end);
+    if (item.unknown && item.id === clusterId) {
+      // Chromium streams unknown-size clusters. Only inspect element boundaries,
+      // since a packet can contain the same bytes as a Cluster ID.
+      let cursor = item.data;
+      while (cursor < end) {
+        const child = readElement(view, cursor, end);
+        if (child.id === clusterId || child.id === cuesId) break;
+        requireValid(!child.unknown);
+        cursor = child.end;
+      }
+      item.end = cursor;
+    } else {
+      requireValid(!item.unknown || item.id === segmentId);
+    }
+    yield item;
+    start = item.end;
   }
 }
 

@@ -49,3 +49,15 @@ it("keeps the original if reading fails", async () => {
   expect(result.indexed).toBe(false);
   expect(result.blob).toBe(blob);
 });
+
+it("indexes Chromium's unknown-size clusters without splitting packet bytes", async () => {
+  const live = "1f43b67501ffffffffffffff";
+  const packet = `${live}e78100a38b82000080f81f43b675fffe`;
+  const tail = live + second.slice(10);
+  const blob = new Blob([Buffer.from(header + info + tracks + packet + tail, "hex")]);
+  const result = await indexWebm(blob);
+  expect(result.indexed).toBe(true);
+  const output = Buffer.from(await result.blob.arrayBuffer());
+  expect(output.toString("hex").endsWith(packet + tail)).toBe(true);
+  expect(output.readDoubleBE(output.indexOf(Buffer.from("448988", "hex")) + 3)).toBe(1030);
+});
