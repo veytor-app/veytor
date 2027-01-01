@@ -650,6 +650,82 @@ async fn staff_release_a_waiting_erasure_only_with_a_current_statement() {
 }
 
 #[tokio::test]
+async fn each_staff_handover_requires_its_own_phone_check() {
+    for filed_by_phone in [true, false] {
+        let f = fixture().await;
+        f.candidate(f.org.unit, "Ana").await;
+        let (candidate, revision) = f.find("Ana").await;
+        let cookie = f.verify().await.portal_cookie();
+        let export = format!("/candidates/{candidate}/export");
+        let mut requests = Vec::new();
+        for phone_checked in [true, false] {
+            let mut statement = json!({"identity_checked": true});
+            if phone_checked {
+                statement["phone_checked"] = json!(true);
+                statement["phone_revision"] = json!(revision);
+            }
+            let request = if filed_by_phone {
+                let filed = f.file(&cookie, "export").await;
+                assert_eq!(filed.status, 201, "{}", filed.text);
+                let id = filed.json()["id"].as_str().unwrap().to_owned();
+                let released = f
+                    .staff(
+                        "POST",
+                        &format!("/privacy-requests/{id}/identity-check"),
+                        Some(statement),
+                    )
+                    .await;
+                assert_eq!(released.status, 200, "{}", released.text);
+                id
+            } else {
+                statement["kind"] = json!("export");
+                statement["received_via"] = json!("letter");
+                statement["received_on"] = json!(f.today());
+                let recorded = f
+                    .staff(
+                        "POST",
+                        &format!("/candidates/{candidate}/privacy-requests"),
+                        Some(statement),
+                    )
+                    .await;
+                assert_eq!(recorded.status, 201, "{}", recorded.text);
+                recorded.json()["id"].as_str().unwrap().to_owned()
+            };
+            let result = f
+                .staff(
+                    "POST",
+                    &export,
+                    Some(json!({"privacy_request_id": request})),
+                )
+                .await;
+            assert_eq!(result.status, 200, "{}", result.text);
+            requests.push(request);
+        }
+        let rows: Vec<Value> = testing::snapshot(&f.app.pool, "privacy_requests")
+            .await
+            .into_iter()
+            .map(|row| serde_json::from_str(&row).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        for (id, phone_checked) in requests.iter().zip([true, false]) {
+            let row = rows.iter().find(|row| row["id"] == id.as_str()).unwrap();
+            assert_eq!(row["status"], "completed");
+            assert_eq!(row["identity_confirmed_via"], "staff_check");
+            assert!(row["proof_key_digest"].is_null());
+            if !phone_checked {
+                assert!(row["identity_checked_phone_revision"].is_null());
+                assert!(row["proof_kind"].is_null());
+                assert!(row["proof_phone_revision"].is_null());
+            } else {
+                assert_eq!(row["identity_checked_phone_revision"], revision);
+                assert_eq!(row["proof_kind"], "identity_check");
+                assert_eq!(row["proof_phone_revision"], revision);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_waiting_export_is_handed_over_by_staff_after_the_check() {
     let f = fixture().await;
     f.candidate(f.org.unit, "Ana").await;
