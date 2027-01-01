@@ -314,22 +314,25 @@ WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2 AND r.id = $3
 /// Clear only completed exports. The proof on a review or dispute still governs its visibility.
 pub(crate) async fn clear_expired_export_proofs(
     tx: &mut TenantTx,
-    cutoff: Timestamp,
+    portal_cutoff: Timestamp,
+    handover_cutoff: Timestamp,
     limit: i64,
 ) -> Result<u64, DbError> {
     const CLEAR: &str = "WITH expired AS (
     SELECT id FROM privacy_requests
     WHERE /*tenant*/organization_id = $1 AND kind = 'export' AND status = 'completed'
-      AND proof_kind IS NOT NULL AND completed_at <= to_timestamp($2::float8 / 1000000)
-    ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+      AND ((proof_kind IN ('email', 'phone') AND completed_at <= to_timestamp($2::float8 / 1000000))
+        OR (proof_kind = 'identity_check' AND completed_at <= to_timestamp($3::float8 / 1000000)))
+    ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED
 )
 UPDATE privacy_requests r
-SET proof_kind = NULL, proof_key_digest = NULL
+SET proof_kind = NULL, proof_key_digest = NULL, proof_phone_revision = NULL
 FROM expired
 WHERE /*tenant*/r.organization_id = $1 AND r.id = expired.id";
     Ok(sqlx::query(&tenant_sql(CLEAR))
         .bind(tx.organization_id().as_uuid())
-        .bind(micros(cutoff))
+        .bind(micros(portal_cutoff))
+        .bind(micros(handover_cutoff))
         .bind(limit)
         .execute(tx.conn())
         .await?
@@ -343,7 +346,7 @@ pub(crate) async fn erase_text(
     candidate: CandidateId,
 ) -> Result<(), DbError> {
     const ERASE_TEXT: &str = "UPDATE privacy_requests
-SET message = NULL, response = NULL, proof_kind = NULL, proof_key_digest = NULL
+SET message = NULL, response = NULL, proof_kind = NULL, proof_key_digest = NULL, proof_phone_revision = NULL
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     sqlx::query(&tenant_sql(ERASE_TEXT))
         .bind(tx.organization_id().as_uuid())
@@ -531,23 +534,16 @@ pub async fn release(
         .transpose()
 }
 
-/// Completes an open export. Only the winning staff completion can bind its own checked phone.
+/// Completes an `open` export request at `now`.
 pub async fn complete_export(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     id: Uuid,
     now: Timestamp,
-    staff_phone_revision: Option<i32>,
 ) -> Result<Option<PrivacyRequest>, DbError> {
     const COMPLETE: &str = concat!(
         "UPDATE privacy_requests
-         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000),
-             proof_kind = CASE WHEN $5 IS NOT NULL AND identity_confirmed_via = 'staff_check'
-                 AND identity_checked_by IS NOT NULL AND identity_checked_phone_revision = $5
-                 THEN 'identity_check' ELSE proof_kind END,
-             proof_phone_revision = CASE WHEN $5 IS NOT NULL AND identity_confirmed_via = 'staff_check'
-                 AND identity_checked_by IS NOT NULL AND identity_checked_phone_revision = $5
-                 THEN identity_checked_phone_revision END
+         SET status = 'completed', completed_at = to_timestamp($4::float8 / 1000000)
          WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
            AND kind = 'export' AND status = 'open'
          RETURNING ",
@@ -558,11 +554,57 @@ pub async fn complete_export(
         .bind(unit.as_uuid())
         .bind(id)
         .bind(micros(now))
-        .bind(staff_phone_revision)
         .fetch_optional(tx.conn())
         .await?
         .map(read)
         .transpose()
+}
+
+/// Called only by the winning staff completion, under the candidate and request locks.
+/// Copy the checked revision from this row, never from enrollment or another request.
+pub(crate) async fn bind_handover(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: Uuid,
+) -> Result<(), DbError> {
+    const BIND: &str = "UPDATE privacy_requests
+        SET proof_kind = 'identity_check', proof_phone_revision = identity_checked_phone_revision,
+            proof_key_digest = NULL
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(BIND))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// The request and database times for a proof on this candidate's current phone.
+/// Hold the request through the caller's checks, including against the expiry sweep.
+pub(crate) async fn handover_times(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    id: Uuid,
+    revision: i32,
+) -> Result<Option<(Timestamp, Timestamp)>, DbError> {
+    const HANDOVER: &str = "SELECT (extract(epoch FROM completed_at) * 1000000)::bigint,
+                                  (extract(epoch FROM clock_timestamp()) * 1000000)::bigint
+        FROM privacy_requests
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+          AND id = $4 AND kind = 'export' AND status = 'completed'
+          AND proof_kind = 'identity_check' AND proof_phone_revision = $5
+        FOR SHARE";
+    let times: Option<(i64, i64)> = sqlx::query_as(&tenant_sql(HANDOVER))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(id)
+        .bind(revision)
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(times.map(|(completed, now)| (from_micros(completed), from_micros(now))))
 }
 
 /// Turns an `open` erasure request into `scheduled` for the end of a legal hold.

@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ use crate::auth::permissions::{OrgPermission, Permissions};
 use crate::auth::sessions::StaffPrincipal;
 use crate::db::DbError;
 use crate::fast_apply::ExportCompleteness;
-use crate::ids::CandidateId;
+use crate::ids::{BusinessUnitId, CandidateId};
 use crate::portal::PortalPrincipal;
 use crate::privacy::ExportAudience;
 use crate::privacy::ai_audit::Weights;
@@ -511,6 +511,46 @@ fn evaluation(
     Ok(evaluation)
 }
 
+/// The same boundary governs a download and the sweep that removes its proof.
+pub(super) fn handover_cutoff(now: Timestamp) -> Timestamp {
+    now.checked_sub(SignedDuration::from_hours(7 * 24))
+        .unwrap_or(Timestamp::MIN)
+}
+
+/// Check one staff audio handover (§7.14). The caller checks staff authority and the
+/// recording in this transaction, and repeats the checks after reading the object.
+/// Use the database clock in production. Tests can supply the instant to check.
+pub async fn handover_eligible(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate_id: CandidateId,
+    request_id: Uuid,
+    at: Option<Timestamp>,
+) -> Result<bool, DbError> {
+    let Some(candidate) = repo::candidates::get_for_share(tx, unit, candidate_id).await? else {
+        return Ok(false);
+    };
+    if candidate.is_anonymized()
+        || candidate.phone.is_none()
+        || repo::privacy_requests::erasure_scheduled(tx, unit, candidate_id).await?
+    {
+        return Ok(false);
+    }
+    let Some((completed, database_now)) = repo::privacy_requests::handover_times(
+        tx,
+        unit,
+        candidate_id,
+        request_id,
+        candidate.phone_revision,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let now = at.unwrap_or(database_now);
+    Ok(completed <= now && completed > handover_cutoff(now))
+}
+
 /// The last transaction, which already holds the candidate's row: completes the request once and
 /// returns the members that close the document.
 pub async fn finish(
@@ -538,15 +578,18 @@ pub async fn finish(
     } else {
         ExportCompleteness::Partial
     };
-    let checked_phone = match caller.audience {
-        ExportAudience::Staff(_) if candidate.phone.is_some() => Some(candidate.phone_revision),
-        _ => None,
+    let completed = if export.redelivery {
+        None
+    } else {
+        repo::privacy_requests::complete_export(tx, unit, id, now).await?
     };
-    let completed = !export.redelivery
-        && repo::privacy_requests::complete_export(tx, unit, id, now, checked_phone)
-            .await?
-            .is_some();
-    if completed {
+    if let Some(request) = completed {
+        let current = candidate.phone.as_ref().map(|_| candidate.phone_revision);
+        if matches!(caller.audience, ExportAudience::Staff(_))
+            && request.intake.checked_current_phone(current)
+        {
+            repo::privacy_requests::bind_handover(tx, unit, id).await?;
+        }
         repo::privacy_requests::set_completeness(tx, unit, id, completeness).await?;
         // The redelivery window belongs to the session that completed the request.
         let (origin, _) = repo::export_requests::binding(tx, unit, id).await?;

@@ -710,7 +710,7 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn eligible(&self, request: uuid::Uuid, at: jiff::Timestamp) -> bool {
+    async fn eligible(&self, request: uuid::Uuid, at: impl Into<Option<jiff::Timestamp>>) -> bool {
         let (candidate, _) = self.find("Ana").await;
         let mut tx = testing::tenant_tx(&self.app.pool, self.org.id).await;
         let eligible = ats_core::privacy::export::handover_eligible(
@@ -718,7 +718,7 @@ impl Fixture {
             self.org.unit,
             ats_core::ids::CandidateId::from_uuid(candidate.parse().unwrap()),
             request,
-            Some(at),
+            at.into(),
         )
         .await
         .unwrap();
@@ -906,7 +906,7 @@ async fn staff_handover_expires_at_seven_days_even_when_the_sweep_skips_a_lock()
 }
 
 #[tokio::test]
-async fn staff_handover_proof_requires_the_completed_requests_own_check() {
+async fn staff_handover_proof_requires_the_completed_exports_own_check() {
     let f = fixture().await;
     f.candidate(f.org.unit, "Ana").await;
     let request = f.checked_request(false, true).await;
@@ -949,11 +949,51 @@ async fn assert_invalid_proof(f: &Fixture, request: uuid::Uuid, change: &str) {
 }
 
 #[tokio::test]
+async fn staff_handover_refuses_a_scheduled_erasure_before_the_sweep() {
+    let f = fixture().await;
+    let created = create_candidate(
+        &f.app,
+        &f.org.owner_token,
+        f.org.unit,
+        json!({"full_name":"Ana", "phone":PHONE, "country_code":"US"}),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let request = f.checked_request(false, true).await;
+    let row = f.finish_export(request).await;
+    assert!(f.eligible(request, f.app.clock.now()).await);
+    let (candidate, _) = f.find("Ana").await;
+    let scheduled = f
+        .staff(
+            "POST",
+            &format!("/candidates/{candidate}/erasure"),
+            Some(json!({"confirm":true})),
+        )
+        .await;
+    assert_eq!(scheduled.status, 200, "{}", scheduled.text);
+    assert_eq!(scheduled.json()["status"], "scheduled");
+    assert_eq!(f.request_row(request).await, row);
+    assert!(!f.eligible(request, f.app.clock.now()).await);
+}
+
+#[tokio::test]
 async fn staff_handover_refuses_another_candidate_and_erasure() {
     let f = fixture().await;
     f.candidate(f.org.unit, "Ana").await;
     let request = f.checked_request(true, true).await;
     f.finish_export(request).await;
+    let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
+    testing::try_execute(
+        &mut tx,
+        "UPDATE privacy_requests SET completed_at = clock_timestamp()
+         WHERE organization_id = $1 AND id = $2",
+        f.org.id.as_uuid(),
+        request,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(f.eligible(request, None).await);
     let bea = create_candidate(
         &f.app,
         &f.org.owner_token,
@@ -966,15 +1006,9 @@ async fn staff_handover_refuses_another_candidate_and_erasure() {
         ats_core::ids::CandidateId::from_uuid(bea.json()["id"].as_str().unwrap().parse().unwrap());
     let mut tx = testing::tenant_tx(&f.app.pool, f.org.id).await;
     assert!(
-        !ats_core::privacy::export::handover_eligible(
-            &mut tx,
-            f.org.unit,
-            bea,
-            request,
-            Some(f.app.clock.now())
-        )
-        .await
-        .unwrap()
+        !ats_core::privacy::export::handover_eligible(&mut tx, f.org.unit, bea, request, None)
+            .await
+            .unwrap()
     );
     tx.commit().await.unwrap();
     let (candidate, _) = f.find("Ana").await;
@@ -988,7 +1022,7 @@ async fn staff_handover_refuses_another_candidate_and_erasure() {
     assert_eq!(erased.status, 200, "{}", erased.text);
     assert_eq!(erased.json()["status"], "completed");
     assert_no_proof(&f.request_row(request).await);
-    assert!(!f.eligible(request, f.app.clock.now()).await);
+    assert!(!f.eligible(request, None).await);
 }
 
 #[tokio::test]
