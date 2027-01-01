@@ -16,7 +16,7 @@ use ats_core::{
     webhooks::{DispatchInput, WebhookQueue},
 };
 use serde_json::json;
-use sqlx::{Connection, Executor, PgConnection, PgPool};
+use sqlx::{Connection, Executor, PgPool};
 use uuid::Uuid;
 
 async fn install(

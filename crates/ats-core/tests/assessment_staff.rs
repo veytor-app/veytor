@@ -41,13 +41,15 @@ struct Fixture {
 }
 
 impl Fixture {
+    const CREATED_AT: &'static str = "2026-01-01T00:00:00Z";
+
     async fn new() -> Self {
         let database = TestDatabase::create().await;
         let pool = db::connect(&database.settings()).await.unwrap();
         db::migrate(&pool).await.unwrap();
         let (org, unit) = testing::create_organization(&pool, "assessment-staff").await;
         let actor = UserId::new();
-        let at = "2026-01-01T00:00:00Z".parse().unwrap();
+        let at = Self::CREATED_AT.parse().unwrap();
         let candidate = testing::insert_candidate(
             &pool,
             org,
@@ -2220,7 +2222,8 @@ async fn void_hides_results_preserves_the_record_and_releases_the_template() {
     let mut reference = CandidateRef {
         business_unit_id: fixture.unit,
         candidate_id: fixture.candidate,
-        at: jiff::Timestamp::now(),
+        // The hold runs from the fixture's last activity, independent of the host date.
+        at: Fixture::CREATED_AT.parse().unwrap(),
     };
     let mut tx = fixture.transaction().await;
     let receipt = erasure
