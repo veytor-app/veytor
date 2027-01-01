@@ -1633,3 +1633,71 @@ async fn handover_routes_release_only_the_checked_exports_recordings() {
     assert_eq!(refused.status, 404);
     assert_eq!(w.audited("screening.audio_accessed").await, 1);
 }
+
+#[tokio::test]
+async fn portal_audio_is_bound_to_the_winning_export_and_its_original_deadline() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+    let mut w = world(0).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(LocalFsObjectStore::new(
+        root.path().to_owned(),
+        vec![1; 32].into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(ats_core::ai::SystemClock),
+    ));
+    w.app.configure_scheduling(|mut state| {
+        state.screening = Some(common::screening_config());
+        state.with_storage(ConfiguredStore::Local(store.clone()))
+    });
+    let message = w.audio_in(Some(store.as_ref())).await;
+    let mut stream = w.portal_download().await;
+    stream.next().await;
+    w.app.clock.advance(std::time::Duration::from_secs(120));
+    let (document, _) = stream.finish().await;
+    let audio = &document["screenings"][0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == message.to_string())
+        .unwrap()["audio"];
+    let link = &audio["link"];
+    let request = &w.requests().await[0];
+    let completed: jiff::Timestamp = request["completed_at"].as_str().unwrap().parse().unwrap();
+    let expiry: jiff::Timestamp = link["expires_at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(expiry, completed + jiff::SignedDuration::from_hours(1));
+    let path = link["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix(common::ORIGIN)
+        .unwrap();
+    assert!(path.starts_with("/v1/export-files/screening-audio/"));
+    assert!(!document.to_string().contains("/v1/files/"));
+    w.sql(
+        "UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'",
+    )
+    .await;
+    let response = w
+        .app
+        .router
+        .clone()
+        .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        ats_core::ai::ogg::opus_fixture(3, &[])
+    );
+    w.sql("UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '1 hour' WHERE status = 'completed'").await;
+    let expired = common::get(&w.app.router, path).await;
+    assert_eq!(expired.status, 404);
+    assert!(!expired.text.contains(path));
+    assert_eq!(w.audited("screening.audio_accessed").await, 1);
+}
