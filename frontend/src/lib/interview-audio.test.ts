@@ -123,7 +123,10 @@ it.each(["timer", "manual"])("discards only the oversized answer on %s stop", as
   audio.startAnswer();
   recorderAt(1).chunk(new Blob(["oversized"]));
   const clock = vi.spyOn(performance, "now").mockReturnValue(185_000);
-  if (stop === "timer") vi.advanceTimersByTime(180_000);
+  if (stop === "timer") {
+    vi.advanceTimersByTime(180_000);
+    await expect(audio.finishAttempt()).rejects.toThrow("Attempt cannot finish");
+  }
   await expect(audio.stopAnswer()).rejects.toThrow(RangeError);
   expect(recorderAt(1).state).toBe("inactive");
   expect(attempt.state).toBe("recording");

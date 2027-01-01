@@ -179,7 +179,7 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
     async finishAttempt() {
       checkOpen();
       if (finishing) throw new Error("Attempt is finishing");
-      if (!attempt || answer) throw new Error("Attempt cannot finish");
+      if (!attempt || answer || collectAnswer) throw new Error("Attempt cannot finish");
       finishing = true;
       try {
         return await attempt.stop();
