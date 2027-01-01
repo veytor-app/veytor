@@ -720,6 +720,7 @@ async fn outreach_import_preserves_the_person_and_notice_on_a_repeat() {
     let response = call(&app.router, "POST", &export, &opened.owner, None).await;
     assert_eq!(response.status, 200, "{}", response.text);
     let document = response.json();
+    assert_eq!(document["spam_clusters"], json!([]));
     let outreach = &document["outreach"];
     assert_eq!(outreach["sourcing_profile"]["skills"], json!(["Rust"]));
     assert_eq!(

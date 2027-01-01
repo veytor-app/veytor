@@ -2454,14 +2454,14 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 202;
+- the job workers', of 208;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 100 connections while idle: one notification listener for each job
-worker (up to 56 workers), and an advisory lock and a listener for each scheduler of a scheduled job
-(up to 22 schedulers). The other 102 serve the jobs that run: 18 of them are sized for the match
+The workers' pool keeps up to 104 connections while idle: one notification listener for each job
+worker (up to 58 workers), and an advisory lock and a listener for each scheduler of a scheduled job
+(up to 23 schedulers). The other 104 serve the jobs that run: 18 of them are sized for the match
 score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, 4 for the spam
-detector, and 64 for
+detector, 2 for outreach privacy notices, and 64 for
 webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
 task's connection until the endpoint answers, for at most 10 seconds, and uses a second one for its
 own short transactions. The workers have their own pool, so they never take a connection that the
@@ -2470,7 +2470,7 @@ API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 203 connections: 213 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 209 connections: 219 with the
 default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
