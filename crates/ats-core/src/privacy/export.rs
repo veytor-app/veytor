@@ -90,7 +90,7 @@ pub struct Export {
     /// The request was already completed: this download changes nothing on it.
     redelivery: bool,
     /// The confirmed audio that this staff stream actually listed in its first part.
-    staff_audio: Vec<Uuid>,
+    audio_ids: Vec<Uuid>,
     /// The last entry this document holds.
     high_water: i64,
     /// What the other sections left out.
@@ -99,6 +99,10 @@ pub struct Export {
 }
 
 impl Export {
+    pub fn request_id(&self) -> Uuid {
+        self.request_id
+    }
+
     pub fn reference(&self) -> &CandidateRef {
         &self.reference
     }
@@ -275,7 +279,7 @@ pub async fn begin(
         share_grant: context.share_grant,
     };
     let mut head = registry::assemble(tx, reference, audience, &current, recipient).await?;
-    let staff_audio = if matches!(audience, ExportAudience::Staff(_)) {
+    let audio_ids = {
         let original = if redelivery {
             Some(
                 repo::screening_audio::exported(tx, unit, reference.candidate_id, request_id)
@@ -284,9 +288,7 @@ pub async fn begin(
         } else {
             None
         };
-        crate::messaging::candidate_data::staff_audio(&mut head, original.as_deref())?
-    } else {
-        Vec::new()
+        crate::messaging::candidate_data::export_audio(&mut head, original.as_deref())?
     };
     if matches!(audience, ExportAudience::Candidate(_)) {
         crate::interviews::export_link::add_links(
@@ -325,7 +327,7 @@ pub async fn begin(
             reference: *reference,
             request_id,
             redelivery,
-            staff_audio,
+            audio_ids,
             high_water,
             omitted,
             withheld,
@@ -615,6 +617,40 @@ pub async fn handover_audio(
     repo::screening_audio::exported(tx, unit, candidate_id, request_id).await
 }
 
+/// Check the original portal binding, under the candidate lock, independently of staff handover.
+pub async fn portal_audio(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    request: Uuid,
+    keys: &crate::candidates::identity::DigestKeys,
+    redeem: bool,
+) -> Result<Option<Timestamp>, DbError> {
+    let Some(row) = repo::candidates::get_for_share(tx, unit, candidate).await? else {
+        return Ok(None);
+    };
+    if row.is_anonymized() || repo::privacy_requests::erasure_scheduled(tx, unit, candidate).await?
+    {
+        return Ok(None);
+    }
+    let current = CurrentKeys::of(
+        keys,
+        tx.organization_id(),
+        row.email.as_deref(),
+        row.phone.as_deref(),
+    );
+    repo::privacy_requests::portal_audio_deadline(
+        tx,
+        unit,
+        candidate,
+        request,
+        &current,
+        row.phone_revision,
+        redeem,
+    )
+    .await
+}
+
 /// The last transaction, which already holds the candidate's row: completes the request once and
 /// returns the members that close the document.
 pub async fn finish(
@@ -654,12 +690,34 @@ pub async fn finish(
         {
             repo::privacy_requests::bind_handover(tx, unit, id).await?;
         }
+        if let ExportAudience::Candidate(principal) = caller.audience {
+            let (kind, digest) = repo::portal::session_proof(
+                tx,
+                unit,
+                reference.candidate_id,
+                principal.session_id,
+                now,
+            )
+            .await?
+            .ok_or(ExportError::SessionEnded)?;
+            let revision = (kind.as_str() == "phone").then_some(candidate.phone_revision);
+            repo::privacy_requests::bind_export_proof(
+                tx,
+                unit,
+                reference.candidate_id,
+                id,
+                kind.as_str(),
+                &digest,
+                revision,
+            )
+            .await?;
+        }
         repo::screening_audio::record_export(
             tx,
             unit,
             reference.candidate_id,
             id,
-            &export.staff_audio,
+            &export.audio_ids,
         )
         .await?;
         repo::privacy_requests::set_completeness(tx, unit, id, completeness).await?;

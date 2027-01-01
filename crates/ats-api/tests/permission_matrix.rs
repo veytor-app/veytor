@@ -524,6 +524,12 @@ fn requirement(
             "/v1/business-units/{u}/interviews/00000000-0000-4000-8000-000000000000/cancel",
             Some(json!({ "reopen_link": false })),
         ),
+        ("get", "/v1/export-files/screening-audio/{token}") => (
+            Nothing,
+            "GET",
+            "/v1/export-files/screening-audio/invalid",
+            None,
+        ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
             Nothing,

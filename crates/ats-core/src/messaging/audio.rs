@@ -761,3 +761,33 @@ pub async fn handover(
         rows::recordings(tx, unit, row.candidate_id, &ids).await?,
     ))
 }
+
+pub async fn portal_recording(
+    tx: &mut TenantTx,
+    request: Uuid,
+    message: Uuid,
+    keys: &crate::candidates::identity::DigestKeys,
+) -> Result<Option<(BusinessUnitId, Playback)>, DbError> {
+    let Some((unit, candidate)) = repo::privacy_requests::audio_owner(tx, request).await? else {
+        return Ok(None);
+    };
+    if crate::privacy::export::portal_audio(tx, unit, candidate, request, keys, true)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let ids = rows::exported(tx, unit, candidate, request).await?;
+    if ids.binary_search(&message).is_err() {
+        return Ok(None);
+    }
+    let Some(recording) = rows::recordings(tx, unit, candidate, &[message])
+        .await?
+        .pop()
+    else {
+        return Ok(None);
+    };
+    Ok(playback(tx, unit, recording.session_id, message)
+        .await?
+        .map(|reference| (unit, reference)))
+}

@@ -674,3 +674,83 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
         .await?;
     Ok(())
 }
+
+/// Called only by the winning portal completion under the candidate lock.
+pub(crate) async fn bind_export_proof(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    request: Uuid,
+    kind: &str,
+    digest: &[u8],
+    revision: Option<i32>,
+) -> Result<(), DbError> {
+    const BIND: &str = "UPDATE privacy_requests SET proof_kind = $5, proof_key_digest = $6, proof_phone_revision = $7
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4
+          AND requested_by = 'candidate' AND kind = 'export' AND status = 'completed'";
+    let rows = sqlx::query(&tenant_sql(BIND))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(request)
+        .bind(kind)
+        .bind(digest)
+        .bind(revision)
+        .execute(tx.conn())
+        .await?;
+    if rows.rows_affected() != 1 {
+        return Err(DbError::Query("missing completed portal export".into()));
+    }
+    Ok(())
+}
+
+pub(crate) async fn portal_audio_deadline(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    request: Uuid,
+    current: &crate::privacy::registry::CurrentKeys,
+    revision: i32,
+    redeem: bool,
+) -> Result<Option<Timestamp>, DbError> {
+    const PROOF: &str = "SELECT (extract(epoch FROM completed_at) * 1000000)::bigint
+        FROM privacy_requests WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+          AND candidate_id = $3 AND id = $4 AND requested_by = 'candidate'
+          AND kind = 'export' AND status = 'completed'
+          AND (NOT $8 OR (completed_at <= clock_timestamp() AND completed_at > clock_timestamp() - interval '1 hour'))
+          AND ((proof_kind = 'email' AND proof_key_digest = $5)
+            OR (proof_kind = 'phone' AND proof_key_digest = $6 AND proof_phone_revision = $7
+                AND EXISTS (SELECT 1 FROM candidates c WHERE c.organization_id = $1
+                  AND c.business_unit_id = $2 AND c.id = $3 AND c.phone_enrolled_at + interval '12 months' > clock_timestamp())))";
+    let completed: Option<i64> = sqlx::query_scalar(&tenant_sql(PROOF))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(request)
+        .bind(current.email.as_ref().map(|key| key.as_slice()))
+        .bind(current.phone.as_ref().map(|key| key.as_slice()))
+        .bind(revision)
+        .bind(redeem)
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(completed.map(|time| from_micros(time) + jiff::SignedDuration::from_hours(1)))
+}
+
+pub(crate) async fn audio_owner(
+    tx: &mut TenantTx,
+    request: Uuid,
+) -> Result<Option<(BusinessUnitId, CandidateId)>, DbError> {
+    const OWNER: &str = "SELECT business_unit_id, candidate_id FROM privacy_requests
+        WHERE /*tenant*/organization_id = $1 AND id = $2 AND kind = 'export' AND requested_by = 'candidate'";
+    let row: Option<(Uuid, Uuid)> = sqlx::query_as(&tenant_sql(OWNER))
+        .bind(tx.organization_id().as_uuid())
+        .bind(request)
+        .fetch_optional(tx.conn())
+        .await?;
+    Ok(row.map(|(unit, candidate)| {
+        (
+            BusinessUnitId::from_uuid(unit),
+            CandidateId::from_uuid(candidate),
+        )
+    }))
+}

@@ -678,6 +678,7 @@ pub async fn download_handover_audio(
 enum Access<'a> {
     Playback(&'a BusinessUnitScope, Uuid),
     Handover(&'a BusinessUnitScope, Uuid),
+    Portal(Uuid, Uuid),
 }
 
 impl Access<'_> {
@@ -687,6 +688,18 @@ impl Access<'_> {
         message: Uuid,
     ) -> Result<(TenantTx, BusinessUnitId, audio::Playback), ApiError> {
         let (mut tx, unit, session) = match self {
+            Self::Portal(org, request) => {
+                let scope = ats_core::tenancy::TenantScope::new(
+                    ats_core::ids::OrganizationId::from_uuid(*org),
+                );
+                let mut tx =
+                    TenantTx::begin_guarded(&state.pool, &scope, state.lock_timeout).await?;
+                let (unit, reference) =
+                    audio::portal_recording(&mut tx, *request, message, &state.digest_keys)
+                        .await?
+                        .ok_or(ApiError::NotFound)?;
+                return Ok((tx, unit, reference));
+            }
             Self::Playback(scope, session) => {
                 let unit = scope.business_unit.id;
                 let (tx, _) =
@@ -748,6 +761,10 @@ async fn download_audio(
         return Err(ApiError::NotFound);
     }
     let (actor, request) = match access {
+        Access::Portal(_, id) => (
+            ats_core::privacy::audit::Actor::Candidate(reference.candidate()),
+            Some(id),
+        ),
         Access::Playback(scope, _) => (scope.ctx.actor(), None),
         Access::Handover(scope, id) => (scope.ctx.actor(), Some(id)),
     };
@@ -783,4 +800,35 @@ async fn download_audio(
         );
     }
     Ok(response)
+}
+
+/// Redeem the candidate's export link, rechecking its original proof at byte admission.
+#[utoipa::path(
+    get, path = "/v1/export-files/screening-audio/{token}", operation_id = "downloadExportScreeningAudio",
+    tag = "screening", security(()),
+    params(("token" = String, Path, description = "The audio link from a candidate export.")),
+    responses(
+        (status = 200, description = "Verified Ogg bytes.", body = String, content_type = "audio/ogg",
+            headers(("Cache-Control" = String), ("Referrer-Policy" = String))),
+        (status = 404, description = "Audio unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limited.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Download capacity is in use.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn download_export_audio(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    crate::auth::ClientIp(ip): crate::auth::ClientIp,
+    token: Result<Path<String>, axum::extract::rejection::PathRejection>,
+) -> Result<axum::response::Response, ApiError> {
+    ats_core::messaging::page::take_ip(&state.pool, ip, state.clock.now())
+        .await?
+        .map_err(|retry_after| ApiError::RateLimited { retry_after })?;
+    let Path(token) = token.map_err(|_| ApiError::NotFound)?;
+    let (org, request, message) = state
+        .screening
+        .as_ref()
+        .and_then(|config| config.page_key.verify_export_audio(&token))
+        .ok_or(ApiError::NotFound)?;
+    download_audio(&state, &request_id, Access::Portal(org, request), message).await
 }
