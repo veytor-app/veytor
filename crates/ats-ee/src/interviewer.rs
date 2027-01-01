@@ -88,11 +88,17 @@ impl Interviewer {
         }
     }
 
+    /// The final S3 worker retries delivery errors using the persisted notice input.
+    pub async fn deliver_opt_out(&self, input: room::OptOutNotice) -> Result<(), Error> {
+        let org = OrganizationId::from_uuid(input.organization_id);
+        input.deliver(&self.pool, |mail| self.send(org, mail)).await
+    }
+
     async fn send(&self, org: OrganizationId, mail: Mail) -> Result<(), Error> {
-        let key = self.key.as_ref().ok_or(Error::Unavailable)?;
         let link = if mail.opt_out {
             String::new()
         } else {
+            let key = self.key.as_ref().ok_or(Error::Unavailable)?;
             format!(
                 "{}/interview-room/open#token={}",
                 self.origin.trim_end_matches('/'),
@@ -113,8 +119,12 @@ impl Interviewer {
             (ats_core::country_packs::NoticeLocale::EnUs, true) => "Human interview requested",
             (ats_core::country_packs::NoticeLocale::PtBr, _) => "Veytor",
         };
-        let id = IdempotencyKey::new(&format!("interview.{}.{}", mail.interview, mail.version))
-            .map_err(|_| Error::Unavailable)?;
+        let key = if mail.opt_out {
+            format!("interview.{}.opt-out", mail.interview)
+        } else {
+            format!("interview.{}.{}", mail.interview, mail.version)
+        };
+        let id = IdempotencyKey::new(&key).map_err(|_| Error::Unavailable)?;
         let recipient = Mailbox::new(&mail.recipient).map_err(|_| Error::Unavailable)?;
         let email = OutboundEmail::new(vec![recipient], subject, body, id)
             .map_err(|_| Error::Unavailable)?;
@@ -193,8 +203,7 @@ impl AiInterviewer for Interviewer {
                     Ok(RoomResult::Granted)
                 }
                 RoomOperation::OptOut => {
-                    let mail = link.opt_out(&self.pool).await?;
-                    self.send(org, mail).await?;
+                    link.opt_out(&self.pool).await?;
                     Ok(RoomResult::OptedOut(OptOut {
                         status: OptedOut::OptedOut,
                     }))

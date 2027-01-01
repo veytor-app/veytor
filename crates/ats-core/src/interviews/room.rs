@@ -14,6 +14,7 @@ use crate::{
     repo::{self, tenant_sql},
     tenancy::{TenantScope, TenantTx},
 };
+pub use consent::{OPT_OUT_NOTICE_JOB, OptOutNotice};
 use jiff::Timestamp;
 pub use link::{KEY_VARIABLE, RoomKey, RoomLink, admit, authenticate};
 pub(crate) use revoke::contact_corrected;

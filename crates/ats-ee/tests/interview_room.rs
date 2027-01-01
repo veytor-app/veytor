@@ -121,24 +121,17 @@ async fn room_link_binds_the_organization_and_version() {
     let (id, _) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
     let token = key.token(app.organization, id, 1);
-    let auth = format!("Interview {token}");
-    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    let link = authenticate(&app.pool, &key, &token).await.unwrap();
     assert_eq!(link.interview_id(), id);
     let other = ats_core::ids::OrganizationId::from_uuid(Uuid::new_v4());
     for invalid in [
         String::new(),
         format!("Bearer {token}"),
-        format!("Interview {token}="),
-        format!("Interview {}", key.token(other, id, 1)),
-        format!("Interview {}", key.token(app.organization, id, 2)),
-        format!(
-            "Interview {}",
-            key.token(app.organization, InterviewId::new(), 1)
-        ),
-        format!(
-            "Interview {}",
-            RoomKey::new([8; 32]).token(app.organization, id, 1)
-        ),
+        format!("{token}="),
+        key.token(other, id, 1),
+        key.token(app.organization, id, 2),
+        key.token(app.organization, InterviewId::new(), 1),
+        RoomKey::new([8; 32]).token(app.organization, id, 1),
     ] {
         assert!(matches!(
             authenticate(&app.pool, &key, &invalid).await,
@@ -152,7 +145,7 @@ async fn room_rechecks_a_verified_link_under_locks() {
     let app = common::EnterpriseApp::new().await;
     let (id, application) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let link = authenticate(&app.pool, &key, &auth).await.unwrap();
     let room = link.lock(&app.pool, None).await.unwrap();
     assert_eq!(room.application_id(), application);
@@ -187,7 +180,7 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
     let app = common::EnterpriseApp::new().await;
     let (id, _) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let link = authenticate(&app.pool, &key, &auth).await.unwrap();
     let (org, unit) = (app.organization, app.unit);
     let attempt = Uuid::new_v4();
@@ -214,6 +207,8 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
         VALUES (gen_random_uuid(),'{org}','{unit}','{attempt}',1,'question','1','Question',0,1,clock_timestamp())")).await;
     tx.commit().await.unwrap();
 
+    let digest = testing::TenantDigest::interview_decisions();
+    let before = digest.read(&app.pool).await;
     for address in ["other@example.test", "candidate@example.test"] {
         let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
         let candidate = ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
@@ -239,6 +234,7 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
             Err(Error::InvalidToken)
         ));
     }
+    assert_eq!(digest.read(&app.pool).await, before);
     let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL,
             NOT EXISTS (SELECT 1 FROM interview_turns WHERE organization_id = '{org}' AND attempt_id = a.id),
             EXISTS (SELECT 1 FROM object_deletions WHERE organization_id = '{org}' AND object_key = '{recording}'))
@@ -248,7 +244,7 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
 }
 
 use ats_core::extensions::interviewer::{
-    AiInterviewer, ConsentInput, Invitation, RoomOperation, RoomResult, StaffOperation, StaffResult,
+    AiInterviewer, Invitation, RoomOperation, RoomResult, StaffOperation, StaffResult,
 };
 use ats_ee::interviewer::Interviewer;
 
@@ -268,9 +264,19 @@ fn service(app: &common::EnterpriseApp, key: Option<RoomKey>) -> Interviewer {
     )
 }
 
+fn install(app: &mut common::EnterpriseApp, key: RoomKey) {
+    let mut extensions = common::licensed_extensions(&common::license_key(
+        app.organization,
+        &common::ALL_MODULES,
+        "2099-01-01T00:00:00Z",
+    ));
+    extensions.interviewer = std::sync::Arc::new(service(app, Some(key)));
+    app.set_extensions(extensions);
+}
+
 #[tokio::test]
 async fn room_invite_consent_and_opt_out() {
-    let app = common::EnterpriseApp::new().await;
+    let mut app = common::EnterpriseApp::new().await;
     let (staff, fixture) = staff_application(&app).await;
     let candidate = fixture.candidate_id;
     let invite = || {
@@ -285,19 +291,32 @@ async fn room_invite_consent_and_opt_out() {
         )
     };
     let key = RoomKey::new([7; 32]);
-    let provider = service(&app, Some(key));
+    let digest = testing::TenantDigest::interview_decisions();
+    let before = digest.read(&app.pool).await;
     assert!(matches!(
         service(&app, None).staff(&staff, app.unit, invite()).await,
         Err(Error::Unavailable)
     ));
-    assert!(matches!(
-        provider.staff(&staff, app.unit, invite()).await.unwrap(),
-        StaffResult::Interview(_)
-    ));
-    assert!(matches!(
-        provider.staff(&staff, app.unit, invite()).await,
-        Err(Error::AlreadyOpen(_))
-    ));
+    install(&mut app, key.clone());
+    let url = format!(
+        "/v1/business-units/{}/applications/{}/recorded-interviews/ai",
+        app.unit, fixture.application_id
+    );
+    let send = || {
+        app.send(
+            "POST",
+            &url,
+            Some(&app.owner_session),
+            serde_json::json!({"stage_id":fixture.interview_stage_id}),
+        )
+    };
+    let created = send().await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    let id = InterviewId::from_uuid(serde_json::from_value(created.json["id"].clone()).unwrap());
+    assert_eq!(digest.read(&app.pool).await, before);
+    let duplicate = send().await;
+    common::assert_problem(&duplicate, 409, "interview-already-open");
+    assert_eq!(duplicate.json["interview_id"], created.json["id"]);
     let sent = app.email.sent();
     assert_eq!(sent.len(), 1);
     let body = sent[0].email.text_body();
@@ -310,36 +329,74 @@ async fn room_invite_consent_and_opt_out() {
         .next()
         .unwrap();
     let auth = format!("Interview {token}");
-    let ip = "192.0.2.1".parse().unwrap();
-    let RoomResult::Open(room) = provider.room(&auth, ip, RoomOperation::Open).await.unwrap()
-    else {
-        panic!()
+    let open = |value: String| {
+        let app = &app;
+        async move {
+            app.send_with_auth(
+                "GET",
+                "/v1/interview-room",
+                None,
+                Some(&value),
+                serde_json::Value::Null,
+            )
+            .await
+        }
     };
-    let notice = &room.notices.interview_recording;
-    let consent = |version| {
-        RoomOperation::Consent(ConsentInput {
-            notice_version: version,
-            notice_sha256: notice.sha256.clone(),
-        })
-    };
-    assert!(matches!(
-        provider.room(&auth, ip, consent(notice.version + 1)).await,
-        Err(Error::NoticeChanged)
-    ));
-    assert!(matches!(
-        provider.room(&auth, ip, consent(notice.version)).await,
-        Ok(RoomResult::Granted)
-    ));
-    let link = authenticate(&app.pool, &RoomKey::new([7; 32]), &auth)
-        .await
-        .unwrap();
+    let room = open(auth.clone()).await;
+    assert_eq!(room.status, 200);
+
+    for invalid in [
+        "bad".to_owned(),
+        key.token(app.organization, id, 2),
+        key.token(app.organization, InterviewId::new(), 1),
+        key.token(ats_core::ids::OrganizationId::new(), id, 1),
+    ] {
+        common::assert_problem(
+            &open(format!("Interview {invalid}")).await,
+            401,
+            "invalid-token",
+        );
+    }
+    let notice = &room.json["notices"]["interview_recording"];
+    let version = notice["version"].as_u64().unwrap();
+    for (version, expected) in [(version + 1, 409), (version, 200)] {
+        let response = app
+            .send_with_auth(
+                "POST",
+                "/v1/interview-room/consent",
+                None,
+                Some(&auth),
+                serde_json::json!({"notice_version": version, "notice_sha256": notice["sha256"]}),
+            )
+            .await;
+        assert_eq!(response.status, expected, "{}", response.text);
+    }
+    let link = authenticate(&app.pool, &key, token).await.unwrap();
     let locked = link.lock(&app.pool, None).await.unwrap();
     locked.require_consent().unwrap();
     locked.commit().await.unwrap();
-    assert!(matches!(
-        provider.room(&auth, ip, RoomOperation::OptOut).await,
-        Ok(RoomResult::OptedOut(_))
-    ));
+    assert_eq!(digest.read(&app.pool).await, before);
+    app.email
+        .fail_next(ats_core::email::EmailError::Unavailable);
+    let response = app
+        .send_with_auth(
+            "POST",
+            "/v1/interview-room/opt-out",
+            None,
+            Some(&auth),
+            serde_json::Value::Null,
+        )
+        .await;
+    assert_eq!(response.status, 200);
+    common::assert_problem(&open(auth.clone()).await, 401, "invalid-token");
+    assert_eq!(digest.read(&app.pool).await, before);
+    assert_eq!(app.email.sent().len(), 1);
+    let notice = queued_notice(&app, id).await;
+    let provider = service(&app, Some(key));
+    assert!(provider.deliver_opt_out(notice).await.is_err());
+    provider.deliver_opt_out(notice).await.unwrap();
+    provider.deliver_opt_out(notice).await.unwrap();
+    assert_eq!(app.email.sent().len(), 2);
     assert_eq!(
         app.email.sent()[1].email.to()[0].address(),
         "owner@example.com"
@@ -360,7 +417,7 @@ async fn room_limits_count_invalid_ips_and_verified_interviews_separately() {
     let app = common::EnterpriseApp::new().await;
     let (id, _) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let provider = service(&app, Some(key));
     let ip = "192.0.2.1".parse().unwrap();
     for _ in 0..120 {
@@ -499,6 +556,8 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
         common::ORIGIN.to_owned(),
         app.clock.clone(),
     );
+    let digest = testing::TenantDigest::interview_decisions();
+    let before = digest.read(&app.pool).await;
     let operation = StaffOperation::Invite(
         ApplicationId::from_uuid(fixture.application_id),
         Invitation {
@@ -513,7 +572,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
         panic!()
     };
     let id = InterviewId::from_uuid(meta.id);
-    let auth = |version| format!("Interview {}", key.token(app.organization, id, version));
+    let auth = |version| key.token(app.organization, id, version);
     let ip = "192.0.2.4".parse().unwrap();
     for version in [1, 2] {
         if version == 2 {
@@ -539,6 +598,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
             key.token(app.organization, id, version)
         )));
         assert!(message.text.contains("human interview"));
+        assert_eq!(digest.read(&app.pool).await, before);
         assert!(matches!(
             provider.room(&auth(version), ip, RoomOperation::Open).await,
             Ok(RoomResult::Open(_))
@@ -548,6 +608,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
         .staff(&staff, app.unit, StaffOperation::Cancel(id))
         .await
         .unwrap();
+    assert_eq!(digest.read(&app.pool).await, before);
     assert!(matches!(
         provider.room(&auth(2), ip, RoomOperation::Open).await,
         Err(Error::InvalidToken)
@@ -565,7 +626,7 @@ async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
     let app = common::EnterpriseApp::new().await;
     let (id, _) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let link = authenticate(&app.pool, &key, &auth).await.unwrap();
     let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
     testing::execute_plain(
@@ -578,6 +639,8 @@ async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
     )
     .await;
     tx.commit().await.unwrap();
+    let digest = testing::TenantDigest::interview_decisions();
+    let before = digest.read(&app.pool).await;
     let locked = link.lock(&app.pool, None).await.unwrap();
     assert!(matches!(locked.require_start(), Err(Error::StateConflict)));
     locked.commit().await.unwrap();
@@ -586,6 +649,7 @@ async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
             .await
             .unwrap()
     );
+    assert_eq!(digest.read(&app.pool).await, before);
     assert!(
         !ats_ee::interviewer::expire(&app.pool, app.organization, app.unit, id)
             .await
@@ -602,13 +666,14 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
     let app = common::EnterpriseApp::new().await;
     let (id, application) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let link = authenticate(&app.pool, &key, &auth).await.unwrap();
     let (org, unit) = (app.organization, app.unit);
     let active = Uuid::new_v4();
+    let timed_out = Uuid::new_v4();
     let mut tx = testing::tenant_tx(&app.pool, org).await;
     for (number, attempt, status, end) in [
-        (1, Uuid::new_v4(), "timed_out", "clock_timestamp()"),
+        (1, timed_out, "timed_out", "clock_timestamp()"),
         (2, active, "in_progress", "NULL"),
     ] {
         let key = format!(
@@ -630,6 +695,42 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
     let before = digest.read(&app.pool).await;
     let provider = service(&app, Some(key));
     let ip = "192.0.2.4".parse().unwrap();
+    let staff = ats_core::auth::sessions::resolve(
+        &app.pool,
+        &ats_core::auth::sessions::SessionToken::from_cookie_value(&app.owner_session).unwrap(),
+        common::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .1
+    .unwrap();
+    let StaffResult::Attempts(history) = provider
+        .staff(&staff, unit, StaffOperation::Attempts(id))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(history.items.len(), 2);
+    let summary = serde_json::to_value(&history.items[0]).unwrap();
+    assert_eq!(summary["id"], timed_out.to_string());
+    assert_eq!(summary["mode"], "official");
+    assert_eq!(summary["number"], 1);
+    assert_eq!(summary["status"], "timed_out");
+    assert!(
+        summary["started_at"].is_string()
+            && summary["deadline_at"].is_string()
+            && summary["ended_at"].is_string()
+    );
+    assert_eq!(summary.as_object().unwrap().len(), 7);
+    let foreign = testing::create_business_unit(&app.pool, org, "Other").await;
+    assert!(
+        provider
+            .staff(&staff, foreign, StaffOperation::Attempts(id))
+            .await
+            .is_err()
+    );
     let attempt_id = ats_core::ids::InterviewAttemptId::from_uuid(active);
     let locked = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
     assert_eq!(locked.application_id(), application);
@@ -652,6 +753,13 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
         link.lock(&app.pool, Some(attempt_id)).await,
         Err(Error::InvalidToken)
     ));
+    let notice = queued_notice(&app, id).await;
+    app.email
+        .fail_next(ats_core::email::EmailError::Unavailable);
+    assert!(provider.deliver_opt_out(notice).await.is_err());
+    provider.deliver_opt_out(notice).await.unwrap();
+    provider.deliver_opt_out(notice).await.unwrap();
+    assert_eq!(app.email.sent().len(), 1);
     let state = testing::system_scalar(
         &app.pool,
         &format!(
@@ -672,7 +780,7 @@ async fn room_refuses_an_unlicensed_organization_and_a_foreign_attempt() {
     let app = common::EnterpriseApp::new().await;
     let (id, _) = invitation(&app).await;
     let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let auth = key.token(app.organization, id, 1);
     let link = authenticate(&app.pool, &key, &auth).await.unwrap();
     assert!(matches!(
         link.lock(&app.pool, Some(ats_core::ids::InterviewAttemptId::new()))
@@ -693,4 +801,146 @@ async fn room_refuses_an_unlicensed_organization_and_a_foreign_attempt() {
             .await,
         Err(Error::Disabled)
     ));
+}
+
+async fn queued_notice(
+    app: &common::EnterpriseApp,
+    id: InterviewId,
+) -> ats_core::interviews::room::OptOutNotice {
+    let input = testing::system_scalar(&app.pool, "SELECT (input->'step_input')::text FROM underway.task WHERE task_queue_name = 'interviews.opt_out_notice'").await.unwrap();
+    let input: serde_json::Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(
+        input,
+        serde_json::json!({"organization_id":app.organization.as_uuid(),"business_unit_id":app.unit.as_uuid(),"interview_id":id.as_uuid()})
+    );
+    serde_json::from_value(input).unwrap()
+}
+
+#[tokio::test]
+async fn room_reinvites_after_withdrawal_before_purge() {
+    use ats_core::{
+        country_packs::Purpose,
+        interviews::privacy::{PurgeConsent, purge_consent},
+        privacy::consents::ConsentAction,
+    };
+    let mut app = common::EnterpriseApp::new().await;
+    let (_, fixture) = staff_application(&app).await;
+    install(&mut app, RoomKey::new([7; 32]));
+    let url = format!(
+        "/v1/business-units/{}/applications/{}/recorded-interviews/ai",
+        app.unit, fixture.application_id
+    );
+    let invite = || {
+        app.send(
+            "POST",
+            &url,
+            Some(&app.owner_session),
+            serde_json::json!({"stage_id":fixture.interview_stage_id}),
+        )
+    };
+    let consent = |action, at| {
+        testing::ai_feature::append_consent(
+            &app.pool,
+            app.organization,
+            app.unit,
+            fixture.candidate_id,
+            Purpose::InterviewRecording,
+            action,
+            1,
+            None,
+            at,
+        )
+    };
+    let old = invite().await;
+    assert_eq!(old.status, 201);
+    let at: jiff::Timestamp =
+        testing::system_scalar(&app.pool, "SELECT to_jsonb(clock_timestamp()) #>> '{}'")
+            .await
+            .unwrap()
+            .parse()
+            .unwrap();
+    consent(ConsentAction::Granted, at).await;
+    let withdrawn = consent(
+        ConsentAction::Withdrawn,
+        at.checked_add(jiff::SignedDuration::from_micros(1))
+            .unwrap(),
+    )
+    .await;
+    consent(
+        ConsentAction::Granted,
+        at.checked_add(jiff::SignedDuration::from_micros(2))
+            .unwrap(),
+    )
+    .await;
+    let fresh = invite().await;
+    assert_eq!(fresh.status, 201, "{}", fresh.text);
+    assert_ne!(fresh.json["id"], old.json["id"]);
+    purge_consent(
+        &app.pool,
+        PurgeConsent {
+            organization_id: app.organization.as_uuid(),
+            business_unit_id: app.unit.as_uuid(),
+            candidate_id: fixture.candidate_id.as_uuid(),
+            withdrawal_id: withdrawn.id.as_uuid(),
+        },
+        common::now(),
+    )
+    .await
+    .unwrap();
+    let duplicate = invite().await;
+    common::assert_problem(&duplicate, 409, "interview-already-open");
+    assert_eq!(duplicate.json["interview_id"], fresh.json["id"]);
+    let status = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT status FROM interviews WHERE organization_id = '{}' AND id = '{}'",
+            app.organization,
+            old.json["id"].as_str().unwrap()
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, "purged");
+}
+
+#[tokio::test]
+async fn room_scheduled_erasure_returns_a_plain_conflict() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (_, fixture) = staff_application(&app).await;
+    install(&mut app, RoomKey::new([7; 32]));
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET country_code = 'US' WHERE organization_id = '{}' AND id = '{}'",
+            app.organization, fixture.candidate_id
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let erased = app
+        .send(
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{}/erasure",
+                app.unit, fixture.candidate_id
+            ),
+            Some(&app.owner_session),
+            serde_json::json!({"confirm":true}),
+        )
+        .await;
+    assert_eq!(erased.json["status"], "scheduled", "{}", erased.text);
+    let result = app
+        .send(
+            "POST",
+            &format!(
+                "/v1/business-units/{}/applications/{}/recorded-interviews/ai",
+                app.unit, fixture.application_id
+            ),
+            Some(&app.owner_session),
+            serde_json::json!({"stage_id":fixture.interview_stage_id}),
+        )
+        .await;
+    common::assert_problem(&result, 409, "interview-state-conflict");
+    assert!(result.json.get("interview_id").is_none());
 }

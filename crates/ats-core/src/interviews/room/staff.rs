@@ -39,15 +39,8 @@ async fn template(
 }
 
 impl LockedRoom {
-    pub(super) async fn mail(&mut self, opt_out: bool) -> Result<Mail, Error> {
-        let recipient = if opt_out {
-            repo::users::get(&mut self.tx, UserId::from_uuid(self.state.created_by))
-                .await?
-                .ok_or(Error::Unavailable)?
-                .email
-        } else {
-            self.candidate.email.clone().ok_or(Error::NoEmail)?
-        };
+    async fn invitation_mail(&mut self) -> Result<Mail, Error> {
+        let recipient = self.candidate.email.clone().ok_or(Error::NoEmail)?;
         let job = self.job_id();
         let title = repo::jobs::get(&mut self.tx, self.link.unit, job)
             .await?
@@ -60,7 +53,7 @@ impl LockedRoom {
             .name;
         let locale = NoticeLocale::parse(&self.state.locale).ok_or(Error::Unavailable)?;
         Ok(Mail {
-            template: template(&mut self.tx, self.link.unit, locale, opt_out).await?,
+            template: template(&mut self.tx, self.link.unit, locale, false).await?,
             recipient,
             locale,
             organization,
@@ -68,7 +61,7 @@ impl LockedRoom {
             interview: self.link.interview,
             version: self.link.version,
             expires_at: self.expires_at(),
-            opt_out,
+            opt_out: false,
         })
     }
 }
@@ -141,11 +134,14 @@ pub async fn invite(
             u64::from(input.expires_in_days) * 86400,
         ))
         .map_err(|_| Error::Unavailable)?;
-    let existing: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
-        "SELECT id FROM interviews WHERE /*tenant*/organization_id = $1
-          AND business_unit_id = $2 AND application_id = $3 AND kind = 'ai_autonomous_voice'
-          AND status IN ('invited','in_progress') ORDER BY id LIMIT 1",
-    ))
+    let existing: Option<Uuid> = sqlx::query_scalar(&tenant_sql(concat!(
+        privacy::before_withdrawal!(
+            "SELECT i.id FROM interviews i WHERE /*tenant*/i.organization_id = $1
+             AND i.business_unit_id = $2 AND i.application_id = $3 AND i.kind = 'ai_autonomous_voice'
+             AND i.status IN ('invited','in_progress')"
+        ),
+        " ORDER BY i.id LIMIT 1 FOR UPDATE OF i"
+    )))
     .bind(org.as_uuid())
     .bind(unit.as_uuid())
     .bind(application.as_uuid())
@@ -254,7 +250,7 @@ pub async fn manage(
     };
     room.change(change, Actor::User(user)).await?;
     let mail = if resend {
-        Some(room.mail(false).await?)
+        Some(room.invitation_mail().await?)
     } else {
         None
     };
@@ -297,4 +293,92 @@ pub async fn history(
         .collect::<Result<_, sqlx::Error>>()?;
     tx.commit().await?;
     Ok(AttemptHistory { items })
+}
+
+impl OptOutNotice {
+    /// Resolve the inviter only at delivery. A missing or purged interview has no notice.
+    /// The lease fences retries after a crash. The provider key stays stable across retries.
+    pub async fn deliver<F, Fut>(self, pool: &PgPool, send: F) -> Result<(), Error>
+    where
+        F: FnOnce(Mail) -> Fut,
+        Fut: std::future::Future<Output = Result<(), Error>>,
+    {
+        let scope = TenantScope::new(OrganizationId::from_uuid(self.organization_id));
+        let unit = BusinessUnitId::from_uuid(self.business_unit_id);
+        let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+        let row = sqlx::query(&tenant_sql(
+            "SELECT created_by, job_id, locale, link_version,
+              (extract(epoch FROM expires_at) * 1000000)::bigint AS expiry,
+              opt_out_notice_lease_until > clock_timestamp() AS busy
+             FROM interviews WHERE /*tenant*/organization_id = $1
+               AND business_unit_id = $2 AND id = $3 AND status = 'opted_out'
+               AND kind = 'ai_autonomous_voice' AND opt_out_notice_sent_at IS NULL FOR UPDATE",
+        ))
+        .bind(self.organization_id)
+        .bind(self.business_unit_id)
+        .bind(self.interview_id)
+        .fetch_optional(tx.conn())
+        .await?;
+        let Some(row) = row else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        if row.try_get::<Option<bool>, _>("busy")? == Some(true) {
+            return Err(Error::Unavailable);
+        }
+        let recipient = repo::users::get(&mut tx, UserId::from_uuid(row.try_get("created_by")?))
+            .await?
+            .ok_or(Error::Unavailable)?
+            .email;
+        let title = repo::jobs::get(&mut tx, unit, JobId::from_uuid(row.try_get("job_id")?))
+            .await?
+            .ok_or(Error::Unavailable)?
+            .content
+            .title;
+        let organization = repo::organizations::current(&mut tx)
+            .await?
+            .ok_or(Error::Unavailable)?
+            .name;
+        let locale = NoticeLocale::parse(row.try_get("locale")?).ok_or(Error::Unavailable)?;
+        let mail = Mail {
+            template: template(&mut tx, unit, locale, true).await?,
+            recipient,
+            locale,
+            organization,
+            title,
+            interview: InterviewId::from_uuid(self.interview_id),
+            version: row.try_get("link_version")?,
+            expires_at: Timestamp::from_microsecond(row.try_get("expiry")?)
+                .map_err(|_| Error::Unavailable)?,
+            opt_out: true,
+        };
+        let lease: i64 = sqlx::query_scalar(&tenant_sql(
+            "UPDATE interviews SET opt_out_notice_lease_until = clock_timestamp() + interval '2 minutes'
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+             RETURNING (extract(epoch FROM opt_out_notice_lease_until) * 1000000)::bigint",
+        )).bind(self.organization_id).bind(self.business_unit_id).bind(self.interview_id)
+        .fetch_one(tx.conn()).await?;
+        tx.commit().await?;
+
+        let result = send(mail).await;
+        let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
+        let changed = sqlx::query(&tenant_sql(
+            "UPDATE interviews SET opt_out_notice_lease_until = NULL,
+              opt_out_notice_sent_at = CASE WHEN $5 THEN clock_timestamp() END
+             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+               AND (extract(epoch FROM opt_out_notice_lease_until) * 1000000)::bigint = $4",
+        ))
+        .bind(self.organization_id)
+        .bind(self.business_unit_id)
+        .bind(self.interview_id)
+        .bind(lease)
+        .bind(result.is_ok())
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        if changed.rows_affected() != 1 {
+            return Err(Error::Unavailable);
+        }
+        result
+    }
 }
