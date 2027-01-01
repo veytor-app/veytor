@@ -96,6 +96,43 @@ it("stops practice at three minutes and keeps the final chunk until collected", 
   expect(stopTrack).toHaveBeenCalledTimes(1);
 });
 
+it.each(["timer", "manual"])("discards an overrun at the first %s stop", async (stop) => {
+  const audio = await captureInterviewAudio();
+  audio.startAttempt();
+  audio.startAnswer();
+  recorderAt(1).chunk(new Blob(["oversized"]));
+  vi.spyOn(performance, "now").mockReturnValue(185_000);
+  if (stop === "timer") vi.advanceTimersByTime(180_000);
+  await expect(audio.stopAnswer()).rejects.toThrow(RangeError);
+  expect(recorders.every((recorder) => recorder.state === "inactive")).toBe(true);
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+});
+
+it("claims the answer once and freezes the end before the final event", async () => {
+  const audio = await captureInterviewAudio();
+  audio.startAnswer();
+  vi.advanceTimersByTime(1000);
+  const first = audio.stopAnswer();
+  vi.advanceTimersByTime(100);
+  const duplicate = audio.stopAnswer();
+  expect(() => audio.startAnswer()).toThrow("Answer already started");
+  await expect(duplicate).rejects.toThrow("No active answer");
+  expect(await first).toMatchObject({ startMs: 0, endMs: 1000 });
+  audio.cancel();
+});
+
+it("blocks a second finish and new answers until the final event", async () => {
+  const audio = await captureInterviewAudio();
+  audio.startAttempt();
+  const first = audio.finishAttempt();
+  const duplicate = audio.finishAttempt();
+  expect(() => audio.startAnswer()).toThrow("Attempt is finishing");
+  expect(recorders).toHaveLength(1);
+  await expect(duplicate).rejects.toThrow("Attempt is finishing");
+  expect(await (await first).text()).toBe("end");
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+});
+
 it.each([8, 64])("enforces the %i MiB limit including the final chunk", async (limit) => {
   const audio = await captureInterviewAudio();
   audio.startAttempt();

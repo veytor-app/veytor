@@ -38,8 +38,8 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
   let attempt: Recording | undefined;
   let answer: Recording | undefined;
   let origin: number | undefined;
-  let startMs = 0;
-  let answerStarted = 0;
+  let collectAnswer: (() => Promise<AnswerClip>) | undefined;
+  let finishing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failure: Error | undefined;
   let closed = false;
@@ -138,27 +138,46 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
     },
     startAnswer() {
       checkOpen();
+      if (finishing) throw new Error("Attempt is finishing");
       if (answer) throw new Error("Answer already started");
-      answerStarted = performance.now();
-      startMs = Math.round(answerStarted - (origin ?? answerStarted));
-      answer = record(8 * MiB);
+      const started = performance.now();
+      const base = origin ?? started;
+      const startMs = Math.round(started - base);
+      const recording = record(8 * MiB);
+      answer = recording;
+      const stop = async () => {
+        const stopped = performance.now();
+        if (stopped - started > answerLimitMs) {
+          const error = new RangeError("Answer exceeds three minutes");
+          fail(error);
+          throw error;
+        }
+        const clip = await recording.stop();
+        return { clip, startMs, endMs: Math.round(stopped - base) };
+      };
+      let result: Promise<AnswerClip> | undefined;
+      collectAnswer = () => result ?? stop();
       timer = setTimeout(() => {
-        void answer?.stop().catch(fail);
+        result = stop();
+        void result.catch(fail);
       }, answerLimitMs);
     },
     async stopAnswer() {
       checkOpen();
-      if (!answer) throw new Error("No active answer");
+      if (!collectAnswer) throw new Error("No active answer");
+      const collect = collectAnswer;
+      collectAnswer = undefined;
       clearTimeout(timer);
-      const endMs = Math.min(startMs + answerLimitMs, Math.round(performance.now() - (origin ?? answerStarted)));
-      const start = startMs;
-      const clip = await answer.stop();
+      const result = await collect();
+      checkOpen();
       answer = undefined;
-      return { clip, startMs: start, endMs };
+      return result;
     },
     async finishAttempt() {
       checkOpen();
+      if (finishing) throw new Error("Attempt is finishing");
       if (!attempt || answer) throw new Error("Attempt cannot finish");
+      finishing = true;
       try {
         return await attempt.stop();
       } finally {
