@@ -736,3 +736,27 @@ pub async fn playback(
         .filter(|row| row.media_upload_state.as_deref() == Some("confirmed"))
         .map(|row| Playback { candidate, row }))
 }
+
+#[derive(sqlx::FromRow)]
+pub struct Recording {
+    pub message_id: Uuid,
+    pub session_id: Uuid,
+    pub seconds: i64,
+    pub bytes: i32,
+    pub sha256: String,
+}
+
+pub async fn handover(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    request: Uuid,
+) -> Result<Option<Vec<Recording>>, DbError> {
+    let Some(row) = repo::privacy_requests::find(tx, unit, request, None).await? else {
+        return Ok(None);
+    };
+    let ids =
+        crate::privacy::export::handover_audio(tx, unit, row.candidate_id, request, None).await?;
+    Ok(Some(
+        rows::recordings(tx, unit, row.candidate_id, &ids).await?,
+    ))
+}

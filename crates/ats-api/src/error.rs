@@ -1274,7 +1274,16 @@ fn render(
 
 /// Middleware that turns every error response into complete Problem Details.
 pub async fn problem_details(request: Request, next: Next) -> Response {
-    let mut instance = request.uri().path().to_owned();
+    let path = request.uri().path();
+    let mut instance = if path.starts_with("/v1/export-files/screening-audio/")
+        || (path.starts_with("/v1/business-units/")
+            && (path.contains("/privacy-requests/") && path.contains("/screening-audio/")
+                || path.contains("/screening-sessions/") && path.ends_with("/audio")))
+    {
+        "/v1/screening-audio".to_owned()
+    } else {
+        path.to_owned()
+    };
     let trace_id = request
         .extensions()
         .get::<RequestId>()
