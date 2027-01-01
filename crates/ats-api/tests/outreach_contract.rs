@@ -946,7 +946,7 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         testing,
     };
     use std::sync::Arc;
-    let app = AuthApp::new().await;
+    let app = Box::pin(AuthApp::new()).await;
     let opened = open_job(&app, "notice-edits").await;
     let root = format!("/v1/business-units/{}", opened.unit);
     let uri = format!("{root}/crm/import-profile");
@@ -1032,7 +1032,7 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         domain: Some("example.org".into()),
         phone: None,
     };
-    worker.deliver(input).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
     assert!(sender.sent().is_empty());
     let due = ats_core::outreach::notice_deadline(common::start_time());
     let window = due
@@ -1043,11 +1043,11 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
             .checked_sub(jiff::SignedDuration::from_secs(1))
             .unwrap(),
     );
-    worker.deliver(input).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
     assert!(sender.sent().is_empty());
     worker_clock.set(window);
-    worker.deliver(input).await.unwrap();
-    worker.deliver(input).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
     assert_eq!(sender.sent().len(), 1);
     let profile = format!("{path}/sourcing-profile");
     let read = || async {
@@ -1115,8 +1115,8 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
     .await
     .unwrap();
     assert!(stage_sender.sent().is_empty());
-    worker.deliver(input).await.unwrap();
-    worker.deliver(input).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
+    Box::pin(worker.deliver(input)).await.unwrap();
     let replacement = read().await;
     assert_ne!(
         replacement["privacy_notice_address_hash"],
@@ -1156,11 +1156,10 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         .parse()
         .unwrap();
 
-    worker
-        .deliver(Input {
+    Box::pin(worker.deliver(Input {
             organization_id: other.organization.as_uuid(),
             candidate_id: other_id,
-        })
+        }))
         .await
         .unwrap();
     let other_profile = format!(
