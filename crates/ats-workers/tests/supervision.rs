@@ -490,6 +490,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
         fixture.clock.clone(),
     )));
     settings.stage_entry = Some(StageEntrySettings {
+        assessments: None,
         sender: Some(sender.clone()),
         clock: fixture.clock.clone(),
         public_origin: None,

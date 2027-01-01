@@ -20,6 +20,7 @@ use underway::{Job, To};
 
 #[derive(Clone)]
 pub struct StageEntrySettings {
+    pub assessments: Option<Arc<dyn ats_core::queue::AssessmentQueue>>,
     pub sender: Option<Arc<dyn EmailSender>>,
     pub clock: Arc<dyn Clock>,
     pub public_origin: Option<String>,
@@ -106,6 +107,7 @@ impl StageEntryJob {
                     let settings = settings.clone();
                     async move {
                         let delivery = Delivery {
+                            assessments: settings.assessments.as_deref(),
                             sender: settings.sender.as_deref(),
                             clock: settings.clock.as_ref(),
                             public_origin: settings.public_origin.as_deref(),
@@ -183,6 +185,7 @@ pub(crate) async fn add_recovery(
 
 /// The protected-layout producer: records the single-use permit for the trusted domain
 /// operation, then enqueues through the fixed queue operation. It never touches `underway`.
+#[derive(Debug)]
 pub struct ProtectedStageEntryDispatch {
     producer: StageEntryProducer,
 }
@@ -266,6 +269,7 @@ impl QueueHandler for ProtectedStageEntryHandler {
             let input: StageEntryInput = serde_json::from_value(input.clone()).map_err(|_| ())?;
             let settings = &self.settings;
             let delivery = Delivery {
+                assessments: settings.assessments.as_deref(),
                 sender: settings.sender.as_deref(),
                 clock: settings.clock.as_ref(),
                 public_origin: settings.public_origin.as_deref(),
@@ -305,13 +309,23 @@ pub fn spawn_protected(
         settings.clone(),
     ));
     let runtime = Arc::new(runtime);
+    let worker_pool = pool.clone();
     tokio::spawn(serve(
         move || {
             let runtime = runtime.clone();
             let handler = handler.clone();
+            let pool = worker_pool.clone();
             async move {
-                if let Err(error) = drain_protected(runtime.as_ref(), handler.as_ref()).await {
-                    tracing::error!(%error, "protected stage-entry worker failed");
+                let Ok(organizations) = ats_core::assessments::jobs::organizations(&pool).await
+                else {
+                    tracing::error!("protected stage-entry organization lookup failed");
+                    return;
+                };
+                for org in organizations {
+                    let backend = runtime.for_organization(org.as_uuid());
+                    if let Err(error) = drain_protected(&backend, handler.as_ref()).await {
+                        tracing::error!(%error, "protected stage-entry worker failed");
+                    }
                 }
             }
         },

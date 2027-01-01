@@ -51,6 +51,7 @@ async fn stage_entry_job(pool: &PgPool) -> StageEntryJob {
     StageEntryJob::build(
         pool.clone(),
         StageEntrySettings {
+            assessments: None,
             sender: None,
             clock: Arc::new(ManualClock::new("2026-01-01T00:00:00Z".parse().unwrap())),
             public_origin: None,

@@ -1402,6 +1402,7 @@ impl Race {
         let queue = StageEntryJob::build(
             world.app.pool.clone(),
             StageEntrySettings {
+                assessments: None,
                 sender: None,
                 clock: world.app.clock.clone(),
                 public_origin: None,

@@ -150,6 +150,7 @@ impl World {
     ) -> Result<(), ats_core::pipeline::automations::DeliveryError> {
         let clock = ats_core::ai::ManualClock::new(later());
         let delivery = ats_core::pipeline::automations::Delivery {
+            assessments: None,
             sender: Some(sender),
             clock: &clock,
             public_origin: Some("https://ats.example.test"),
@@ -581,6 +582,7 @@ async fn stage_entry_queue_commits_with_the_move() {
         transition_id: transition.as_uuid(),
     };
     let delivery = ats_core::pipeline::automations::Delivery {
+        assessments: None,
         sender: Some(&sender),
         clock: &clock,
         public_origin: Some("https://ats.example.test"),
@@ -1469,6 +1471,7 @@ async fn a_delivery_too_late_to_send_leaves_the_run_for_recovery() {
         }
     };
     let delivery = ats_core::pipeline::automations::Delivery {
+        assessments: None,
         sender: Some(&sender),
         clock: &clock,
         public_origin: Some("https://ats.example.test"),
@@ -1541,6 +1544,7 @@ async fn erasure_audit_survives_a_delivery_audit_lock_timeout() {
         }
     };
     let delivery = ats_core::pipeline::automations::Delivery {
+        assessments: None,
         sender: Some(&sender),
         clock: &clock,
         public_origin: Some("https://ats.example.test"),
@@ -1984,6 +1988,7 @@ async fn erasure_with_the_candidate_lock_beats_a_waiting_delivery() {
             ats_core::pipeline::automations::run_transition(
                 &pool,
                 &ats_core::pipeline::automations::Delivery {
+                    assessments: None,
                     sender: Some(sender.as_ref()),
                     clock: &clock,
                     public_origin: Some("https://ats.example.test"),

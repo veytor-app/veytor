@@ -58,7 +58,7 @@ use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::scheduling::InvitationProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
-use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
+use ats_workers::stage_entry::{ProtectedStageEntryDispatch, StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
@@ -886,6 +886,7 @@ impl AppState {
 
     fn stage_entry_settings(&self) -> StageEntrySettings {
         StageEntrySettings {
+            assessments: None,
             sender: self.email.clone(),
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone(),
@@ -1537,6 +1538,7 @@ pub struct PreparedApi {
     protected: Option<(
         ats_core::queue::ProtectedQueueRuntime,
         Arc<ats_core::queue::ProtectedAssessmentQueue>,
+        Arc<ProtectedStageEntryDispatch>,
     )>,
     assessment_mail: Option<ats_workers::assessments::Mail>,
     state: AppState,
@@ -1596,7 +1598,14 @@ impl PreparedApi {
                 settings.generation,
                 *settings.key.expose(),
             ));
-            Some((runtime, producer))
+            let dispatch = Arc::new(ProtectedStageEntryDispatch::new(
+                ats_core::queue::StageEntryProducer::new(
+                    settings.installation,
+                    settings.generation,
+                    *settings.key.expose(),
+                ),
+            ));
+            Some((runtime, producer, dispatch))
         } else {
             let installed: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='queue_runtime')"
@@ -1672,7 +1681,12 @@ impl PreparedApi {
             .with_upload_limits(config.admission.upload)
             .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
-        if let Some((_, producer)) = &protected {
+        if let Some((runtime, producer, dispatch)) = &protected {
+            runtime
+                .register(ats_core::queue::OrdinaryQueue::StageEntry)
+                .await
+                .map_err(WorkerError::ProtectedStartup)?;
+            state.stage_entry = Arc::new(OnceCell::new_with(Some(dispatch.clone())));
             state.assessment_jobs = Arc::new(OnceCell::new_with(Some(producer.clone())));
         }
         state.analytics_statement_timeout = config.database.analytics_statement_timeout;
@@ -1811,20 +1825,33 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
-        let workers = if let Some((runtime, producer)) = self.protected.take() {
+        let workers = if let Some((runtime, producer, dispatch)) = self.protected.take() {
             runtime
                 .register_assessments()
                 .await
                 .map_err(WorkerError::ProtectedStartup)?;
+            let mut stage_settings = self.state.stage_entry_settings();
+            if self.state.assessment_link_key.is_some() {
+                stage_settings.assessments = Some(producer.clone());
+            }
             let handler = ats_workers::assessments::ProtectedHandler::new(
                 self.state.pool.clone(),
                 producer,
                 self.assessment_mail.take(),
                 self.state.lock_timeout,
             );
-            ServingWorkers::Protected(tokio::spawn(ats_workers::assessments::run_protected(
-                runtime, handler,
-            )))
+            let stage_entry = ats_workers::stage_entry::spawn_protected(
+                runtime.clone(),
+                self.state.pool.clone(),
+                dispatch,
+                stage_settings,
+            );
+            ServingWorkers::Protected {
+                stage_entry,
+                assessments: tokio::spawn(ats_workers::assessments::run_protected(
+                    runtime, handler,
+                )),
+            }
         } else {
             ServingWorkers::Ordinary(Box::new(self.start_ordinary().await?))
         };
@@ -1940,16 +1967,23 @@ impl PreparedApi {
 
 enum ServingWorkers {
     Ordinary(Box<Workers>),
-    Protected(tokio::task::JoinHandle<()>),
+    Protected {
+        stage_entry: tokio::task::JoinHandle<()>,
+        assessments: tokio::task::JoinHandle<()>,
+    },
 }
 
 impl ServingWorkers {
     async fn shutdown(self) -> Result<(), WorkerError> {
         match self {
             Self::Ordinary(workers) => workers.shutdown().await,
-            Self::Protected(task) => {
-                task.abort();
-                let _ = task.await;
+            Self::Protected {
+                stage_entry,
+                assessments,
+            } => {
+                stage_entry.abort();
+                assessments.abort();
+                let _ = tokio::join!(stage_entry, assessments);
                 Ok(())
             }
         }

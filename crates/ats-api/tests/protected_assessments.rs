@@ -576,3 +576,64 @@ async fn protected_early_wake_preserves_the_original_cutoff_and_a_submit_wins_on
     assert_eq!((score, count), (10, 1));
     tx.commit().await.unwrap();
 }
+
+#[tokio::test]
+async fn protected_stage_work_finishes_with_candidate_links_disabled() {
+    use ats_core::email::{EmailBackend, EmailSettings, Mailbox};
+    let mut j = Journey::new().await;
+    j.config.assessment_link_key = None;
+    j.config.email = Some(EmailSettings {
+        from: Mailbox::new("sender@example.test").unwrap(),
+        backend: EmailBackend::Smtp(testing::mailpit::Mailpit::from_env().smtp_settings()),
+    });
+    let prepared = PreparedApi::prepare(&j.config).await.unwrap();
+    let router = prepared.router();
+    let mut tx = j.transaction().await;
+    let (application, job, from, target): (Uuid, Uuid, Uuid, Uuid) = sqlx::query_as(
+        "SELECT a.id,a.job_id,a.current_stage_id,s.id FROM applications a JOIN pipeline_stages s
+         ON s.organization_id=a.organization_id AND s.business_unit_id=a.business_unit_id AND s.job_id=a.job_id
+         WHERE a.organization_id=$1 AND a.business_unit_id=$2 AND s.default_key='interview'
+         AND a.id::text=$3"
+    ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(j.paths[0].split('/').nth(2).unwrap())
+        .fetch_one(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    j.staff(&router,"PATCH",&format!("/jobs/{job}/stages/{target}"),Some(&json!({
+        "entry_automations":[{"type":"send_candidate_email","subject":"Interview","body":"Welcome to the interview."}]
+    })),200).await;
+    j.staff(
+        &router,
+        "POST",
+        &format!("/applications/{application}/move-stage"),
+        Some(&json!({
+            "from_stage_id":from,"to_stage_id":target,"expected_revision":0
+        })),
+        200,
+    )
+    .await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(prepared.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+    let completed = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let mut tx = j.transaction().await;
+            let run: Option<Uuid> = sqlx::query_scalar(
+                "SELECT transition_id FROM stage_automation_runs WHERE organization_id=$1
+                 AND business_unit_id=$2 AND application_id=$3 AND status='sent' AND completed_at IS NOT NULL"
+            ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(application).fetch_optional(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+            if let Some(transition) = run {
+                let done: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM underway.task WHERE canonical_organization_id=$1
+                    AND task_queue_name='pipeline.stage_entry' AND canonical_input->>'transition_id'=$2 AND state='succeeded')"
+                ).bind(j.p.org).bind(transition.to_string()).fetch_one(&j.p.owner).await.unwrap();
+                if done { break; }
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await;
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    completed.expect("stage entry must complete and acknowledge the scoped lease");
+}
