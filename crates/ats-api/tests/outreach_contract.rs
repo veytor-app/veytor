@@ -1158,11 +1158,11 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         .unwrap();
 
     Box::pin(worker.deliver(Input {
-            organization_id: other.organization.as_uuid(),
-            candidate_id: other_id,
-        }))
-        .await
-        .unwrap();
+        organization_id: other.organization.as_uuid(),
+        candidate_id: other_id,
+    }))
+    .await
+    .unwrap();
     let other_profile = format!(
         "/v1/business-units/{}/candidates/{other_id}/sourcing-profile",
         other.unit
