@@ -9,9 +9,9 @@ import { createI18n } from "@/lib/i18n";
 import { Feedback } from "./template-fields";
 
 it.each([
-  ["  Olá 🧩 Are you pregnant?", 9],
-  ["  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ", 10],
-  ["\u0085Olá 🧩 Are you pregnant\u0085", 8],
+  ["  Hi! 🧩 Are you pregnant?", 9],
+  ["  \uFEFFHi! 🧩 Are you pregnant?\uFEFF  ", 10],
+  ["\u0085Hi! 🧩 Are you pregnant\u0085", 8],
 ])("marks only the server's UTF-16 range in %s", (value, start) => {
   const issues = [
     {

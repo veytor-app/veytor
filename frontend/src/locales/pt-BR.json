@@ -5246,7 +5246,7 @@
     "kinds": {
       "questionnaire": "Questionário",
       "technical": "Teste técnico",
-      "disc": "DISC"
+      "disc": "Perfil DISC"
     },
     "types": {
       "single_choice": "Escolha única",

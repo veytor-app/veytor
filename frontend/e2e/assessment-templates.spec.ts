@@ -90,7 +90,7 @@ test("recruiters manage templates and the job's ideal DISC profile", async ({
     await control("template-new").click();
     await control("template-title").fill("Availability");
     await control("question-0-knockout").check();
-    const blocked = "  \uFEFFOlá 🧩 Are you pregnant?\uFEFF  ";
+    const blocked = "  \uFEFFHi! 🧩 Are you pregnant?\uFEFF  ";
     await control("question-0-prompt").fill(blocked);
     await control("question-0-option-0").fill("  🧩 Are you pregnant?");
     await control("question-0-option-1").fill("No");
