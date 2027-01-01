@@ -537,27 +537,37 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
 
     world.erase().await;
     assert_eq!(
-        world.scalar::<i64>("SELECT count(*) FROM screening_answer_scores"),
+        world
+            .scalar::<i64>("SELECT count(*) FROM screening_answer_scores")
+            .await,
         0
     );
     assert_eq!(
-        world.scalar::<i64>("SELECT count(*) FROM messaging_sessions"),
+        world
+            .scalar::<i64>("SELECT count(*) FROM messaging_sessions")
+            .await,
         1
     );
     assert_eq!(
-        world.scalar::<i64>(
-            "SELECT count(*) FROM messaging_messages WHERE content_kind = 'audio'
+        world
+            .scalar::<i64>(
+                "SELECT count(*) FROM messaging_messages WHERE content_kind = 'audio'
         AND media_object_key IS NULL AND media_sha256 IS NULL AND media_seconds IS NULL
         AND media_bytes IS NULL AND transcript IS NULL"
-        ),
+            )
+            .await,
         1
     );
     assert_eq!(
-        world.scalar::<i64>("SELECT count(*) FROM ai_audit_payloads"),
+        world
+            .scalar::<i64>("SELECT count(*) FROM ai_audit_payloads")
+            .await,
         0
     );
     assert_eq!(
-        world.scalar::<i64>("SELECT count(*) FROM ai_scoring_audit_logs"),
+        world
+            .scalar::<i64>("SELECT count(*) FROM ai_scoring_audit_logs")
+            .await,
         1
     );
     let mut tx = testing::tenant_tx(pool, world.org).await;
