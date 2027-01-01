@@ -154,11 +154,11 @@ pub async fn invite(
     if let Some(existing) = existing {
         return Err(Error::AlreadyOpen(InterviewId::from_uuid(existing)));
     }
-    sqlx::query(&tenant_sql(
+    sqlx::query(
         "INSERT INTO interviews (organization_id,business_unit_id,id,job_id,application_id,candidate_id,
           stage_id,kind,status,locale,created_by,question_count,created_at,expires_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,'ai_autonomous_voice','invited',$8,$9,$10,$11::text::timestamptz,$12::text::timestamptz
-        )")).bind(org.as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid()).bind(app.job_id)
+        )").bind(org.as_uuid()).bind(unit.as_uuid()).bind(id.as_uuid()).bind(app.job_id)
         .bind(application.as_uuid()).bind(candidate_id.as_uuid()).bind(input.stage_id)
         .bind(locale.as_str()).bind(user.as_uuid()).bind(i16::from(input.question_count))
         .bind(now.to_string()).bind(expires_at.to_string()).execute(tx.conn()).await?;
