@@ -626,16 +626,7 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
              VALUES (gen_random_uuid(),'{org}','{unit}','{attempt}',1,'answer','1','Answer',0,1,clock_timestamp())")).await;
     }
     tx.commit().await.unwrap();
-    let digest = ats_core::testing::TenantDigest::for_tables(
-        [
-            "applications",
-            "stage_transitions",
-            "scorecard_submissions",
-            "application_fit_evaluations",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
-    );
+    let digest = testing::TenantDigest::interview_decisions();
     let before = digest.read(&app.pool).await;
     let provider = service(&app, Some(key));
     let ip = "192.0.2.4".parse().unwrap();

@@ -234,7 +234,7 @@ async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
 async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once() {
     use ats_core::interviews::recording::{self, Recording};
     let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
-    let watched = interview_scorecard_fixture::decision_digest();
+    let watched = testing::TenantDigest::interview_decisions();
     let before = watched.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
@@ -323,7 +323,7 @@ async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once()
 async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
     use ats_core::interviews::privacy::{PurgeConsent, purge_consent};
     let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
-    let watched = interview_scorecard_fixture::decision_digest();
+    let watched = testing::TenantDigest::interview_decisions();
     let before = watched.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     let old = transcripts::create(&mut tx, access, &upload, &|| now)
@@ -540,7 +540,7 @@ async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
         }))
     ));
     tx.rollback().await.unwrap();
-    let unchanged = interview_scorecard_fixture::decision_digest();
+    let unchanged = testing::TenantDigest::interview_decisions();
     let before = unchanged.read(&pool).await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     assert_eq!(testing::count_rows(&mut tx, "interviews").await, 0);
