@@ -1489,7 +1489,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an interview.
-         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         * @description Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
          *     false. With `reopen_link` the candidate may book again with the same link.
          */
         post: operations["cancelInterview"];
@@ -2622,6 +2622,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Play a screening answer. Each read checks the current recipient and staff access. */
+        get: operations["getScreeningAudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
         parameters: {
             query?: never;
@@ -3548,7 +3565,7 @@ export interface paths {
         };
         /**
          * The organization.
-         * @description The caller's organization. Every signed-in user holds `organization.read`.
+         * @description The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.
          */
         get: operations["getOrganization"];
         put?: never;
@@ -3557,8 +3574,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename the organization.
-         * @description Needs `organization.manage`. The slug cannot change.
+         * Update the organization settings.
+         * @description Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.
          */
         patch: operations["updateOrganization"];
         trace?: never;
@@ -5721,6 +5738,8 @@ export interface components {
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
             screenings: components["schemas"]["ExportScreening"][];
+            /** @description The candidate's own entries in suspected spam clusters. */
+            spam_clusters: components["schemas"]["ExportSpamEntry"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
             status: string;
             talent_pool: components["schemas"]["ExportTalentPool"];
@@ -6059,6 +6078,13 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
+        /**
+         * @description Why an application is in a cluster. The order is the order stored.
+         * @enum {string}
+         */
+        ClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
+        /** @enum {string} */
+        ClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
         /** @description The four lanes of the day. */
         CodeChannelLanes: {
             confirm: components["schemas"]["LaneUsage"];
@@ -7038,22 +7064,7 @@ export interface components {
             purpose: string;
             source: string;
         };
-        ExportEvaluation: {
-            /** Format: uuid */
-            consent_id: string;
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
-            outcome?: unknown;
-            prompt_version: string;
-            provider: string;
-            purpose: string;
-            weights: components["schemas"]["WeightsBody"];
-        };
+        ExportEvaluation: components["schemas"]["VisibleExportEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         ExportFile: {
             /** Format: date-time */
             expires_at: string;
@@ -7306,6 +7317,15 @@ export interface components {
             template: unknown;
             /** Format: int32 */
             turn: number;
+        };
+        /** @description One of the candidate's applications in a suspected spam cluster. */
+        ExportSpamEntry: {
+            /** Format: date-time */
+            added_at: string;
+            job_title: string;
+            outcome: null | components["schemas"]["MemberOutcome"];
+            reasons: components["schemas"]["ClusterReason"][];
+            status: components["schemas"]["ClusterStatus"];
         };
         ExportStageTransition: {
             /** @description Null on the initial transition, which has no source stage. */
@@ -8515,6 +8535,11 @@ export interface components {
             /** @description By name. */
             members: components["schemas"]["MemberBody"][];
         };
+        /**
+         * @description What the review decided about a member.
+         * @enum {string}
+         */
+        MemberOutcome: "rejected" | "kept";
         /** @description One business unit role in one unit. */
         MembershipBody: {
             /** Format: uuid */
@@ -8583,10 +8608,15 @@ export interface components {
         };
         /**
          * @description A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
-         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
-         *     account without any, and always for `sms`.
+         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the
+         *     `interview_*` templates carry the interview messages of scheduling. `{}` for an account
+         *     without any, and always for `sms`.
          */
         MessagingTemplates: {
+            interview_cancelled?: components["schemas"]["MessagingTemplateSet"];
+            interview_confirmation?: components["schemas"]["MessagingTemplateSet"];
+            interview_invitation?: components["schemas"]["MessagingTemplateSet"];
+            interview_reminder?: components["schemas"]["MessagingTemplateSet"];
             opening?: components["schemas"]["MessagingTemplateSet"];
             resume?: components["schemas"]["MessagingTemplateSet"];
         };
@@ -8970,6 +9000,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.
+             */
+            outreach_daily_cap?: number;
             /** @description Fixed at creation. */
             slug: string;
         };
@@ -9298,16 +9333,7 @@ export interface components {
             id: string;
         };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
-        PortalAiEvaluation: {
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            provider: string;
-            purpose: components["schemas"]["PurposeBody"];
-        };
+        PortalAiEvaluation: components["schemas"]["VisiblePortalAiEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         PortalAiEvaluationList: {
             /** @description Newest first. */
             items: components["schemas"]["PortalAiEvaluation"][];
@@ -9935,6 +9961,16 @@ export interface components {
             text?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A transcription from a previous contact. Only staff confirmation restores the details. */
+        RecipientUnverifiedEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @enum {boolean} */
+            recipient_unverified: true;
         };
         /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
         RecordPrivacyNotice: {
@@ -11592,10 +11628,15 @@ export interface components {
             templates?: null | components["schemas"]["MessagingTemplates"];
             webhook_secret?: string | null;
         };
-        /** @description The fields of the organization that may change. The slug never changes. */
+        /** @description Supply one or both settings. Omitted fields keep their current values. The slug never changes. */
         UpdateOrganization: {
-            /** @description 1 to 120 characters after trimming. */
-            name: string;
+            /** @description 1 to 120 characters after trimming, without a null character. */
+            name?: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.
+             */
+            outreach_daily_cap?: number;
         };
         UpdatePipelineStage: {
             /**
@@ -11669,6 +11710,32 @@ export interface components {
         UserStatusName: "active" | "deactivated";
         VerifyOfferProof: {
             code: string;
+        };
+        VisibleExportEvaluation: {
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
+            outcome?: unknown;
+            prompt_version: string;
+            provider: string;
+            purpose: string;
+            weights: components["schemas"]["WeightsBody"];
+        };
+        VisiblePortalAiEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            provider: string;
+            purpose: components["schemas"]["PurposeBody"];
         };
         /** @description Submitted content can be constructed only after the blind rule permits its reader. */
         VisibleSubmission: {
@@ -24466,6 +24533,77 @@ export interface operations {
             };
         };
     };
+    getScreeningAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The verified Ogg audio. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Audio unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Download capacity is in use. Retry the download. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     lookupTalentByKey: {
         parameters: {
             query?: never;
@@ -27837,7 +27975,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The organization after the change. */
+            /** @description The organization after the change, including the sender cap. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27864,7 +28002,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27875,6 +28013,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

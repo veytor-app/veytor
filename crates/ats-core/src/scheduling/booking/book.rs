@@ -11,10 +11,14 @@ use sqlx::{PgConnection, PgPool};
 
 use super::access::SchedulingContext;
 use super::allocation::{self, Contender};
+use super::link::SchedulingLinkKey;
+use super::messaging::{self, Messaging, Unusable};
 use super::{ReminderChannel, SchedulingLinkStatus, reminders};
 use crate::ai::BoxFuture;
+use crate::country_packs::NoticeLocale;
 use crate::db::DbError;
 use crate::ids::{CalendarConnectionId, ScheduledEventId, UserId};
+use crate::messaging::ChannelKind;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::queue::{CalendarSyncInput, CalendarSyncQueue, SchedulingReminderQueue};
 use crate::repo;
@@ -50,6 +54,8 @@ pub struct BookingRequest {
     /// The IANA name the candidate chose on the page.
     pub candidate_time_zone: String,
     pub reminder_channel: ReminderChannel,
+    /// The page's `reminder_offer` of a messaging channel.
+    pub reminder_offer: Option<String>,
     /// The interviewers free at `starts_at` when step 1 asked.
     pub snapshot: Vec<EligibleInterviewer>,
     pub trace_id: Option<TraceId>,
@@ -119,6 +125,10 @@ pub struct Booking<'a> {
     pub queue: &'a dyn CalendarSyncQueue,
     pub reminders: &'a dyn SchedulingReminderQueue,
     pub seam: &'a dyn BookingSeam,
+    /// `None` where no messaging is configured: then no messaging channel is offered.
+    pub messaging: Option<&'a Messaging>,
+    /// Verifies a `reminder_offer` and binds the reminders to the number.
+    pub link_key: &'a SchedulingLinkKey,
     /// The wait for each lock, after which [`DbError::LockTimeout`].
     pub lock_timeout: Duration,
 }
@@ -219,12 +229,9 @@ impl Booking<'_> {
         }
         let start = request.starts_at;
         check_start(start, now, &link)?;
-        match (request.reminder_channel, &candidate.email) {
-            (ReminderChannel::Email, Some(_)) | (ReminderChannel::None, None) => {}
-            (ReminderChannel::Email, None) => return Err(BookingError::ReminderDestinationChanged),
-            // Messaging channels are offered from slice S4.
-            _ => return Err(BookingError::ReminderChannelRefused),
-        }
+        let number = self
+            .check_reminder_choice(tx, context, request, &link, &candidate)
+            .await?;
 
         let eligible =
             still_eligible(tx, context, &members, &request.snapshot, &connections).await?;
@@ -290,6 +297,9 @@ impl Booking<'_> {
                 interviewer_time_zone: contender.time_zone.name(),
                 candidate_time_zone,
                 reminder_channel: request.reminder_channel,
+                reminder_destination: number
+                    .as_deref()
+                    .map(|number| self.link_key.reminder_destination(event_id, number)),
                 booked_at: now,
             },
         )
@@ -312,6 +322,11 @@ impl Booking<'_> {
                     link_id,
                     interviewer_user_id: chosen.interviewer,
                     pool_id: link.pool_id,
+                    reminder_channel: request.reminder_channel.as_str(),
+                    consent_text: number.as_ref().map(|_| match candidate.locale {
+                        NoticeLocale::EnUs => "scheduling/reminder_channel_consent.en-US.txt",
+                        NoticeLocale::PtBr => "scheduling/reminder_channel_consent.pt-BR.txt",
+                    }),
                 },
                 trace_id: request.trace_id.clone(),
                 occurred_at: now,
@@ -339,6 +354,58 @@ impl Booking<'_> {
             event_id,
             interviewer: chosen.interviewer,
         })
+    }
+
+    /// The reminder channel against what the candidate can be offered now (spec §7.8), under
+    /// the candidate lock. The number of a messaging choice; `None` for email and for none.
+    async fn check_reminder_choice(
+        &self,
+        tx: &mut TenantTx,
+        context: &SchedulingContext,
+        request: &BookingRequest,
+        link: &LockedLink,
+        candidate: &repo::candidates::Candidate,
+    ) -> Result<Option<String>, BookingError> {
+        let kind = match (request.reminder_channel, &candidate.email) {
+            (ReminderChannel::Email, Some(_)) | (ReminderChannel::None, None) => return Ok(None),
+            (ReminderChannel::Email, None) => {
+                return Err(BookingError::ReminderDestinationChanged);
+            }
+            (ReminderChannel::None, Some(_)) => return Err(BookingError::ReminderChannelRefused),
+            (ReminderChannel::Whatsapp, _) => ChannelKind::Whatsapp,
+            (ReminderChannel::Sms, _) => ChannelKind::Sms,
+        };
+        let messaging = self.messaging.ok_or(BookingError::ReminderChannelRefused)?;
+        let country = repo::jobs::get(tx, context.unit(), link.job_id)
+            .await?
+            .ok_or(BookingError::InvalidToken)?
+            .content
+            .location
+            .country;
+        let phone = candidate.phone.as_deref();
+        let route = messaging::route(tx, messaging, country, phone, kind, None).await?;
+        let refused = match route {
+            Err(Unusable::Unavailable) => return Err(BookingError::ReminderChannelRefused),
+            route => route.is_err(),
+        };
+        let number = messaging::number(phone, country)
+            .filter(|number| {
+                request.reminder_offer.as_deref().is_some_and(|offer| {
+                    self.link_key.accepts_reminder_offer(
+                        offer,
+                        context.link(),
+                        context.link_version(),
+                        request.reminder_channel.as_str(),
+                        number,
+                    )
+                })
+            })
+            .ok_or(BookingError::ReminderDestinationChanged)?;
+        // A stop on the number the candidate was shown.
+        if refused {
+            return Err(BookingError::ReminderChannelRefused);
+        }
+        Ok(Some(number))
     }
 
     fn skips_interviewer_lock(&self) -> bool {

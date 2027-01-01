@@ -297,6 +297,7 @@ impl World {
             link_key: link_key(),
             clock: self.clock.clone(),
             lock_timeout: Duration::from_secs(60),
+            messaging: None,
         };
         let input = SchedulingMessageInput {
             organization_id: self.org.as_uuid(),

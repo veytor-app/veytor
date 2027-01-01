@@ -37,6 +37,8 @@ export type OpenDrilldown = DrilldownTarget & {
   opener: HTMLElement;
 };
 
+/** The funnels of spec §7.9: each bar lists who reached it, moved on, or did not. */
+const FUNNELS = ["funnel", "offer_funnel"];
 const FUNNEL_MEASURES = ["reached", "moved_on", "did_not_move_on"] as const;
 
 /** The applications behind a bar or cell (spec §7.9, §9 S4 AC 4). */
@@ -57,6 +59,8 @@ export function DrilldownDialog({
   const { t, i18n } = useTranslation();
   const [measure, setMeasure] = useState(open.measure);
   const { dashboard, widget, bar } = open;
+  // The offer funnel counts offers, and an application can have more than one.
+  const offers = widget === "offer_funnel";
   const options = drilldownQuery(user, { dashboard, widget, bar, measure }, open.period, search);
   const query = useInfiniteQuery(options);
   // A refused list closes; until then it shows none of the rows it had read.
@@ -139,9 +143,9 @@ export function DrilldownDialog({
             <X size={16} strokeWidth={1.75} aria-hidden="true" />
           </Button>
         </div>
-        {widget === "funnel" && !lastBar ? (
+        {FUNNELS.includes(widget) && !lastBar ? (
           <fieldset className="flex flex-wrap gap-1">
-            <legend className="sr-only">{t("analytics.measureGroup")}</legend>
+            <legend className="sr-only">{t(offers ? "analytics.offerMeasureGroup" : "analytics.measureGroup")}</legend>
             {FUNNEL_MEASURES.map((option) => (
               <Button
                 key={option}
@@ -158,7 +162,7 @@ export function DrilldownDialog({
         ) : null}
         {total === undefined ? null : (
           <p className="text-sm" aria-live="polite">
-            {t("analytics.total")}{" "}
+            {t(offers ? "analytics.offerTotal" : "analytics.total")}{" "}
             <span {...USER_CONTENT} data-testid="analytics-drilldown-total" className="tabular-nums">
               {formatCount(i18n.language, total)}
             </span>
@@ -180,12 +184,12 @@ export function DrilldownDialog({
           ) : null}
           {data && items.length === 0 ? (
             <p data-testid="analytics-drilldown-empty" className="text-muted-foreground text-sm">
-              {t("analytics.emptyList")}
+              {t(offers ? "analytics.emptyOfferList" : "analytics.emptyList")}
             </p>
           ) : null}
           <ul className="divide-y">
             {items.map((item) => (
-              <ApplicationRow key={item.application_id} item={item} />
+              <ApplicationRow key={item.offer_id ?? item.application_id} item={item} />
             ))}
           </ul>
           <div ref={sentinel} />
@@ -213,6 +217,7 @@ function ApplicationRow({ item }: { item: DrilldownApplication }) {
   const { t, i18n } = useTranslation();
   const { units, select } = useActiveBusinessUnit();
   const { candidate, current_stage: stage } = item;
+  const rowId = item.offer_id ?? item.application_id;
   const name = candidate.anonymized
     ? t("pipeline.anonymizedCandidate")
     : (candidate.display_name ?? t("pipeline.maskedCandidate"));
@@ -221,7 +226,7 @@ function ApplicationRow({ item }: { item: DrilldownApplication }) {
   const nameMarks = candidate.display_name ? USER_CONTENT : {};
   return (
     <li
-      data-testid={`analytics-application-${item.application_id}`}
+      data-testid={`analytics-application-${rowId}`}
       className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
     >
       <div className="min-w-0">
@@ -236,7 +241,7 @@ function ApplicationRow({ item }: { item: DrilldownApplication }) {
               if (event.button === 1) select(item.business_unit_id);
             }}
             className="font-medium hover:underline"
-            data-testid={`analytics-open-${item.application_id}`}
+            data-testid={`analytics-open-${rowId}`}
           >
             <bdi {...nameMarks}>{name}</bdi>
           </Link>

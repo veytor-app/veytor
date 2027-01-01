@@ -4,11 +4,13 @@
 //! - Structured output: `response_format` of type `json_schema`.
 //! - Key: `Authorization: Bearer <key>`.
 //! - Embeddings: `POST /embeddings`.
+//! - Transcription: `POST /audio/transcriptions`, `multipart/form-data`.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use reqwest::header::{AUTHORIZATION, HeaderMap};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::ai::BoxFuture;
 use crate::ai::LlmError;
@@ -18,7 +20,7 @@ use crate::ai::adapters::{
 use crate::ai::credentials::ProviderConfig;
 use crate::ai::provider::{
     LlmProvider, ProviderEmbedRequest, ProviderEmbeddings, ProviderError, ProviderKind,
-    ProviderRequest, ProviderResponse,
+    ProviderRequest, ProviderResponse, ProviderTranscribeRequest, ProviderTranscription,
 };
 
 /// OpenAI's documented API base.
@@ -165,6 +167,52 @@ impl LlmProvider for OpenAiCompatibleProvider {
         })
     }
 
+    fn supports_transcription(&self) -> bool {
+        true
+    }
+
+    fn transcribe<'a>(
+        &'a self,
+        config: &'a ProviderConfig,
+        request: &'a ProviderTranscribeRequest,
+    ) -> BoxFuture<'a, Result<ProviderTranscription, ProviderError>> {
+        Box::pin(async move {
+            let url = format!(
+                "{}/audio/transcriptions",
+                base_url(config, DEFAULT_BASE_URL)
+            );
+            // Random, so no audio can hold it.
+            let boundary = format!("veytor-{}", Uuid::new_v4().simple());
+            let content_type =
+                HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}"))
+                    .map_err(|_| LlmError::NotConfigured)?;
+            let reply = self
+                .http
+                .post(
+                    &url,
+                    config.has_stored_endpoint(),
+                    Self::headers(config)?,
+                    content_type,
+                    transcription_body(request, &boundary),
+                )
+                .await?;
+            if !reply.is_success() {
+                return Err(Self::failure(&reply));
+            }
+            let body = reply.json()?;
+            let usage = usage_at(&body, &["/usage/input_tokens"], &["/usage/output_tokens"]);
+            let Some(text) = body.get("text").and_then(Value::as_str) else {
+                return Err(ProviderError::billed(LlmError::SchemaViolation, usage));
+            };
+            Ok(ProviderTranscription {
+                text: text.to_owned(),
+                language: request.audio.language(),
+                model: request.model.clone(),
+                usage,
+            })
+        })
+    }
+
     /// The API takes at most 2048 inputs per request.
     fn max_embed_inputs(&self) -> usize {
         2048
@@ -228,6 +276,39 @@ impl LlmProvider for OpenAiCompatibleProvider {
             })
         })
     }
+}
+
+/// The `multipart/form-data` body of one transcription, delimited by `boundary`: the model, the
+/// language when the hint names one, and the file.
+pub fn transcription_body(request: &ProviderTranscribeRequest, boundary: &str) -> Vec<u8> {
+    let audio = &request.audio;
+    // A model name is one line: it cannot open another part.
+    let model = request.model.replace(['\r', '\n'], "");
+    let mut fields = vec![("model", model), ("response_format", "json".to_owned())];
+    if let Some(language) = audio.language() {
+        fields.push(("language", language));
+    }
+    let mut body = Vec::with_capacity(audio.bytes.len() + 512);
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\n\
+             Content-Type: {}\r\n\r\n",
+            audio.media_type.file_name(),
+            audio.media_type.as_str()
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(&audio.bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
 }
 
 /// The model the provider reports, or the requested one when it reports none.

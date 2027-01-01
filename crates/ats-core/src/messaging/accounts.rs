@@ -102,11 +102,20 @@ pub struct Templates {
     pub opening: Option<TemplateSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<TemplateSet>,
+    /// The four interview messages (interview scheduling spec §7.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interview_invitation: Option<TemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interview_confirmation: Option<TemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interview_cancelled: Option<TemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interview_reminder: Option<TemplateSet>,
 }
 
 impl Templates {
     pub fn is_empty(&self) -> bool {
-        self.opening.is_none() && self.resume.is_none()
+        *self == Self::default()
     }
 }
 
@@ -393,6 +402,42 @@ fn templates(kind: ChannelKind, value: &Templates, issues: &mut Vec<FieldIssue>)
             "/templates/resume/name",
             "/templates/resume/languages/en-US",
             "/templates/resume/languages/pt-BR",
+            issues,
+        );
+    }
+    if let Some(set) = &value.interview_invitation {
+        template_set(
+            set,
+            "/templates/interview_invitation/name",
+            "/templates/interview_invitation/languages/en-US",
+            "/templates/interview_invitation/languages/pt-BR",
+            issues,
+        );
+    }
+    if let Some(set) = &value.interview_confirmation {
+        template_set(
+            set,
+            "/templates/interview_confirmation/name",
+            "/templates/interview_confirmation/languages/en-US",
+            "/templates/interview_confirmation/languages/pt-BR",
+            issues,
+        );
+    }
+    if let Some(set) = &value.interview_cancelled {
+        template_set(
+            set,
+            "/templates/interview_cancelled/name",
+            "/templates/interview_cancelled/languages/en-US",
+            "/templates/interview_cancelled/languages/pt-BR",
+            issues,
+        );
+    }
+    if let Some(set) = &value.interview_reminder {
+        template_set(
+            set,
+            "/templates/interview_reminder/name",
+            "/templates/interview_reminder/languages/en-US",
+            "/templates/interview_reminder/languages/pt-BR",
             issues,
         );
     }

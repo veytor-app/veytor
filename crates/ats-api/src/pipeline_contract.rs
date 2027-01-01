@@ -3,7 +3,7 @@
 use ats_core::auth::permissions::{Permissions, UnitPermission};
 use ats_core::ids::BusinessUnitId;
 use ats_core::repo::applications::ScorecardStatus;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -12,14 +12,7 @@ use uuid::Uuid;
 use crate::error::ProblemDetails;
 use crate::resume_matching_contract::Distance;
 use crate::routes::jobs::JobStatusName;
-use crate::routes::patch::present;
-
-/// An optional member that must be non-null when present.
-fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
+use crate::routes::patch::{non_null, present};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]

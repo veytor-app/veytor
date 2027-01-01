@@ -301,6 +301,7 @@ fn config_for(test_db: &TestDatabase, keys: Option<String>) -> ApiConfig {
         "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
         "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => {
             Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -365,6 +366,7 @@ fn invalid_encryption_settings_fail_without_printing_them() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
             "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -405,6 +407,7 @@ fn private_endpoints_default_to_deny_and_reject_other_values() {
             "IDENTITY_DIGEST_KEY" => Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned()),
             "PIPELINE_CURSOR_KEY" => Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
             "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+            "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
             "SCHEDULING_LINK_KEY" => Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned()),
             "TALENT_SEARCH_CURSOR_KEY" => {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
@@ -786,6 +789,7 @@ fn the_scheduling_link_key_is_required_and_checked() {
                 Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
             }
             "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
             "SCHEDULING_LINK_KEY" => value.map(str::to_owned),
             _ => None,
         }

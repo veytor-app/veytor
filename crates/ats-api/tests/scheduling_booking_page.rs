@@ -10,6 +10,8 @@ use ats_core::auth::OrgRole;
 use ats_core::auth::permissions::BusinessUnitRole;
 use ats_core::email::RecordingEmailSender;
 use ats_core::ids::{BusinessUnitId, CalendarConnectionId, OrganizationId, UserId};
+use ats_core::messaging::ChannelKind;
+use ats_core::messaging::hash_key::HashKey;
 use ats_core::queue::SchedulingMessage;
 use ats_core::scheduling::Interval;
 use ats_core::scheduling::booking::jobs::{CALENDAR_SYNC_JOB, CONFIRMATION_JOB, REMINDER_JOB};
@@ -19,10 +21,12 @@ use ats_core::secrets::SecretContext;
 use ats_core::testing;
 use ats_core::testing::calendar_sync::RecordingCalendarSyncQueue;
 use ats_core::testing::fake_calendar::{FakeCalendarProvider, Method};
+use ats_core::testing::fake_channel::FakeChannel;
 use ats_core::testing::scheduling_messages::RecordingSchedulingMessageQueue;
 use ats_core::testing::scheduling_reminders::RecordingSchedulingReminderQueue;
 use axum::body::Body;
 use axum::http::Request;
+use base64::Engine as _;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -66,6 +70,15 @@ fn slot(days: i64) -> Timestamp {
 
 impl World {
     async fn new() -> Self {
+        Self::configured(None).await
+    }
+
+    /// With screening's `WhatsApp` adapter, so the page can offer the channel.
+    async fn with_whatsapp() -> Self {
+        Self::configured(Some(FakeChannel::new(ChannelKind::Whatsapp))).await
+    }
+
+    async fn configured(whatsapp: Option<FakeChannel>) -> Self {
         let mut app = AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await;
         // Verification reads the database clock, so the application's clock starts there too.
         app.clock.set(Timestamp::now());
@@ -84,7 +97,14 @@ impl World {
         let messages = RecordingSchedulingMessageQueue::create(&app.pool).await;
         let reminders = RecordingSchedulingReminderQueue::create(&app.pool).await;
         let calendar = Arc::new(provider.clone());
-        app.configure_scheduling(|state| {
+        app.configure_scheduling(|mut state| {
+            if let Some(whatsapp) = whatsapp {
+                let mut screening = common::screening_config();
+                screening.channels = vec![Arc::new(whatsapp)];
+                state.screening = Some(screening);
+                let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
+                state.screening_hash_key = HashKey::from_lookup(&|_| Some(key.clone())).unwrap();
+            }
             state
                 .with_calendar_provider(calendar)
                 .with_scheduling_queues(Arc::new(sync), Arc::new(messages), Arc::new(reminders))
@@ -483,6 +503,88 @@ async fn a_booking_answers_the_state_queues_the_write_and_is_no_activity() {
     assert!(again.text.contains("link-already-booked"));
     let slots = world.slots(&link, start, slot(3)).await;
     assert_eq!(slots.status, 409, "{}", slots.text);
+}
+
+const NUMBER: &str = "+5511999990042";
+
+#[tokio::test]
+async fn the_page_offers_whatsapp_and_books_only_the_number_it_showed() {
+    let world = World::with_whatsapp().await;
+    let by_email = world.link(Some("a@booking.example")).await;
+    let by_message = world.link(Some("b@booking.example")).await;
+    let other = "+5511999970042";
+    world
+        .sql(&format!(
+            "UPDATE jobs SET location_country_code = 'BR';
+             UPDATE candidates SET phone = '{NUMBER}', phone_digest = sha256('{NUMBER}')
+             WHERE id = '{}';
+             UPDATE candidates SET phone = '{other}', phone_digest = sha256('{other}')
+             WHERE id = '{}';
+             INSERT INTO messaging_channel_accounts
+                (id, organization_id, kind, adapter, display_name, sender_id,
+                 provider_account_id, access_secret, webhook_secret, webhook_secret_digest,
+                 verify_token, created_at, updated_at)
+             VALUES (gen_random_uuid(), '{}', 'whatsapp', 'whatsapp_cloud', 'WhatsApp', '1555',
+                 'AC1', decode(repeat('00', 40), 'hex'), decode(repeat('00', 40), 'hex'),
+                 decode(repeat('ab', 32), 'hex'), decode(repeat('12', 40), 'hex'), now(), now())",
+            by_email.candidate,
+            by_message.candidate,
+            world.org.as_uuid()
+        ))
+        .await;
+
+    let state = world.page("GET", STATE, &by_email.token, None).await.json();
+    let channels = state["reminder_channels"].as_array().unwrap();
+    assert_eq!(channels.len(), 2, "{state}");
+    assert_eq!(channels[0]["channel"], "email");
+    assert_eq!(channels[1]["channel"], "whatsapp");
+    assert_eq!(channels[1]["destination_hint"], "•• •• 42");
+    assert!(
+        channels[1]["consent_text"]
+            .as_str()
+            .unwrap()
+            .contains("•• •• 42")
+    );
+    assert!(!state.to_string().contains("99999"), "{state}");
+    world.booked(&by_email, slot(2)).await;
+
+    let offered = world
+        .page("GET", STATE, &by_message.token, None)
+        .await
+        .json();
+    let body = json!({ "starts_at": slot(3).to_string(), "time_zone": "Europe/Lisbon",
+        "reminder_channel": "whatsapp",
+        "reminder_offer": offered["reminder_channels"][1]["reminder_offer"] });
+    let book = async |body: Value| {
+        let uri = format!("{STATE}/book");
+        world
+            .page("POST", &uri, &by_message.token, Some(body))
+            .await
+    };
+    let mut without = body.clone();
+    without.as_object_mut().unwrap().remove("reminder_offer");
+    assert_eq!(book(without).await.status, 422);
+
+    // Staff change the number after the page loaded: the same last two digits.
+    let changed = "+5511999980042";
+    world
+        .sql(&format!(
+            "UPDATE candidates SET phone = '{changed}', phone_digest = sha256('{changed}')
+             WHERE id = '{}'",
+            by_message.candidate
+        ))
+        .await;
+    let refused = book(body.clone()).await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert!(refused.text.contains("reminder-destination-changed"));
+    let fresh = &refused.json()["scheduling"]["reminder_channels"][1]["reminder_offer"];
+    assert_ne!(*fresh, body["reminder_offer"]);
+
+    let mut again = body.clone();
+    again["reminder_offer"] = fresh.clone();
+    let booked = book(again).await;
+    assert_eq!(booked.status, 200, "{}", booked.text);
+    assert_eq!(booked.json()["booking"]["reminder_channel"], "whatsapp");
 }
 
 #[tokio::test]
@@ -1250,6 +1352,7 @@ async fn serve(
         "PIPELINE_CURSOR_KEY" => Some(testing::TEST_PIPELINE_CURSOR_KEY.to_owned()),
         "OFFER_LINK_KEY" => Some(testing::TEST_OFFER_LINK_KEY.to_owned()),
         // The key that derived the candidate's link: `AuthApp` signs with 32 bytes of 0x43.
+        "SPAM_NETWORK_KEY" => Some(testing::TEST_SPAM_NETWORK_KEY.to_owned()),
         "SCHEDULING_LINK_KEY" => Some("Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M".to_owned()),
         "TALENT_SEARCH_CURSOR_KEY" => Some(testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned()),
         "DATABASE_URL" => Some(test_db.url()),

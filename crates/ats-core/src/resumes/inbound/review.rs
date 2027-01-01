@@ -204,6 +204,7 @@ async fn application_for(
         stages,
     )
     .await?;
+    crate::spam::detect::enqueue(tx, unit, created).await?;
     Ok(created.as_uuid())
 }
 

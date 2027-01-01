@@ -106,8 +106,9 @@ pub struct MessagingTemplateLanguages {
 }
 
 /// A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
-/// quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
-/// account without any, and always for `sms`.
+/// quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the
+/// `interview_*` templates carry the interview messages of scheduling. `{}` for an account
+/// without any, and always for `sms`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MessagingTemplates {
@@ -117,6 +118,18 @@ pub struct MessagingTemplates {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub resume: Option<MessagingTemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub interview_invitation: Option<MessagingTemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub interview_confirmation: Option<MessagingTemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub interview_cancelled: Option<MessagingTemplateSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub interview_reminder: Option<MessagingTemplateSet>,
 }
 
 fn set_body(set: TemplateSet) -> MessagingTemplateSet {
@@ -144,6 +157,10 @@ impl From<Templates> for MessagingTemplates {
         Self {
             opening: templates.opening.map(set_body),
             resume: templates.resume.map(set_body),
+            interview_invitation: templates.interview_invitation.map(set_body),
+            interview_confirmation: templates.interview_confirmation.map(set_body),
+            interview_cancelled: templates.interview_cancelled.map(set_body),
+            interview_reminder: templates.interview_reminder.map(set_body),
         }
     }
 }
@@ -153,6 +170,10 @@ impl From<MessagingTemplates> for Templates {
         Self {
             opening: templates.opening.map(set_core),
             resume: templates.resume.map(set_core),
+            interview_invitation: templates.interview_invitation.map(set_core),
+            interview_confirmation: templates.interview_confirmation.map(set_core),
+            interview_cancelled: templates.interview_cancelled.map(set_core),
+            interview_reminder: templates.interview_reminder.map(set_core),
         }
     }
 }
