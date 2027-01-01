@@ -114,6 +114,19 @@ pub async fn fixture() -> Fixture {
     fixture_with(ats_core::extensions::Extensions::community()).await
 }
 
+pub async fn fixture_with_network() -> Fixture {
+    fixture_built(
+        ats_core::extensions::Extensions::community(),
+        |mut state| {
+            state.spam_network_key = Some(
+                ats_core::spam::network::NetworkKey::parse(testing::TEST_SPAM_NETWORK_KEY).unwrap(),
+            );
+            state
+        },
+    )
+    .await
+}
+
 pub async fn fixture_with(extensions: ats_core::extensions::Extensions) -> Fixture {
     fixture_built(extensions, |state| state).await
 }

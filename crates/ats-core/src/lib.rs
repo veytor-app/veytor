@@ -43,6 +43,7 @@ pub mod scheduling;
 pub mod scorecards;
 pub mod secret;
 pub mod secrets;
+pub mod spam;
 pub mod storage;
 pub mod talent;
 pub mod tenancy;

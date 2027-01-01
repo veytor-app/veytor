@@ -43,6 +43,9 @@ use crate::candidates::identity::DigestKeys;
 /// test uses it, so the stored digests and the checks agree.
 pub const TEST_IDENTITY_DIGEST_KEY: &str = "dGFsdm9yby10ZXN0LWlkZW50aXR5LWRpZ2VzdC1rZXk=";
 
+/// A `SPAM_NETWORK_KEY` for tests.
+pub const TEST_SPAM_NETWORK_KEY: &str = "dmV5dG9yLXRlc3Qtc3BhbS1uZXR3b3JrLWtleS0zMmI=";
+
 /// The base64url offer link key of the test suites (offers spec §7.6): 32 bytes of `0x22`.
 pub const TEST_OFFER_LINK_KEY: &str = "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI";
 /// The scheduling link key of the test suites: 32 bytes of `0x44`.

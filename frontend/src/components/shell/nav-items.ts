@@ -46,6 +46,7 @@ type NavLabelKey = `nav.${
   | "settingsCareerSite"
   | "settingsCalendar"
   | "settingsInterviewerPools"
+  | "settingsAssessments"
   | "settingsMcp"
   | "settingsAi"
   | "settingsSso"
@@ -221,6 +222,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-interviewer-pools",
     icon: UserRoundCheck,
     access: { unit: "scheduling.read" },
+  },
+  {
+    labelKey: "nav.settingsAssessments",
+    to: "/settings/assessments",
+    testId: "nav-settings-assessments",
+    icon: FileSignature,
+    access: { unit: "assessments.read" },
   },
   {
     labelKey: "nav.settingsLicense",

@@ -225,7 +225,7 @@ The shared vocabulary for code, specs, ADRs, and UI copy. Terms are listed alpha
 - **Synthetic detector**: the module that fingerprints resumes and finds near-duplicates and bursts to form suspected spam clusters; it never rejects.
 - **Resume fingerprint**: the 64-bit SimHash of a resume's normalized source text.
 - **Near-duplicate resume**: two resumes of different candidates whose fingerprints differ in at most 3 bits.
-- **Network bucket**: a keyed, per-day digest of the network prefix a public submission came from, kept 72 hours.
+- **Network bucket**: a keyed, per-day digest of the network prefix a public submission came from, kept 72 hours. It is per organization and business unit, so two of them never share a bucket.
 - **Network burst**: at least 5 candidates applying from one network bucket within 10 minutes.
 - **Application burst**: one candidate applying to at least 10 jobs of a unit within 60 minutes.
 - **Suspected spam cluster**: a group of applications linked by near-duplicate resumes or bursts, waiting for a person's review.
