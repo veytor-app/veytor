@@ -677,6 +677,7 @@ pub fn screening_config() -> ats_api::screening::ScreeningConfig {
     use base64::Engine as _;
     let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     ats_api::screening::ScreeningConfig {
+        upload: Default::default(),
         page_key: ats_core::messaging::tokens::PageTokenKey::from_lookup(&|_| Some(key.clone()))
             .unwrap()
             .unwrap(),

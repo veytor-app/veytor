@@ -624,6 +624,8 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         "upload_orphans.object_key",
         // The uploaded file of an import batch.
         "import_batches.object_key",
+        // Tenant-scoped screening audio path under the session and message IDs.
+        "messaging_messages.media_object_key",
     ];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";

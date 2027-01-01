@@ -40,6 +40,9 @@ pub const EXPIRE_SWEEP_SCHEDULE: &str = "0 */15 * * * *[UTC]";
 /// What the screening jobs need besides the pool.
 #[derive(Clone)]
 pub struct ScreeningSettings {
+    pub upload: ats_core::messaging::audio::UploadSettings,
+    pub storage: Option<Arc<dyn ats_core::storage::ObjectStore>>,
+    pub gateway: Option<ats_core::ai::LlmGateway>,
     pub hash_key: HashKey,
     pub page_key: PageTokenKey,
     /// One channel per kind.
@@ -180,6 +183,7 @@ impl Context {
     fn services(&self) -> Services<'_> {
         Services {
             hash_key: &self.settings.hash_key,
+            secret_keys: self.settings.secret_keys.as_deref(),
             delivery: &self.queues,
             turns: &self.queues,
             page_key: &self.settings.page_key,
@@ -207,11 +211,18 @@ impl Context {
     }
 
     async fn turn(&self, input: ScreeningTurnInput) -> underway::task::Result<()> {
-        turns::handle(
+        let audio = ats_core::messaging::audio::Settings {
+            store: self.settings.storage.as_deref(),
+            channels: &self.settings.channels,
+            gateway: self.settings.gateway.as_ref(),
+            upload: self.settings.upload,
+        };
+        turns::handle_audio(
             &self.pool,
             &self.services(),
             self.settings.lock_timeout,
             input,
+            &audio,
         )
         .await
         .map(|_| ())
@@ -219,10 +230,15 @@ impl Context {
     }
 
     async fn sweep(&self) -> underway::task::Result<()> {
-        turns::sweep_all(&self.pool, &self.services(), self.settings.lock_timeout)
-            .await
-            .map(|_| ())
-            .map_err(|_| retry("the screening sweep"))
+        turns::sweep_all(
+            &self.pool,
+            &self.services(),
+            self.settings.lock_timeout,
+            self.settings.upload,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|_| retry("the screening sweep"))
     }
 }
 

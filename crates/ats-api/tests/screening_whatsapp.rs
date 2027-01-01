@@ -104,6 +104,7 @@ impl World {
         state.secrets = Some(Arc::new(secret_keys()));
         state.screening_hash_key = Some(fixture.hash_key.clone());
         state.screening = Some(ScreeningConfig {
+            upload: Default::default(),
             page_key: fixture.page_key.clone(),
             reply_days: 7,
             turn_debounce: Duration::ZERO,
@@ -208,6 +209,7 @@ impl World {
         let settings = delivery::Settings {
             session: Services {
                 hash_key: &self.fixture.hash_key,
+                secret_keys: Some(&self.fixture.secret_keys),
                 delivery: &queue,
                 turns: &turns,
                 page_key: &self.fixture.page_key,
@@ -308,6 +310,9 @@ async fn workers(world: &World) -> (Workers, PgListener, ScreeningQueues) {
         world.fixture.pool.clone(),
         WorkerSettings {
             screening: Some(ScreeningSettings {
+                upload: Default::default(),
+                storage: None,
+                gateway: None,
                 hash_key: world.fixture.hash_key.clone(),
                 page_key: world.fixture.page_key.clone(),
                 channels: vec![world.adapter.clone()],
@@ -1451,6 +1456,7 @@ async fn a_send_recorded_while_its_receipt_is_read_still_opts_out() {
         let turns = RecordingTurns::default();
         let services = Services {
             hash_key: &world.fixture.hash_key,
+            secret_keys: Some(&world.fixture.secret_keys),
             delivery: &queue,
             turns: &turns,
             page_key: &world.fixture.page_key,
@@ -1499,4 +1505,22 @@ async fn a_message_with_a_nul_character_is_stored_without_it() {
             .await,
         2
     );
+}
+
+#[tokio::test]
+async fn an_existing_account_can_send_its_old_approved_opening_until_switched() {
+    let world = World::screening().await;
+    let mut templates = provider().templates;
+    for template in &mut templates {
+        if template["name"] == "opening" {
+            let text = &mut template["components"][0]["text"];
+            *text = json!(text.as_str().unwrap().replace(
+                "role in this chat. You can answer the questions by text or voice note.",
+                "role, in this chat, by text only."
+            ));
+        }
+    }
+    world.inspector.set_templates("200", templates);
+    world.opened().await;
+    assert!(world.inspector.sent()[0].text.contains("by text only"));
 }
