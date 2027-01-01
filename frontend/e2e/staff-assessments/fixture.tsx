@@ -7,7 +7,8 @@ import "@/styles/app.css";
 
 const params = new URLSearchParams(location.search);
 const i18n = createI18n(params.get("locale") === "pt-BR" ? "pt-BR" : "en-US");
-document.documentElement.classList.toggle("dark", matchMedia("(prefers-color-scheme: dark)").matches);
+document.documentElement.lang = i18n.language;
+document.documentElement.className = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
 const props: StaffAssessmentsProps = {
   read: () => fetch("/list").then((r) => r.json()),

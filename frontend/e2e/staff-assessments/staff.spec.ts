@@ -1,19 +1,64 @@
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import tailwindcss from "@tailwindcss/vite";
-import { createServer, type ViteDevServer } from "vite";
+import { createServer } from "vite";
 
 import enUS from "@/locales/en-US.json" with { type: "json" };
 import ptBR from "@/locales/pt-BR.json" with { type: "json" };
 
 import type { components } from "../../../openapi/assessment-contract.gen";
+import { test as base, expect } from "../support/app-test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-function ptOrEnDisc() {
-  return (test.info().project.use.locale === "pt-BR" ? ptBR : enUS).assessments.disc.v1;
-}
+type OpenFixture = (read?: boolean) => Promise<void>;
 
-function labels() {
-  return (test.info().project.use.locale === "pt-BR" ? ptBR : enUS).assessments.staff;
-}
+const test = base.extend<{ open: OpenFixture; assessments: typeof enUS.assessments }, { fixtureOrigin: string }>({
+  fixtureOrigin: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture argument.
+    async ({}, use) => {
+      const cacheDir = await mkdtemp(join(tmpdir(), "staff-assessments-"));
+      try {
+        const server = await createServer({
+          root: join(import.meta.dirname, "../.."),
+          configFile: false,
+          cacheDir,
+          optimizeDeps: { entries: ["e2e/staff-assessments/fixture.tsx"] },
+          plugins: [tailwindcss()],
+          resolve: { tsconfigPaths: true },
+          server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false },
+        });
+        try {
+          await server.listen();
+          const address = server.httpServer?.address();
+          if (!address || typeof address === "string") throw new Error("Missing fixture server address");
+          await use(`http://127.0.0.1:${address.port}`);
+        } finally {
+          await server.close();
+        }
+      } finally {
+        await rm(cacheDir, { recursive: true, force: true });
+      }
+    },
+    { scope: "worker" },
+  ],
+  assessments: async ({ appLocale }, use) => {
+    await use((appLocale === "pt-BR" ? ptBR : enUS).assessments);
+  },
+  open: async ({ page, fixtureOrigin, appLocale, appTheme }, use) => {
+    await page.route("**/fixture.html*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body><script type="module" src="/e2e/staff-assessments/fixture.tsx"></script>',
+      }),
+    );
+    await use(async (read = false) => {
+      await page.goto(`${fixtureOrigin}/fixture.html?locale=${appLocale}${read ? "&read" : ""}`);
+      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
+      await expect(page.locator("html")).toHaveClass(appTheme);
+    });
+  },
+});
 
 type Submission = components["schemas"]["AssessmentSubmission"];
 const submission: Submission = {
@@ -47,43 +92,21 @@ const submission: Submission = {
   disc_distance: null,
 };
 
-let server: ViteDevServer;
-test.beforeAll(async () => {
-  server = await createServer({
-    configFile: false,
-    optimizeDeps: { entries: ["tests/staff-assessments/fixture.tsx"] },
-    plugins: [tailwindcss()],
-    resolve: { tsconfigPaths: true },
-    server: { host: "127.0.0.1", port: Number(process.env.WEB_PORT), strictPort: true },
-  });
-  await server.listen();
-});
-test.afterAll(async () => {
-  await server.close();
-});
-
-async function open(page: Page, read = false) {
-  const locale = test.info().project.use.locale;
-  await page.route("**/fixture.html*", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body><script type="module" src="/tests/staff-assessments/fixture.tsx"></script>',
-    }),
-  );
-  await page.goto(`http://127.0.0.1:${process.env.WEB_PORT}/fixture.html?locale=${locale}${read ? "&read" : ""}`);
-}
-
-test("the seven delivery values are translated, with actions only for managers", async ({ page }) => {
+test("the seven delivery values are translated, with actions only for managers", async ({
+  page,
+  open,
+  assessments,
+}) => {
   const states = ["pending", "sending", "sent", "shared", "no_email", "recipient_changed", "failed"] as const;
   const items = states.map((invitation_email) => ({ ...submission, id: invitation_email, invitation_email }));
   await page.route("**/list", (route) => route.fulfill({ json: { items } }));
-  await open(page, true);
+  await open(true);
   for (const state of states) {
-    await expect(page.getByTestId(`delivery-${state}`)).toHaveText(labels().delivery[state]);
+    await expect(page.getByTestId(`delivery-${state}`)).toHaveText(assessments.staff.delivery[state]);
   }
   await expect(page.getByTestId("assessment-send")).toHaveCount(0);
   await expect(page.getByTestId("share-sent")).toHaveCount(0);
-  await open(page);
+  await open();
   for (const state of states) {
     await expect(page.getByTestId(`share-${state}`)).toBeVisible();
     await expect(page.getByTestId(`resend-${state}`)).toBeVisible();
@@ -102,7 +125,7 @@ function deferred<T>() {
 }
 
 // A deferred response lets the browser clock advance independently of the network.
-async function controlReads(page: Page) {
+async function controlReads(page: Page, open: OpenFixture) {
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 60_000));
   const reads: ReturnType<typeof deferred<string>>[] = [];
@@ -117,13 +140,13 @@ async function controlReads(page: Page) {
     const invitation_email = await response.promise;
     await route.fulfill({ json: { items: [{ ...submission, invitation_email }] } });
   });
-  await open(page);
+  await open();
   await expect.poll(() => reads.length).toBe(1);
   return { reads, resolve };
 }
 
-test("a pending initial read is superseded at 20 seconds", async ({ page }) => {
-  const { reads, resolve } = await controlReads(page);
+test("a pending initial read is superseded at 20 seconds", async ({ page, open, assessments }) => {
+  const { reads, resolve } = await controlReads(page, open);
   await page.clock.fastForward(19_999);
   expect(reads).toHaveLength(1);
   await page.clock.fastForward(1);
@@ -136,27 +159,27 @@ test("a pending initial read is superseded at 20 seconds", async ({ page }) => {
   await expect(page.getByTestId("assessments-loading")).toBeVisible();
   await expect(page.getByTestId("delivery-one")).toHaveCount(0);
   resolve(1, "shared");
-  await expect(page.getByTestId("delivery-one")).toHaveText(labels().delivery.shared);
+  await expect(page.getByTestId("delivery-one")).toHaveText(assessments.staff.delivery.shared);
 });
 
-test("delivery expires from dispatch and an older read cannot restore it", async ({ page }) => {
-  const { reads, resolve } = await controlReads(page);
+test("delivery expires from dispatch and an older read cannot restore it", async ({ page, open, assessments }) => {
+  const { reads, resolve } = await controlReads(page, open);
   const label = page.getByTestId("delivery-one");
-  const unavailable = labels().unavailable;
+  const unavailable = assessments.staff.unavailable;
   resolve(0, "sent");
-  await expect(label).toHaveText(labels().delivery.sent);
+  await expect(label).toHaveText(assessments.staff.delivery.sent);
   await page.clock.fastForward(19_999);
   expect(reads).toHaveLength(1);
   await page.clock.fastForward(1);
   await expect.poll(() => reads.length).toBe(2);
-  await expect(label).toHaveText(labels().delivery.sent);
+  await expect(label).toHaveText(assessments.staff.delivery.sent);
   await page.clock.fastForward(9_999);
-  await expect(label).toHaveText(labels().delivery.sent);
+  await expect(label).toHaveText(assessments.staff.delivery.sent);
   await page.clock.fastForward(1);
   await expect(label).toHaveText(unavailable);
   await page.clock.fastForward(1_000);
   resolve(1, "sending");
-  await expect(label).toHaveText(labels().delivery.sending);
+  await expect(label).toHaveText(assessments.staff.delivery.sending);
   await page.clock.fastForward(9_000);
   await expect.poll(() => reads.length).toBe(3);
   await page.clock.fastForward(10_000);
@@ -166,7 +189,7 @@ test("delivery expires from dispatch and an older read cannot restore it", async
   resolve(2, "sent");
   await expect(label).toHaveText(unavailable);
   resolve(3, "shared");
-  await expect(label).toHaveText(labels().delivery.shared);
+  await expect(label).toHaveText(assessments.staff.delivery.shared);
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -181,9 +204,9 @@ test("delivery expires from dispatch and an older read cannot restore it", async
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect.poll(() => reads.length).toBe(6);
   resolve(5, "failed");
-  await expect(label).toHaveText(labels().delivery.failed);
+  await expect(label).toHaveText(assessments.staff.delivery.failed);
   resolve(4, "sent");
-  await expect(label).toHaveText(labels().delivery.failed);
+  await expect(label).toHaveText(assessments.staff.delivery.failed);
 
   // The response can run before the timer callback when the event loop is busy.
   await page.clock.fastForward(20_000);
@@ -196,10 +219,15 @@ test("delivery expires from dispatch and an older read cannot restore it", async
   await expect.poll(() => reads.length).toBe(8);
   await expect(label).toHaveText(unavailable);
   resolve(7, "shared");
-  await expect(label).toHaveText(labels().delivery.shared);
+  await expect(label).toHaveText(assessments.staff.delivery.shared);
 });
 
-test("share requires confirmation and a link belongs only to its own dialog", async ({ page, context }) => {
+test("share requires confirmation and a link belongs only to its own dialog", async ({
+  page,
+  context,
+  open,
+  assessments,
+}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const url = "https://example.test/assessment#fixture";
   const delayed = deferred<void>();
@@ -210,10 +238,10 @@ test("share requires confirmation and a link belongs only to its own dialog", as
     if (call === 2) await delayed.promise;
     await route.fulfill({ json: { url: call === 1 ? url : "https://example.test/assessment#second" } });
   });
-  await open(page);
+  await open();
   const share = page.getByTestId("share-one");
   await share.click();
-  await expect(page.getByRole("dialog")).toContainText(labels().confirm.share);
+  await expect(page.getByRole("dialog")).toContainText(assessments.staff.confirm.share);
   expect(calls).toBe(0);
   await page.getByTestId("assessment-confirm").click();
   await expect(page.getByTestId("assessment-url")).toHaveText(url);
@@ -233,14 +261,14 @@ test("share requires confirmation and a link belongs only to its own dialog", as
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(url);
 });
 
-test("send uses only forward active stages and clears progression for DISC", async ({ page }) => {
+test("send uses only forward active stages and clears progression for DISC", async ({ page, open }) => {
   await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
   const sent: components["schemas"]["SendAssessment"][] = [];
   await page.route("**/send", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ json: submission });
   });
-  await open(page);
+  await open();
   await page.getByTestId("assessment-send").click();
   const choose = async (id: string, optionId: string) => {
     await page.getByTestId(id).click();
@@ -269,7 +297,7 @@ test("send uses only forward active stages and clears progression for DISC", asy
   expect(sent[1]).toEqual({ template_id: "disc", expires_in_days: 7 });
 });
 
-test("held and duplicate conflicts give translated next steps", async ({ page }) => {
+test("held and duplicate conflicts give translated next steps", async ({ page, open, assessments }) => {
   const winner = deferred<void>();
   let refreshPending = false;
   let duplicate = false;
@@ -292,14 +320,14 @@ test("held and duplicate conflicts give translated next steps", async ({ page })
     held = false;
     return route.fulfill({ status: 409, json: conflict });
   });
-  await open(page);
+  await open();
   await page.getByTestId("assessment-send").click();
   await page.getByTestId("assessment-template").click();
   await page.getByRole("option", { name: "DISC" }).click();
   await page.getByTestId("assessment-confirm").click();
-  await expect(page.getByRole("alert")).toContainText(labels().error.held);
+  await expect(page.getByRole("alert")).toContainText(assessments.staff.error.held);
   await page.getByTestId("assessment-confirm").click();
-  await expect(page.getByRole("alert")).toContainText(labels().error.duplicate);
+  await expect(page.getByRole("alert")).toContainText(assessments.staff.error.duplicate);
   await expect.poll(() => refreshPending).toBe(true);
   await page.getByTestId("assessment-existing").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -308,7 +336,7 @@ test("held and duplicate conflicts give translated next steps", async ({ page })
   await expect(page.getByTestId("assessment-one")).toBeFocused();
 });
 
-test("a late resend cannot close a newer shared link", async ({ page }) => {
+test("a late resend cannot close a newer shared link", async ({ page, open }) => {
   const resend = deferred<void>();
   const url = "https://example.test/assessment#replacement";
   let pending = false;
@@ -323,7 +351,7 @@ test("a late resend cannot close a newer shared link", async ({ page }) => {
     return route.fulfill({ json: { ...submission, link_version: 2 } });
   });
   await page.route("**/share/one", (route) => route.fulfill({ json: { url } }));
-  await open(page);
+  await open();
   await page.getByTestId("resend-one").click();
   await page.getByTestId("assessment-confirm").click();
   await expect.poll(() => pending).toBe(true);
@@ -337,7 +365,7 @@ test("a late resend cannot close a newer shared link", async ({ page }) => {
   await expect(page.getByTestId("assessment-url")).toHaveText(url);
 });
 
-test("resend, cancel and void require separate confirmations", async ({ page }) => {
+test("resend, cancel and void require separate confirmations", async ({ page, open }) => {
   const items = [
     submission,
     { ...submission, id: "started", status: "started" },
@@ -350,7 +378,7 @@ test("resend, cancel and void require separate confirmations", async ({ page }) 
     writes.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
     return route.fulfill({ json: submission });
   });
-  await open(page);
+  await open();
   await expect(page.getByTestId("share-final")).toHaveCount(0);
   await expect(page.getByTestId("void-one")).toHaveCount(0);
   await page.getByTestId("resend-one").click();
@@ -378,7 +406,11 @@ test("resend, cancel and void require separate confirmations", async ({ page }) 
   ]);
 });
 
-test("results use the server decision, withhold erased or voided data and show answers", async ({ page }) => {
+test("results use the server decision, withhold erased or voided data and show answers", async ({
+  page,
+  open,
+  assessments,
+}) => {
   const result: Submission = {
     ...submission,
     status: "submitted",
@@ -439,12 +471,12 @@ test("results use the server decision, withhold erased or voided data and show a
   await page.route("**/detail/*", (route) =>
     route.fulfill({ json: route.request().url().endsWith("disc") ? discDetail : detail }),
   );
-  await open(page);
+  await open();
   const score = page.getByTestId("result-one");
   await expect(score).toContainText(/66[.,]66%/);
-  await expect(score).toContainText(labels().passed);
-  await expect(score).toContainText(labels().knockout);
-  await expect(score).toContainText(labels().progression.knockout);
+  await expect(score).toContainText(assessments.staff.passed);
+  await expect(score).toContainText(assessments.staff.knockout);
+  await expect(score).toContainText(assessments.staff.progression.knockout);
   for (const id of ["voided", "erased"]) {
     await expect(page.getByTestId(`result-${id}`)).toHaveCount(0);
     await expect(page.getByTestId(`detail-${id}`)).toHaveCount(0);
@@ -452,13 +484,17 @@ test("results use the server decision, withhold erased or voided data and show a
   }
   await page.getByTestId("detail-one").click();
   const answers = page.getByTestId("answers-one");
-  await expect(answers).toContainText(`Alpha${labels().correct}`);
-  await expect(answers).toContainText(`Beta${labels().selected}`);
-  await expect(answers).toContainText(labels().points.replace("{{earned}}", "0").replace("{{total}}", "2"));
+  await expect(answers).toContainText(`Alpha${assessments.staff.correct}`);
+  await expect(answers).toContainText(`Beta${assessments.staff.selected}`);
+  await expect(answers).toContainText(assessments.staff.points.replace("{{earned}}", "0").replace("{{total}}", "2"));
   await expect(answers).toContainText("Second line");
   await page.getByTestId("detail-disc").click();
-  await expect(page.getByTestId("answers-disc")).toContainText(`${labels().most} · ${ptOrEnDisc().b01s1} (S)`);
-  await expect(page.getByTestId("answers-disc")).toContainText(`${labels().least} · ${ptOrEnDisc().b01s3} (D)`);
+  await expect(page.getByTestId("answers-disc")).toContainText(
+    `${assessments.staff.most} · ${assessments.disc.v1.b01s1} (S)`,
+  );
+  await expect(page.getByTestId("answers-disc")).toContainText(
+    `${assessments.staff.least} · ${assessments.disc.v1.b01s3} (D)`,
+  );
 
   const older = deferred<void>();
   const refresh = deferred<void>();
@@ -483,24 +519,24 @@ test("results use the server decision, withhold erased or voided data and show a
   await page.getByTestId("assessment-reason-sent_in_error").click();
   await page.getByTestId("assessment-confirm").click();
   await expect.poll(() => pendingReads).toBe(2);
-  await expect(page.getByTestId("assessment-one")).toContainText(labels().voided);
+  await expect(page.getByTestId("assessment-one")).toContainText(assessments.staff.voided);
   await expect(score).toHaveCount(0);
   await expect(answers).toHaveCount(0);
   await expect(page.getByTestId("void-one")).toHaveCount(0);
   const staleResponse = page.waitForResponse("**/list");
   older.resolve();
   await (await staleResponse).finished();
-  await expect(page.getByTestId("assessment-one")).toContainText(labels().voided);
+  await expect(page.getByTestId("assessment-one")).toContainText(assessments.staff.voided);
   await expect(answers).toHaveCount(0);
   refresh.resolve();
 });
 
-test("the section and send dialog fit the drawer at each viewport", async ({ page }, info) => {
+test("the section and send dialog fit the drawer at each viewport", async ({ page, open, assessments }, info) => {
   await page.route("**/list", (route) =>
     route.fulfill({ json: { items: [{ ...submission, invitation_email: "recipient_changed" }] } }),
   );
-  await open(page);
-  await expect(page.getByTestId("delivery-one")).toContainText(labels().delivery.recipient_changed);
+  await open();
+  await expect(page.getByTestId("delivery-one")).toContainText(assessments.staff.delivery.recipient_changed);
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 720 });
     await page.screenshot({ path: info.outputPath(`section-${width}.png`) });
