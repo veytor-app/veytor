@@ -468,8 +468,15 @@ impl Turn<'_> {
             Err(CandidateCallError::AttemptRefused { sent, .. })
                 if sent.is_empty() && current.status.is_open() && proof.is_some() =>
             {
+                // A newer turn owns its own job. Only the live claim needs this job retried.
+                let retry = turns::current(&mut tx, &self.plan.input).await?.is_some()
+                    && rows::renew(&mut tx, held.unit, held.id, self.plan.token, Duration::ZERO)
+                        .await?;
                 rows::release_unsent(&mut tx, held.unit, message, deadline).await?;
                 tx.commit().await?;
+                if retry {
+                    return Err(invalid("screening transcription in progress"));
+                }
                 return Ok(false);
             }
             Err(_) => Vec::new(),
