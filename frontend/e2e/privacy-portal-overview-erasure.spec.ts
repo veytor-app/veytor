@@ -84,6 +84,18 @@ test.describe("Privacy portal overview and erasure", () => {
       provider: "fake",
       model: "fake-model-1",
     };
+    const confirmed: PortalMe["ai_evaluations"][number] = {
+      ...evaluation,
+      id: randomUUID(),
+      purpose: "interview_recording",
+      feature: "screening.transcription",
+    };
+    const hidden = {
+      id: randomUUID(),
+      occurred_at: "2026-11-29T14:03:00Z",
+      feature: "screening.transcription",
+      recipient_unverified: true,
+    };
     const request = {
       id: randomUUID(),
       kind: "human_review",
@@ -95,7 +107,10 @@ test.describe("Privacy portal overview and erasure", () => {
     const withMetadata = async (route: Route) => {
       const response = await route.fetch();
       const body = (await response.json()) as PortalMe;
-      await route.fulfill({ response, json: { ...body, ai_evaluations: [evaluation], requests: [request] } });
+      await route.fulfill({
+        response,
+        json: { ...body, ai_evaluations: [evaluation, confirmed, hidden], requests: [request] },
+      });
     };
     await page.route(meUrl, withMetadata);
     await page.reload();
@@ -104,6 +119,15 @@ test.describe("Privacy portal overview and erasure", () => {
       app.t("privacy.purposes.ai_scoring.title"),
     );
     await expect(page.getByTestId(`privacy-evaluation-model-${evaluation.id}`)).toContainText("candidate_match");
+    await expect(page.getByTestId(`privacy-evaluation-warning-${hidden.id}`)).toHaveText(
+      app.t("privacy.evaluations.recipientUnverified"),
+    );
+    await expect(page.getByTestId(`privacy-evaluation-purpose-${hidden.id}`)).toHaveCount(0);
+    await expect(page.getByTestId(`privacy-evaluation-model-${hidden.id}`)).toHaveCount(0);
+    const transcription = app.t("privacy.evaluations.screeningTranscription");
+    await expect(page.getByTestId(`privacy-evaluation-${hidden.id}`)).toContainText(transcription);
+    await expect(page.getByTestId(`privacy-evaluation-model-${confirmed.id}`)).toContainText(transcription);
+    await expect(page.getByTestId(`privacy-evaluation-model-${confirmed.id}`)).toContainText("fake-model-1");
     const row = page.getByTestId(`privacy-request-${request.id}`);
     await expect(row).toHaveAttribute("data-kind", "human_review");
     await expect(row).toHaveAttribute("data-status", "open");
@@ -140,7 +164,12 @@ test.describe("Privacy portal overview and erasure", () => {
     });
     const latest = evaluation("2026-11-30T14:03:00Z");
     const older = evaluation("2026-10-30T14:03:00Z");
-    const oldest = evaluation("2026-09-30T14:03:00Z");
+    const oldest = {
+      id: randomUUID(),
+      occurred_at: "2026-09-30T14:03:00Z",
+      feature: "screening.transcription",
+      recipient_unverified: true,
+    };
     // The real overview of a new candidate holds nothing older, so there is no control.
     await expect(page.getByTestId("privacy-evaluations-empty")).toBeVisible();
     await expect(page.getByTestId("privacy-evaluations-older")).toHaveCount(0);
@@ -209,7 +238,9 @@ test.describe("Privacy portal overview and erasure", () => {
     await expect(button).toHaveCount(0);
     await expect(select).toBeFocused();
     await select.click();
-    await page.getByTestId(`review-evaluation-option-${oldest.id}`).click();
+    const option = page.getByTestId(`review-evaluation-option-${oldest.id}`);
+    await expect(option).toContainText(app.t("privacy.review.unverifiedRecipient"));
+    await option.click();
     await page.getByTestId("field-review-message").fill("Please review this evaluation.");
     const requestsUrl = apiUrl(app, "v1/portal/requests");
     // The evaluation exists only in this test's answers, so the request is read here and not sent on.

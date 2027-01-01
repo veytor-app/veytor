@@ -3982,6 +3982,7 @@
       "evaluationHint": "Optional: choose the evaluation you want reviewed.",
       "noEvaluations": "No AI evaluation of your data has been recorded. You can still ask for a review of how your application was handled.",
       "anyEvaluation": "No specific evaluation",
+      "unverifiedRecipient": "Screening with an unverified recipient",
       "messageLabel": "Your message",
       "messageHint": "Explain what you want reviewed or what is wrong. Up to {{max}} characters.",
       "validation": {
@@ -4024,6 +4025,8 @@
       "purpose": "Purpose",
       "occurredAt": "When",
       "model": "Feature, provider, and model",
+      "screeningTranscription": "Screening transcription",
+      "recipientUnverified": "This screening went to a previous contact. The details are hidden until staff confirm who answered.",
       "older": {
         "load": "Load older evaluations",
         "loading": "Loading older evaluations…",

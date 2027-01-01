@@ -635,6 +635,7 @@ pub struct AppState {
     /// How long that work waits for `link_work_admission` before it gives up.
     pub(crate) link_work_wait: std::time::Duration,
     pub(crate) compliance_export_admission: Arc<Semaphore>,
+    pub(crate) screening_downloads: crate::routes::screening_sessions::Downloads,
     /// The dashboards and drill-downs that run at once, shared fairly between organizations.
     pub(crate) analytics_gate: Arc<FairGate<OrganizationId>>,
     /// Public resume uploads (ADR 0014 A5).
@@ -778,6 +779,7 @@ impl AppState {
                 ANALYTICS_WAITING_PLACES,
                 ANALYTICS_PLACES_PER_ORGANIZATION,
             )),
+            screening_downloads: Default::default(),
             compliance_export_admission: Arc::new(Semaphore::new(
                 (pool.options().get_max_connections() as usize / 2).clamp(1, 2),
             )),
@@ -912,6 +914,9 @@ impl AppState {
     fn screening_settings(&self) -> Option<ScreeningSettings> {
         let config = self.screening.as_ref()?;
         Some(ScreeningSettings {
+            upload: config.upload,
+            storage: self.storage.as_ref().map(ConfiguredStore::store),
+            gateway: self.llm_gateway.clone(),
             hash_key: self.screening_hash_key.clone()?,
             page_key: config.page_key.clone(),
             channels: config.channels.clone(),
