@@ -428,10 +428,10 @@ async fn insert_audio_answer(
 
 #[tokio::test]
 async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
-    use ats_core::ai::Clock;
+    use ats_core::ai::{AiCallContext, CandidateRequest, Clock, FakeProvider, NoFurtherCheck};
     use ats_core::country_packs::Purpose;
     use ats_core::ids::CandidateId;
-    use ats_core::privacy::ai_audit::{self, ComputedEntry, Weights};
+    use ats_core::privacy::ai_audit::{self, NewAiAuditEntry, Weights};
     use ats_core::privacy::consents::ConsentAction;
     use ats_core::privacy::guard::require_active_consent;
     use ats_core::repo::screening_answer_scores::{AnswerScore, store};
@@ -475,16 +475,46 @@ async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
     let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
         .await
         .unwrap();
-    let audit = ai_audit::append_computed(
+    let input = ats_core::privacy::ai_inputs::profile(&mut tx, &proof)
+        .await
+        .unwrap();
+    let ticket = proof.ticket();
+    tx.commit().await.unwrap();
+    let fake = Arc::new(FakeProvider::new());
+    fake.respond_for("screening.score", json!({"score":100,"citations":[]}));
+    let gateway = testing::ai_feature::fake_gateway(fake, world.app.clock.clone())
+        .with_authorization_pool(pool.clone());
+    let completion = gateway
+        .complete_for_candidate::<Value>(
+            &AiCallContext {
+                organization_id: world.org.as_uuid(),
+                purpose: "screening.score",
+                request_id: session.to_string(),
+            },
+            &ticket,
+            CandidateRequest {
+                instructions: "Seed an evaluation for the erasure test.".into(),
+                inputs: vec![input],
+                image: None,
+                schema: testing::ai_feature::schema(),
+                max_output_tokens: 300,
+            },
+            &NoFurtherCheck,
+        )
+        .await
+        .unwrap();
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap();
+    let audit = ai_audit::append(
         &mut tx,
         &proof,
-        ComputedEntry {
+        NewAiAuditEntry {
+            completion: &completion,
             feature: "screening.score",
-            llm_purpose: "screening.score",
-            embedding: None,
             prompt_version: "1",
             weights: &Weights::default(),
-            inputs: &[("answer", "Answer")],
             outcome: &json!({
                 "session_id": session, "message_ids": [message], "score": 100,
                 "vague": true, "criteria_results": results
