@@ -96,6 +96,7 @@ test("the seven delivery values are translated, with actions only for managers",
   page,
   open,
   assessments,
+  appLocale,
 }) => {
   const states = ["pending", "sending", "sent", "shared", "no_email", "recipient_changed", "failed"] as const;
   const items = states.map((invitation_email) => ({ ...submission, id: invitation_email, invitation_email }));
@@ -104,6 +105,9 @@ test("the seven delivery values are translated, with actions only for managers",
   for (const state of states) {
     await expect(page.getByTestId(`delivery-${state}`)).toHaveText(assessments.staff.delivery[state]);
   }
+  const invited = appLocale === "pt-BR" ? "Aguardando início" : "Invited";
+  await expect(page.getByTestId("assessment-no_email")).toContainText(invited);
+  await expect(page.getByTestId("assessment-failed")).toContainText(invited);
   await expect(page.getByTestId("assessment-send")).toHaveCount(0);
   await expect(page.getByTestId("share-sent")).toHaveCount(0);
   await open();
@@ -420,7 +424,13 @@ test("results use the server decision, withhold erased or voided data and show a
     knockout_flagged: true,
     progression: { outcome: "knockout", transition_id: null },
   };
-  const disc = { ...result, id: "disc", template: { ...submission.template, kind: "disc", title: "DISC" } };
+  const disc: Submission = {
+    ...submission,
+    id: "disc",
+    status: "submitted",
+    template: { ...submission.template, kind: "disc", title: "DISC" },
+    disc: { d: 2500, i: 2500, s: 2500, c: 2500 },
+  };
   const items = [
     result,
     disc,
@@ -478,6 +488,10 @@ test("results use the server decision, withhold erased or voided data and show a
   await expect(score).toContainText(assessments.staff.passed);
   await expect(score).toContainText(assessments.staff.knockout);
   await expect(score).toContainText(assessments.staff.progression.knockout);
+  const profile = page.getByTestId("result-disc");
+  await expect(profile.getByTestId("disc-polygon-0")).toBeVisible();
+  await expect(profile).toContainText(assessments.staff.candidateProfile);
+  await expect(profile.getByTestId("disc-distance")).toHaveCount(0);
   for (const id of ["voided", "erased"]) {
     await expect(page.getByTestId(`result-${id}`)).toHaveCount(0);
     await expect(page.getByTestId(`detail-${id}`)).toHaveCount(0);
@@ -553,11 +567,16 @@ test("the section and send dialog fit the drawer at each viewport", async ({ pag
 });
 
 test("masked history conceals both principals and authorized history focuses the named submission", async ({
-  page, open, assessments,
+  page,
+  open,
+  assessments,
 }) => {
   await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
   await open(true, "&masked");
-  await expect(page.getByTestId("automated-move")).toHaveText([assessments.staff.automatedMove, assessments.staff.automatedMove]);
+  await expect(page.getByTestId("automated-move")).toHaveText([
+    assessments.staff.automatedMove,
+    assessments.staff.automatedMove,
+  ]);
   await expect(page.getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("link")).toHaveCount(0);
   await open(true, "&history");
@@ -567,7 +586,11 @@ test("masked history conceals both principals and authorized history focuses the
   await expect(page.getByTestId("assessment-one")).toBeFocused();
 });
 
-test("DISC compares two profiles and withholds incomplete, erased and voided charts", async ({ page, open, assessments }) => {
+test("DISC compares two profiles and withholds incomplete, erased and voided charts", async ({
+  page,
+  open,
+  assessments,
+}) => {
   const complete = {
     ...submission,
     status: "submitted",
@@ -579,6 +602,8 @@ test("DISC compares two profiles and withholds incomplete, erased and voided cha
   const items = [
     complete,
     { ...complete, id: "incomplete", disc: null, disc_incomplete: true },
+    { ...complete, id: "missing", disc: null, disc_distance: null },
+    { ...complete, id: "waiting", status: "invited", disc: null, disc_distance: null },
     { ...complete, id: "voided", results_voided: true },
     { ...complete, id: "erased", results_erased: true },
   ];
@@ -589,6 +614,8 @@ test("DISC compares two profiles and withholds incomplete, erased and voided cha
   await expect(page.getByTestId("disc-distance")).toContainText("28.87");
   await expect(page.getByTestId("assessment-one")).toContainText(assessments.staff.selfReport);
   await expect(page.getByTestId("assessment-incomplete")).toContainText(assessments.staff.discIncomplete);
+  await expect(page.getByTestId("result-missing")).toHaveText(assessments.staff.discUnavailable);
+  await expect(page.getByTestId("assessment-waiting")).not.toContainText(assessments.staff.discUnavailable);
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 720 });
     await page.getByTestId("assessment-one").scrollIntoViewIfNeeded();
@@ -606,7 +633,11 @@ test("DISC compares two profiles and withholds incomplete, erased and voided cha
   }
 });
 
-test("stage entry admits one assessment and preserves an edited ID without unused fields", async ({ page, open, appLocale }) => {
+test("stage entry admits one assessment and preserves an edited ID without unused fields", async ({
+  page,
+  open,
+  appLocale,
+}) => {
   await page.route("**/automation", (route) =>
     route.fulfill({
       status: 422,

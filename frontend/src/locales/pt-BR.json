@@ -5304,6 +5304,7 @@
       "distance": "Distância até o perfil ideal {{value}}",
       "selfReport": "O DISC é um autorrelato. Ele orienta as decisões de contratação, mas nunca decide por si só.",
       "discIncomplete": "Perfil DISC incompleto",
+      "discUnavailable": "Perfil DISC indisponível",
       "automatedMove": "Movimentação automática",
       "assessmentMove": "Movido por avaliação",
       "assessmentMoveTitle": "Movido por avaliação · {{title}}",
@@ -5352,7 +5353,7 @@
       "noMove": "Sem avanço automático",
       "back": "Voltar",
       "status": {
-        "invited": "Convite enviado",
+        "invited": "Aguardando início",
         "started": "Iniciada",
         "submitted": "Entregue",
         "timed_out": "Tempo esgotado",
