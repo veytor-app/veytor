@@ -20,6 +20,7 @@ use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
 use crate::privacy::erasure::{Erasure, ErasureStatus, Requester};
+use crate::privacy::export::handover_cutoff;
 use crate::privacy::registry::{CandidateRef, PrivacyError};
 use crate::repo;
 use crate::repo::candidate_data::SweepStep;
@@ -81,7 +82,8 @@ WHERE EXISTS (
   OR EXISTS (
     SELECT 1 FROM privacy_requests r
     WHERE r.organization_id = o.id AND r.kind = 'export' AND r.status = 'completed'
-      AND r.proof_kind IS NOT NULL AND r.completed_at <= to_timestamp($3::float8 / 1000000))
+      AND ((r.proof_kind IN ('email', 'phone') AND r.completed_at <= to_timestamp($3::float8 / 1000000))
+        OR (r.proof_kind = 'identity_check' AND r.completed_at <= to_timestamp($4::float8 / 1000000))))
   OR EXISTS (
     SELECT 1 FROM privacy_consents g
     WHERE g.organization_id = o.id AND g.action = 'granted'
@@ -107,6 +109,7 @@ ORDER BY o.id";
         .bind(repo::micros(now))
         .bind(repo::micros(stale))
         .bind(repo::micros(export_proof_cutoff(now)))
+        .bind(repo::micros(handover_cutoff(now)))
         .fetch_all(tx.conn())
         .await?;
     tx.commit().await?;
@@ -182,12 +185,14 @@ async fn purge_expired_export_proofs(
     scope: &TenantScope,
     now: Timestamp,
 ) -> Result<(), PrivacyError> {
-    let cutoff = export_proof_cutoff(now);
+    let portal = export_proof_cutoff(now);
+    let handover = handover_cutoff(now);
     loop {
         let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
-        let cleared =
-            repo::privacy_requests::clear_expired_export_proofs(&mut tx, cutoff, BATCH_SIZE)
-                .await?;
+        let cleared = repo::privacy_requests::clear_expired_export_proofs(
+            &mut tx, portal, handover, BATCH_SIZE,
+        )
+        .await?;
         tx.commit().await?;
         if cleared < BATCH_SIZE as u64 {
             return Ok(());

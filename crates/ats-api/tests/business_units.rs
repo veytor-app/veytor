@@ -710,7 +710,7 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 42);
+    assert_eq!(permissions.len(), 43);
     for (id, roles, grants) in [
         (
             "outreach.manage",
@@ -733,6 +733,17 @@ async fn the_role_matrix_is_published_read_only() {
             })
         );
     }
+    assert_eq!(
+        permissions
+            .iter()
+            .find(|p| p["id"] == "spam.review")
+            .unwrap(),
+        &json!({
+            "id": "spam.review", "scope": "business_unit",
+            "organization_roles": ["owner", "admin"],
+            "business_unit_roles": ["recruiter"], "api_key_grants": [],
+        })
+    );
     assert_eq!(
         permissions[0],
         json!({

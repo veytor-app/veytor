@@ -152,6 +152,7 @@ async fn me_describes_the_owner_and_requires_a_session() {
                         "analytics.read",
                         "outreach.manage",
                         "outreach.read",
+                        "spam.review",
                         "referrals.create",
                         "scheduling.read",
                         "scheduling.manage",
