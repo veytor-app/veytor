@@ -2476,7 +2476,7 @@ Size the server's `max_connections` for that per API process, counting the old a
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 213 = 639 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 219 = 657 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it
