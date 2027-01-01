@@ -25,10 +25,47 @@ function readServerHead(): PageHead {
 /** A path without its trailing slash, so `/careers/acme/` and `/careers/acme` are one page. */
 export const pagePath = (pathname: string) => pathname.replace(/(?<=.)\/$/, "");
 
-const served =
-  typeof document !== "undefined" && document.getElementById(SERVER_PAGE_ID)
-    ? { path: pagePath(window.location.pathname), head: readServerHead() }
-    : undefined;
+// Keep the original anchor connected through native click activation. A roles response can arrive
+// between pointerdown and pointerup, even before React has finished hydrating the document.
+function trackLinkPress(page: HTMLElement) {
+  const listeners = new AbortController();
+  const options = { capture: true, signal: listeners.signal };
+  let pointer: number | undefined;
+  let pending = false;
+
+  page.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.isPrimary && event.button === 0 && event.target instanceof Element && event.target.closest("a[href]")) {
+        pointer = event.pointerId;
+      }
+    },
+    options,
+  );
+
+  function finish(event: PointerEvent | FocusEvent) {
+    if (pointer === undefined || (event instanceof PointerEvent && event.pointerId !== pointer)) return;
+    pointer = undefined;
+    // The browser dispatches click after pointerup. Let its default action run before removing the link.
+    if (pending) requestAnimationFrame(() => takeOverServerPage());
+  }
+  window.addEventListener("pointerup", finish, options);
+  window.addEventListener("pointercancel", finish, options);
+  window.addEventListener("blur", finish, { signal: listeners.signal });
+
+  return {
+    defer() {
+      pending = pointer !== undefined;
+      return pending;
+    },
+    stop: () => listeners.abort(),
+  };
+}
+
+const serverElement = typeof document !== "undefined" ? document.getElementById(SERVER_PAGE_ID) : null;
+const press = serverElement && trackLinkPress(serverElement);
+
+const served = serverElement ? { path: pagePath(window.location.pathname), head: readServerHead() } : undefined;
 
 /** The path the server rendered a page for, if it did. */
 export const servedPath = served?.path;
@@ -58,9 +95,10 @@ export function setPageHead(pathname: string, head: PageHead | undefined): boole
  * the same frame. The scroll position stays, and focus inside the server's page moves to the same
  * link of the app's page, or to its main region.
  */
-export function takeOverServerPage(): void {
+export function takeOverServerPage(leaving = false): void {
   const serverPage = document.getElementById(SERVER_PAGE_ID);
-  if (!serverPage) return;
+  if (!serverPage || (!leaving && press?.defer())) return;
+  press?.stop();
   const focused = document.activeElement;
   const hadFocus = serverPage.contains(focused);
   const href = hadFocus && focused instanceof HTMLAnchorElement ? focused.href : undefined;
