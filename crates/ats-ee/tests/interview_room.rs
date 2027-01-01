@@ -92,25 +92,25 @@ async fn invitation(app: &common::EnterpriseApp) -> (InterviewId, ApplicationId)
     )
     .await;
     let id = InterviewId::new();
+    let (org, unit, owner) = (app.organization, app.unit, app.owner);
+    let (job, application, stage_id) = (
+        fixture.job_id,
+        fixture.application_id,
+        fixture.interview_stage_id,
+    );
     let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-    sqlx::query(
-        "INSERT INTO interviews
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interviews
         (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
          stage_id, kind, status, locale, created_by, question_count, created_at, expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,'ai_autonomous_voice','invited','en-US',$8,5,
-                clock_timestamp(),clock_timestamp() + interval '7 days')",
+        VALUES ('{id}','{org}','{unit}','{job}','{application}','{candidate}','{stage_id}',
+                'ai_autonomous_voice','invited','en-US','{owner}',5,
+                clock_timestamp(),clock_timestamp() + interval '7 days')"
+        ),
     )
-    .bind(id.as_uuid())
-    .bind(app.organization.as_uuid())
-    .bind(app.unit.as_uuid())
-    .bind(fixture.job_id)
-    .bind(fixture.application_id)
-    .bind(candidate.as_uuid())
-    .bind(fixture.interview_stage_id)
-    .bind(app.owner.as_uuid())
-    .execute(tx.conn())
-    .await
-    .unwrap();
+    .await;
     tx.commit().await.unwrap();
     (id, ApplicationId::from_uuid(fixture.application_id))
 }
@@ -144,5 +144,309 @@ async fn room_link_binds_the_organization_and_version() {
             authenticate(&app.pool, &key, &invalid).await,
             Err(Error::InvalidToken)
         ));
+    }
+}
+
+#[tokio::test]
+async fn room_rechecks_a_verified_link_under_locks() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, application) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    let room = link.lock(&app.pool, None).await.unwrap();
+    assert_eq!(room.application_id(), application);
+    assert!(matches!(
+        room.require_consent(),
+        Err(Error::ConsentRequired)
+    ));
+    room.commit().await.unwrap();
+
+    let org = app.organization;
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE interviews SET link_version = 2 WHERE organization_id = '{org}' AND id = '{id}'"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert!(matches!(
+        link.lock(&app.pool, None).await,
+        Err(Error::InvalidToken)
+    ));
+    assert!(matches!(
+        authenticate(&app.pool, &key, &auth).await,
+        Err(Error::InvalidToken)
+    ));
+}
+
+#[tokio::test]
+async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, _) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let link = authenticate(&app.pool, &key, &auth).await.unwrap();
+    let (org, unit) = (app.organization, app.unit);
+    let attempt = Uuid::new_v4();
+    let recording = format!(
+        "orgs/{}/interviews/{id}/attempts/{attempt}/recordings/{}",
+        app.organization,
+        Uuid::new_v4()
+    );
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interview_attempts
+        (id, organization_id, business_unit_id, interview_id, mode, number, status, started_at,
+         deadline_at, recording_object_key, recording_size_bytes, plan)
+        VALUES ('{attempt}','{org}','{unit}','{id}','official',1,'in_progress',clock_timestamp(),
+                clock_timestamp() + interval '1 minute','{recording}',1,'[]')"
+        ),
+    )
+    .await;
+    testing::execute_plain(&mut tx, &format!("INSERT INTO interview_turns
+        (id, organization_id, business_unit_id, attempt_id, seq, kind, question_id, text,
+         start_ms, end_ms, created_at)
+        VALUES (gen_random_uuid(),'{org}','{unit}','{attempt}',1,'question','1','Question',0,1,clock_timestamp())")).await;
+    tx.commit().await.unwrap();
+
+    for address in ["other@example.test", "candidate@example.test"] {
+        let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+        let candidate = ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut fields = candidate.fields().unwrap();
+        fields.email = Some(address.to_owned());
+        ats_core::repo::candidates::update_dated(
+            &mut tx,
+            &testing::digest_keys(),
+            app.unit,
+            candidate.id,
+            &fields,
+            None,
+            common::now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(matches!(
+            link.lock(&app.pool, None).await,
+            Err(Error::InvalidToken)
+        ));
+    }
+    let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL,
+            NOT EXISTS (SELECT 1 FROM interview_turns WHERE organization_id = '{org}' AND attempt_id = a.id),
+            EXISTS (SELECT 1 FROM object_deletions WHERE organization_id = '{org}' AND object_key = '{recording}'))
+         FROM interviews i JOIN interview_attempts a ON a.organization_id = i.organization_id AND a.interview_id = i.id
+         WHERE i.organization_id = '{org}' AND i.id = '{id}'")).await.unwrap();
+    assert_eq!(state, "invited|3|timed_out|t|t|t");
+}
+
+use ats_core::extensions::interviewer::{
+    AiInterviewer, ConsentInput, Invitation, RoomOperation, RoomResult, StaffOperation, StaffResult,
+};
+use ats_ee::interviewer::Interviewer;
+
+fn service(app: &common::EnterpriseApp, key: Option<RoomKey>) -> Interviewer {
+    let license = common::license_key(
+        app.organization,
+        &common::ALL_MODULES,
+        "2099-01-01T00:00:00Z",
+    );
+    Interviewer::new(
+        app.pool.clone(),
+        common::licensed_extensions(&license).license,
+        key,
+        app.email.clone(),
+        common::ORIGIN.to_owned(),
+        app.clock.clone(),
+    )
+}
+
+#[tokio::test]
+async fn room_invite_consent_and_opt_out() {
+    use ats_core::auth::sessions::{SessionToken, resolve};
+    let app = common::EnterpriseApp::new().await;
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        app.organization,
+        app.unit,
+        app.owner,
+        "Candidate",
+        "candidate@example.test",
+        common::now(),
+    )
+    .await;
+    let fixture = pipeline::insert_application(
+        &app.pool,
+        app.organization,
+        app.unit,
+        candidate,
+        app.owner,
+        common::now(),
+    )
+    .await;
+    let staff = resolve(
+        &app.pool,
+        &SessionToken::from_cookie_value(&app.owner_session).unwrap(),
+        common::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .1
+    .unwrap();
+    let invite = || {
+        StaffOperation::Invite(
+            ApplicationId::from_uuid(fixture.application_id),
+            Invitation {
+                stage_id: fixture.interview_stage_id,
+                question_count: 5,
+                expires_in_days: 7,
+                locale: None,
+            },
+        )
+    };
+    let key = RoomKey::new([7; 32]);
+    let provider = service(&app, Some(key));
+    assert!(matches!(
+        service(&app, None).staff(&staff, app.unit, invite()).await,
+        Err(Error::Unavailable)
+    ));
+    assert!(matches!(
+        provider.staff(&staff, app.unit, invite()).await.unwrap(),
+        StaffResult::Interview(_)
+    ));
+    assert!(matches!(
+        provider.staff(&staff, app.unit, invite()).await,
+        Err(Error::AlreadyOpen)
+    ));
+    let sent = app.email.sent();
+    assert_eq!(sent.len(), 1);
+    let body = sent[0].email.text_body();
+    assert!(body.contains("Example job"));
+    let token = body
+        .split_once("/interview-room/open#token=")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let auth = format!("Interview {token}");
+    let ip = "192.0.2.1".parse().unwrap();
+    let RoomResult::Open(room) = provider.room(&auth, ip, RoomOperation::Open).await.unwrap()
+    else {
+        panic!()
+    };
+    let notice = &room.notices.interview_recording;
+    let consent = |version| {
+        RoomOperation::Consent(ConsentInput {
+            notice_version: version,
+            notice_sha256: notice.sha256.clone(),
+        })
+    };
+    assert!(matches!(
+        provider.room(&auth, ip, consent(notice.version + 1)).await,
+        Err(Error::NoticeChanged)
+    ));
+    assert!(matches!(
+        provider.room(&auth, ip, consent(notice.version)).await,
+        Ok(RoomResult::Granted)
+    ));
+    let link = authenticate(&app.pool, &RoomKey::new([7; 32]), &auth)
+        .await
+        .unwrap();
+    let locked = link.lock(&app.pool, None).await.unwrap();
+    locked.require_consent().unwrap();
+    locked.commit().await.unwrap();
+    assert!(matches!(
+        provider.room(&auth, ip, RoomOperation::OptOut).await,
+        Ok(RoomResult::OptedOut(_))
+    ));
+    assert_eq!(
+        app.email.sent()[1].email.to()[0].address(),
+        "owner@example.com"
+    );
+    assert!(matches!(
+        link.lock(&app.pool, None).await,
+        Err(Error::InvalidToken)
+    ));
+    let (org, application) = (app.organization, fixture.application_id);
+    let source = testing::system_scalar(&app.pool, &format!("SELECT source FROM privacy_consents WHERE organization_id = '{org}' AND candidate_id = '{candidate}'")).await.unwrap();
+    assert_eq!(source, "interview_room");
+    let stage = testing::system_scalar(&app.pool, &format!("SELECT current_stage_id::text FROM applications WHERE organization_id = '{org}' AND id = '{application}'")).await.unwrap();
+    assert_eq!(stage, fixture.applied_stage_id.to_string());
+}
+
+#[tokio::test]
+async fn room_limits_count_invalid_ips_and_verified_interviews_separately() {
+    let app = common::EnterpriseApp::new().await;
+    let (id, _) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    let provider = service(&app, Some(key));
+    let ip = "192.0.2.1".parse().unwrap();
+    for _ in 0..120 {
+        assert!(matches!(
+            provider.room("invalid", ip, RoomOperation::Open).await,
+            Err(Error::InvalidToken)
+        ));
+    }
+    assert!(matches!(
+        provider.room(&auth, ip, RoomOperation::Open).await,
+        Err(Error::RateLimited(_))
+    ));
+    for n in 0..600 {
+        let peer = std::net::Ipv4Addr::new(192, 0, 2, 2 + n / 120).into();
+        assert!(matches!(
+            provider.room(&auth, peer, RoomOperation::Open).await,
+            Ok(RoomResult::Open(_))
+        ));
+    }
+    assert!(matches!(
+        provider
+            .room(&auth, "192.0.2.10".parse().unwrap(), RoomOperation::Open)
+            .await,
+        Err(Error::RateLimited(_))
+    ));
+}
+
+proptest::proptest! {
+    #[test]
+    fn room_tokens_bind_each_tenant(
+        org in proptest::prelude::any::<[u8; 16]>(),
+        other in proptest::prelude::any::<[u8; 16]>(),
+        id in proptest::prelude::any::<[u8; 16]>(),
+        version in 1..=i32::MAX
+    ) {
+        use ats_core::ids::OrganizationId;
+        proptest::prop_assume!(org != other);
+        let key = RoomKey::new([7; 32]);
+        let id = InterviewId::from_uuid(Uuid::from_bytes(id));
+        let token = key.token(OrganizationId::from_uuid(Uuid::from_bytes(org)), id, version);
+        let foreign = key.token(OrganizationId::from_uuid(Uuid::from_bytes(other)), id, version);
+        proptest::prop_assert_ne!(token, foreign);
+    }
+}
+
+#[test]
+fn room_disclosure_is_published_in_every_pack_and_locale() {
+    use ats_core::country_packs::{CountryPackRegistry, NoticeLocale};
+    for pack in CountryPackRegistry::packs() {
+        for locale in NoticeLocale::ALL {
+            let disclosure = pack
+                .interview_disclosures()
+                .iter()
+                .find(|d| d.locale == locale)
+                .unwrap();
+            assert_eq!(disclosure.version, 1);
+            assert!(disclosure.text.contains("AI") || disclosure.text.contains("IA"));
+            assert_eq!(disclosure.sha256_hex().len(), 64);
+        }
     }
 }

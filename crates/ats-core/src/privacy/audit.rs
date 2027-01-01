@@ -230,6 +230,11 @@ pub enum AuditAction {
     SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    InterviewInvited,
+    InterviewResent,
+    InterviewCancelled,
+    InterviewOptedOut,
+    InterviewExpired,
     InterviewCreated,
     InterviewSpeakersSet,
     InterviewRecordingAdded,
@@ -399,6 +404,11 @@ impl AuditAction {
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
+        Self::InterviewInvited,
+        Self::InterviewResent,
+        Self::InterviewCancelled,
+        Self::InterviewOptedOut,
+        Self::InterviewExpired,
         Self::InterviewCreated,
         Self::InterviewSpeakersSet,
         Self::InterviewRecordingAdded,
@@ -566,6 +576,11 @@ impl AuditAction {
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::InterviewInvited => "interview.invited",
+            Self::InterviewResent => "interview.resent",
+            Self::InterviewCancelled => "interview.cancelled",
+            Self::InterviewOptedOut => "interview.opted_out",
+            Self::InterviewExpired => "interview.expired",
             Self::InterviewCreated => "interview.created",
             Self::InterviewSpeakersSet => "interview.speakers_set",
             Self::InterviewRecordingAdded => "interview.recording_added",
@@ -1126,6 +1141,11 @@ pub enum AuditEvent {
     TalentPoolSubmissionDropped {
         reason: &'static str,
     },
+    ConsentGrantedInRoom {
+        consent_id: ConsentId,
+        notice_version: u32,
+        interview_id: crate::ids::InterviewId,
+    },
     /// A consent ticked on the application form, granted at its confirmation.
     ConsentGrantedByConfirmation {
         purpose: Purpose,
@@ -1657,6 +1677,21 @@ pub enum AuditEvent {
         connection_id: crate::ids::CalendarConnectionId,
         reason: ReconnectReason,
     },
+    InterviewInvited {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewResent {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewCancelled {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewOptedOut {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewExpired {
+        interview_id: crate::ids::InterviewId,
+    },
     InterviewCreated {
         interview_id: crate::ids::InterviewId,
     },
@@ -1796,6 +1831,11 @@ impl AuditEvent {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::InterviewInvited { .. } => AuditAction::InterviewInvited,
+            Self::InterviewResent { .. } => AuditAction::InterviewResent,
+            Self::InterviewCancelled { .. } => AuditAction::InterviewCancelled,
+            Self::InterviewOptedOut { .. } => AuditAction::InterviewOptedOut,
+            Self::InterviewExpired { .. } => AuditAction::InterviewExpired,
             Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
             Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
             Self::InterviewRecordingAdded { .. } => AuditAction::InterviewRecordingAdded,
@@ -1876,7 +1916,9 @@ impl AuditEvent {
                 AuditAction::TalentPoolSubmissionConfirmed
             }
             Self::TalentPoolSubmissionDropped { .. } => AuditAction::TalentPoolSubmissionDropped,
-            Self::ConsentGrantedByConfirmation { .. } => AuditAction::ConsentGranted,
+            Self::ConsentGrantedInRoom { .. } | Self::ConsentGrantedByConfirmation { .. } => {
+                AuditAction::ConsentGranted
+            }
             Self::ApplicationStageMoved { .. } => AuditAction::ApplicationStageMoved,
             Self::AutomationEmailSent { .. } => AuditAction::AutomationEmailSent,
             Self::ScorecardPanelChanged { .. } => AuditAction::ScorecardPanelChanged,
@@ -2236,6 +2278,17 @@ impl AuditEvent {
                 json!({ "confirmed_via": confirmed_via })
             }
             Self::TalentPoolSubmissionDropped { reason } => json!({ "reason": reason }),
+            Self::ConsentGrantedInRoom {
+                consent_id,
+                notice_version,
+                interview_id,
+            } => json!({
+                "purpose": Purpose::InterviewRecording.as_str(),
+                "consent_id": consent_id,
+                "notice_version": notice_version,
+                "interview_id": interview_id,
+                "source": "interview_room",
+            }),
             Self::ConsentGrantedByConfirmation {
                 purpose,
                 consent_id,
@@ -2389,6 +2442,11 @@ impl AuditEvent {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
             Self::InterviewCreated { interview_id }
+            | Self::InterviewInvited { interview_id }
+            | Self::InterviewResent { interview_id }
+            | Self::InterviewCancelled { interview_id }
+            | Self::InterviewOptedOut { interview_id }
+            | Self::InterviewExpired { interview_id }
             | Self::InterviewSpeakersSet { interview_id }
             | Self::InterviewRecordingAdded { interview_id }
             | Self::InterviewRecordingDeleted { interview_id }
