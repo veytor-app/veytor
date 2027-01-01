@@ -101,6 +101,11 @@ pub fn notice_deadline(created: jiff::Timestamp) -> jiff::Timestamp {
     month.min(days)
 }
 
+/// The organization's limit on first claims per sender in a rolling 24-hour window.
+pub fn valid_daily_cap(value: i16) -> bool {
+    (1..=200).contains(&value)
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -124,9 +129,4 @@ mod tests {
             prop_assert_eq!(super::valid_daily_cap(value), (1..=200).contains(&value));
         }
     }
-}
-
-/// The organization's limit on first claims per sender in a rolling 24-hour window.
-pub fn valid_daily_cap(value: i16) -> bool {
-    (1..=200).contains(&value)
 }
