@@ -61,6 +61,7 @@ export function ScorecardSheet({
   close,
   restoreFocus,
   initialDraft,
+  onSubmitDenied,
 }: {
   unit: string;
   applicationId: string;
@@ -69,6 +70,7 @@ export function ScorecardSheet({
   close: () => void;
   restoreFocus?: () => void;
   initialDraft?: Record<string, RatingDraft>;
+  onSubmitDenied?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -93,7 +95,13 @@ export function ScorecardSheet({
           <SheetTitle className="font-display">{t("pipeline.scorecards.title")}</SheetTitle>
           <SheetDescription>{stageLabel}</SheetDescription>
         </SheetHeader>
-        <ScorecardBody unit={unit} applicationId={applicationId} stageId={stageId} initialDraft={initialDraft} />
+        <ScorecardBody
+          unit={unit}
+          applicationId={applicationId}
+          stageId={stageId}
+          initialDraft={initialDraft}
+          onSubmitDenied={onSubmitDenied}
+        />
       </SheetContent>
     </Sheet>
   );
@@ -104,11 +112,13 @@ function ScorecardBody({
   applicationId,
   stageId,
   initialDraft,
+  onSubmitDenied,
 }: {
   unit: string;
   applicationId: string;
   stageId: string;
   initialDraft?: Record<string, RatingDraft>;
+  onSubmitDenied?: () => void;
 }) {
   const { t } = useTranslation();
   const scorecards = useQuery(scorecardsQuery(unit, applicationId));
@@ -134,7 +144,15 @@ function ScorecardBody({
       </p>
     );
   }
-  return <StageScorecardView unit={unit} data={scorecards.data} entry={entry} initialDraft={initialDraft} />;
+  return (
+    <StageScorecardView
+      unit={unit}
+      data={scorecards.data}
+      entry={entry}
+      initialDraft={initialDraft}
+      onSubmitDenied={onSubmitDenied}
+    />
+  );
 }
 
 function StageScorecardView({
@@ -142,11 +160,13 @@ function StageScorecardView({
   data,
   entry,
   initialDraft,
+  onSubmitDenied,
 }: {
   unit: string;
   data: ApplicationScorecards;
   entry: StageScorecards;
   initialDraft?: Record<string, RatingDraft>;
+  onSubmitDenied?: () => void;
 }) {
   const { t } = useTranslation();
   const me = useMe();
@@ -192,6 +212,7 @@ function StageScorecardView({
           <ScorecardForm
             key={entry.stage_id}
             draft={draft}
+            onSubmitDenied={onSubmitDenied}
             unit={unit}
             applicationId={data.application_id}
             stageId={entry.stage_id}
@@ -411,12 +432,14 @@ function ScorecardForm({
   stageId,
   attributes,
   draft,
+  onSubmitDenied,
 }: {
   unit: string;
   applicationId: string;
   stageId: string;
   attributes: ScorecardAttribute[];
   draft: ScorecardDraft;
+  onSubmitDenied?: () => void;
 }) {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -447,6 +470,7 @@ function ScorecardForm({
     onError: (error) =>
       sameIdentity(() => {
         setConfirming(false);
+        if (isApiError(error) && error.status === 403) onSubmitDenied?.();
         const unknown = isWriteOutcomeUnknown(error);
         if (unknown || (isApiError(error) && [401, 403, 404, 409, 410].includes(error.status))) {
           void client.invalidateQueries({ queryKey: scorecardsKey(unit, applicationId) });

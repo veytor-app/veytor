@@ -10,12 +10,23 @@ import {
   interviewError,
   interviewQuery,
   isPanelInterviewer,
+  recheckInterview,
+  requestSynthesis,
   scorecardDraft,
+  synthesisAccess,
   synthesisQuery,
   transcriptQuery,
 } from "./recorded-interviews";
 
 afterEach(() => vi.unstubAllGlobals());
+
+function heldResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 it("requires the named interviewer to have a panel row for this application and stage", () => {
   const user = { id: "manager", name: "Manager" };
@@ -39,6 +50,20 @@ it("requires the named interviewer to have a panel row for this application and 
   expect(isPanelInterviewer({ ...interview, stage_id: "other" }, user.id, scorecards)).toBe(false);
   expect(isPanelInterviewer({ ...interview, application_id: "other" }, user.id, scorecards)).toBe(false);
   expect(isPanelInterviewer(interview, "another", scorecards)).toBe(false);
+
+  const other = { ...interview, interviewer: { id: "other", name: "Other" } };
+  const requested = synthesisAccess(other, user.id, scorecards);
+  expect(requested.locked).toBe(true);
+  expect(synthesisAccess(interview, user.id, scorecards).locked).toBe(false);
+  expect(synthesisAccess({ ...other, stage_id: "other" }, user.id, scorecards).locked).toBe(false);
+  expect(synthesisAccess({ ...other, application_id: "other" }, user.id, scorecards).locked).toBe(false);
+  expect(synthesisAccess(other, "another", scorecards).locked).toBe(false);
+  const outside = synthesisAccess(other, user.id, { ...scorecards, stages: [] });
+  expect(outside.locked).toBe(false);
+  expect(outside.key).not.toBe(requested.key);
+  expect(synthesisAccess(interview, user.id, scorecards).key).not.toBe(
+    synthesisAccess(interview, user.id, { ...scorecards, stages: [] }).key,
+  );
 });
 
 it("prefills only the requested panelist’s current template and leaves missing ratings blank", () => {
@@ -119,6 +144,90 @@ it.each(["detail", "transcript", "synthesis"])(
     }
   },
 );
+
+it("discards a held full synthesis when the panel decision remounts the reader", async () => {
+  const client = new QueryClient();
+  const full = heldResponse();
+  const fetch = vi
+    .fn()
+    .mockReturnValueOnce(full.promise)
+    .mockResolvedValueOnce(Response.json({ locked: true }));
+  vi.stubGlobal("fetch", fetch);
+  const options = synthesisQuery("unit", "id");
+  const outside = new QueryObserver(client, options);
+  const leave = outside.subscribe(() => {});
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  leave();
+  const requested = new QueryObserver(client, options);
+  const stop = requested.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(currentRead(requested.getCurrentResult())).toEqual({ locked: true }));
+    full.resolve(Response.json({ status: "completed", items: ["private"] }));
+    await full.promise;
+    expect(currentRead(requested.getCurrentResult())).toEqual({ locked: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    client.clear();
+  }
+});
+
+it("keeps a denied revisit closed when the same interviewer's earlier request succeeds", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const held = heldResponse();
+  const denial = () => Response.json({ status: 403, title: "Denied" }, { status: 403 });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ id: "id" }))
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValueOnce(denial())
+    .mockResolvedValueOnce(denial());
+  vi.stubGlobal("fetch", fetch);
+  const detail = interviewQuery("unit", "id");
+  await client.fetchQuery(detail);
+  const post = requestSynthesis("unit", "id").then(() => recheckInterview(client, "unit", "id"));
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  const revisit = new QueryObserver(client, detail);
+  const stop = revisit.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(revisit.getCurrentResult().isError).toBe(true));
+    expect(revisit.getCurrentResult().data).toEqual({ id: "id" });
+    held.resolve(Response.json({ id: "pending", status: "pending" }, { status: 202 }));
+    await post;
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(revisit.getCurrentResult().isError).toBe(true);
+    expect(currentRead(revisit.getCurrentResult())).toBeUndefined();
+  } finally {
+    stop();
+    client.clear();
+  }
+});
+
+it("clears the interview during a submit denial recheck, before the server answers", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const held = heldResponse();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ id: "id" }))
+      .mockReturnValueOnce(held.promise),
+  );
+  const observer = new QueryObserver(client, interviewQuery("unit", "id"));
+  const stop = observer.subscribe(() => {});
+  try {
+    await vi.waitFor(() => expect(currentRead(observer.getCurrentResult())).toBeDefined());
+    const recheck = recheckInterview(client, "unit", "id");
+    expect(currentRead(observer.getCurrentResult())).toBeUndefined();
+    held.resolve(Response.json({ status: 403, title: "Denied" }, { status: 403 }));
+    await recheck;
+    expect(observer.getCurrentResult().isError).toBe(true);
+    expect(currentRead(observer.getCurrentResult())).toBeUndefined();
+  } finally {
+    stop();
+    client.clear();
+  }
+});
 
 it("sends a typeless file as WebVTT and distinguishes transcript and recording errors", async () => {
   const fetch = vi.fn(async (request: Request) => {

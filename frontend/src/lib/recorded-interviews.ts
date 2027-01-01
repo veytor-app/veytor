@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import type { TFunction } from "i18next";
 
@@ -36,6 +36,22 @@ export function isPanelInterviewer(
       (stage) => stage.stage_id === interview.stage_id && stage.panel.some((member) => member.user.id === userId),
     )
   );
+}
+
+export function synthesisAccess(
+  interview: Pick<Interview, "application_id" | "stage_id" | "interviewer">,
+  userId: string | undefined,
+  scorecards: ApplicationScorecards | undefined,
+) {
+  const stage =
+    scorecards?.application_id === interview.application_id
+      ? scorecards.stages.find((row) => row.stage_id === interview.stage_id)
+      : undefined;
+  const own = stage?.panel.find(({ user }) => user.id === userId);
+  return {
+    key: JSON.stringify([userId, interview.interviewer?.id, own?.status]),
+    locked: own?.status === "requested" && interview.interviewer?.id !== userId,
+  };
 }
 
 export function interviewsQuery(unit: string, application: string) {
@@ -97,6 +113,12 @@ export function synthesisQuery(unit: string, id: string) {
         signal: context.signal,
       }),
   });
+}
+
+// Reset the detail alone to unmount the review before rechecking access. Its children
+// refetch on mount only after the new detail read succeeds.
+export function recheckInterview(client: QueryClient, unit: string, id: string) {
+  return client.resetQueries({ queryKey: interviewKey(unit, id), exact: true });
 }
 
 export function requestSynthesis(unit: string, id: string) {
