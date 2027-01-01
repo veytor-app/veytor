@@ -1282,6 +1282,10 @@ impl World {
     }
 
     async fn audio(&self) -> uuid::Uuid {
+        self.audio_in(None).await
+    }
+
+    async fn audio_in(&self, store: Option<&dyn ats_core::storage::ObjectStore>) -> uuid::Uuid {
         let pool = &self.app.pool;
         let application = testing::pipeline::insert_application(
             pool,
@@ -1300,7 +1304,7 @@ impl World {
             self.admin,
         )
         .await;
-        common::insert_audio_answer(pool, self.org.id, session, None)
+        common::insert_audio_answer(pool, self.org.id, session, store)
             .await
             .0
     }
@@ -1559,4 +1563,73 @@ fn staff_audio_membership_is_isolated_by_tenant_unit_candidate_and_request() {
                 Ok(())
             })
         }).unwrap();
+}
+
+#[tokio::test]
+async fn handover_routes_release_only_the_checked_exports_recordings() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, LocalFsObjectStore};
+    let mut w = world(0).await;
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(LocalFsObjectStore::new(
+        root.path().to_owned(),
+        vec![1; 32].into(),
+        DEFAULT_MAX_OBJECT_BYTES,
+        Arc::new(ats_core::ai::SystemClock),
+    ));
+    w.app
+        .configure_scheduling(|state| state.with_storage(ConfiguredStore::Local(store.clone())));
+    let message = w.audio_in(Some(store.as_ref())).await;
+    let request = w.checked_export().await;
+    w.staff_download(Some(&request.to_string()))
+        .await
+        .finish()
+        .await;
+    w.sql(
+        "UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'",
+    )
+    .await;
+    let later = w.audio_in(Some(store.as_ref())).await;
+    let path = format!(
+        "/v1/business-units/{}/privacy-requests/{request}/screening-audio",
+        w.org.unit
+    );
+    let list = call(&w.app.router, "GET", &path, &w.admin_token, None).await;
+    assert_eq!(list.status, 200, "{}", list.text);
+    assert_eq!(list.json()["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list.json()["items"][0]["message_id"], message.to_string());
+    let response = w
+        .app
+        .router
+        .clone()
+        .oneshot(session_request(
+            "GET",
+            &format!("{path}/{message}"),
+            Some(&w.admin_token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["content-disposition"], "attachment");
+    assert_eq!(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .as_ref(),
+        ats_core::ai::ogg::opus_fixture(3, &[])
+    );
+    let refused = call(
+        &w.app.router,
+        "GET",
+        &format!("{path}/{later}"),
+        &w.admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, 404);
+    assert_eq!(w.audited("screening.audio_accessed").await, 1);
 }
