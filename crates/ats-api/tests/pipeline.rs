@@ -662,6 +662,32 @@ async fn assessment_stage_validation_uses_the_job_unit_and_final_board_order() {
         )
         .await;
     }
+    let mut explicit = forward.clone();
+    explicit["id"] = json!(uuid::Uuid::new_v4());
+    let mut six = vec![explicit.clone()];
+    for _ in 0..5 {
+        six.push(json!({
+            "id": uuid::Uuid::new_v4(), "type": "send_candidate_email",
+            "subject": "Interview", "body": "Welcome to the interview."
+        }));
+    }
+    for (entries, code, pointer) in [
+        (
+            vec![explicit.clone(), explicit],
+            "automation.duplicate_id",
+            "/entry_automations/1/id",
+        ),
+        (six, "automation.too_many", "/entry_automations"),
+    ] {
+        let response = pipeline
+            .call("PATCH", &path, Some(json!({"entry_automations": entries})))
+            .await;
+        assert_eq!(response.status, 422, "{}", response.text);
+        let failure = &response.json()["errors"][0];
+        assert_eq!(failure["code"], code, "{}", response.text);
+        assert_eq!(failure["pointer"], pointer);
+        assert_eq!(pipeline.call("GET", "", None).await.json(), before);
+    }
     check(
         json!({"entry_automations":[base,forward]}),
         "automation.duplicate_assessment",
