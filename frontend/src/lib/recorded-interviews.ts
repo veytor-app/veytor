@@ -88,6 +88,7 @@ export function synthesisQuery(unit: string, id: string) {
     ...liveReads,
     refetchOnMount: "always",
     retry: false,
+    staleTime: 0,
     queryKey: synthesisKey(unit, id),
     queryFn: (context) =>
       apiClient.GET(`${detail}/synthesis`, {
