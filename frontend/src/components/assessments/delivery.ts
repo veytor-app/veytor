@@ -34,7 +34,7 @@ export function useSubmissions(read: StaffAssessmentsProps["read"]) {
           if (controller.signal.aborted || document.hidden) return;
           const age = performance.now() - dispatched;
           if (age >= lifetime) {
-            check();
+            refresh();
             return;
           }
           setItems(items);
