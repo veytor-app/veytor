@@ -135,9 +135,7 @@ impl LockedRoom {
         .await?;
         self.link.version = sqlx::query_scalar(&tenant_sql(
             "UPDATE interviews SET link_version = link_version + 1, status = $4,
-               opted_out_at = CASE WHEN $4 = 'opted_out' THEN $5::text::timestamptz END,
-               expires_at = CASE WHEN $4 = 'invited' THEN $5::text::timestamptz + (expires_at - created_at) ELSE expires_at END,
-               created_at = CASE WHEN $4 = 'invited' THEN $5::text::timestamptz ELSE created_at END
+               opted_out_at = CASE WHEN $4 = 'opted_out' THEN $5::text::timestamptz END
                WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 RETURNING link_version"))
             .bind(self.link.org.as_uuid()).bind(self.link.unit.as_uuid()).bind(interview_id.as_uuid())
             .bind(status).bind(self.now.to_string()).fetch_one(self.tx.conn()).await?;
