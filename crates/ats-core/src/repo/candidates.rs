@@ -900,6 +900,9 @@ pub async fn update_dated(
             super::portal::revoke_proof(tx, unit, id, kind).await?;
         }
     }
+    if change.email && before.email.is_some() {
+        crate::interviews::room::contact_corrected(tx, unit, id, at).await?;
+    }
     // Scheduling links sent to a key that changed or was cleared end with this write
     // (interview scheduling spec §7.5). A key that is only added had no link sent to it.
     crate::scheduling::booking::links::end_links_of_keys(

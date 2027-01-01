@@ -59,6 +59,7 @@ pub enum AttemptMode {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[derive(Deserialize)]
 pub enum AttemptStatus {
     InProgress,
     Completed,

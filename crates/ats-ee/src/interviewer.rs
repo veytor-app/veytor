@@ -1,0 +1,182 @@
+//! Enterprise invitation and access service. The final room slice installs it.
+pub use ats_core::interviews::room::{LockedRoom, RoomKey, RoomLink, authenticate, expire};
+use ats_core::{
+    ai::Clock,
+    auth::sessions::StaffPrincipal,
+    country_packs::messaging::fill,
+    email::{EmailSender, IdempotencyKey, Mailbox, OutboundEmail},
+    extensions::{
+        interviewer::*,
+        license::{EnterpriseFeature, LicenseGate},
+    },
+    ids::{BusinessUnitId, OrganizationId},
+    interviews::room::{self, Mail},
+    storage::BoxFuture,
+};
+use sqlx::PgPool;
+use std::{fmt, net::IpAddr, sync::Arc};
+
+pub struct Interviewer {
+    pool: PgPool,
+    license: Arc<dyn LicenseGate>,
+    key: Option<RoomKey>,
+    sender: Arc<dyn EmailSender>,
+    origin: String,
+    clock: Arc<dyn Clock>,
+}
+
+impl fmt::Debug for Interviewer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Interviewer")
+    }
+}
+
+impl Interviewer {
+    pub fn new(
+        pool: PgPool,
+        license: Arc<dyn LicenseGate>,
+        key: Option<RoomKey>,
+        sender: Arc<dyn EmailSender>,
+        origin: String,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            pool,
+            license,
+            key,
+            sender,
+            origin,
+            clock,
+        }
+    }
+
+    fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
+        if self
+            .license
+            .status(org, self.clock.now())
+            .allows(EnterpriseFeature::Base)
+        {
+            Ok(())
+        } else {
+            Err(Error::Disabled)
+        }
+    }
+
+    async fn send(&self, org: OrganizationId, mail: Mail) -> Result<(), Error> {
+        let key = self.key.as_ref().ok_or(Error::Unavailable)?;
+        let link = if mail.opt_out {
+            String::new()
+        } else {
+            format!(
+                "{}/interview-room/open#token={}",
+                self.origin.trim_end_matches('/'),
+                key.token(org, mail.interview, mail.version)
+            )
+        };
+        let body = fill(
+            mail.template,
+            &[
+                ("organization", &mail.organization),
+                ("job", &mail.title),
+                ("expiry", &mail.expires_at.to_string()),
+                ("link", &link),
+            ],
+        );
+        let subject = match (mail.locale, mail.opt_out) {
+            (ats_core::country_packs::NoticeLocale::EnUs, false) => "Interview invitation",
+            (ats_core::country_packs::NoticeLocale::EnUs, true) => "Human interview requested",
+            (ats_core::country_packs::NoticeLocale::PtBr, _) => "Veytor",
+        };
+        let id = IdempotencyKey::new(&format!("interview.{}.{}", mail.interview, mail.version))
+            .map_err(|_| Error::Unavailable)?;
+        let recipient = Mailbox::new(&mail.recipient).map_err(|_| Error::Unavailable)?;
+        let email = OutboundEmail::new(vec![recipient], subject, body, id)
+            .map_err(|_| Error::Unavailable)?;
+        self.sender
+            .send(email)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        Ok(())
+    }
+}
+
+impl AiInterviewer for Interviewer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn staff<'a>(
+        &'a self,
+        principal: &'a StaffPrincipal,
+        unit: BusinessUnitId,
+        operation: StaffOperation,
+    ) -> BoxFuture<'a, Result<StaffResult, Error>> {
+        Box::pin(async move {
+            let org = principal.organization_id();
+            let user = principal.user_id();
+            if let StaffOperation::Attempts(id) = operation {
+                return Ok(StaffResult::Attempts(
+                    room::history(&self.pool, org, unit, user, id).await?,
+                ));
+            }
+            self.licensed(org)?;
+            if !matches!(operation, StaffOperation::Cancel(_)) && self.key.is_none() {
+                return Err(Error::Unavailable);
+            }
+            let (metadata, mail) = match operation {
+                StaffOperation::Invite(app, input) => {
+                    let (metadata, mail) =
+                        room::invite(&self.pool, org, unit, user, app, input).await?;
+                    (metadata, Some(mail))
+                }
+                StaffOperation::Resend(id) => {
+                    room::manage(&self.pool, org, unit, user, id, true).await?
+                }
+                StaffOperation::Cancel(id) => {
+                    room::manage(&self.pool, org, unit, user, id, false).await?
+                }
+                StaffOperation::Attempts(_) => unreachable!(),
+            };
+            if let Some(mail) = mail {
+                self.send(org, mail).await?;
+            }
+            Ok(StaffResult::Interview(Box::new(metadata)))
+        })
+    }
+
+    fn room<'a>(
+        &'a self,
+        authorization: &'a str,
+        client_ip: IpAddr,
+        operation: RoomOperation,
+    ) -> BoxFuture<'a, Result<RoomResult, Error>> {
+        Box::pin(async move {
+            let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
+            let link =
+                room::admit(&self.pool, key, authorization, client_ip, self.clock.now()).await?;
+            let org = link.organization_id();
+            match operation {
+                RoomOperation::Open => {
+                    let room = link.lock(&self.pool, None).await?;
+                    if room.active_attempt().is_none() {
+                        self.licensed(org)?;
+                    }
+                    Ok(RoomResult::Open(Box::new(room.open(&self.origin).await?)))
+                }
+                RoomOperation::Consent(input) => {
+                    self.licensed(org)?;
+                    link.lock(&self.pool, None).await?.grant(input).await?;
+                    Ok(RoomResult::Granted)
+                }
+                RoomOperation::OptOut => {
+                    let mail = link.opt_out(&self.pool).await?;
+                    self.send(org, mail).await?;
+                    Ok(RoomResult::OptedOut(OptOut {
+                        status: OptedOut::OptedOut,
+                    }))
+                }
+                _ => Err(Error::Disabled),
+            }
+        })
+    }
+}

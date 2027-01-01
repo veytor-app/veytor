@@ -272,6 +272,24 @@ impl CountryPack for GenericPack {
         &CHANNELS
     }
 
+    fn interview_mail(&self, locale: NoticeLocale, opt_out: bool) -> &'static str {
+        match (locale, opt_out) {
+            (NoticeLocale::EnUs, false) => include_str!("interviews/invitation.en-US.txt"),
+            (NoticeLocale::PtBr, false) => include_str!("interviews/invitation.pt-BR.txt"),
+            (NoticeLocale::EnUs, true) => include_str!("interviews/opt_out.en-US.txt"),
+            (NoticeLocale::PtBr, true) => include_str!("interviews/opt_out.pt-BR.txt"),
+        }
+    }
+
+    fn interview_disclosures(&self) -> &'static [Disclosure] {
+        static TEXTS: [Disclosure; 2] = disclosure_version!(
+            1,
+            "interviews/ai_disclosure.en-US.md",
+            "interviews/ai_disclosure.pt-BR.md"
+        );
+        &TEXTS
+    }
+
     fn offer_disclosures(&self) -> &'static [Disclosure] {
         static TEXTS: [Disclosure; 2] = disclosure_version!(
             1,
