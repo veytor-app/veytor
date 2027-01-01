@@ -681,7 +681,10 @@ async fn notice(
 
 fn email_failure(error: EmailError) -> Failure {
     match error {
-        EmailError::Rejected { permanent: true, .. } | EmailError::InvalidAddress => Failure::Final,
+        EmailError::Rejected {
+            permanent: true, ..
+        }
+        | EmailError::InvalidAddress => Failure::Final,
         _ => Failure::Retry,
     }
 }
@@ -936,11 +939,17 @@ mod tests {
         use crate::email::RejectionCause;
         for cause in [RejectionCause::Recipient, RejectionCause::Other] {
             assert!(matches!(
-                email_failure(EmailError::Rejected { permanent: true, cause }),
+                email_failure(EmailError::Rejected {
+                    permanent: true,
+                    cause
+                }),
                 Failure::Final
             ));
             assert!(matches!(
-                email_failure(EmailError::Rejected { permanent: false, cause }),
+                email_failure(EmailError::Rejected {
+                    permanent: false,
+                    cause
+                }),
                 Failure::Retry
             ));
         }
