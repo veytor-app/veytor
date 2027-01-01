@@ -24,6 +24,8 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         testing::insert_candidate(&pool, org, unit, actor, "Candidate", email, at).await;
     let app = insert_application(&pool, org, unit, candidate, actor, at).await;
     let final_app = insert_application(&pool, org, unit, candidate, actor, at).await;
+    let other = insert_application(&pool, org, unit, candidate, actor, at).await;
+    let pending = Uuid::new_v4();
     let final_id = Uuid::new_v4();
     let template = Uuid::new_v4();
     let submission = Uuid::new_v4();
@@ -48,7 +50,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         VALUES ($1,$2,$3,'questionnaire','Sample','en-US','',$4,$5,now(),now())")
         .bind(template).bind(org.as_uuid()).bind(unit.as_uuid()).bind(questions)
         .bind(json!({"kind":"user","id":actor})).execute(&mut *tx).await.unwrap();
-    for (id, app) in [(submission, app), (final_id, final_app)] {
+    for (id, app) in [(submission, app), (final_id, final_app), (pending, other)] {
         sqlx::query(
             "INSERT INTO assessment_submissions
         (id,organization_id,business_unit_id,job_id,application_id,candidate_id,template_id,kind,
@@ -301,6 +303,28 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     let (observed, count, oldest) = ats_core::assessments::jobs::overdue(&pool).await.unwrap();
     assert_eq!(count, 1);
     assert!(oldest >= 20 * 60);
+    let (foreign, _) = testing::create_organization(&pool, "runner-foreign").await;
+    let wrong_tenant = ats_core::queue::AssessmentFinalization {
+        organization_id: foreign.as_uuid(),
+        submission_id: submission,
+    };
+    let before = testing::snapshot(&pool, "assessment_submissions").await;
+    let mut held = testing::tenant_tx(&pool, org).await;
+    testing::execute_plain(&mut held, &format!(
+        "SELECT id FROM assessment_submissions WHERE organization_id='{org}' AND id='{submission}' FOR UPDATE"
+    )).await;
+    assert!(matches!(
+        runner::finalize_due(&pool, wrong_tenant, Duration::from_millis(50))
+            .await
+            .unwrap(),
+        runner::Due::Done
+    ));
+    held.rollback().await.unwrap();
+    assert_eq!(
+        testing::snapshot(&pool, "assessment_submissions").await,
+        before
+    );
+    assert!(status(&token).await.unwrap().status == Status::Started);
     let mut admitted = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))")
         .bind(submission).execute(&mut *admitted).await.unwrap();
@@ -325,11 +349,16 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     assert_eq!(stored, cutoff);
     assert_eq!(retry_at, observed + second);
     let retry = async |at: jiff::Timestamp, timeout| {
+        let before = scheduled(job).await;
         runner::at_test_time(at, queue.run_finalization(&pool, job, timeout))
             .await
             .unwrap();
-        let due = *scheduled(job).await.last().unwrap();
-        assert_eq!(due, at.as_microsecond() + 1_000_000);
+        let after = scheduled(job).await;
+        let due = at.as_microsecond() + 1_000_000;
+        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.iter().filter(|&&time| time == due).count(), 1);
+        assert!(!before.contains(&due));
+        assert!(due > at.as_microsecond());
         jiff::Timestamp::from_microsecond(due).unwrap()
     };
     let retry_at = retry(retry_at, timeout).await;
@@ -360,26 +389,26 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         deferred,
         runner::Due::Defer { cutoff: stored, retry_at: next } if stored == cutoff && next == retry_at + second
     ));
-    retry(retry_at, Duration::from_millis(50)).await;
+    let retry_at = retry(retry_at, Duration::from_millis(50)).await;
     locked.rollback().await.unwrap();
-    let candidate_runner = runner::Runner {
-        pool: &pool,
-        key: &key,
-        token: &token,
-        ip,
-        lock_timeout: timeout,
-        origin: "https://example.test",
-    };
-    let late = serde_json::from_value(json!({"revision":5,"option_id":option})).unwrap();
-    assert!(matches!(
-        candidate_runner.save(&question.to_string(), late).await,
-        Err(RunnerError::TimeOver)
-    ));
+    runner::at_test_time(retry_at, queue.run_finalization(&pool, job, timeout))
+        .await
+        .unwrap();
     assert!(matches!(
         runner::finalize_due(&pool, job, timeout).await.unwrap(),
         runner::Due::Done
     ));
     assert!(status(&token).await.unwrap().status == Status::TimedOut);
+    assert_eq!(
+        testing::snapshot(&pool, "audit_logs")
+            .await
+            .iter()
+            .filter(
+                |row| row.contains("assessment.finalized") && row.contains(&submission.to_string())
+            )
+            .count(),
+        1
+    );
     let mut tx = testing::tenant_tx(&pool, org).await;
     let result = ats_core::assessments::staff::detail(
         &mut tx,
@@ -426,17 +455,6 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         at,
     };
     let keys = ats_core::privacy::registry::CurrentKeys::default();
-    let (foreign, _) = testing::create_organization(&pool, "runner-foreign").await;
-    let wrong_tenant = ats_core::queue::AssessmentFinalization {
-        organization_id: foreign.as_uuid(),
-        submission_id: submission,
-    };
-    assert!(matches!(
-        runner::finalize_due(&pool, wrong_tenant, timeout)
-            .await
-            .unwrap(),
-        runner::Due::Done
-    ));
     let mut tx = testing::tenant_tx(&pool, foreign).await;
     provider.erase(&mut tx, &reference, &keys).await.unwrap();
     tx.commit().await.unwrap();
@@ -483,6 +501,29 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         Err(RunnerError::Limited(_))
     ));
     assert!(status(&final_token).await.unwrap().status == Status::Submitted);
+    let pending_token = key.issue(pending, 1);
+    let pending_runner = runner::Runner {
+        token: &pending_token,
+        ..runner
+    };
+    let notice = current(&pending_token).await.unwrap().notice;
+    pending_runner
+        .start(&queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    pending_runner
+        .save(
+            &question.to_string(),
+            serde_json::from_value(json!({"revision":1,"option_id":option})).unwrap(),
+        )
+        .await
+        .unwrap();
+    update(
+        pending,
+        "UPDATE assessment_submissions SET deadline_at=clock_timestamp()-interval '1 minute'
+        WHERE organization_id=$1 AND id=$2",
+    )
+    .await;
     let mut tx = testing::tenant_tx(&pool, org).await;
     provider.erase(&mut tx, &reference, &keys).await.unwrap();
     tx.commit().await.unwrap();
@@ -490,6 +531,34 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         current(&replacement).await,
         Err(RunnerError::Invalid)
     ));
+    let erased = testing::snapshot(&pool, "assessment_submissions").await;
+    let audit = testing::snapshot(&pool, "audit_logs").await;
+    let erased_job = ats_core::queue::AssessmentFinalization {
+        submission_id: pending,
+        ..job
+    };
+    queue
+        .run_finalization(&pool, erased_job, timeout)
+        .await
+        .unwrap();
+    ats_core::assessments::jobs::sweep(&pool, org, timeout)
+        .await
+        .unwrap();
+    assert_eq!(
+        testing::snapshot(&pool, "assessment_submissions").await,
+        erased
+    );
+    assert_eq!(testing::snapshot(&pool, "audit_logs").await, audit);
+    let row: serde_json::Value = serde_json::from_str(
+        erased
+            .iter()
+            .find(|row| row.contains(&pending.to_string()))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(row["answers"], json!({}));
+    assert!(!row["results_erased_at"].is_null());
+    assert!(row["earned_points"].is_null());
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
         .bind(org.to_string())

@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The functions that lock the job row behind the gate.
-const GATED: [&str; 6] = [
+const GATED: [&str; 7] = [
+    "assessments/runner.rs progression",
     "calibration/recovery.rs lock_run",
     "calibration/rescore.rs batch",
     "repo/jobs.rs get_for_no_key_update",

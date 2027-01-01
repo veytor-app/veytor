@@ -49,6 +49,34 @@ impl Answer {
         }
     }
 
+    pub(super) fn validate(
+        &self,
+        kind: TemplateKind,
+        questions: &[Question],
+        item: &str,
+    ) -> Result<(), InvalidAnswer> {
+        if self.revision() == 0 {
+            return Err(InvalidAnswer);
+        }
+        if kind == TemplateKind::Disc {
+            let Answer::Disc { most, least, .. } = self else {
+                return Err(InvalidAnswer);
+            };
+            INSTRUMENT_V1
+                .answer(item, most, least)
+                .map_err(|_| InvalidAnswer)?;
+        } else {
+            let question = questions
+                .iter()
+                .find(|q| q.id.to_string() == item)
+                .ok_or(InvalidAnswer)?;
+            if !self.fits(question) {
+                return Err(InvalidAnswer);
+            }
+        }
+        Ok(())
+    }
+
     fn fits(&self, question: &Question) -> bool {
         let contains = |id| question.options.iter().any(|choice| choice.id == id);
         match (question.kind, self) {
@@ -92,31 +120,17 @@ impl Answers {
         item: &str,
         answer: Answer,
     ) -> Result<u64, InvalidAnswer> {
+        answer.validate(kind, questions, item)?;
         let revision = answer.revision();
-        if revision == 0 {
-            return Err(InvalidAnswer);
-        }
-        if kind == TemplateKind::Disc {
-            let Answer::Disc { most, least, .. } = &answer else {
-                return Err(InvalidAnswer);
-            };
-            INSTRUMENT_V1
-                .answer(item, most, least)
-                .map_err(|_| InvalidAnswer)?;
-        } else {
-            let question = questions
-                .iter()
-                .find(|q| q.id.to_string() == item)
-                .ok_or(InvalidAnswer)?;
-            if !answer.fits(question) {
-                return Err(InvalidAnswer);
-            }
-        }
         if let Some(previous) = self.get(item).filter(|old| old.revision() >= revision) {
             return Ok(previous.revision());
         }
         self.0.insert(item.to_owned(), answer);
         Ok(revision)
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (&str, &Answer)> {
+        self.0.iter().map(|(item, answer)| (item.as_str(), answer))
     }
 
     pub(super) fn into_entries(self) -> BTreeMap<String, Answer> {

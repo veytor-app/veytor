@@ -14,8 +14,8 @@ use uuid::Uuid;
 use crate::auth::throttle::ip_key;
 use crate::country_packs::{CountryCode, CountryPackRegistry, NoticeLocale};
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
-use crate::repo::{self, from_micros, record_query, tenant_sql};
+use crate::ids::{BusinessUnitId, CandidateId, JobId, OrganizationId};
+use crate::repo::{self, from_micros, job_gate, record_query, tenant_sql};
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 use super::credential::{AssessmentLinkKey, VerifiedCredential};
@@ -142,6 +142,7 @@ struct Binding {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Access {
+    Validate,
     Read,
     Start,
     Save,
@@ -155,11 +156,26 @@ enum Access {
 #[cfg(feature = "test-support")]
 tokio::task_local! {
     static TEST_TIME: Timestamp;
+    static RECEIPT: std::cell::RefCell<Option<(
+        tokio::sync::oneshot::Sender<i32>, tokio::sync::oneshot::Receiver<()>
+    )>>;
 }
 
 #[cfg(feature = "test-support")]
 pub async fn at_test_time<T>(at: Timestamp, operation: impl std::future::Future<Output = T>) -> T {
     TEST_TIME.scope(at, operation).await
+}
+
+/// Pause just after receipt to observe admission before any tenant row lock.
+#[cfg(feature = "test-support")]
+pub async fn pause_after_receipt<T>(
+    received: tokio::sync::oneshot::Sender<i32>,
+    resume: tokio::sync::oneshot::Receiver<()>,
+    operation: impl std::future::Future<Output = T>,
+) -> T {
+    RECEIPT
+        .scope(std::cell::RefCell::new(Some((received, resume))), operation)
+        .await
 }
 
 async fn database_now(tx: &mut TenantTx) -> Result<Timestamp, DbError> {
@@ -185,7 +201,7 @@ async fn admit(
 ) -> Result<Option<Timestamp>, RunnerError> {
     let cutoff = "SELECT pg_advisory_xact_lock_shared(hashtextextended('assessments.cutoff:' || $1::text, 0))";
     match access {
-        Access::Read | Access::Start => return Ok(None),
+        Access::Validate | Access::Read | Access::Start => return Ok(None),
         Access::Timeout => {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('assessments.cutoff:' || $1::text, 0))")
                 .bind(submission).execute(tx.conn()).await?;
@@ -211,6 +227,14 @@ async fn admit(
             .bind(submission).execute(tx.conn()).await?;
     }
     let received = database_now(tx).await?;
+    #[cfg(feature = "test-support")]
+    if let Ok(Some((notify, resume))) = RECEIPT.try_with(|slot| slot.borrow_mut().take()) {
+        let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(tx.conn())
+            .await?;
+        notify.send(pid).expect("receipt observer");
+        resume.await.expect("release the registered write");
+    }
     if access == Access::Submit {
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('assessments.order:' || $1::text, 0))",
@@ -280,7 +304,9 @@ impl AssessmentContext {
             access,
             Access::Submit | Access::Timeout | Access::Background
         );
-        let candidate = if finalizing {
+        let candidate = if access == Access::Validate {
+            repo::candidates::get(&mut tx, unit, candidate_id).await?
+        } else if finalizing {
             repo::candidates::get_for_update(&mut tx, unit, candidate_id).await?
         } else {
             repo::candidates::get_for_share(&mut tx, unit, candidate_id).await?
@@ -308,6 +334,7 @@ impl AssessmentContext {
                 AND candidate_id = $4 AND signing_generation = 1 AND results_erased_at IS NULL
             ";
         let lock = match access {
+            Access::Validate => "",
             Access::Read => "FOR SHARE",
             _ => "FOR UPDATE",
         };
@@ -606,7 +633,10 @@ impl Runner<'_> {
                 context.deadline = Some(deadline.at());
                 state = context.state(self.origin).await?;
             }
-            _ => return Err(RunnerError::Finalized),
+            _ => {
+                context.tx.commit().await?;
+                return Err(RunnerError::Finalized);
+            }
         }
         context.tx.commit().await?;
         Ok(state)
@@ -645,8 +675,51 @@ pub struct SavedAnswer {
 }
 
 impl Runner<'_> {
-    async fn write(&self, access: Access) -> Result<AssessmentContext, RunnerError> {
-        let mut context = authenticate(
+    async fn write<'a>(
+        &self,
+        access: Access,
+        answers: impl IntoIterator<Item = (&'a str, &'a Answer)>,
+    ) -> Result<AssessmentContext, RunnerError> {
+        // Charge a verified issuance before taking any entity locks. Commit the
+        // charge separately so a rejected body or a rolled-back write costs one use.
+        let mut validation = authenticate(
+            self.pool,
+            self.key,
+            self.token,
+            self.ip,
+            self.lock_timeout,
+            Access::Validate,
+        )
+        .await?;
+        match access {
+            Access::Save => validation.limit("editing", 0, 600).await?,
+            Access::Submit => validation.limit("submit", 12, 120).await?,
+            _ => unreachable!(),
+        }
+        let status = validation.status;
+        let attempt = if status == Status::Started {
+            Some(validation.attempt().await?)
+        } else {
+            None
+        };
+        validation.tx.commit().await?;
+        let Some(attempt) = attempt else {
+            return Err(if status == Status::Invited {
+                RunnerError::NotStarted
+            } else {
+                RunnerError::Finalized
+            });
+        };
+        let kind = attempt.kind()?;
+        for (item, answer) in answers {
+            answer
+                .validate(kind, &attempt.template_snapshot.0.questions, item)
+                .map_err(|_| RunnerError::InvalidAnswer)?;
+        }
+
+        // Recheck the binding and state after admission. Only this transaction
+        // reads the authoritative revisions and decides whether to finalize.
+        let context = authenticate(
             self.pool,
             self.key,
             self.token,
@@ -683,16 +756,11 @@ impl Runner<'_> {
             timeout.tx.commit().await?;
             return Err(RunnerError::TimeOver);
         }
-        match access {
-            Access::Save => context.limit("editing", 0, 600).await?,
-            Access::Submit => context.limit("submit", 12, 120).await?,
-            _ => unreachable!(),
-        }
         Ok(context)
     }
 
     pub async fn save(&self, item: &str, answer: Answer) -> Result<SavedAnswer, RunnerError> {
-        let mut context = self.write(Access::Save).await?;
+        let mut context = self.write(Access::Save, [(item, &answer)]).await?;
         let mut attempt = context.attempt().await?;
         let previous = attempt.answers.0.get(item).map(Answer::revision);
         let revision = attempt
@@ -731,8 +799,9 @@ impl Runner<'_> {
     }
 
     pub async fn submit(&self, answers: Option<Answers>) -> Result<RunnerState, RunnerError> {
-        let mut context = self.write(Access::Submit).await?;
-        context.finish(Some(answers.unwrap_or_default())).await?;
+        let answers = answers.unwrap_or_default();
+        let mut context = self.write(Access::Submit, answers.entries()).await?;
+        context.finish(Some(answers)).await?;
         let state = context.state(self.origin).await?;
         context.tx.commit().await?;
         Ok(state)
@@ -741,6 +810,7 @@ impl Runner<'_> {
 
 #[derive(sqlx::FromRow)]
 struct Attempt {
+    job_id: Uuid,
     kind: String,
     template_snapshot: Json<Content>,
     answers: Json<Answers>,
@@ -756,7 +826,7 @@ impl Attempt {
 
 impl AssessmentContext {
     async fn attempt(&mut self) -> Result<Attempt, RunnerError> {
-        const ATTEMPT: &str = "SELECT kind, template_snapshot, answers, passing_score,
+        const ATTEMPT: &str = "SELECT job_id, kind, template_snapshot, answers, passing_score,
             (extract(epoch FROM answers_saved_at)*1000000)::bigint AS answers_saved_at
             FROM assessment_submissions WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND id=$3";
         Ok(sqlx::query_as(&tenant_sql(ATTEMPT))
@@ -793,6 +863,7 @@ impl AssessmentContext {
             JOIN applications a ON a.organization_id=s.organization_id AND a.business_unit_id=s.business_unit_id AND a.id=s.application_id
             JOIN jobs j ON j.organization_id=s.organization_id AND j.business_unit_id=s.business_unit_id AND j.id=s.job_id
             WHERE /*tenant*/s.organization_id=$1 AND s.business_unit_id=$2 AND s.id=$3 FOR SHARE OF j";
+        job_gate::share(self.tx.conn(), JobId::from_uuid(attempt.job_id)).await?;
         let (status, held, same): (String, bool, bool) = sqlx::query_as(&tenant_sql(JOB))
             .bind(self.tx.organization_id().as_uuid())
             .bind(self.unit.as_uuid())
