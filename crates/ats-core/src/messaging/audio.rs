@@ -314,11 +314,11 @@ impl Turn<'_> {
             match consent {
                 Some(proof) => {
                     let ticket = proof.ticket();
-                    if !rows::claim(&mut tx, held.unit, message).await? {
+                    let Some(deadline) = rows::claim(&mut tx, held.unit, message).await? else {
                         return Err(invalid("screening transcription in progress"));
-                    }
+                    };
                     tx.commit().await?;
-                    return self.dispatch(&held, message, row, seconds, ticket).await;
+                    return self.dispatch(&held, message, row, seconds, ticket, deadline).await;
                 }
                 None => {
                     ai_audit::record_skip(
@@ -348,6 +348,7 @@ impl Turn<'_> {
         row: rows::Audio,
         seconds: u32,
         ticket: crate::privacy::guard::ConsentTicket,
+        deadline: i64,
     ) -> Result<bool, DbError> {
         let store = self
             .settings
@@ -461,6 +462,13 @@ impl Turn<'_> {
                 rows::finish(&mut tx, held.unit, message, "skipped_no_consent", None).await?;
                 tx.commit().await?;
                 return Ok(true);
+            }
+            Err(CandidateCallError::AttemptRefused { sent, .. })
+                if sent.is_empty() && current.status.is_open() && proof.is_some() =>
+            {
+                rows::release_unsent(&mut tx, held.unit, message, deadline).await?;
+                tx.commit().await?;
+                return Ok(false);
             }
             Err(_) => Vec::new(),
         };

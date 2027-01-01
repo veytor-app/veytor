@@ -244,18 +244,37 @@ pub(crate) async fn claim(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     message: Uuid,
-) -> Result<bool, DbError> {
+) -> Result<Option<i64>, DbError> {
     const CLAIM: &str = "UPDATE messaging_messages SET transcription_deadline = clock_timestamp() + interval '120 seconds'
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-        AND media_upload_state = 'confirmed' AND transcript_status = 'pending' AND transcription_deadline IS NULL AND NOT withdrawn_before_attempt";
-    Ok(sqlx::query(&tenant_sql(CLAIM))
+        AND media_upload_state = 'confirmed' AND transcript_status = 'pending' AND transcription_deadline IS NULL AND NOT withdrawn_before_attempt
+        RETURNING (extract(epoch FROM transcription_deadline) * 1000000)::bigint";
+    Ok(sqlx::query_scalar(&tenant_sql(CLAIM))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(message)
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+/// Only an attempt known to have sent nothing may release its own claim.
+pub(crate) async fn release_unsent(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    message: Uuid,
+    deadline: i64,
+) -> Result<(), DbError> {
+    const RELEASE: &str = "UPDATE messaging_messages SET transcription_deadline = NULL, updated_at = clock_timestamp()
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND transcript_status = 'pending' AND (extract(epoch FROM transcription_deadline) * 1000000)::bigint = $4";
+    sqlx::query(&tenant_sql(RELEASE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(message)
+        .bind(deadline)
         .execute(tx.conn())
-        .await?
-        .rows_affected()
-        == 1)
+        .await?;
+    Ok(())
 }
 
 pub(crate) async fn live(
