@@ -1,3 +1,5 @@
+import type { Page } from "@playwright/test";
+
 import type { components } from "../src/lib/api-types.gen";
 import { expect, test } from "./support/app-test";
 import { translate } from "./support/locale-bundles";
@@ -22,11 +24,7 @@ const room: components["schemas"]["InterviewRoom"] = {
   expires_at: "2099-01-01T00:00:00Z",
 };
 
-test("the invitation is removed before the room read and the candidate sees all notices", async ({
-  page,
-  appLocale,
-}, testInfo) => {
-  const locale = appLocale === "en-US" ? "pt-BR" : "en-US";
+function candidateNotices(locale: "en-US" | "pt-BR") {
   const noticeText = (purpose: "privacy" | "interview_recording") =>
     readFileSync(
       new URL(`../../crates/ats-core/src/country_packs/br/notices/${purpose}.${locale}.md`, import.meta.url),
@@ -37,11 +35,29 @@ test("the invitation is removed before the room read and the candidate sees all 
       ?.trim()
       .replaceAll("{organization_name}", "Northwind")
       .replaceAll("{business_unit_name}", "Operations") ?? "";
-  const notices = {
+  return {
     ai_disclosure: { ...room.notices.ai_disclosure, text: translate(locale, "interviewRoom.ai") },
     privacy: { ...room.notices.privacy, text: noticeText("privacy") },
     interview_recording: { ...room.notices.interview_recording, text: noticeText("interview_recording") },
   };
+}
+
+async function expectNotices(page: Page, locale: string, notices: typeof room.notices) {
+  await expect(page.locator("html")).toHaveAttribute("lang", locale);
+  for (const [key, notice] of Object.entries(notices)) {
+    const region = page.getByTestId(`interview-room-${key}`);
+    await expect(region).toBeVisible();
+    await expect(region).toHaveAttribute("lang", locale);
+    await expect(region).toContainText(notice.text.replace(/^# /, "").split("\n", 1)[0] ?? "");
+  }
+}
+
+test("the invitation is removed before the room read and the candidate sees all notices", async ({
+  page,
+  appLocale,
+}, testInfo) => {
+  const locale = appLocale === "en-US" ? "pt-BR" : "en-US";
+  const notices = candidateNotices(locale);
   const requests: string[] = [];
   await page.route("**/v1/interview-room", async (route) => {
     requests.push(new URL(page.url()).hash, route.request().headers().authorization ?? "");
@@ -50,12 +66,7 @@ test("the invitation is removed before the room read and the candidate sees all 
   await page.goto(`${path}#token=synthetic`);
   await expect(page.getByTestId("interview-room-consent")).toBeVisible();
   expect(requests).toEqual(["", "Interview synthetic"]);
-  await expect(page.locator("html")).toHaveAttribute("lang", locale);
-  for (const [key, notice] of Object.entries(notices)) {
-    const region = page.getByTestId(`interview-room-${key}`);
-    await expect(region).toHaveAttribute("lang", locale);
-    await expect(region).toContainText(notice.text.replace(/^# /, "").split("\n", 1)[0] ?? "");
-  }
+  await expectNotices(page, locale, notices);
   await expect(page.getByTestId("interview-room-human")).toBeVisible();
   for (const width of [1440, 1280, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 720 });
@@ -115,11 +126,19 @@ test("a changed recording notice requires a second decision", async ({ page, app
 });
 
 test("a running attempt keeps the human choice and requires confirmation", async ({ page, appLocale }) => {
+  const locale = appLocale === "en-US" ? "pt-BR" : "en-US";
+  const notices = candidateNotices(locale);
+  let grants = 0;
+  await page.route("**/v1/interview-room/consent", async (route) => {
+    grants++;
+    await route.fulfill({ status: 200 });
+  });
   await page.route("**/v1/interview-room", (route) =>
     route.fulfill({
       json: {
         ...room,
-        locale: appLocale,
+        locale,
+        notices,
         consent: "active",
         status: "in_progress",
         current_attempt: {
@@ -144,7 +163,10 @@ test("a running attempt keeps the human choice and requires confirmation", async
   });
   await page.goto(`${path}#token=synthetic`);
   await expect(page.getByTestId("interview-room-attempt")).toBeVisible();
+  await expectNotices(page, locale, notices);
+  await expect(page.getByTestId("interview-room-consent")).toHaveCount(0);
   const human = page.getByTestId("interview-room-human");
+  await expect(human).toHaveText(translate(locale, "interviewRoom.human"));
   await human.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alertdialog")).toBeVisible();
@@ -157,7 +179,69 @@ test("a running attempt keeps the human choice and requires confirmation", async
   await expect(page.getByTestId("interview-room-attempt")).toHaveCount(0);
   await expect(human).toHaveCount(0);
   expect(calls).toBe(1);
+  expect(grants).toBe(0);
 });
+
+test("a failed consent leaves the confirmed human choice available", async ({ page, monitor }) => {
+  await page.route("**/v1/interview-room", (route) => route.fulfill({ json: room }));
+  monitor.expectErrorResponse({ url: /\/v1\/interview-room\/consent$/, status: 429 });
+  await page.route("**/v1/interview-room/consent", (route) => route.fulfill({ status: 429 }));
+  await page.route("**/v1/interview-room/opt-out", (route) => route.fulfill({ json: { status: "opted_out" } }));
+  await page.goto(`${path}#token=synthetic`);
+  await page.getByTestId("interview-room-consent").click();
+  await expect(page.getByTestId("interview-room-choice-error-retry")).toBeVisible();
+  await expect(page.getByTestId("interview-room-attempt")).toHaveCount(0);
+  await expect(page.getByTestId("interview-room-consent")).toHaveCount(0);
+  await page.getByTestId("interview-room-human").click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await page.getByTestId("interview-room-confirm").click();
+  await expect(page.getByTestId("interview-room-opted-out")).toBeVisible();
+});
+
+test("a failed opt-out withholds the attempt until the room is checked again", async ({ page, monitor }) => {
+  let reads = 0;
+  await page.route("**/v1/interview-room", async (route) => {
+    reads++;
+    await route.fulfill({ json: { ...room, consent: "active" } });
+  });
+  monitor.expectErrorResponse({ url: /\/v1\/interview-room\/opt-out$/, status: 429 });
+  await page.route("**/v1/interview-room/opt-out", (route) => route.fulfill({ status: 429 }));
+  await page.goto(`${path}#token=synthetic`);
+  const attempt = page.getByTestId("interview-room-attempt");
+  await expect(attempt).toBeVisible();
+  const human = page.getByTestId("interview-room-human");
+  await human.click();
+  await page.getByTestId("interview-room-confirm").click();
+  const retry = page.getByTestId("interview-room-choice-error-retry");
+  await expect(retry).toBeVisible();
+  await expect(human).toBeEnabled();
+  await expect(attempt).toHaveCount(0);
+  expect(reads).toBe(1);
+  await retry.click();
+  await expect(attempt).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+for (const action of ["consent", "opt-out"] as const) {
+  test(`a revoked invitation during ${action} closes the room`, async ({ page, monitor }) => {
+    await page.route("**/v1/interview-room", (route) =>
+      route.fulfill({ json: { ...room, consent: action === "consent" ? "none" : "active" } }),
+    );
+    const url = new RegExp(`/v1/interview-room/${action}$`);
+    monitor.expectErrorResponse({ url, status: 401 });
+    await page.route(url, (route) => route.fulfill({ status: 401 }));
+    await page.goto(`${path}#token=synthetic`);
+    if (action === "opt-out") {
+      await expect(page.getByTestId("interview-room-attempt")).toBeVisible();
+      await page.getByTestId("interview-room-human").click();
+    }
+    await page.getByTestId(action === "consent" ? "interview-room-consent" : "interview-room-confirm").click();
+    await expect(page.getByTestId("interview-room-invalid")).toBeVisible();
+    await expect(page.getByTestId("interview-room-human")).toHaveCount(0);
+    await expect(page.getByTestId("interview-room-attempt")).toHaveCount(0);
+    await expect(page.getByTestId("interview-room-choice-error-retry")).toHaveCount(0);
+  });
+}
 
 for (const [status, state] of [
   [401, "invalid"],
