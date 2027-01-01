@@ -184,6 +184,7 @@ async fn sessions_and_messages_keep_their_invariants_and_their_tenant() {
         "messaging_sessions",
         "messaging_messages",
         "messaging_suppressions",
+        "screening_answer_scores",
     ] {
         let forced: bool = sqlx::query_scalar(
             "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = $1::regclass",
@@ -194,6 +195,63 @@ async fn sessions_and_messages_keep_their_invariants_and_their_tenant() {
         .unwrap();
         assert!(forced, "{table}");
     }
+}
+
+#[tokio::test]
+async fn scores_require_the_same_tenant_unit_candidate_and_session_and_one_result_per_question() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "score-a").await;
+    let other = tenant(&pool, "score-b").await;
+    let session = Uuid::new_v4();
+    let question = Uuid::new_v4();
+    run(&pool, &t, SESSION, session, Uuid::nil()).await.unwrap();
+    let insert = "INSERT INTO screening_answer_scores
+        (id, organization_id, business_unit_id, session_id, candidate_id, question_id,
+         status, reason, score, criteria_results, vague, scored_at)
+        VALUES (gen_random_uuid(), $1, $2, $6, $5, $7, 'scored', NULL, 100, '[]', true, now())";
+    run(&pool, &t, insert, session, question).await.unwrap();
+    assert_eq!(
+        run(&pool, &t, insert, session, question).await,
+        Err("23505".into())
+    );
+    assert_eq!(
+        run(&pool, &other, insert, session, question).await,
+        Err("23503".into())
+    );
+    for field in ["business_unit_id", "candidate_id", "ai_audit_log_id"] {
+        let sql = format!("UPDATE screening_answer_scores SET {field} = $7 WHERE session_id = $6");
+        assert_eq!(
+            run(&pool, &t, &sql, session, Uuid::new_v4()).await,
+            Err("23503".into())
+        );
+    }
+    for change in [
+        "score = NULL",
+        "score = -1",
+        "score = 101",
+        "reason = 'no_answer'",
+        "criteria_results = '{}'",
+        "status = 'not_scored', score = NULL, criteria_results = NULL",
+        "status = 'not_scored', reason = 'other', score = NULL, criteria_results = NULL",
+        "status = 'not_scored', reason = 'no_answer'",
+    ] {
+        let sql = format!("UPDATE screening_answer_scores SET {change} WHERE session_id = $6");
+        assert_eq!(
+            run(&pool, &t, &sql, session, question).await,
+            Err("23514".into()),
+            "{change}"
+        );
+    }
+    run(&pool, &t, "UPDATE screening_answer_scores SET status = 'not_scored',
+        reason = 'transcript_withdrawn', score = NULL, criteria_results = NULL WHERE session_id = $6",
+        session, question).await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, other.org).await;
+    assert!(
+        ats_core::repo::screening_answer_scores::for_session(&mut tx, t.unit, session)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

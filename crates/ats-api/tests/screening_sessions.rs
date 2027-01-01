@@ -99,6 +99,40 @@ impl World {
         }
     }
 
+    async fn erase(&self) {
+        use ats_core::ai::Clock;
+        use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
+        use ats_core::privacy::registry::CandidateRef;
+        let erasure = Erasure::new(self.app.pool.clone(), testing::digest_keys())
+            .with_test_profiles(|country| {
+                let mut profile =
+                    ats_core::country_packs::CountryPackRegistry::privacy_profile(country);
+                profile.legal_hold_days = 0;
+                profile
+            });
+        erasure.prepare().await.unwrap();
+        let candidate = self.scalar("SELECT id FROM candidates").await;
+        let admin = self
+            .scalar("SELECT id FROM users WHERE email = 'admin@example.com'")
+            .await;
+        let mut tx = testing::tenant_tx(&self.app.pool, self.org).await;
+        let result = erasure
+            .erase(
+                &mut tx,
+                &CandidateRef {
+                    business_unit_id: self.unit,
+                    candidate_id: ats_core::ids::CandidateId::from_uuid(candidate),
+                    at: self.app.clock.now(),
+                },
+                Requester::Staff(ats_core::ids::UserId::from_uuid(admin)),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status, ErasureStatus::Completed);
+        tx.commit().await.unwrap();
+    }
+
     async fn questions(&self) {
         let job: Uuid = self.scalar("SELECT job_id FROM applications").await;
         let uri = format!(
@@ -390,6 +424,168 @@ async fn insert_audio_answer(
         "screening-sessions/{session}/messages/{message}/audio"
     ));
     (session, uri, bytes)
+}
+
+#[tokio::test]
+async fn erasure_removes_a_seeded_evaluation_from_both_original_staff_reads() {
+    use ats_core::ai::Clock;
+    use ats_core::country_packs::Purpose;
+    use ats_core::ids::CandidateId;
+    use ats_core::privacy::ai_audit::{self, ComputedEntry, Weights};
+    use ats_core::privacy::consents::ConsentAction;
+    use ats_core::privacy::guard::require_active_consent;
+    use ats_core::repo::screening_answer_scores::{AnswerScore, store};
+
+    let world = World::new().await;
+    let (session, audio, _) = insert_audio_answer(&world, None).await;
+    let candidate = CandidateId::from_uuid(
+        world
+            .scalar("SELECT candidate_id FROM messaging_sessions")
+            .await,
+    );
+    let question = world
+        .scalar("SELECT (questions_snapshot->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    let criterion: Uuid = world
+        .scalar(
+            "SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions",
+        )
+        .await;
+    let message: Uuid = world
+        .scalar("SELECT id FROM messaging_messages WHERE content_kind = 'audio'")
+        .await;
+    let results = json!([{"criterion_id":criterion,"met":true,"unverified":false,
+        "evidence":[{"message_id":message,"start":0,"end":6}]}]);
+    let pool = &world.app.pool;
+    let now = world.app.clock.now();
+    let purpose = Purpose::AiScoring;
+    testing::ai_feature::append_consent(
+        pool,
+        world.org,
+        world.unit,
+        candidate,
+        purpose,
+        ConsentAction::Granted,
+        1,
+        None,
+        now,
+    )
+    .await;
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap();
+    let audit = ai_audit::append_computed(
+        &mut tx,
+        &proof,
+        ComputedEntry {
+            feature: "screening.score",
+            llm_purpose: "screening.score",
+            embedding: None,
+            prompt_version: "1",
+            weights: &Weights::default(),
+            inputs: &[("answer", "Answer")],
+            outcome: &json!({
+                "session_id": session, "message_ids": [message], "score": 100,
+                "vague": true, "criteria_results": results
+            }),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    let score = AnswerScore {
+        status: "scored".into(),
+        reason: None,
+        score: Some(100),
+        vague: Some(true),
+        criteria_results: Some(results.clone()),
+        ai_audit_log_id: Some(audit.as_uuid()),
+        scored_at: now,
+    };
+    assert!(
+        store(&mut tx, world.unit, candidate, session, question, &score)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store(&mut tx, world.unit, candidate, session, question, &score)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+
+    let detail = world.uri(&format!("screening-sessions/{session}"));
+    let list = world.application_uri("screening-sessions");
+    let read = world.get(&world.recruiter, &detail).await;
+    assert_eq!(read.status, 200);
+    let before = read.json();
+    assert_eq!(before["questions"][0]["score"]["criteria_results"], results);
+    assert_eq!(before["questions"][0]["score"]["vague"], true);
+    assert_eq!(before["overall_score"], 100);
+    assert_eq!(
+        world.get(&world.recruiter, &list).await.json()["items"][0]["overall_score"],
+        100
+    );
+    assert!(
+        before["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["audio"].is_object())
+    );
+
+    world.erase().await;
+    assert_eq!(
+        world.scalar::<i64>("SELECT count(*) FROM screening_answer_scores"),
+        0
+    );
+    assert_eq!(
+        world.scalar::<i64>("SELECT count(*) FROM messaging_sessions"),
+        1
+    );
+    assert_eq!(
+        world.scalar::<i64>(
+            "SELECT count(*) FROM messaging_messages WHERE content_kind = 'audio'
+        AND media_object_key IS NULL AND media_sha256 IS NULL AND media_seconds IS NULL
+        AND media_bytes IS NULL AND transcript IS NULL"
+        ),
+        1
+    );
+    assert_eq!(
+        world.scalar::<i64>("SELECT count(*) FROM ai_audit_payloads"),
+        0
+    );
+    assert_eq!(
+        world.scalar::<i64>("SELECT count(*) FROM ai_scoring_audit_logs"),
+        1
+    );
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    assert!(
+        !store(&mut tx, world.unit, candidate, session, question, &score)
+            .await
+            .unwrap()
+    );
+    assert!(ai_audit::verify(&mut tx).await.unwrap().verified);
+    tx.commit().await.unwrap();
+    let read = world.get(&world.recruiter, &detail).await;
+    assert_eq!(read.status, 200);
+    let after = read.json();
+    assert_eq!(after["id"], session.to_string());
+    assert_eq!(after["questions"][0]["score"], Value::Null);
+    assert_eq!(after["overall_score"], Value::Null);
+    assert!(
+        after["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["audio"].is_null() && m["transcript"].is_null())
+    );
+    let summary = world.get(&world.recruiter, &list).await;
+    assert_eq!(summary.status, 200);
+    assert_eq!(summary.json()["items"][0]["id"], session.to_string());
+    assert_eq!(summary.json()["items"][0]["overall_score"], Value::Null);
+    assert_eq!(world.get(&world.recruiter, &audio).await.status, 404);
 }
 
 #[tokio::test]
@@ -775,36 +971,7 @@ async fn playback_rechecks_access_after_the_storage_read() {
                 .await;
                 assert_eq!(response.status, 200, "{}", response.text);
             } else if change == "erase" {
-                use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
-                use ats_core::privacy::registry::CandidateRef;
-                let erasure = Erasure::new(world.app.pool.clone(), testing::digest_keys())
-                    .with_test_profiles(|country| {
-                        let mut profile =
-                            ats_core::country_packs::CountryPackRegistry::privacy_profile(country);
-                        profile.legal_hold_days = 0;
-                        profile
-                    });
-                erasure.prepare().await.unwrap();
-                let candidate = world.scalar("SELECT id FROM candidates").await;
-                let admin = world
-                    .scalar("SELECT id FROM users WHERE email = 'admin@example.com'")
-                    .await;
-                let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
-                let result = erasure
-                    .erase(
-                        &mut tx,
-                        &CandidateRef {
-                            business_unit_id: world.unit,
-                            candidate_id: ats_core::ids::CandidateId::from_uuid(candidate),
-                            at: jiff::Timestamp::now(),
-                        },
-                        Requester::Staff(ats_core::ids::UserId::from_uuid(admin)),
-                        None,
-                    )
-                    .await
-                    .unwrap();
-                assert_eq!(result.status, ErasureStatus::Completed);
-                tx.commit().await.unwrap();
+                world.erase().await;
             } else {
                 let mut tx = world.app.pool.begin().await.unwrap();
                 sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
