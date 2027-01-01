@@ -238,10 +238,11 @@ async fn validate_automations(
     lock_timeout: std::time::Duration,
 ) -> Result<Vec<Automation>, ApiError> {
     if inputs.len() > 5 {
-        return Err(invalid(
+        return Err(ApiError::Validation(vec![FieldError::with_code(
             "/entry_automations",
+            "automation.too_many",
             "Use at most five stage-entry automations.",
-        ));
+        )]));
     }
     // Membership and user status changes take the same organization lock.
     if inputs
@@ -335,10 +336,11 @@ async fn validate_automations(
             | Automation::SendAssessment { id, .. } => *id,
         };
         if !ids.insert(id) {
-            return Err(invalid(
-                &format!("{pointer}/id"),
+            return Err(ApiError::Validation(vec![FieldError::with_code(
+                format!("{pointer}/id"),
+                "automation.duplicate_id",
                 "Use a distinct ID for each automation.",
-            ));
+            )]));
         }
         automations.push(automation);
     }
