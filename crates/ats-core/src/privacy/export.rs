@@ -268,6 +268,17 @@ pub async fn begin(
         share_grant: context.share_grant,
     };
     let mut head = registry::assemble(tx, reference, audience, &current, recipient).await?;
+    if matches!(audience, ExportAudience::Candidate(_)) {
+        crate::interviews::export_link::add_links(
+            tx,
+            unit,
+            reference.candidate_id,
+            request_id,
+            context.keys,
+            &mut head,
+        )
+        .await?;
+    }
     sign_files(&mut head, context).await?;
     let omitted = match head.remove("omitted") {
         Some(Value::Array(omitted)) => omitted,

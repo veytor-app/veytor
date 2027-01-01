@@ -66,6 +66,49 @@ fn every_pack_has_every_notice_in_every_locale() {
     }
 }
 
+#[test]
+fn interview_notices_cover_recordings_and_human_decisions_in_every_pack() {
+    for profile in packs() {
+        let kind = NoticeKind::Purpose(Purpose::InterviewRecording);
+        for (locale, phrases) in [
+            (
+                NoticeLocale::EnUs,
+                [
+                    "transcripts",
+                    "recordings",
+                    "AI draft",
+                    "only your words",
+                    "face, voice or accent",
+                    "A person decides",
+                    "deletes",
+                ],
+            ),
+            (
+                NoticeLocale::PtBr,
+                [
+                    "transcrições",
+                    "gravações",
+                    "rascunho da IA",
+                    "apenas suas palavras",
+                    "rosto, voz ou sotaque",
+                    "Uma pessoa decide",
+                    "exclui",
+                ],
+            ),
+        ] {
+            let notice = profile.notices.get(kind, locale);
+            assert_eq!(notice.version(), 2, "{} {locale}", profile.pack);
+            for phrase in phrases {
+                assert!(
+                    notice.template().contains(phrase),
+                    "{} {locale}: {phrase}",
+                    profile.pack
+                );
+            }
+        }
+    }
+}
+
 /// Every file in `notices/` is a notice the pack reads, or the hash list: a notice added on disk
 /// but not listed in the pack's `privacy.rs` fails here.
 #[test]

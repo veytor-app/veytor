@@ -1,9 +1,11 @@
 ---
-version: 1
+version: 2
 ---
 # Consentimento para gravação de entrevistas e análise por IA
 
 Com o seu consentimento, {organization_name} grava as suas entrevistas para vagas em {business_unit_name} e usa IA para transcrevê-las e analisá-las. Toda análise por IA fica registrada em um log de auditoria à prova de adulteração.
+
+A pessoa que conduz a entrevista pode usar as transcrições e gravações para preparar um rascunho da IA que cita trechos da entrevista. A IA avalia apenas suas palavras, nunca seu rosto, voz ou sotaque. Uma pessoa decide se você será contratado. A retirada do consentimento exclui as transcrições, gravações e rascunhos.
 
 Você pode pedir que uma pessoa revise qualquer avaliação por IA sobre você e explique como ela foi feita, no portal de privacidade.
 

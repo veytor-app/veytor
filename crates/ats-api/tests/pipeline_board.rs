@@ -992,6 +992,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "createOffer",
             // Writes the link and the retention activity date: no card shows either.
             "createSchedulingLink",
+            // A recorded interview changes no application or board card.
+            "createCopilotInterview",
             "createPipelineApplication",
             // Stores a submission only: it reaches a board at its confirmation.
             "submitApplication",

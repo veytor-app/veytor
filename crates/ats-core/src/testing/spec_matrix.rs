@@ -90,6 +90,9 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         // Assessments spec §7.1.
         UnitPermission::AssessmentsRead => &[Recruiter, HiringManager],
         UnitPermission::AssessmentsManage => &[Recruiter],
+        // Interviews spec §7.1.
+        UnitPermission::InterviewsRead => &[Recruiter, HiringManager],
+        UnitPermission::InterviewsManage => &[Recruiter],
         UnitPermission::AnalyticsRead => &[Recruiter, HiringManager],
         // Analytics and spam spec §7.1.
         UnitPermission::SpamReview => &[Recruiter],
@@ -134,6 +137,8 @@ pub fn key_may_hold_unit(permission: UnitPermission) -> bool {
         UnitPermission::JobsApprove
             | UnitPermission::ScorecardsReadAll
             | UnitPermission::OffersApprove
+            | UnitPermission::InterviewsRead
+            | UnitPermission::InterviewsManage
             | UnitPermission::ScreeningManage
             | UnitPermission::CareerSiteManage
             | UnitPermission::ReferralsCreate

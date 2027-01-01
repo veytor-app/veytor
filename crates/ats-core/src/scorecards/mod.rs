@@ -18,6 +18,21 @@ pub use statuses::{
     list_requests,
 };
 pub use visibility::provider::ExportedSubmission;
+
+/// Only the caller's panel memberships and their status, without scorecard content.
+pub async fn panel_statuses(
+    tx: &mut crate::tenancy::TenantTx,
+    unit: crate::ids::BusinessUnitId,
+    application: ApplicationId,
+    user: UserId,
+) -> Result<Vec<(PipelineStageId, Status)>, DbError> {
+    statuses::panel(tx, unit, application)
+        .await?
+        .into_iter()
+        .filter(|row| row.user() == user)
+        .map(|row| Ok((row.stage(), row.status()?)))
+        .collect()
+}
 pub(crate) use visibility::provider::PROVIDER;
 pub use visibility::{
     ApplicationScorecards, ScorecardCandidate, ScorecardJob, StageScorecards, VisibleSubmission,

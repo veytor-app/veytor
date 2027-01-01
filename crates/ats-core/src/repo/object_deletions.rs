@@ -352,7 +352,15 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
 /// Settles the claimed intent and every association for its key and deadline once the
 /// object is gone. Other deadlines keep their rows for subsequent deletions.
 pub(crate) async fn settle_deadline(tx: &mut TenantTx, id: Uuid) -> Result<(), DbError> {
-    const DELETE: &str = "DELETE FROM object_deletions AS settled
+    const DELETE: &str = "WITH claimed_key AS (
+    SELECT object_key, due_at FROM object_deletions
+    WHERE /*tenant*/organization_id = $1 AND id = $2
+), retired AS (
+    DELETE FROM interview_pending_uploads p USING claimed_key k
+    WHERE /*tenant*/p.organization_id = $1 AND p.object_key = k.object_key
+      AND k.due_at >= p.created_at + interval '25 hours'
+)
+DELETE FROM object_deletions AS settled
 USING object_deletions AS claimed
 WHERE /*tenant*/claimed.organization_id = $1 AND claimed.id = $2
   AND /*tenant*/settled.organization_id = $1

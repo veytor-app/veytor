@@ -46,6 +46,20 @@ impl FromRequestParts<AppState> for BusinessUnitScope {
     }
 }
 
+/// For staff-only content, reject an API key before even resolving the unit.
+pub struct StaffBusinessUnitScope(pub BusinessUnitScope);
+
+impl FromRequestParts<AppState> for StaffBusinessUnitScope {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let ctx = AuthContext::from_request_parts(parts, state).await?;
+        ctx.staff_principal().ok_or(ApiError::Forbidden)?;
+        let id = unit_from_path(parts, state).await?;
+        Ok(Self(BusinessUnitScope::for_unit(ctx, id).await?))
+    }
+}
+
 /// A unit-scoped request whose credential activity is deferred until the write verdict.
 pub struct DeferredBusinessUnitScope {
     pub deferred: DeferredSession,

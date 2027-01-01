@@ -1340,6 +1340,61 @@ fn scheduling_link_plans(
     Some(plans)
 }
 
+fn recorded_interview_plans(
+    method: &str,
+    path: &str,
+    own: &Tenant,
+    caller: &User,
+    target: &Tenant,
+) -> Option<Vec<Plan>> {
+    use ats_core::auth::permissions::{Permissions, UnitPermission};
+
+    let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
+    let verb = match (method, suffix) {
+        ("post", "applications/{application_id}/recorded-interviews/copilot") => "POST",
+        (
+            "get",
+            "applications/{application_id}/recorded-interviews"
+            | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/transcript"
+            | "recorded-interviews/{interview_id}/recording",
+        ) => "GET",
+        (
+            "delete",
+            "recorded-interviews/{interview_id}" | "recorded-interviews/{interview_id}/recording",
+        ) => "DELETE",
+        (
+            "put",
+            "recorded-interviews/{interview_id}/speakers"
+            | "recorded-interviews/{interview_id}/recording",
+        ) => "PUT",
+        _ => return None,
+    };
+    let uri = |unit: &str, tenant: &Tenant| {
+        let id = tenant.pipeline.application_id.to_string();
+        let route = suffix
+            .replace("{application_id}", &id)
+            .replace("{interview_id}", &tenant.recorded_interview.to_string());
+        format!("/v1/business-units/{unit}/{route}")
+    };
+    let unit_id = readable_unit(own, caller).unwrap_or(own.units[0].id);
+    let unit = unit_id.to_string();
+    let mut plans: Vec<_> = foreign_ids(target)
+        .into_iter()
+        .map(|foreign| Plan::foreign(verb, uri(&foreign, target), None))
+        .collect();
+    let permission = if verb == "DELETE" {
+        UnitPermission::InterviewsManage
+    } else {
+        UnitPermission::InterviewsFeedbackWrite
+    };
+    let held = Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
+    let plan = if held { Plan::foreign } else { Plan::own };
+    plans.push(plan(verb, uri(&unit, target), None));
+    plans.push(Plan::own(verb, uri(&unit, own), None));
+    Some(plans)
+}
+
 /// The requests for one documented operation, or `None` when it has no builder. `own` is the
 /// caller's organization, for operations that take a foreign ID in the body or a deeper path
 /// segment next to an own ID in the path.
@@ -1351,6 +1406,9 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if let Some(plans) = recorded_interview_plans(method, path, own, caller, target) {
+        return Some(plans);
+    }
     if let Some(plans) = scheduling_plans(method, path, own, caller, target) {
         return Some(plans);
     }
@@ -1556,6 +1614,13 @@ fn plans(
         }
         ("get", "/v1/countries/{country_code}/job-profile") => {
             vec![Plan::own("GET", "/v1/countries/DE/job-profile", None)]
+        }
+        ("get", "/v1/export-files/interview-recording/{token}") => {
+            vec![Plan::own(
+                "GET",
+                format!("/v1/export-files/interview-recording/{}", target.id),
+                None,
+            )]
         }
         ("get", "/v1/files/{token}") => {
             vec![Plan::own("GET", format!("/v1/files/{}", target.id), None)]
@@ -3078,6 +3143,149 @@ fn without_instance(text: &str) -> String {
     }
 }
 
+#[tokio::test]
+async fn populated_foreign_interviews_are_invisible_and_unchanged() {
+    let app = AuthApp::new().await;
+    let spec = TenantSpec {
+        units: vec![world::UnitSpec {
+            archived: false,
+            external: false,
+        }],
+        users: vec![world::UserSpec {
+            role: ats_core::auth::OrgRole::Owner,
+            memberships: vec![],
+        }],
+        invitations: vec![],
+        reset_token: false,
+        candidates: vec![],
+        jobs: vec![],
+    };
+    let own = world::create(&app.pool, &spec).await;
+    let mut target = world::create(&app.pool, &spec).await;
+    seed_recorded_interviews(&app.pool, &mut target).await;
+    let digest = TenantDigest::new(&app.pool).await;
+    let before = digest.read(&app.pool).await;
+    for table in [
+        "interviews",
+        "interview_transcript_segments",
+        "interview_pending_uploads",
+        "interview_attempts",
+        "interview_turns",
+    ] {
+        assert!(before.contains_key(&(table.to_string(), target.id.as_uuid())));
+    }
+    let caller = &own.users[0];
+    let token = common::session_for(&app.pool, own.id, caller.id).await;
+    for (method, path) in documented_operations()
+        .into_iter()
+        .filter(|(_, path)| path.contains("recorded-interviews/{interview_id}"))
+    {
+        let plan = recorded_interview_plans(method, &path, &own, caller, &target)
+            .unwrap()
+            .into_iter()
+            .find(|plan| plan.uri.contains(&own.units[0].id.to_string()) && plan.foreign)
+            .unwrap();
+        assert!(plan.uri.contains(&target.recorded_interview.to_string()));
+        let response = common::call(&app.router, plan.method, &plan.uri, &token, None).await;
+        assert_eq!(response.status, 404, "{} {}", plan.method, plan.uri);
+    }
+    assert_others_unchanged(
+        &before,
+        &digest.read(&app.pool).await,
+        &own,
+        "foreign recorded interviews",
+    );
+}
+
+async fn seed_recorded_interviews(pool: &sqlx::PgPool, tenant: &mut Tenant) {
+    use ats_core::country_packs::{NoticeLocale, Purpose};
+    use ats_core::ids::{ApplicationId, ConsentId, PipelineStageId};
+    use ats_core::interviews::{SpeakerRole, recording, transcripts, webvtt};
+    use ats_core::privacy::consents::{
+        ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity,
+    };
+    let org = tenant.id;
+    let unit = tenant.units[0].id;
+    let user = tenant.users[0].id;
+    let pipeline = &tenant.pipeline;
+    let now = common::start_time();
+    let mut tx = ats_core::testing::tenant_tx(pool, org).await;
+    ats_core::repo::privacy_consents::append(
+        &mut tx,
+        &ConsentRecord {
+            id: ConsentId::new(),
+            business_unit_id: unit,
+            candidate_id: pipeline.candidate_id,
+            purpose: Purpose::InterviewRecording,
+            action: ConsentAction::Granted,
+            notice: NoticeIdentity {
+                pack: "us".into(),
+                version: 1,
+                locale: NoticeLocale::EnUs,
+                sha256: "a".repeat(64),
+            },
+            source: ConsentSource::Portal,
+            evidence_message_id: Some("consent@example.test".into()),
+            expires_at: None,
+            occurred_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    let access = transcripts::Access {
+        unit,
+        user,
+        read: true,
+        manage: true,
+    };
+    let upload = transcripts::Upload {
+        application: ApplicationId::from_uuid(pipeline.application_id),
+        stage: PipelineStageId::from_uuid(pipeline.interview_stage_id),
+        interviewer: user,
+        cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Private response\n")
+            .unwrap(),
+    };
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    tenant.recorded_interview = id.as_uuid();
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        id,
+        &[("Alex", SpeakerRole::Candidate)],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    let _pending = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    // S1 has no room writer yet. Seed the two room tables through their actual foreign keys.
+    let room = uuid::Uuid::new_v4();
+    let attempt = uuid::Uuid::new_v4();
+    ats_core::testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interviews (id, organization_id, business_unit_id, job_id, application_id,
+            candidate_id, stage_id, kind, status, locale, created_by, question_count, created_at)
+         SELECT '{room}', organization_id, business_unit_id, job_id, application_id, candidate_id,
+            stage_id, 'ai_autonomous_voice', 'in_progress', locale, created_by, 3, created_at
+         FROM interviews WHERE organization_id = '{org}' AND id = '{id}'"
+        ),
+    )
+    .await;
+    ats_core::testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO interview_attempts (id, organization_id, business_unit_id, interview_id, mode, number, status, started_at, deadline_at)
+         VALUES ('{attempt}', '{org}', '{unit}', '{room}', 'official', 1, 'in_progress', now(), now() + interval '1 hour')"
+    )).await;
+    ats_core::testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id, seq, kind, question_id, text, start_ms, end_ms, created_at)
+         VALUES (gen_random_uuid(), '{org}', '{unit}', '{attempt}', 1, 'question', 'one', 'Private question', 0, 1, now())"
+    )).await;
+    tx.commit().await.unwrap();
+}
+
 async fn run_case(
     app: &AuthApp,
     digest: &TenantDigest,
@@ -3087,7 +3295,9 @@ async fn run_case(
 ) {
     let mut tenants = Vec::new();
     for spec in &case.tenants {
-        tenants.push(world::create(&app.pool, spec).await);
+        let mut tenant = world::create(&app.pool, spec).await;
+        seed_recorded_interviews(&app.pool, &mut tenant).await;
+        tenants.push(tenant);
     }
     for tenant in &tenants {
         store_llm_credentials(&app.pool, tenant).await;
@@ -3280,6 +3490,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/readyz")
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
+            | ("get", "/v1/export-files/interview-recording/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
             | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
@@ -3433,7 +3644,43 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
 /// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 21] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}",
+    ),
+    (
+        "delete",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/transcript",
+    ),
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "delete",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
     ("get", "/v1/webhook-endpoints/{endpoint_id}"),
@@ -4063,6 +4310,11 @@ fn check(seed: u64, cases: u32) {
         "candidates",
         "invitations",
         "invitation_memberships",
+        "interviews",
+        "interview_transcript_segments",
+        "interview_pending_uploads",
+        "interview_attempts",
+        "interview_turns",
         "jobs",
         "job_openings",
         "job_approvals",
@@ -4153,6 +4405,7 @@ fn every_documented_operation_has_a_request_builder() {
         interviewer_pool: uuid::Uuid::new_v4(),
         scheduling_link: uuid::Uuid::new_v4(),
         scheduled_event: uuid::Uuid::new_v4(),
+        recorded_interview: uuid::Uuid::new_v4(),
         account: ats_core::ids::ChannelAccountId::new(),
         question_sets: vec![ats_core::ids::ScreeningQuestionSetId::new()],
         screening_session: uuid::Uuid::new_v4(),

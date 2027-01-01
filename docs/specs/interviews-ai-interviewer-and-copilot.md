@@ -104,6 +104,7 @@ One row per interview of an application: one uploaded human interview, or one AI
 | `link_version` | integer | AI: incremented by a resend, a cancel, or a correction of the candidate's email address, each of which revokes earlier links (§6.4). |
 | `expires_at` | timestamptz, nullable | AI: the invitation's end. |
 | `opted_out_at` | timestamptz, nullable | AI: set with `status = opted_out`. |
+| `creation_grant_at` | timestamptz, nullable | Required for human uploads. The recording grant’s ledger timestamp, used to exclude earlier interviews after withdrawal even when the application clock is held. An invitation can precede consent. |
 | `created_at`, `completed_at`, `purged_at` | timestamptz | |
 
 `CHECK`s: the counters never exceed their maximum; the AI columns are null for `human_with_ai_copilot`, and `interviewer_user_id`, `speaker_roles` are null for `ai_autonomous_voice`; a non-null `transcript_segments_json` has a non-null `transcript_source`.
@@ -117,7 +118,7 @@ The search index of a transcript, written in the transaction that sets `transcri
 | `organization_id`, `business_unit_id`, `interview_id` | uuid | Composite foreign key to `interviews`. |
 | `segment_id` | integer | Primary key with `interview_id`. |
 | `speaker`, `start_ms`, `end_ms`, `text` | | As in the JSON. |
-| `search_vector` | tsvector | Generated from `text` (A1). A GIN index. |
+| `search_vector` | tsvector | Written from the distinct folded words of `text` with `array_to_tsvector` (ADR 0026 A1). The primary key bounds the search to one interview. |
 
 ### 5.3 `interview_attempts` (CE schema, written by the EE room, S3)
 
@@ -174,10 +175,10 @@ At most one per interview: a new synthesis replaces the previous one.
 
 ### 6.2 Transcripts and recordings (CE, S1)
 
-- **Upload format.** A WebVTT file (`text/vtt`, at most 5 MiB, UTF-8). Each cue becomes one segment, in order: `start_ms`, `end_ms` from its timing, `text` from its payload with tags removed. The speaker label comes from a `<v Name>` voice span or, without one, from a `Name: ` prefix on the cue's first line. Limits: at most 5,000 cues, each at most 4,000 characters, a duration of at most 4 hours. **Errors** (`422 validation-failed`): `transcript.not_webvtt`, `transcript.too_large`, `transcript.too_many_cues`, `transcript.cue_too_long`, `transcript.bad_timing` (end before start, or a cue that starts before the previous one), `transcript.no_speakers` (no cue has a label), `transcript.too_many_speakers` (more than 10 labels). A cue without a label gets the label of the previous cue.
+- **Upload format.** A WebVTT file (`text/vtt`, at most 5 MiB, UTF-8). Each cue becomes one segment, in order: `start_ms`, `end_ms` from its timing, `text` from its payload with tags removed. The speaker label comes from a `<v Name>` voice span or, without one, from a `Name: ` prefix on the cue's first line. Limits: at most 5,000 cues, each at most 4,000 characters, a duration of at most 4 hours. **Errors** (`422 validation-failed`): `transcript.not_webvtt`, `transcript.too_large`, `transcript.too_many_cues`, `transcript.cue_too_long`, `transcript.bad_timing` (end before start, or a cue that starts before the previous one), `transcript.no_speakers` (no cue has a label), `transcript.too_many_speakers` (more than 10 labels). A cue without a label gets the label of the previous cue. Store each label on its first cue only. Later cues refer to that cue by its zero-based position.
 - **Speaker roles.** After upload the interview is `awaiting_speakers` and lists its labels. Staff set a role for every label; at least one label is `candidate` (`422 speakers.no_candidate`), and every label has a role (`422 speakers.incomplete`). Setting them writes `transcript_segments_json` with each segment's `speaker` from its label's role, and the search index, in one transaction; the interview becomes `ready`. **Roles can always change.** A change on a `ready` interview is one transaction that locks the interview row, deletes its synthesis whatever its status (a `pending` one is discarded: its job stores nothing when it finds its row gone, §6.3), rewrites `transcript_segments_json` and the search index, and enqueues a new synthesis. No synthesis of a transcript survives a role change, so a speaker label set by mistake is always correctable, and a citation is never checked against a role that changed after it was made.
 - **The uploaded file is not kept.** Only its parsed segments and labels are.
-- **Recording (optional).** One per interview. `video/mp4` (an `ftyp` box) or `video/webm` / `audio/webm` (an EBML header with the `webm` DocType), at most `INTERVIEW_RECORDING_MAX_BYTES` (default 500 MiB), stored through `ObjectStore` under a key unique to each upload, `ObjectKey::for_organization(org, "interviews/{interview_id}/recordings/{upload_id}")` (`upload_id` a fresh UUID), with the new content kinds of A2. A second upload while one is attached gets `409 interview-state-conflict`; deleting the recording frees the slot. Every deletion (a replacement, a delete, an erasure) names the exact key it deletes in `object_deletions`, so a deletion still pending can never erase a later upload. It is played through §7.2's recording route, which re-checks authority at each use: no signed storage URL leaves the server.
+- **Recording (optional).** One per interview. `video/mp4` (an `ftyp` box) or `video/webm` / `audio/webm` (an EBML header with the `webm` DocType), at most `INTERVIEW_RECORDING_MAX_BYTES` (default 500 MiB), stored through `ObjectStore` under a key unique to each upload, `ObjectKey::for_organization(org, "interviews/{interview_id}/recordings/{upload_id}")` (`upload_id` a fresh UUID), with the new content kinds of A2. A second upload while one is attached gets `409 interview-state-conflict`; deleting the recording frees the slot. Every deletion (a replacement, a delete, an erasure) names the exact key it deletes in `object_deletions`, so a deletion still pending can never erase a later upload. Before streaming, the server commits an `interview_pending_uploads` row keyed by the exact upload key, scoped to the organization and unit, with the interview and optional attempt IDs. It schedules deletion at 24 and 25 hours. After streaming, a second guarded transaction attaches the file and retires the pending row and both deletion intents together. An abandoned upload retains both deadlines. It is played through §7.2's recording route, which re-checks authority at each use: no signed storage URL leaves the server.
 - **A recording is only played to people.** No code path sends a recording, or any frame or sample of it, to a provider (§6.7).
 
 ### 6.3 The Copilot scorecard synthesis (CE, S2)
@@ -251,15 +252,15 @@ A source test (A3) fails when any module of this epic names a pipeline move func
 
 | Operation | Permission | Request | Response | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST …/applications/{application_id}/interviews/copilot` | `interviews.manage`, or a panelist (§7.1) | multipart: `stage_id`, `interviewer_user_id` (a panelist: themselves), `transcript` (WebVTT) | `201 Interview` (`awaiting_speakers`, with `speaker_labels`) | `409 consent-required`, `410 candidate-anonymized`, `422` (§6.2) |
-| `PUT …/interviews/{interview_id}/speakers` | as above, for this interview | `{ roles: [ { label, role } ] }` | `200 Interview` (`ready`) | `409 interview-state-conflict`, `422` |
-| `PUT …/interviews/{interview_id}/recording` | as above | the file, streamed (A2) | `200 Interview` | `409 interview-state-conflict`, `413`, `415`, `422 media.*` |
-| `DELETE …/interviews/{interview_id}/recording` | `interviews.manage` | | `204` | |
-| `GET …/applications/{application_id}/interviews` | `interviews.read`, or a panelist (their own) | | `200 { items: [InterviewSummary] }` | |
-| `GET …/interviews/{interview_id}` | `interviews.read`, or its interviewer | | `200 Interview` | |
-| `GET …/interviews/{interview_id}/transcript` | as above | `?q` (§7.3) | `200 { segments: [Segment], matches: [segment_id] }` | `422 search.*` |
-| `GET …/interviews/{interview_id}/recording` | as above | `Range` (A2) | `200` the bytes (`Content-Disposition: inline`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`), or `206` for a range | `404` without a recording, or when the candidate is anonymized or has a committed erasure |
-| `DELETE …/interviews/{interview_id}` | `interviews.manage` | | `204`: the row, segments, synthesis, attempts, and turns are deleted, the recording queued for deletion by its exact key | |
+| `POST …/applications/{application_id}/recorded-interviews/copilot` | `interviews.manage`, or a panelist (§7.1) | multipart: `stage_id`, `interviewer_user_id` (a panelist: themselves), `transcript` (WebVTT) | `201 Interview` (`awaiting_speakers`, with `speaker_labels`) | `409 consent-required`, `410 candidate-anonymized`, `422` (§6.2) |
+| `PUT …/recorded-interviews/{interview_id}/speakers` | as above, for this interview | `{ roles: [ { label, role } ] }` | `200 Interview` (`ready`) | `409 interview-state-conflict`, `422` |
+| `PUT …/recorded-interviews/{interview_id}/recording` | as above | the file, streamed (A2) | `200 Interview` | `409 interview-state-conflict`, `413`, `415`, `422 media.*` |
+| `DELETE …/recorded-interviews/{interview_id}/recording` | `interviews.manage` | | `204` | |
+| `GET …/applications/{application_id}/recorded-interviews` | `interviews.read`, or a panelist (their own) | | `200 { items: [InterviewSummary] }` | |
+| `GET …/recorded-interviews/{interview_id}` | `interviews.read`, or its interviewer | | `200 Interview` | |
+| `GET …/recorded-interviews/{interview_id}/transcript` | as above | `?q` (§7.3) | `200 { segments: [Segment], matches: [segment_id] }` | `422 search.*` |
+| `GET …/recorded-interviews/{interview_id}/recording` | as above | `Range` (A2) | `200` the bytes (`Content-Disposition: inline`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`), or `206` for a range | `404` without a recording, or when the candidate is anonymized or has a committed erasure |
+| `DELETE …/recorded-interviews/{interview_id}` | `interviews.manage` | | `204`: the row, segments, synthesis, attempts, and turns are deleted, the recording queued for deletion by its exact key | |
 
 - `Interview` = `{ id, application_id, stage_id, kind, status, locale, interviewer: { id, name } | null, speaker_labels: [ { label, role | null } ], duration_ms, has_transcript, recording: { content_type, size_bytes } | null, attempts: { practice_used, official_used, max_practice, max_official } | null, expires_at, opted_out_at, created_at, completed_at, synthesis: { id, status } | null }`. `Segment` = `{ segment_id, speaker, start_ms, end_ms, text }`.
 - `audit_logs` actions: `interview.created`, `interview.speakers_set`, `interview.recording_added`, `interview.recording_deleted`, `interview.deleted`, `interview.purged`. Details are IDs, kinds, and statuses.
@@ -274,8 +275,8 @@ A source test (A3) fails when any module of this epic names a pipeline move func
 
 | Operation | Permission | Request | Response | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST …/interviews/{interview_id}/synthesis` | `interviews.manage`, or its interviewer | | `202 { id, status: "pending" }` | `409 synthesis-unavailable`, `409 consent-required`, `409 interview-state-conflict` (no transcript) |
-| `GET …/interviews/{interview_id}/synthesis` | `interviews.read` or its interviewer, under the blind rule | | `200 InterviewSynthesis` or `200 { locked: true }` | `404` when none |
+| `POST …/recorded-interviews/{interview_id}/synthesis` | `interviews.manage`, or its interviewer | | `202 { id, status: "pending" }` | `409 synthesis-unavailable`, `409 consent-required`, `409 interview-state-conflict` (no transcript) |
+| `GET …/recorded-interviews/{interview_id}/synthesis` | `interviews.read` or its interviewer, under the blind rule | | `200 InterviewSynthesis` or `200 { locked: true }` | `404` when none |
 
 - `InterviewSynthesis` = `{ id, status, template: [ { id, name, description } ], items: [ { attribute_id, evidence: [ { statement, polarity, citations: [ { segment_id, start_ms, end_ms, quote } ] } ], suggested_rating } ] | null, dropped_items, model, prompt_version, created_at, completed_at, disclaimer }`. `disclaimer` is a fixed `en-US` key the UI translates: an AI draft from the candidate's words; a person decides.
 - `audit_logs`: `interview.synthesis_requested`.
@@ -284,10 +285,10 @@ A source test (A3) fails when any module of this epic names a pipeline move func
 
 | Operation | Permission | Request | Response | Errors |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST …/applications/{application_id}/interviews/ai` | `interviews.manage` | `{ stage_id, question_count (3–8, default 5), expires_in_days (1–14, default 7), locale? }` | `201 Interview` (`invited`); the email is sent | `403 enterprise-feature` (CE), `409 interview-already-open`, `410 candidate-anonymized`, `422 candidate.no_email` |
-| `POST …/interviews/{interview_id}/resend` | `interviews.manage` | | `200 Interview`; `link_version` + 1, new email | `409 interview-state-conflict` |
-| `POST …/interviews/{interview_id}/cancel` | `interviews.manage` | | `200 Interview` (`cancelled`); links revoked | `409 interview-state-conflict` |
-| `GET …/interviews/{interview_id}/attempts` | `interviews.read` | | `200 { items: [ { id, mode, number, status, started_at, deadline_at, ended_at } ] }` (no content) | |
+| `POST …/applications/{application_id}/recorded-interviews/ai` | `interviews.manage` | `{ stage_id, question_count (3–8, default 5), expires_in_days (1–14, default 7), locale? }` | `201 Interview` (`invited`); the email is sent | `403 enterprise-feature` (CE), `409 interview-already-open`, `410 candidate-anonymized`, `422 candidate.no_email` |
+| `POST …/recorded-interviews/{interview_id}/resend` | `interviews.manage` | | `200 Interview`; `link_version` + 1, new email | `409 interview-state-conflict` |
+| `POST …/recorded-interviews/{interview_id}/cancel` | `interviews.manage` | | `200 Interview` (`cancelled`); links revoked | `409 interview-state-conflict` |
+| `GET …/recorded-interviews/{interview_id}/attempts` | `interviews.read` | | `200 { items: [ { id, mode, number, status, started_at, deadline_at, ended_at } ] }` (no content) | |
 
 - An AI interview needs no consent to be sent: the candidate grants `interview_recording` in the room or opts out.
 - Emails (pack templates, the candidate's locale): the invitation (organization, job title, the link, the expiry, that a human interview can be chosen instead), and to the user who sent it, a notice when the candidate opts out.

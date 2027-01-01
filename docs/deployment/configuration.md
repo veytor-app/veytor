@@ -123,6 +123,7 @@ during an upload or all abort attempts fail. The rule applies only to incomplete
 
 | Variable | Required when | Value |
 | :--- | :--- | :--- |
+| `INTERVIEW_RECORDING_MAX_BYTES` | Optional | Maximum bytes per staff interview recording, a positive decimal integer up to 9223372036854775807. Defaults to 524288000 (500 MiB). |
 | `S3_ENDPOINT` | `STORAGE_BACKEND=s3` | The `http` or `https` URL of the service, without credentials, query, or fragment. |
 | `S3_REGION` | `STORAGE_BACKEND=s3` | The region name: letters, digits, and hyphens. |
 | `S3_BUCKET` | `STORAGE_BACKEND=s3` | The bucket name. |
