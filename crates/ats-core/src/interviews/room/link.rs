@@ -76,6 +76,7 @@ impl RoomLink {
     }
 }
 
+/// Verify the bare token extracted from the Interview authorization header.
 pub async fn authenticate(pool: &PgPool, key: &RoomKey, token: &str) -> Result<RoomLink, Error> {
     if token.len() != 70 {
         return Err(Error::InvalidToken);

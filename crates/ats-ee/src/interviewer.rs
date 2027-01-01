@@ -52,9 +52,9 @@ impl Interviewer {
 
     /// Count the request once, before the first transaction. A provider result
     /// reuses this identity and takes a new lock instead of counting twice.
-    pub async fn admit(&self, authorization: &str, ip: IpAddr) -> Result<RoomLink, Error> {
+    pub async fn admit(&self, token: &str, ip: IpAddr) -> Result<RoomLink, Error> {
         let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
-        room::admit(&self.pool, key, authorization, ip, self.clock.now()).await
+        room::admit(&self.pool, key, token, ip, self.clock.now()).await
     }
 
     pub fn licensed(&self, org: OrganizationId) -> Result<(), Error> {

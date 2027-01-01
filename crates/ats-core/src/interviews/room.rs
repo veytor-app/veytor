@@ -39,7 +39,6 @@ struct State {
     link_version: i32,
     expires_at: i64,
     job_id: Uuid,
-    created_by: Uuid,
     locale: String,
     question_count: i16,
     practice_attempts_used: i16,
@@ -82,7 +81,7 @@ impl RoomLink {
             privacy::before_withdrawal!(
                 "SELECT to_jsonb(i.status) AS status, i.link_version,
             (extract(epoch FROM i.expires_at)*1000000)::bigint AS expires_at,
-            i.job_id, i.created_by, i.locale, i.question_count, i.practice_attempts_used,
+            i.job_id, i.locale, i.question_count, i.practice_attempts_used,
             i.official_attempts_used, i.max_practice_attempts, i.max_official_attempts
             FROM interviews i WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2
             AND i.id = $3 AND i.application_id = $4 AND i.candidate_id = $5 AND i.job_id = $6
