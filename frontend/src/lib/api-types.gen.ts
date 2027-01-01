@@ -4906,6 +4906,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/email/inbound/{adapter}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["receiveOutreachEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/messaging/whatsapp_cloud/{account_id}": {
         parameters: {
             query?: never;
@@ -7557,6 +7573,12 @@ export interface components {
             /** Format: date-time */
             submitted_at: string;
         };
+        /** @description A substitution in the rendered field, measured in UTF-16 code units. */
+        FactSpan: {
+            end: number;
+            fact: string;
+            start: number;
+        };
         FactUse: {
             fact: string;
             placeholder: string;
@@ -8138,6 +8160,24 @@ export interface components {
             /** Format: uuid */
             candidate_id: string;
             prospect: components["schemas"]["JobProspect"];
+        };
+        InboundEmailEvent: {
+            auto_submitted?: string | null;
+            from: string;
+            in_reply_to?: string | null;
+            message_id: string;
+            precedence?: string | null;
+            recipients: string[];
+            subject: string;
+            text: string;
+            /** @enum {string} */
+            type: "message";
+        } | {
+            original_message_id: string;
+            permanent: boolean;
+            recipient: string;
+            /** @enum {string} */
+            type: "bounce";
         };
         InboundEmailResult: {
             /** Format: uuid */
@@ -9843,6 +9883,7 @@ export interface components {
         };
         PreviewStep: {
             body: string | null;
+            body_spans: components["schemas"]["FactSpan"][];
             channel: components["schemas"]["Channel"];
             facts_used: components["schemas"]["FactUse"][];
             footer_included: boolean;
@@ -9850,7 +9891,9 @@ export interface components {
             /** Format: uuid */
             step_id: string;
             subject: string | null;
+            subject_spans: components["schemas"]["FactSpan"][];
             whatsapp_parameters: (string | null)[];
+            whatsapp_placeholders: string[];
         };
         /**
          * @description Who created a job.
@@ -11242,6 +11285,7 @@ export interface components {
             items: components["schemas"]["OutreachSequence"][];
         };
         SequencePreview: {
+            sequence_updated_at: string;
             steps: components["schemas"]["PreviewStep"][];
         };
         /** @enum {string} */
@@ -33760,6 +33804,70 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    receiveOutreachEmail: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description sha256= followed by the hex HMAC-SHA256 of the raw body. */
+                "X-Veytor-Signature": string;
+            };
+            path: {
+                /** @description generic_json */
+                adapter: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboundEmailEvent"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description webhook-signature-invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Deliver again later. */
             503: {
                 headers: {
                     [name: string]: unknown;

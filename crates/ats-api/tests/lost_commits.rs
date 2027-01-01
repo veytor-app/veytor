@@ -222,7 +222,10 @@ async fn a_link_whose_provider_reply_was_lost_is_recorded_as_unknown_never_as_se
 async fn a_link_the_provider_refused_is_not_recorded() {
     let p = portal().await;
     let before = p.link_rows().await;
-    p.sender.fail_next(EmailError::Rejected { permanent: true });
+    p.sender.fail_next(EmailError::Rejected {
+        permanent: true,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     request_link(&p.app, "acme", "ana@example.com", common::PEER).await;
 
     p.sweep(SignedDuration::from_hours(2)).await;

@@ -539,6 +539,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/webhooks/email/inbound/{adapter}",
+        "Public and signed: the outreach notice tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
         "Public and signed: the screening_whatsapp tests cover its tenant rows.",
     ),

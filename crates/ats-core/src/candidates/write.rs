@@ -510,11 +510,16 @@ async fn notice_after_change(
     stored: &ValidCandidate,
     fields: &ValidCandidate,
 ) -> Result<Option<Uuid>, DbError> {
-    // The outreach backstop takes the current address at delivery. A contact edit
-    // before its deadline must not start the ordinary, immediate notice path.
-    if crate::repo::outreach::profile(tx, writer.unit, candidate)
-        .await?
-        .is_some_and(|profile| profile.due_at.is_some() && profile.given_at.is_none())
+    if crate::repo::outreach::notice::contact_changed(
+        tx,
+        writer.unit,
+        candidate,
+        stored,
+        fields,
+        &notice_audit(writer),
+        writer.at,
+    )
+    .await?
     {
         return Ok(None);
     }

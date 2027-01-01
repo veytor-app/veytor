@@ -615,6 +615,7 @@ fn send_phone_notice(
         return;
     };
     let lane = ats_core::identity::notice::NoticeLane {
+        outreach_hash: state.screening_hash_key.clone(),
         channel: std::sync::Arc::clone(&state.extensions.code_channel),
         clock: state.clock.clone(),
         origin,

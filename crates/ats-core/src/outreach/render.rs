@@ -17,9 +17,18 @@ pub struct FactUse {
     pub fact: String,
 }
 
+/// A substitution in the rendered field, measured in UTF-16 code units.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub struct FactSpan {
+    pub start: usize,
+    pub end: usize,
+    pub fact: String,
+}
+
 #[derive(Default)]
 pub struct Rendered {
     pub text: Option<String>,
+    pub spans: Vec<FactSpan>,
     pub facts_used: Vec<FactUse>,
     pub missing_facts: Vec<String>,
 }
@@ -52,11 +61,13 @@ fn placeholder(raw: &str) -> Option<(&str, Option<&str>)> {
     Some((name, fallback))
 }
 
+pub fn parameter_name(text: &str) -> Option<&str> {
+    let raw = text.strip_prefix('{')?.strip_suffix('}')?;
+    placeholder(raw).map(|(name, _)| name)
+}
+
 pub fn is_parameter(text: &str) -> bool {
-    text.strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .and_then(placeholder)
-        .is_some()
+    parameter_name(text).is_some()
 }
 
 enum Token<'a> {
@@ -129,10 +140,12 @@ pub fn sms_footer_bound(origin: &str) -> usize {
 pub fn render(text: &str, facts: &Facts<'_>) -> Option<Rendered> {
     let mut result = Rendered::default();
     let mut output = String::new();
+    let mut offset = 0;
     visit(text, |token| {
         let (name, fallback) = match token {
             Token::Literal(s) => {
                 output.push_str(s);
+                offset += s.encode_utf16().count();
                 return;
             }
             Token::Fact(name, fallback) => (name, fallback),
@@ -153,26 +166,37 @@ pub fn render(text: &str, facts: &Facts<'_>) -> Option<Rendered> {
             "sender_name" => facts.sender_name,
             _ => unreachable!("validated placeholder"),
         };
-        let fact = if !value.trim().is_empty() {
-            output.push_str(value);
-            match name {
+        let (replacement, fact) = if !value.trim().is_empty() {
+            let source = match name {
                 "first_name" => "full_name",
                 "skill" => "skills",
                 _ => name,
-            }
+            };
+            (value, source)
         } else if let Some(fallback) = fallback {
-            output.push_str(fallback);
-            "fallback"
+            (fallback, "fallback")
         } else {
             result.missing_facts.push(name.to_owned());
             return;
         };
+        output.push_str(replacement);
+        let start = offset;
+        offset += replacement.encode_utf16().count();
+        result.spans.push(FactSpan {
+            start,
+            end: offset,
+            fact: fact.to_owned(),
+        });
         result.facts_used.push(FactUse {
             placeholder: name.to_owned(),
             fact: fact.to_owned(),
         });
     })?;
-    result.text = result.missing_facts.is_empty().then_some(output);
+    if result.missing_facts.is_empty() {
+        result.text = Some(output);
+    } else {
+        result.spans.clear();
+    }
     Some(result)
 }
 
@@ -225,6 +249,7 @@ mod tests {
             let mut template = String::new();
             let mut expected = String::new();
             let mut used = Vec::new();
+            let mut ranges = Vec::new();
             let mut missing = Vec::new();
             for (literal, slot, fallback) in parts {
                 template.push_str(&literal);
@@ -245,7 +270,9 @@ mod tests {
                     missing.push(key);
                     continue;
                 };
+                let start = expected.encode_utf16().count();
                 expected.push_str(replacement);
+                ranges.push((start, expected.encode_utf16().count(), fact));
                 used.push((key, fact));
             }
             let rendered = render(&template, &facts).unwrap();
@@ -253,6 +280,11 @@ mod tests {
                 .map(|item| (item.placeholder.as_str(), item.fact.as_str())).collect();
             prop_assert_eq!(actual, used);
             prop_assert_eq!(&rendered.missing_facts, &missing);
+            let spans: Vec<_> = rendered.spans.iter().map(|s| (s.start, s.end, s.fact.as_str())).collect();
+            if !missing.is_empty() {
+                ranges.clear();
+            }
+            prop_assert_eq!(spans, ranges);
             prop_assert_eq!(rendered.text, missing.is_empty().then_some(expected));
         }
     }

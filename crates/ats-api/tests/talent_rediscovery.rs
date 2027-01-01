@@ -1811,6 +1811,7 @@ async fn an_email_written_after_the_add_is_sent_nothing() {
 
     let sender = RecordingEmailSender::new();
     let delivery = Delivery {
+        keys: &ats_core::testing::digest_keys(),
         sender: Some(&sender),
         clock: org.app.clock.as_ref(),
         public_origin: Some("https://ats.example.test"),

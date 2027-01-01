@@ -679,6 +679,13 @@ async fn notice(
     )
 }
 
+fn email_failure(error: EmailError) -> Failure {
+    match error {
+        EmailError::Rejected { permanent: true, .. } | EmailError::InvalidAddress => Failure::Final,
+        _ => Failure::Retry,
+    }
+}
+
 async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
     match ready {
         Ready::Email(message) => {
@@ -686,12 +693,7 @@ async fn send(settings: &Settings, ready: Ready) -> Result<(), Failure> {
                 .await
                 .unwrap_or(Err(EmailError::Unavailable))
                 .map(|_| ())
-                .map_err(|error| match error {
-                    EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => {
-                        Failure::Final
-                    }
-                    _ => Failure::Retry,
-                })
+                .map_err(email_failure)
         }
         Ready::Message(prepared) => {
             messaging::send(&prepared, SEND_DEADLINE)
@@ -928,6 +930,21 @@ async fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permanent_rejections_end_one_off_messages_for_either_cause() {
+        use crate::email::RejectionCause;
+        for cause in [RejectionCause::Recipient, RejectionCause::Other] {
+            assert!(matches!(
+                email_failure(EmailError::Rejected { permanent: true, cause }),
+                Failure::Final
+            ));
+            assert!(matches!(
+                email_failure(EmailError::Rejected { permanent: false, cause }),
+                Failure::Retry
+            ));
+        }
+    }
 
     #[test]
     fn every_message_text_has_a_subject_and_only_known_placeholders() {

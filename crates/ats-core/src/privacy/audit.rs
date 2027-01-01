@@ -33,6 +33,7 @@ use crate::scheduling::calendar::ReconnectReason;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuditAction {
     CandidateCreated,
+    OutreachLinkKeyRevoked,
     OutreachProfileImported,
     OutreachProspectAdded,
     OutreachProspectDismissed,
@@ -260,6 +261,7 @@ impl AuditAction {
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
         Self::CandidateCreated,
+        Self::OutreachLinkKeyRevoked,
         Self::OutreachProfileImported,
         Self::OutreachProspectAdded,
         Self::OutreachProspectDismissed,
@@ -415,6 +417,7 @@ impl AuditAction {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CandidateCreated => "candidate.created",
+            Self::OutreachLinkKeyRevoked => "outreach.link_key_revoked",
             Self::OutreachProfileImported => "outreach.profile_imported",
             Self::OutreachProspectAdded => "outreach.prospect_added",
             Self::OutreachProspectDismissed => "outreach.prospect_dismissed",
@@ -1237,6 +1240,11 @@ pub enum AuditEvent {
         link_version: i32,
         answer_proof: &'static str,
     },
+    /// The public key ID and the number of reconciled backstops.
+    OutreachLinkKeyRevoked {
+        key_id: String,
+        backstops: u64,
+    },
     /// The names of the fields that changed, never their values.
     OutreachProfileImported {
         job_id: crate::ids::JobId,
@@ -1833,6 +1841,7 @@ impl AuditEvent {
             Self::OfferViewed { .. } => AuditAction::OfferViewed,
             Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
             Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
+            Self::OutreachLinkKeyRevoked { .. } => AuditAction::OutreachLinkKeyRevoked,
             Self::OutreachProfileImported { .. } => AuditAction::OutreachProfileImported,
             Self::OutreachProspectAdded { .. } => AuditAction::OutreachProspectAdded,
             Self::OutreachProspectDismissed { .. } => AuditAction::OutreachProspectDismissed,
@@ -2367,6 +2376,9 @@ impl AuditEvent {
             } => json!({
                 "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
             }),
+            Self::OutreachLinkKeyRevoked { key_id, backstops } => {
+                json!({"key_id":key_id,"backstops":backstops})
+            }
             Self::OutreachProfileImported {
                 job_id,
                 prospect_id,

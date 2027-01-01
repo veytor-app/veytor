@@ -1,6 +1,7 @@
 //! Outbound sourcing sequences (`docs/specs/outbound-sourcing-sequences.md`).
 
 pub mod calendar;
+pub mod inbound_email;
 
 pub mod keys;
 pub mod render;

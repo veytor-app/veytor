@@ -166,26 +166,38 @@ impl SmtpSender {
         let deadline = Instant::now()
             .checked_add(self.timeout)
             .ok_or(EmailError::NotConfigured)?;
-        let not_submitted = EmailError::Rejected { permanent: false };
+        let not_submitted = EmailError::Rejected {
+            permanent: false,
+            cause: crate::email::RejectionCause::Other,
+        };
         let envelope = async {
-            let mut connection = self.connect().await?;
+            let mut connection = self
+                .connect()
+                .await
+                .map_err(|e| map_smtp_error(&e, not_submitted))?;
             // The validated envelope is ASCII and MIME composition encodes all non-ASCII
             // content, so neither SMTPUTF8 nor 8BITMIME is needed.
             connection
                 .command(Mail::new(message.envelope.from().cloned(), vec![]))
-                .await?;
+                .await
+                .map_err(|e| map_smtp_error(&e, not_submitted))?;
             for recipient in message.envelope.to() {
-                connection
+                if let Err(error) = connection
                     .command(Rcpt::new(recipient.clone(), vec![]))
-                    .await?;
+                    .await
+                {
+                    return Err(recipient_error(&error));
+                }
             }
-            let data = connection.command(Data).await?;
-            Ok::<_, SmtpError>((connection, data))
+            let data = connection
+                .command(Data)
+                .await
+                .map_err(|e| map_smtp_error(&e, not_submitted))?;
+            Ok::<_, EmailError>((connection, data))
         };
         let (mut connection, data) = timeout_at(deadline, envelope)
             .await
-            .map_err(|_| not_submitted)?
-            .map_err(|error| map_smtp_error(&error, not_submitted))?;
+            .map_err(|_| not_submitted)??;
         if !data.has_code(354) {
             return Err(not_submitted);
         }
@@ -220,14 +232,50 @@ fn tls_parameters(host: &str) -> Result<TlsParameters, EmailError> {
     TlsParameters::new(host.to_owned()).map_err(|_| EmailError::NotConfigured)
 }
 
-/// Authentication failures indicate a configuration problem. A reply can confirm rejection.
-/// A failure without a reply is retryable during setup and uncertain during submission.
+/// Only a structured enhanced status at RCPT TO identifies a recipient failure.
+fn rejection_cause(
+    at_recipient: bool,
+    enhanced: Option<(u8, u16, u16)>,
+) -> crate::email::RejectionCause {
+    use crate::email::RejectionCause;
+    match (at_recipient, enhanced) {
+        (true, Some((5, 1, _))) => RejectionCause::Recipient,
+        _ => RejectionCause::Other,
+    }
+}
+
+/// Lettre exposes the reply code but flattens the enhanced status into provider text.
+fn recipient_error(error: &SmtpError) -> EmailError {
+    let rejection = map_smtp_error(
+        error,
+        EmailError::Rejected {
+            permanent: false,
+            cause: crate::email::RejectionCause::Other,
+        },
+    );
+    match rejection {
+        EmailError::Rejected {
+            permanent: true, ..
+        } => EmailError::Rejected {
+            permanent: true,
+            cause: rejection_cause(true, None),
+        },
+        other => other,
+    }
+}
+
 fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
     let code = err.status().map(|code| code.to_string());
     match code.as_deref() {
         Some("530" | "534" | "535" | "538") => EmailError::NotConfigured,
-        Some(_) if err.is_permanent() => EmailError::Rejected { permanent: true },
-        Some(_) if err.is_transient() => EmailError::Rejected { permanent: false },
+        Some(_) if err.is_permanent() => EmailError::Rejected {
+            permanent: true,
+            cause: crate::email::RejectionCause::Other,
+        },
+        Some(_) if err.is_transient() => EmailError::Rejected {
+            permanent: false,
+            cause: crate::email::RejectionCause::Other,
+        },
         _ => without_reply,
     }
 }
@@ -235,6 +283,18 @@ fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    proptest::proptest! {
+        #[test]
+        fn only_structured_recipient_address_failures_are_hard_bounces(detail in 0u16..=999) {
+            use crate::email::RejectionCause::{Other, Recipient};
+            assert_eq!(rejection_cause(true,Some((5,1,detail))),Recipient);
+            assert_eq!(rejection_cause(false,Some((5,1,detail))),Other);
+            assert_eq!(rejection_cause(true,Some((5,7,detail))),Other);
+            assert_eq!(rejection_cause(true,Some((4,1,detail))),Other);
+            assert_eq!(rejection_cause(true,None),Other);
+        }
+    }
 
     fn settings(host: &str, tls: SmtpTls) -> SmtpSettings {
         SmtpSettings {

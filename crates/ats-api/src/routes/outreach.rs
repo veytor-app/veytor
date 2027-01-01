@@ -236,6 +236,9 @@ pub struct PreviewStep {
     pub subject: Option<String>,
     #[schema(required = true)]
     pub body: Option<String>,
+    pub subject_spans: Vec<ats_core::outreach::render::FactSpan>,
+    pub body_spans: Vec<ats_core::outreach::render::FactSpan>,
+    pub whatsapp_placeholders: Vec<String>,
     pub whatsapp_parameters: Vec<Option<String>>,
     pub facts_used: Vec<ats_core::outreach::render::FactUse>,
     pub missing_facts: Vec<String>,
@@ -244,6 +247,7 @@ pub struct PreviewStep {
 
 #[derive(Serialize, ToSchema)]
 pub struct SequencePreview {
+    pub sequence_updated_at: String,
     pub steps: Vec<PreviewStep>,
 }
 use super::{candidates, masking::PersonMasker};
@@ -1316,7 +1320,8 @@ pub async fn create_sequence(
         &job,
         state.auth.public_origin.as_deref().unwrap_or_default(),
     )?;
-    outreach::create_sequence(&mut tx, unit, &row, scope.ctx.created_by()).await?;
+    row.updated_at = outreach::create_sequence(&mut tx, unit, &row, scope.ctx.created_by()).await?;
+    row.created_at = row.updated_at;
     audit(&mut tx, &scope, Subject::Job(id), event, now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok((StatusCode::CREATED, Json(sequence_body(row)?)))
@@ -1392,7 +1397,7 @@ async fn change_sequence(
             state.auth.public_origin.as_deref().unwrap_or_default(),
         )?;
     }
-    outreach::save_sequence(&mut tx, unit, &row).await?;
+    row.updated_at = outreach::save_sequence(&mut tx, unit, &row).await?;
     audit(&mut tx, scope, Subject::Job(job_id), event, now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(sequence_body(row)?))
@@ -1578,21 +1583,30 @@ pub async fn preview_sequence(
                 .ok_or_else(|| invalid("/steps"))?;
             facts_used.extend(rendered.facts_used);
             missing_facts.extend(rendered.missing_facts);
-            Ok::<_, ApiError>(rendered.text)
+            Ok::<_, ApiError>((rendered.text, rendered.spans))
         };
-        let subject = step
+        let (subject, subject_spans) = step
             .subject
             .as_deref()
             .map(&mut fill)
             .transpose()?
-            .flatten();
-        let mut body = step.body.as_deref().map(&mut fill).transpose()?.flatten();
-        let whatsapp_parameters = step
-            .whatsapp_template
-            .into_iter()
-            .flat_map(|template| template.parameters)
-            .map(|parameter| fill(&parameter))
-            .collect::<Result<_, _>>()?;
+            .unwrap_or_default();
+        let (mut body, body_spans) = step
+            .body
+            .as_deref()
+            .map(&mut fill)
+            .transpose()?
+            .unwrap_or_default();
+        let mut whatsapp_placeholders = Vec::new();
+        let mut whatsapp_parameters = Vec::new();
+        if let Some(template) = step.whatsapp_template {
+            for parameter in template.parameters {
+                let name = ats_core::outreach::render::parameter_name(&parameter)
+                    .ok_or_else(|| invalid("/steps"))?;
+                whatsapp_placeholders.push(name.to_owned());
+                whatsapp_parameters.push(fill(&parameter)?.0);
+            }
+        }
         if let Some(text) = &mut body {
             let footer = pack.footer(locale, step.channel == Channel::Sms);
             let source = pack.source(locale, profile.source_label.as_deref());
@@ -1620,11 +1634,17 @@ pub async fn preview_sequence(
             channel: step.channel,
             subject,
             body,
+            subject_spans,
+            body_spans,
+            whatsapp_placeholders,
             whatsapp_parameters,
             facts_used,
             missing_facts,
             footer_included,
         });
     }
-    Ok(Json(SequencePreview { steps }))
+    Ok(Json(SequencePreview {
+        sequence_updated_at: sequence.updated_at.to_string(),
+        steps,
+    }))
 }

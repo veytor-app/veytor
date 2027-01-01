@@ -117,6 +117,8 @@ pub struct ApiConfig {
     /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
     pub google_indexing: GoogleIndexingSettings,
     /// Current outreach link key and up to three retained keys (ADR 0017 B7).
+    pub outreach_domain: Option<String>,
+    pub outreach_inbound: ats_core::outreach::inbound_email::GenericJson,
     pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
@@ -364,6 +366,13 @@ impl ApiConfig {
                 .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
+            outreach_domain: lookup_var(&lookup, "OUTREACH_REPLY_DOMAIN").or_else(|| {
+                EmailSettings::from_lookup(&lookup)
+                    .ok()
+                    .flatten()
+                    .map(|e| e.from.domain().to_owned())
+            }),
+            outreach_inbound: ats_core::outreach::inbound_email::GenericJson::from_lookup(&lookup)?,
             outreach_keys: ats_core::outreach::keys::LinkKeys::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
@@ -674,6 +683,8 @@ pub struct AppState {
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
     /// The outreach link keys validated at startup, if configured.
+    pub outreach_domain: Option<String>,
+    pub outreach_inbound: ats_core::outreach::inbound_email::GenericJson,
     pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
@@ -801,6 +812,8 @@ impl AppState {
             indexing: Arc::default(),
             google_indexing: GoogleIndexingSettings::default(),
             secrets: None,
+            outreach_domain: None,
+            outreach_inbound: Default::default(),
             outreach_keys: None,
             screening_hash_key: None,
             talent_search: SearchSettings::ephemeral(),
@@ -843,6 +856,7 @@ impl AppState {
 
     fn stage_entry_settings(&self) -> StageEntrySettings {
         StageEntrySettings {
+            keys: self.digest_keys.clone(),
             sender: self.email.clone(),
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone(),
@@ -1073,6 +1087,7 @@ impl AppState {
     /// organization has a messaging account is the channel's own answer, per organization.
     pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
         Some(ats_core::identity::notice::NoticeLane {
+            outreach_hash: self.screening_hash_key.clone(),
             channel: std::sync::Arc::clone(&self.extensions.code_channel),
             clock: self.clock.clone(),
             origin: self.auth.public_origin.clone()?,
@@ -1611,6 +1626,8 @@ impl PreparedApi {
         }
         state.webhooks = Arc::new(config.webhooks.clone());
         state.google_indexing = config.google_indexing.clone();
+        state.outreach_domain = config.outreach_domain.clone();
+        state.outreach_inbound = config.outreach_inbound.clone();
         state.outreach_keys = config.outreach_keys.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
@@ -1743,6 +1760,13 @@ impl PreparedApi {
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
+            outreach_keys: self
+                .state
+                .outreach_keys
+                .clone()
+                .filter(|_| self.state.outreach_inbound.configured()),
+            outreach_hash: self.state.screening_hash_key.clone(),
+            outreach_domain: self.state.outreach_domain.clone(),
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),

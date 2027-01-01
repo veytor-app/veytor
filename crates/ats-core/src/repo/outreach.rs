@@ -1,4 +1,5 @@
 //! All reads and writes use the caller's organization and business unit.
+pub mod notice;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, postgres::PgRow, types::Json};
@@ -27,6 +28,8 @@ pub struct Profile {
     pub basis: Option<LawfulBasis>,
     pub due_at: Option<Timestamp>,
     pub given_at: Option<Timestamp>,
+    pub scheduled_at: Option<Timestamp>,
+    pub redelivery: bool,
     pub via: Option<String>,
     pub version: Option<i32>,
     pub message_id: Option<uuid::Uuid>,
@@ -42,6 +45,8 @@ pub async fn profile(
     let row = sqlx::query(&tenant_sql(
         "SELECT headline, current_title, current_company, skills, profile_url, timezone, source_label,
                 lawful_basis, (extract(epoch FROM privacy_notice_due_at) * 1000000)::bigint AS due_at,
+                (extract(epoch FROM privacy_notice_scheduled_at) * 1000000)::bigint AS scheduled_at,
+                privacy_notice_redelivery,
                 (extract(epoch FROM privacy_notice_given_at) * 1000000)::bigint AS given_at, privacy_notice_via,
                 privacy_notice_version, privacy_notice_message_id, privacy_notice_address_kind,
                 encode(privacy_notice_address_hash, 'hex') AS privacy_notice_address_hash
@@ -64,6 +69,10 @@ pub async fn profile(
                 .try_get::<Option<Json<LawfulBasis>>, _>("lawful_basis")?
                 .map(|v| v.0),
             due_at: row.try_get::<Option<i64>, _>("due_at")?.map(from_micros),
+            scheduled_at: row
+                .try_get::<Option<i64>, _>("scheduled_at")?
+                .map(from_micros),
+            redelivery: row.try_get("privacy_notice_redelivery")?,
             given_at: row.try_get::<Option<i64>, _>("given_at")?.map(from_micros),
             via: row.try_get("privacy_notice_via")?,
             version: row.try_get("privacy_notice_version")?,
@@ -114,6 +123,9 @@ pub async fn save_profile(
         .execute(tx.conn()).await?;
     if result.rows_affected() != 1 {
         return Err(sqlx::Error::RowNotFound.into());
+    }
+    if write.due_at.is_some() {
+        notice::reschedule(tx, candidate, write.at).await?;
     }
     Ok(())
 }
@@ -283,32 +295,29 @@ pub async fn create_sequence(
     unit: BusinessUnitId,
     sequence: &Sequence,
     by: CreatedBy,
-) -> Result<(), DbError> {
-    sqlx::query(
+) -> Result<Timestamp, DbError> {
+    let saved = sqlx::query_scalar(
         "INSERT INTO outreach_sequences (organization_id, business_unit_id, job_id, id, name, locale, steps, findings, status, created_by, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9::jsonb, to_timestamp($10::float8 / 1000000), to_timestamp($10::float8 / 1000000))")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'draft', $9::jsonb, to_timestamp($10::float8 / 1000000), to_timestamp($10::float8 / 1000000)) RETURNING (extract(epoch FROM updated_at)*1000000)::bigint")
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(sequence.job.as_uuid()).bind(sequence.id.as_uuid())
         .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(Json(&sequence.findings)).bind(by.to_json()).bind(micros(sequence.created_at))
-        .execute(tx.conn()).await?;
-    Ok(())
+        .fetch_one(tx.conn()).await?;
+    Ok(from_micros(saved))
 }
 
 pub async fn save_sequence(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     sequence: &Sequence,
-) -> Result<(), DbError> {
-    let result = sqlx::query(&tenant_sql(
+) -> Result<Timestamp, DbError> {
+    let saved = sqlx::query_scalar(&tenant_sql(
         "UPDATE outreach_sequences SET name = $4, locale = $5, steps = $6, findings = $7, status = $8,
-                updated_at = to_timestamp($9::float8 / 1000000)
-         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status <> 'archived'"))
+                updated_at = greatest(updated_at + interval '1 microsecond', to_timestamp($9::float8 / 1000000))
+         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 AND status <> 'archived' RETURNING (extract(epoch FROM updated_at)*1000000)::bigint"))
         .bind(tx.organization_id().as_uuid()).bind(unit.as_uuid()).bind(sequence.id.as_uuid())
         .bind(&sequence.name).bind(&sequence.locale).bind(Json(&sequence.steps)).bind(Json(&sequence.findings)).bind(sequence.status.as_str()).bind(micros(sequence.updated_at))
-        .execute(tx.conn()).await?;
-    if result.rows_affected() != 1 {
-        return Err(sqlx::Error::RowNotFound.into());
-    }
-    Ok(())
+        .fetch_one(tx.conn()).await?;
+    Ok(from_micros(saved))
 }
 
 pub async fn export(

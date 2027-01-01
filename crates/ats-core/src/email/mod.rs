@@ -66,7 +66,10 @@ pub enum EmailError {
     /// The message was definitively not accepted, for example after a provider rejection or a
     /// failed connection. `permanent` is false when a later attempt may succeed.
     #[error("the email was rejected")]
-    Rejected { permanent: bool },
+    Rejected {
+        permanent: bool,
+        cause: RejectionCause,
+    },
     /// No reliable acceptance or rejection was received. The message may have been accepted.
     #[error("the email service is unavailable")]
     Unavailable,
@@ -75,14 +78,24 @@ pub enum EmailError {
     NotConfigured,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectionCause {
+    Recipient,
+    Other,
+}
+
 impl EmailError {
     /// A short, stable name for logs and metrics.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::InvalidAddress => "invalid_address",
             Self::InvalidHeader => "invalid_header",
-            Self::Rejected { permanent: true } => "rejected_permanent",
-            Self::Rejected { permanent: false } => "rejected_transient",
+            Self::Rejected {
+                permanent: true, ..
+            } => "rejected_permanent",
+            Self::Rejected {
+                permanent: false, ..
+            } => "rejected_transient",
             Self::Unavailable => "unavailable",
             Self::NotConfigured => "not_configured",
         }
@@ -512,8 +525,14 @@ mod tests {
         for err in [
             EmailError::InvalidAddress,
             EmailError::InvalidHeader,
-            EmailError::Rejected { permanent: true },
-            EmailError::Rejected { permanent: false },
+            EmailError::Rejected {
+                permanent: true,
+                cause: crate::email::RejectionCause::Other,
+            },
+            EmailError::Rejected {
+                permanent: false,
+                cause: crate::email::RejectionCause::Other,
+            },
             EmailError::Unavailable,
             EmailError::NotConfigured,
         ] {

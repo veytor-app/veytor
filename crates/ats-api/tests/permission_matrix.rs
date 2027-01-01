@@ -188,6 +188,12 @@ fn requirement(
             "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
             None,
         ),
+        ("post", "/v1/webhooks/email/inbound/{adapter}") => (
+            Nothing,
+            "POST",
+            "/v1/webhooks/email/inbound/generic_json",
+            Some(json!({})),
+        ),
         ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
             Nothing,
             "POST",

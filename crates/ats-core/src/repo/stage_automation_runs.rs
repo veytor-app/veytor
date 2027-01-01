@@ -414,3 +414,22 @@ ORDER BY r.transition_id";
         .fetch_all(tx.conn())
         .await?)
 }
+
+/// A reopened notice invalidates this claim without refunding its attempt.
+pub(crate) async fn hold(
+    tx: &mut TenantTx,
+    id: StageAutomationRunId,
+    token: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query(&tenant_sql(
+        "UPDATE stage_automation_runs
+        SET status='pending', claim_token=NULL, claimed_until=NULL
+        WHERE /*tenant*/organization_id=$1 AND id=$2 AND claim_token=$3 AND status='sending'",
+    ))
+    .bind(tx.organization_id().as_uuid())
+    .bind(id.as_uuid())
+    .bind(token)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}

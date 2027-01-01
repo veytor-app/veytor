@@ -169,7 +169,7 @@ async fn send(settings: &Settings, ready: &Ready) -> Result<(), Failure> {
                 .unwrap_or(Err(EmailError::Unavailable))
                 .map(|_| ())
                 .map_err(|error| match error {
-                    EmailError::Rejected { permanent: true } | EmailError::InvalidAddress => {
+                    EmailError::Rejected { permanent: true, .. } | EmailError::InvalidAddress => {
                         Failure::Final
                     }
                     _ => Failure::Retry,

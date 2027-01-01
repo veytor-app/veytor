@@ -130,6 +130,7 @@ const CLAIM_MARGIN: Duration = Duration::from_secs(30);
 const RECOVERY_AGE: Duration = Duration::from_secs(15 * 60);
 
 pub struct Delivery<'a> {
+    pub keys: &'a crate::candidates::identity::DigestKeys,
     pub sender: Option<&'a dyn EmailSender>,
     pub clock: &'a dyn Clock,
     pub public_origin: Option<&'a str>,
@@ -171,6 +172,25 @@ pub async fn run_transition(
     delivery: &Delivery<'_>,
     input: StageEntryInput,
 ) -> Result<(), DeliveryError> {
+    run_transition_inner(pool, delivery, input, async || {}).await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn run_transition_with_hook(
+    pool: &PgPool,
+    delivery: &Delivery<'_>,
+    input: StageEntryInput,
+    hook: impl AsyncFn(),
+) -> Result<(), DeliveryError> {
+    run_transition_inner(pool, delivery, input, hook).await
+}
+
+async fn run_transition_inner(
+    pool: &PgPool,
+    delivery: &Delivery<'_>,
+    input: StageEntryInput,
+    hook: impl AsyncFn(),
+) -> Result<(), DeliveryError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(input.organization_id));
     let mut tx = TenantTx::begin_guarded(pool, &scope, delivery.lock_timeout).await?;
     let work = runs::work(&mut tx, input.transition_id).await?;
@@ -178,7 +198,7 @@ pub async fn run_transition(
     let mut unfinished = false;
     for item in work {
         if !matches!(
-            deliver_one(pool, &scope, delivery, input.transition_id, &item).await,
+            deliver_one(pool, &scope, delivery, input.transition_id, &item, &hook).await,
             Ok(true)
         ) {
             unfinished = true;
@@ -196,6 +216,7 @@ async fn deliver_one(
     delivery: &Delivery<'_>,
     transition: Uuid,
     work: &Work,
+    hook: &impl AsyncFn(),
 ) -> Result<bool, DbError> {
     let mut tx = TenantTx::begin_guarded(pool, scope, delivery.lock_timeout).await?;
     if work.has_recipient {
@@ -210,6 +231,7 @@ async fn deliver_one(
     let Some(run) = runs::lock_deliverable(&mut tx, work.id).await? else {
         return Ok(false);
     };
+    use crate::repo::outreach::notice::{Gate, gate};
     let skip = if candidate.anonymized_at.is_some() {
         Some("candidate_erased")
     } else if runs::latest(&mut tx, work).await? != Some(transition) {
@@ -217,6 +239,22 @@ async fn deliver_one(
     } else {
         match run.automation_json.0 {
             Automation::SendCandidateEmail { .. } if candidate.email.is_none() => Some("no_email"),
+            Automation::SendCandidateEmail { .. } => {
+                match gate(&mut tx, work.candidate_id, delivery.keys).await? {
+                    Gate::Given => None,
+                    Gate::Pending => {
+                        crate::repo::outreach::notice::expedite_at(
+                            &mut tx,
+                            work.candidate_id,
+                            delivery.clock.now(),
+                        )
+                        .await?;
+                        tx.commit().await?;
+                        return Ok(true);
+                    }
+                    Gate::NotGiven => Some("notice_not_given"),
+                }
+            }
             Automation::NotifyUsers { .. } => {
                 let recipient = run.recipient_user_id.map(UserId::from_uuid);
                 match recipient {
@@ -226,7 +264,6 @@ async fn deliver_one(
                     _ => Some("no_recipient"),
                 }
             }
-            _ => None,
         }
     };
     if let Some(reason) = skip {
@@ -247,12 +284,58 @@ async fn deliver_one(
         return Ok(true);
     }
 
-    let message = render_email(&mut tx, delivery, work, &run, &candidate).await?;
+    let team_message = if work.has_recipient {
+        Some(render_email(&mut tx, delivery, work, &run, &candidate).await?)
+    } else {
+        None
+    };
     // Measure conservatively from before the claim statement, including commit latency.
     let claimed_at = (delivery.monotonic)();
     let (token, remaining) =
         runs::claim(&mut tx, work.id, delivery.send_deadline + CLAIM_MARGIN).await?;
     tx.commit().await?;
+    let message = if let Some(message) = team_message {
+        message
+    } else {
+        hook().await;
+        let mut tx = TenantTx::begin_guarded(pool, scope, delivery.lock_timeout).await?;
+        let current =
+            repo::candidates::get_for_share(&mut tx, work.business_unit_id, work.candidate_id)
+                .await?
+                .ok_or(sqlx::Error::RowNotFound)?;
+        if !runs::owns_claim(&mut tx, work.id, token).await? {
+            return Ok(true);
+        }
+        let reason = if current.is_anonymized() {
+            Some("candidate_erased")
+        } else if current.email.is_none() {
+            Some("no_email")
+        } else {
+            match gate(&mut tx, work.candidate_id, delivery.keys).await? {
+                Gate::Given => None,
+                Gate::NotGiven => Some("notice_not_given"),
+                Gate::Pending => {
+                    runs::hold(&mut tx, work.id, token).await?;
+                    crate::repo::outreach::notice::expedite_at(
+                        &mut tx,
+                        work.candidate_id,
+                        delivery.clock.now(),
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    return Ok(true);
+                }
+            }
+        };
+        if let Some(reason) = reason {
+            runs::end_locked(&mut tx, work.id, "skipped", reason, delivery.clock.now()).await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
+        let message = render_email(&mut tx, delivery, work, &run, &current).await?;
+        tx.commit().await?;
+        message
+    };
     let claim_budget = Duration::from_secs_f64(remaining.max(0.0));
     if (delivery.monotonic)()
         .saturating_duration_since(claimed_at)

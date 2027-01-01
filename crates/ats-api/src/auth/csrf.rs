@@ -464,7 +464,8 @@ const KEY_ROUTES: [(&str, &str); 137] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 29] = [
+const NON_KEY_ROUTES: [(&str, &str); 30] = [
+    ("POST", "/v1/webhooks/email/inbound/{adapter}"),
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("POST", "/v1/scheduling/current/book"),
     ("POST", "/v1/scheduling/current/reschedule"),
@@ -511,8 +512,10 @@ const NON_KEY_ROUTES: [(&str, &str); 29] = [
 /// The closed list of public unsafe routes that need no `Origin` (ADR 0003 §3): a messaging
 /// provider cannot send one. Each verifies a signature over the raw body before any effect,
 /// accepts no cookie or key, and changes only what that signature names.
-const ORIGIN_EXEMPT: [(&str, &str); 1] =
-    [("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")];
+const ORIGIN_EXEMPT: [(&str, &str); 2] = [
+    ("POST", "/v1/webhooks/email/inbound/{adapter}"),
+    ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+];
 
 fn exempt_from_origin(request: &Request) -> bool {
     matched_path(request)
@@ -739,10 +742,13 @@ mod tests {
     /// The routes that need no `Origin` are a closed list of documented public routes
     /// (ADR 0003 §3): none accepts a key.
     #[test]
-    fn the_origin_exemptions_are_the_messaging_webhooks() {
+    fn the_origin_exemptions_are_the_signed_webhooks() {
         assert_eq!(
             ORIGIN_EXEMPT,
-            [("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")]
+            [
+                ("POST", "/v1/webhooks/email/inbound/{adapter}"),
+                ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
+            ]
         );
         for route in ORIGIN_EXEMPT {
             assert!(NON_KEY_ROUTES.contains(&route), "{route:?}");

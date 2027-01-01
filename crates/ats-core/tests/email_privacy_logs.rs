@@ -101,7 +101,13 @@ async fn no_log_line_of_a_send_contains_an_address_the_subject_or_a_body() {
     )
     .unwrap();
     let failed = unreachable.send(email("privacy-down")).await.unwrap_err();
-    assert_eq!(failed, EmailError::Rejected { permanent: false });
+    assert_eq!(
+        failed,
+        EmailError::Rejected {
+            permanent: false,
+            cause: ats_core::email::RejectionCause::Other
+        }
+    );
 
     // A Resend send and a Resend rejection.
     let ok = MockResend::start(Fixture::load("success")).await;

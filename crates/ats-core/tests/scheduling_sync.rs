@@ -709,9 +709,10 @@ async fn a_cancel_deletes_the_event_and_each_change_message_names_its_reason() {
     world.deliver(event, SchedulingMessage::Rescheduled).await;
     assert_eq!(world.sent().len(), 0);
 
-    world
-        .mail
-        .fail_next(EmailError::Rejected { permanent: false });
+    world.mail.fail_next(EmailError::Rejected {
+        permanent: false,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     assert_eq!(
         world
             .deliver(event, SchedulingMessage::CancelledByTeam)
@@ -1201,9 +1202,10 @@ async fn a_failed_notice_is_retried_and_each_failure_has_its_own_key() {
     let event = world.event().await;
     world.fake.fail_next(1, PERMANENT);
     world.sync(event).await;
-    world
-        .mail
-        .fail_next(EmailError::Rejected { permanent: false });
+    world.mail.fail_next(EmailError::Rejected {
+        permanent: false,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     assert_eq!(
         world.deliver(event, SchedulingMessage::SyncFailed).await,
         messages::Outcome::Retry

@@ -511,6 +511,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
     let handler = ProtectedStageEntryHandler::new(
         serving.clone(),
         StageEntrySettings {
+            keys: ats_core::testing::digest_keys(),
             sender: Some(sender.clone()),
             clock: clock.clone(),
             public_origin: Some("https://ats.example.test".into()),
