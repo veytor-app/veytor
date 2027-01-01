@@ -1826,7 +1826,7 @@ impl PreparedApi {
                 runtime, handler,
             )))
         } else {
-            ServingWorkers::Ordinary(self.start_ordinary().await?)
+            ServingWorkers::Ordinary(Box::new(self.start_ordinary().await?))
         };
         let app = self.router();
         if let Ok(addr) = listener.local_addr() {
@@ -1939,7 +1939,7 @@ impl PreparedApi {
 }
 
 enum ServingWorkers {
-    Ordinary(Workers),
+    Ordinary(Box<Workers>),
     Protected(tokio::task::JoinHandle<()>),
 }
 
