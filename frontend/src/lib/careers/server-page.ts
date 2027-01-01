@@ -115,7 +115,13 @@ export function setPageHead(pathname: string, head: PageHead | undefined): boole
  */
 export function takeOverServerPage(leaving = false): void {
   const serverPage = document.getElementById(SERVER_PAGE_ID);
-  if (!serverPage || (!leaving && press?.defer())) return;
+  if (!serverPage) return;
+  if (!leaving && press?.defer()) {
+    // The app has committed its job data. Keep the pressed link, but retire the server's
+    // JobPosting before paint even if the job has since expired.
+    serverPage.querySelector('script[type="application/ld+json"]')?.remove();
+    return;
+  }
   press?.stop();
   const focused = document.activeElement;
   const hadFocus = serverPage.contains(focused);

@@ -77,7 +77,7 @@ async function serverRenderedJob(page: Page, locale: AppLocale, { found = true }
     description,
     heading: job.title,
     lang: "en-US",
-    extra: `<script type="application/ld+json">${JSON.stringify(posting)}</script>`,
+    extra: `<a href="${jobPath}/apply">Apply</a><script type="application/ld+json">${JSON.stringify(posting)}</script>`,
   });
   await page.route("**/v1/countries", (route) => route.fulfill({ json: { countries: [] } }));
   await page.route("**/v1/public/**", async (route) => {
@@ -129,6 +129,33 @@ test("takes over a server-rendered job page", async ({ page, monitor, appLocale 
 
   // Leaving the page takes the server's values with it.
   await expectApplyHead(page);
+});
+
+test("keeps one posting while the visitor holds the server's Apply link", async ({ page, appLocale }) => {
+  const api = await serverRenderedJob(page, appLocale);
+  const requested = page.waitForRequest("**/v1/public/**");
+  await page.goto(jobPath);
+  await requested;
+  const link = page.locator("#server-page").getByRole("link", { name: "Apply" });
+  await link.focus();
+  await link.scrollIntoViewIfNeeded();
+  const box = await link.boundingBox();
+  if (!box) throw new Error("The server's Apply link is missing");
+  const touch = await page.context().newCDPSession(page);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  api.release();
+  await expect(page.getByTestId("careers-job")).toBeAttached();
+  await expect(link).toBeAttached();
+  await expect(postings(page)).toHaveCount(1);
+  await expect(page.getByTestId("careers-json-ld")).toBeAttached();
+
+  await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect(page.locator("#server-page")).toHaveCount(0);
+  await expect(page.getByTestId("careers-apply")).toBeFocused();
+  await expect(postings(page)).toHaveCount(1);
 });
 
 /** The application form is another page: it must not call itself a copy of the job page. */
