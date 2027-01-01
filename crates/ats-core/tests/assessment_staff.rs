@@ -2773,7 +2773,8 @@ async fn registered_writes_hold_admission_before_tenant_locks() {
         let item = question.id.to_string();
         let link = RunnerLink::new(id);
         let session = link.runner(&fixture);
-        let start = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - 120).unwrap();
+        let start =
+            jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - 20 * 60).unwrap();
         let cutoff = runner::at_test_time(start, link.start(&fixture)).await;
         let late = cutoff + SignedDuration::from_micros(1);
         let job = AssessmentFinalization {
