@@ -17,7 +17,7 @@ export interface AnswerClip {
 export interface InterviewAudio {
   startAttempt(): void;
   startAnswer(): void;
-  /** Collects the final chunk, including when the three-minute cutoff stopped capture. */
+  /** Collects the final chunk. An overrun rejects with RangeError and allows a retry. */
   stopAnswer(): Promise<AnswerClip>;
   /** Stops the official recording and releases the microphone. Finish any answer first. */
   finishAttempt(): Promise<Blob>;
@@ -141,7 +141,7 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
     startAnswer() {
       checkOpen();
       if (finishing) throw new Error("Attempt is finishing");
-      if (answer) throw new Error("Answer already started");
+      if (answer || collectAnswer) throw new Error("Answer already started");
       const started = performance.now();
       const base = origin ?? started;
       const startMs = Math.round(started - base);
@@ -150,9 +150,9 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
       const stop = async () => {
         const stopped = performance.now();
         if (stopped - started > answerLimitMs) {
-          const error = new RangeError("Answer exceeds three minutes");
-          fail(error);
-          throw error;
+          recording.discard();
+          answer = undefined;
+          throw new RangeError("Answer exceeds three minutes");
         }
         const clip = await recording.stop();
         return { clip, startMs, endMs: Math.round(stopped - base) };
@@ -161,7 +161,8 @@ export async function captureInterviewAudio(signal?: AbortSignal): Promise<Inter
       collectAnswer = () => result ?? stop();
       timer = setTimeout(() => {
         result = stop();
-        void result.catch(fail);
+        // The timer can fire before stopAnswer() collects the original rejection.
+        void result.catch(() => {});
       }, automaticStopMs);
     },
     async stopAnswer() {

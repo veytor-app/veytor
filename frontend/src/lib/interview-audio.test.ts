@@ -115,15 +115,27 @@ it("preserves the answer and official recording when the automatic stop runs lat
   expect(stopTrack).toHaveBeenCalledTimes(1);
 });
 
-it.each(["timer", "manual"])("discards an overrun at the first %s stop", async (stop) => {
+it.each(["timer", "manual"])("discards only the oversized answer on %s stop", async (stop) => {
   const audio = await captureInterviewAudio();
   audio.startAttempt();
+  const attempt = recorderAt(0);
+  attempt.chunk(new Blob(["earlier"]));
   audio.startAnswer();
   recorderAt(1).chunk(new Blob(["oversized"]));
-  vi.spyOn(performance, "now").mockReturnValue(185_000);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(185_000);
   if (stop === "timer") vi.advanceTimersByTime(180_000);
   await expect(audio.stopAnswer()).rejects.toThrow(RangeError);
-  expect(recorders.every((recorder) => recorder.state === "inactive")).toBe(true);
+  expect(recorderAt(1).state).toBe("inactive");
+  expect(attempt.state).toBe("recording");
+  expect(stopTrack).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+
+  clock.mockRestore();
+  audio.startAnswer();
+  attempt.chunk(new Blob(["later"]));
+  recorderAt(2).chunk(new Blob(["retry"]));
+  expect(await (await audio.stopAnswer()).clip.text()).toBe("retryend");
+  expect(await (await audio.finishAttempt()).text()).toBe("earlierlaterend");
   expect(stopTrack).toHaveBeenCalledTimes(1);
 });
 
