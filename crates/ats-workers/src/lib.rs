@@ -472,7 +472,7 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 57;
+pub const JOB_WORKERS: u32 = 58;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 22;
@@ -499,6 +499,7 @@ const TALENT_CONNECTIONS: u32 = 2 * talent_jobs::REFRESH_CONCURRENCY as u32;
 /// take the connections of the other jobs. One also keeps two notifications of one job from
 /// overtaking each other inside a process.
 const INDEXING_CONCURRENCY: usize = 1;
+const SYNTHESIS_CONCURRENCY: usize = 1;
 
 /// The connections the Google Indexing task holds, two for each: the task's own and one that
 /// reads what is public.
@@ -517,7 +518,8 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + TALENT_CONNECTIONS
     + webhooks::CONNECTIONS
     + INDEXING_CONNECTIONS
-    + SPAM_CONNECTIONS;
+    + SPAM_CONNECTIONS
+    + 2 * SYNTHESIS_CONCURRENCY as u32;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
 // for the other jobs. The fit jobs, the talent refreshes, the webhook
@@ -777,6 +779,17 @@ impl Workers {
             }
             None => None,
         };
+        let synthesis = match &settings.resumes {
+            Some(resumes) => Some(
+                ats_core::interviews::synthesis::job(
+                    workers_pool.clone(),
+                    resumes.gateway.clone(),
+                    settings.clock.clone(),
+                )
+                .await?,
+            ),
+            None => None,
+        };
         let resumes = match settings.resumes {
             Some(resumes) => {
                 let keys = settings.digest_keys.clone();
@@ -819,6 +832,13 @@ impl Workers {
         .await?;
         talent.start_backfills().await;
         talent.supervise(&mut supervisor);
+        if let Some(job) = &synthesis {
+            supervisor.add_capped(
+                ats_core::interviews::synthesis::JOB,
+                job,
+                SYNTHESIS_CONCURRENCY,
+            );
+        }
         if let Some(resumes) = &resumes {
             resumes.supervise(&mut supervisor);
             resume_jobs::add_rescore_sweep(

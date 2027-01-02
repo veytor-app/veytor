@@ -4835,7 +4835,121 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 114. the interviewer submits a final scorecard
+## 114. request a cited draft
+
+> POST /v1/business-units/<id-9>/recorded-interviews/<id-72>/synthesis
+> cookie: session
+< 202 application/json
+< {
+<   "id": "<id-82>",
+<   "status": "pending"
+< }
+
+## 115. read the current draft
+
+> GET /v1/business-units/<id-9>/recorded-interviews/<id-72>/synthesis
+> cookie: session
+< 200 application/json
+< {
+<   "completed_at": null,
+<   "created_at": "<timestamp>",
+<   "disclaimer": "An AI draft from the candidate's words. A person decides.",
+<   "dropped_items": 0,
+<   "id": "<id-82>",
+<   "items": null,
+<   "model": null,
+<   "prompt_version": "1",
+<   "status": "pending",
+<   "template": [
+<     {
+<       "description": "",
+<       "id": "<id-80>",
+<       "name": "Communication"
+<     }
+<   ],
+<   "truncated": false
+< }
+
+## 116. deny a peer without interview read access
+
+> GET /v1/business-units/<id-9>/recorded-interviews/<id-72>/synthesis
+> cookie: session
+< 404 application/problem+json
+< {
+<   "detail": "The requested resource does not exist.",
+<   "instance": "/v1/business-units/<id-9>/recorded-interviews/<id-72>/synthesis",
+<   "status": 404,
+<   "title": "Not Found",
+<   "trace_id": "<id-83>",
+<   "type": "urn:talvoro:problem:not-found"
+< }
+
+## 117. grant the panelist interview read access
+
+> PUT /v1/users/<id-11>/memberships
+> cookie: session
+> [
+>   {
+>     "business_unit_id": "<id-9>",
+>     "role": "hiring_manager"
+>   }
+> ]
+< 200 application/json
+< {
+<   "access_version": "<access-version>",
+<   "created_at": "<timestamp>",
+<   "display_name": "Rita Recruiter",
+<   "email": "rita@acme.example",
+<   "id": "<id-11>",
+<   "last_sign_in_at": "<timestamp>",
+<   "memberships": [
+<     {
+<       "business_unit_id": "<id-9>",
+<       "role": "hiring_manager"
+<     }
+<   ],
+<   "org_role": "member",
+<   "status": "active"
+< }
+
+## 118. protect the peer draft
+
+> GET /v1/business-units/<id-9>/recorded-interviews/<id-72>/synthesis
+> cookie: session
+< 200 application/json
+< {
+<   "locked": true
+< }
+
+## 119. restore the interviewer role
+
+> PUT /v1/users/<id-11>/memberships
+> cookie: session
+> [
+>   {
+>     "business_unit_id": "<id-9>",
+>     "role": "interviewer"
+>   }
+> ]
+< 200 application/json
+< {
+<   "access_version": "<access-version>",
+<   "created_at": "<timestamp>",
+<   "display_name": "Rita Recruiter",
+<   "email": "rita@acme.example",
+<   "id": "<id-11>",
+<   "last_sign_in_at": "<timestamp>",
+<   "memberships": [
+<     {
+<       "business_unit_id": "<id-9>",
+<       "role": "interviewer"
+<     }
+<   ],
+<   "org_role": "member",
+<   "status": "active"
+< }
+
+## 120. the interviewer submits a final scorecard
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/stages/<id-63>/scorecard
 > cookie: session
@@ -4887,7 +5001,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "submissions": [
 <         {
 <           "application_id": "<id-70>",
-<           "id": "<id-82>",
+<           "id": "<id-84>",
 <           "interviewer": {
 <             "id": "<id-11>",
 <             "name": "Rita Recruiter"
@@ -4931,7 +5045,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 115. the owner on the panel sees only status before submitting
+## 121. the owner on the panel sees only status before submitting
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/scorecards
 > cookie: session
@@ -4989,7 +5103,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 116. the organization-wide key cannot read evaluation content
+## 122. the organization-wide key cannot read evaluation content
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/scorecards
 > authorization: Bearer <api-key>
@@ -4999,11 +5113,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/business-units/<id-9>/applications/<id-70>/scorecards",
 <   "status": 403,
 <   "title": "Forbidden",
-<   "trace_id": "<id-83>",
+<   "trace_id": "<id-85>",
 <   "type": "urn:talvoro:problem:forbidden"
 < }
 
-## 117. the owner's final submission unlocks the panel
+## 123. the owner's final submission unlocks the panel
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/stages/<id-63>/scorecard
 > cookie: session
@@ -5054,7 +5168,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "submissions": [
 <         {
 <           "application_id": "<id-70>",
-<           "id": "<id-82>",
+<           "id": "<id-84>",
 <           "interviewer": {
 <             "id": "<id-11>",
 <             "name": "Rita Recruiter"
@@ -5081,7 +5195,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         },
 <         {
 <           "application_id": "<id-70>",
-<           "id": "<id-84>",
+<           "id": "<id-86>",
 <           "interviewer": {
 <             "id": "<id-7>",
 <             "name": "Olivia Owner"
@@ -5125,7 +5239,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 118. the interviewer lists their own submitted scorecard
+## 124. the interviewer lists their own submitted scorecard
 
 > GET /v1/business-units/<id-9>/scorecard-requests?status=submitted
 > cookie: session
@@ -5138,7 +5252,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <         "full_name": "Carla Candidate",
 <         "id": "<id-12>"
 <       },
-<       "id": "<id-82>",
+<       "id": "<id-84>",
 <       "job": {
 <         "id": "<id-56>",
 <         "title": "Platform Engineer"
@@ -5156,7 +5270,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "next_cursor": null
 < }
 
-## 119. the owner asks for the fcra pack
+## 125. the owner asks for the fcra pack
 
 > POST /v1/compliance-exports
 > cookie: session
@@ -5178,11 +5292,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/compliance-exports",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-85>",
+<   "trace_id": "<id-87>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 120. the owner creates an MCP key
+## 126. the owner creates an MCP key
 
 > POST /v1/me/mcp-keys
 > cookie: session
@@ -5196,12 +5310,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "display_prefix": "<api-key>",
 <   "expires_at": "<timestamp>",
-<   "id": "<id-86>",
+<   "id": "<id-88>",
 <   "key": "<api-key>",
 <   "name": "Parity agent"
 < }
 
-## 121. the MCP client initializes
+## 127. the MCP client initializes
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5233,7 +5347,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 122. the MCP client pings
+## 128. the MCP client pings
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5251,7 +5365,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "result": {}
 < }
 
-## 123. the MCP client lists the tools
+## 129. the MCP client lists the tools
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5962,7 +6076,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 124. the MCP client asks for more jobs than a page holds
+## 130. the MCP client asks for more jobs than a page holds
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -5985,7 +6099,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "result": {
 <     "content": [
 <       {
-<         "text": "{\"detail\":\"One or more fields are invalid. See errors for details.\",\"errors\":[{\"message\":\"This value is missing or has the wrong type.\",\"pointer\":\"/limit\"}],\"instance\":\"/mcp\",\"status\":422,\"title\":\"Validation Failed\",\"trace_id\":\"<id-87>\",\"type\":\"urn:talvoro:problem:validation-failed\"}",
+<         "text": "{\"detail\":\"One or more fields are invalid. See errors for details.\",\"errors\":[{\"message\":\"This value is missing or has the wrong type.\",\"pointer\":\"/limit\"}],\"instance\":\"/mcp\",\"status\":422,\"title\":\"Validation Failed\",\"trace_id\":\"<id-89>\",\"type\":\"urn:talvoro:problem:validation-failed\"}",
 <         "type": "text"
 <       }
 <     ],
@@ -6001,13 +6115,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "instance": "/mcp",
 <       "status": 422,
 <       "title": "Validation Failed",
-<       "trace_id": "<id-87>",
+<       "trace_id": "<id-89>",
 <       "type": "urn:talvoro:problem:validation-failed"
 <     }
 <   }
 < }
 
-## 125. the MCP client calls an unknown tool
+## 131. the MCP client calls an unknown tool
 
 > POST /mcp
 > authorization: Bearer <api-key>
@@ -6033,13 +6147,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "jsonrpc": "2.0"
 < }
 
-## 126. the owner revokes the MCP key
+## 132. the owner revokes the MCP key
 
-> DELETE /v1/me/mcp-keys/<id-86>
+> DELETE /v1/me/mcp-keys/<id-88>
 > cookie: session
 < 204 -
 
-## 127. the owner creates a webhook endpoint
+## 133. the owner creates a webhook endpoint
 
 > POST /v1/webhook-endpoints
 > cookie: session
@@ -6058,14 +6172,14 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [
 <     "job.approval_requested"
 <   ],
-<   "id": "<id-88>",
+<   "id": "<id-90>",
 <   "secret": "<webhook-secret>",
 <   "secret_rotated_at": "<timestamp>",
 <   "updated_at": "<timestamp>",
 <   "url": "https://hooks.example.com/veytor"
 < }
 
-## 128. the owner lists the candidate's resume parses
+## 134. the owner lists the candidate's resume parses
 
 > GET /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
 > cookie: session
@@ -6075,12 +6189,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "latest_parse_id": null
 < }
 
-## 129. a parse of a document the candidate does not have is refused
+## 135. a parse of a document the candidate does not have is refused
 
 > POST /v1/business-units/<id-9>/candidates/<id-12>/resume-parses
 > cookie: session
 > {
->   "document_id": "<id-89>"
+>   "document_id": "<id-91>"
 > }
 < 422 application/problem+json
 < {
@@ -6095,11 +6209,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/business-units/<id-9>/candidates/<id-12>/resume-parses",
 <   "status": 422,
 <   "title": "Validation Failed",
-<   "trace_id": "<id-90>",
+<   "trace_id": "<id-92>",
 <   "type": "urn:talvoro:problem:validation-failed"
 < }
 
-## 130. the owner reads the job's match settings
+## 136. the owner reads the job's match settings
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6142,7 +6256,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 131. the owner changes the match weights
+## 137. the owner changes the match weights
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6195,7 +6309,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 132. a save from the outdated version is refused
+## 138. a save from the outdated version is refused
 
 > PUT /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6215,11 +6329,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/business-units/<id-9>/jobs/<id-56>/match-settings",
 <   "status": 409,
 <   "title": "Match Settings Changed",
-<   "trace_id": "<id-91>",
+<   "trace_id": "<id-93>",
 <   "type": "urn:talvoro:problem:match-settings-changed"
 < }
 
-## 133. the match settings still hold the first save
+## 139. the match settings still hold the first save
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/match-settings
 > cookie: session
@@ -6262,7 +6376,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 134. the owner reads the job's ranking
+## 140. the owner reads the job's ranking
 
 > GET /v1/business-units/<id-9>/jobs/<id-56>/ranking
 > cookie: session
@@ -6297,7 +6411,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 135. the owner reads the application's fit
+## 141. the owner reads the application's fit
 
 > GET /v1/business-units/<id-9>/applications/<id-70>/fit
 > cookie: session
@@ -6319,7 +6433,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tier": null
 < }
 
-## 136. an evaluation without the candidate's consent is refused
+## 142. an evaluation without the candidate's consent is refused
 
 > POST /v1/business-units/<id-9>/applications/<id-70>/fit/evaluate
 > cookie: session
@@ -6330,11 +6444,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/business-units/<id-9>/applications/<id-70>/fit/evaluate",
 <   "status": 409,
 <   "title": "Consent Required",
-<   "trace_id": "<id-92>",
+<   "trace_id": "<id-94>",
 <   "type": "urn:talvoro:problem:consent-required"
 < }
 
-## 137. the owner searches the talent pool
+## 143. the owner searches the talent pool
 
 > POST /v1/business-units/<id-9>/talent-pool/search
 > cookie: session
@@ -6351,7 +6465,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "total": 0
 < }
 
-## 138. the owner looks a candidate up by email address
+## 144. the owner looks a candidate up by email address
 
 > POST /v1/business-units/<id-9>/talent-pool/lookup
 > cookie: session
@@ -6366,7 +6480,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 139. a search in plain words needs an AI provider
+## 145. a search in plain words needs an AI provider
 
 > POST /v1/business-units/<id-9>/talent-pool/natural-search
 > cookie: session
@@ -6379,11 +6493,11 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "instance": "/v1/business-units/<id-9>/talent-pool/natural-search",
 <   "status": 409,
 <   "title": "AI Not Configured",
-<   "trace_id": "<id-93>",
+<   "trace_id": "<id-95>",
 <   "type": "urn:talvoro:problem:ai-not-configured"
 < }
 
-## 140. create a job draft in Brazil
+## 146. create a job draft in Brazil
 
 > POST /v1/business-units/<id-9>/jobs
 > cookie: session
@@ -6438,7 +6552,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-94>",
+<   "id": "<id-96>",
 <   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
@@ -6453,7 +6567,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-95>",
+<       "id": "<id-97>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -6463,7 +6577,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-96>",
+<         "id": "<id-98>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -6481,9 +6595,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 141. submit the Brazilian job for approval
+## 147. submit the Brazilian job for approval
 
-> POST /v1/business-units/<id-9>/jobs/<id-94>/submit
+> POST /v1/business-units/<id-9>/jobs/<id-96>/submit
 > cookie: session
 < 200 application/json
 < {
@@ -6519,7 +6633,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-94>",
+<   "id": "<id-96>",
 <   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
@@ -6534,13 +6648,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-95>",
+<       "id": "<id-97>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
 <   ],
 <   "pending_approval": {
-<     "id": "<id-97>",
+<     "id": "<id-99>",
 <     "submitted_at": "<timestamp>",
 <     "submitted_by": {
 <       "id": "<id-7>",
@@ -6551,7 +6665,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-96>",
+<         "id": "<id-98>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -6569,12 +6683,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 142. the owner approves the Brazilian job
+## 148. the owner approves the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-94>/approve
+> POST /v1/business-units/<id-9>/jobs/<id-96>/approve
 > cookie: session
 > {
->   "approval_id": "<id-97>"
+>   "approval_id": "<id-99>"
 > }
 < 200 application/json
 < {
@@ -6610,7 +6724,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "open": 1,
 <     "total": 1
 <   },
-<   "id": "<id-94>",
+<   "id": "<id-96>",
 <   "ideal_disc_vector": null,
 <   "knockout_questions": [],
 <   "language": "en-US",
@@ -6625,7 +6739,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "cancelled_at": null,
 <       "filled_at": null,
-<       "id": "<id-95>",
+<       "id": "<id-97>",
 <       "status": "open",
 <       "target_start_date": null
 <     }
@@ -6635,7 +6749,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "criteria": [
 <       {
 <         "description": "Native.",
-<         "id": "<id-96>",
+<         "id": "<id-98>",
 <         "must_have": true,
 <         "name": "Portuguese",
 <         "weight": 100
@@ -6653,9 +6767,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 143. the owner saves screening questions on the Brazilian job
+## 149. the owner saves screening questions on the Brazilian job
 
-> PUT /v1/business-units/<id-9>/jobs/<id-94>/screening-questions
+> PUT /v1/business-units/<id-9>/jobs/<id-96>/screening-questions
 > cookie: session
 > {
 >   "questions": [
@@ -6677,25 +6791,25 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
-<   "id": "<id-98>",
-<   "job_id": "<id-94>",
+<   "id": "<id-100>",
+<   "job_id": "<id-96>",
 <   "questions": [
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-99>",
+<           "id": "<id-101>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-100>",
+<       "id": "<id-102>",
 <       "text": "Which shifts can you work?"
 <     }
 <   ],
 <   "updated_at": "<timestamp>"
 < }
 
-## 144. the owner adds the WhatsApp account
+## 150. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -6730,7 +6844,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "display_name": "Recruiting",
 <   "has_access_secret": true,
 <   "has_webhook_secret": true,
-<   "id": "<id-101>",
+<   "id": "<id-103>",
 <   "kind": "whatsapp",
 <   "provider_account_id": "200",
 <   "sender_id": "100",
@@ -6753,10 +6867,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "updated_at": "<timestamp>",
 <   "verify_token": "<verify-token>",
-<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-101>"
+<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-103>"
 < }
 
-## 145. the owner creates a candidate with a Brazilian phone
+## 151. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -6790,7 +6904,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Bruna Screening",
-<   "id": "<id-102>",
+<   "id": "<id-104>",
 <   "job_preferences": {
 <     "contract_types": [],
 <     "desired_pay": null
@@ -6815,12 +6929,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 146. the owner adds the candidate to the Brazilian job
+## 152. the owner adds the candidate to the Brazilian job
 
-> POST /v1/business-units/<id-9>/jobs/<id-94>/applications
+> POST /v1/business-units/<id-9>/jobs/<id-96>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-102>"
+>   "candidate_id": "<id-104>"
 > }
 < 201 application/json
 < {
@@ -6830,7 +6944,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Bruna Screening",
-<     "id": "<id-102>"
+<     "id": "<id-104>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -6846,18 +6960,18 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-103>",
+<       "id": "<id-105>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-104>"
+<       "to_stage_id": "<id-106>"
 <     }
 <   ],
-<   "id": "<id-105>",
+<   "id": "<id-107>",
 <   "intake": null,
-<   "job_id": "<id-94>",
+<   "job_id": "<id-96>",
 <   "masked_fields": [],
 <   "resume_document_id": null,
 <   "revision": 0,
@@ -6867,13 +6981,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-104>",
+<   "stage_id": "<id-106>",
 <   "unconfirmed": false
 < }
 
-## 147. the owner starts a screening on WhatsApp
+## 153. the owner starts a screening on WhatsApp
 
-> POST /v1/business-units/<id-9>/applications/<id-105>/screening-sessions
+> POST /v1/business-units/<id-9>/applications/<id-107>/screening-sessions
 > cookie: session
 > {
 >   "contact_attestation": true
@@ -6882,12 +6996,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 < {
 <   "ai_review": "pending",
 <   "ai_review_refusal": null,
-<   "application_id": "<id-105>",
-<   "candidate_id": "<id-102>",
+<   "application_id": "<id-107>",
+<   "candidate_id": "<id-104>",
 <   "channel": "whatsapp",
 <   "end_reason": null,
 <   "ended_at": null,
-<   "id": "<id-106>",
+<   "id": "<id-108>",
 <   "locale": "pt-BR",
 <   "overall_score": null,
 <   "overall_score_sender_unverified": false,
@@ -6895,12 +7009,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-99>",
+<           "id": "<id-101>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-100>",
+<       "id": "<id-102>",
 <       "score": null,
 <       "text": "Which shifts can you work?"
 <     }
@@ -6921,7 +7035,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "content_kind": "template",
 <       "delivery_status": "pending",
 <       "direction": "outbound",
-<       "id": "<id-107>",
+<       "id": "<id-109>",
 <       "outcome_code": null,
 <       "question_id": null,
 <       "role": "opening",
@@ -6944,7 +7058,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 148. the candidate reads the screening page with the link
+## 154. the candidate reads the screening page with the link
 
 > GET /v1/screening/current
 > authorization: Screening <screening-token>
@@ -6978,7 +7092,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
 < }
 
-## 149. the owner saves their scheduling preferences
+## 155. the owner saves their scheduling preferences
 
 > PUT /v1/me/scheduling-preferences
 > cookie: session
@@ -7015,7 +7129,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 150. the owner adds a candidate without an email
+## 156. the owner adds a candidate without an email
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -7048,7 +7162,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Rui Costa",
-<   "id": "<id-108>",
+<   "id": "<id-110>",
 <   "job_preferences": {
 <     "contract_types": [],
 <     "desired_pay": null
@@ -7073,12 +7187,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 151. the owner adds that candidate to the job
+## 157. the owner adds that candidate to the job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-108>"
+>   "candidate_id": "<id-110>"
 > }
 < 201 application/json
 < {
@@ -7088,7 +7202,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Rui Costa",
-<     "id": "<id-108>"
+<     "id": "<id-110>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -7104,7 +7218,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-109>",
+<       "id": "<id-111>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
@@ -7113,7 +7227,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "to_stage_id": "<id-62>"
 <     }
 <   ],
-<   "id": "<id-110>",
+<   "id": "<id-112>",
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
@@ -7129,9 +7243,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 152. the owner creates a scheduling link
+## 158. the owner creates a scheduling link
 
-> POST /v1/business-units/<id-9>/applications/<id-110>/scheduling-links
+> POST /v1/business-units/<id-9>/applications/<id-112>/scheduling-links
 > cookie: session
 > {
 >   "duration_minutes": 45,
@@ -7140,7 +7254,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
-<   "application_id": "<id-110>",
+<   "application_id": "<id-112>",
 <   "created_at": "<timestamp>",
 <   "created_by": {
 <     "id": "<id-7>",
@@ -7150,7 +7264,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [],
 <   "expires_at": "<timestamp>",
 <   "horizon_days": 14,
-<   "id": "<id-111>",
+<   "id": "<id-113>",
 <   "interviewer": {
 <     "display_name": "Olivia Owner",
 <     "id": "<id-7>"
@@ -7168,7 +7282,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "title_findings": []
 < }
 
-## 153. the candidate accepts the offer
+## 159. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

@@ -388,6 +388,8 @@ fn sha256(text: &str) -> String {
 // in routes and labels, so recognize the table in SQL rather than matching prose.
 const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/transcripts.rs",
+    "crates/ats-core/src/interviews/synthesis/mod.rs",
+    "crates/ats-core/src/interviews/synthesis/worker.rs",
     "crates/ats-core/src/interviews/privacy.rs",
     "crates/ats-core/src/interviews/export_link.rs",
     "crates/ats-core/src/interviews/recording.rs",
@@ -405,6 +407,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-api/tests/isolation/switches.rs",
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
+    "migrations/20270102002300_interview_syntheses.sql",
     "migrations/20270102002500_interview_room.sql",
     "migrations/20270102002600_interview_opt_out_notice.sql",
 ];
@@ -424,6 +427,7 @@ fn interview_table(sql: &str) -> bool {
                 | "interview_turns"
                 | "interview_attempts"
                 | "interview_pending_uploads"
+                | "interview_syntheses"
         )
     }) || tokens.windows(2).any(|pair| {
         pair[1] == "interviews"
@@ -466,6 +470,9 @@ impl InterviewCalls<'_> {
             }
             ("crates/ats-core/src/interviews/webvtt.rs", Expr::Path(path)) => {
                 path.path.is_ident("entry") || path.path.is_ident("cues")
+            }
+            ("crates/ats-core/src/interviews/synthesis/validation.rs", Expr::Path(path)) => {
+                path.path.is_ident("segments")
             }
             ("crates/ats-core/src/interviews/export_link.rs", Expr::Path(path)) => {
                 path.path.is_ident("files")
@@ -541,6 +548,9 @@ impl<'ast> Visit<'ast> for InterviewCalls<'_> {
                             | "repo::users::get"
                             | "repo::jobs::get"
                             | "transcripts::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/synthesis/mod.rs",
+                        "crate::scorecards::templates::get"
                     )
                 );
                 if allowed {
@@ -1030,6 +1040,7 @@ fn interview_source_guard_rejects_unreviewed_readers_and_database_parsers() {
         "interview_attempts",
         "interview_turns",
         "interview_pending_uploads",
+        "interview_syntheses",
     ] {
         let source = format!(r#"fn read() {{ sqlx::query!("SELECT * FROM {table}"); }}"#);
         assert!(!inspect(outside, &source).is_empty(), "{table}");

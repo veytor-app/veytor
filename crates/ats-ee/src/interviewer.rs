@@ -1,6 +1,7 @@
 //! Enterprise AI interviewer (ADR 0026 A5): the question plan contracts, and the invitation and
 //! access service. The final room slice installs the service.
 
+pub mod next_step;
 pub mod question_plan;
 
 pub use ats_core::interviews::room::{LockedRoom, RoomKey, RoomLink, authenticate, expire};
