@@ -2,7 +2,8 @@
 //! interface (`MAILPIT_SMTP_PORT`, `MAILPIT_HTTP_PORT`). Messages are found by their unique
 //! `Message-ID`, never as "the latest message", so parallel runs never read each other's mail.
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ats_core::ai::ManualClock;
@@ -14,6 +15,28 @@ use ats_core::testing::mailpit::{Mailpit, MailpitAddress};
 use uuid::Uuid;
 
 const WAIT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<Mutex<Vec<u8>>>);
+
+impl Write for CapturedLogs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLogs {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
 
 fn from() -> Mailbox {
     Mailbox::with_name("no-reply@veytor.test", "Veytor Notifications").unwrap()
@@ -208,32 +231,35 @@ async fn an_unreachable_smtp_server_definitively_rejects_the_send() {
 }
 
 #[tokio::test]
-async fn outreach_smtp_treats_unstructured_replies_as_other() {
-    use ats_core::email::RejectionCause;
+async fn outreach_smtp_reads_only_the_status_token_of_a_recipient_refusal() {
+    use ats_core::email::RejectionCause::{self, Other, Recipient};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    for (command, reply, cause) in [
+    const CANARY: &str = "CANARY-7c1e@example.org";
+    let logs = CapturedLogs::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .finish(),
+    );
+    let cases: [(&str, &str, bool, RejectionCause); 8] = [
+        ("RCPT TO:", "550 5.1.1 {c}\r\n", true, Recipient),
         (
             "RCPT TO:",
-            "550 5.1.1 Unknown mailbox\r\n",
-            RejectionCause::Other,
+            "550-5.1.1 {c}\r\n550 5.1.1 {c}\r\n",
+            true,
+            Recipient,
         ),
-        (
-            "RCPT TO:",
-            "550 5.1.2 Unknown domain\r\n",
-            RejectionCause::Other,
-        ),
-        ("RCPT TO:", "550 No such mailbox\r\n", RejectionCause::Other),
-        (
-            "RCPT TO:",
-            "550 5.7.1 Policy rejection\r\n",
-            RejectionCause::Other,
-        ),
-        (
-            "MAIL FROM:",
-            "550 5.1.1 Unknown sender\r\n",
-            RejectionCause::Other,
-        ),
-    ] {
+        ("RCPT TO:", "550 5.1.8 {c}\r\n", true, Other),
+        ("RCPT TO:", "550 5.7.1 {c}\r\n", true, Other),
+        ("RCPT TO:", "550 {c}\r\n", true, Other),
+        ("RCPT TO:", "550-{c}\r\n550 5.1.1 {c}\r\n", true, Other),
+        ("RCPT TO:", "450 4.1.1 {c}\r\n", false, Other),
+        ("MAIL FROM:", "550 5.1.1 {c}\r\n", true, Other),
+    ];
+    for (command, reply, permanent, cause) in cases {
+        let reply = reply.replace("{c}", CANARY);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -278,14 +304,15 @@ async fn outreach_smtp_treats_unstructured_replies_as_other() {
         .unwrap();
         let error = sender.send(message).await.unwrap_err();
         server.await.unwrap();
-        assert_eq!(
-            error,
-            EmailError::Rejected {
-                permanent: true,
-                cause
-            }
+        assert_eq!(error, EmailError::Rejected { permanent, cause });
+        assert!(
+            !format!("{error} {error:?}").contains("CANARY"),
+            "{error:?}"
         );
     }
+    let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("backend=\"smtp\""), "{logged}");
+    assert!(!logged.contains("CANARY"), "{logged}");
 }
 
 #[tokio::test]

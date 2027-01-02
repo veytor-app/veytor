@@ -232,19 +232,33 @@ fn tls_parameters(host: &str) -> Result<TlsParameters, EmailError> {
     TlsParameters::new(host.to_owned()).map_err(|_| EmailError::NotConfigured)
 }
 
-/// Only a structured enhanced status at RCPT TO identifies a recipient failure.
-fn rejection_cause(
-    at_recipient: bool,
-    enhanced: Option<(u8, u16, u16)>,
-) -> crate::email::RejectionCause {
+/// Whether a permanent reply to `RCPT TO` says that the recipient's address is bad. Only the
+/// RFC 2034 status token at the start of the reply text is read: the rest is provider text,
+/// which may hold the address.
+fn rejection_cause(reply: &str) -> crate::email::RejectionCause {
     use crate::email::RejectionCause;
-    match (at_recipient, enhanced) {
-        (true, Some((5, 1, _))) => RejectionCause::Recipient,
+    match permanent_status(reply) {
+        // 5.1.7 and 5.1.8 are about the sender's address.
+        Some((1, 1 | 2 | 3 | 6 | 10)) => RejectionCause::Recipient,
         _ => RejectionCause::Other,
     }
 }
 
-/// Lettre exposes the reply code but flattens the enhanced status into provider text.
+/// The subject and detail of a leading `5.subject.detail` token (RFC 3463), each one to three
+/// digits without a leading zero. The class must agree with the 5xx reply code.
+fn permanent_status(reply: &str) -> Option<(u16, u16)> {
+    let token = reply.split(' ').next()?;
+    let (subject, detail) = token.strip_prefix("5.")?.split_once('.')?;
+    let number = |part: &str| {
+        let canonical = (1..=3).contains(&part.len())
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && (part.len() == 1 || !part.starts_with('0'));
+        canonical.then(|| part.parse().ok()).flatten()
+    };
+    Some((number(subject)?, number(detail)?))
+}
+
+/// Lettre exposes the reply code and keeps the reply text as the error's source.
 fn recipient_error(error: &SmtpError) -> EmailError {
     let rejection = map_smtp_error(
         error,
@@ -258,7 +272,10 @@ fn recipient_error(error: &SmtpError) -> EmailError {
             permanent: true, ..
         } => EmailError::Rejected {
             permanent: true,
-            cause: rejection_cause(true, None),
+            cause: std::error::Error::source(error)
+                .map_or(crate::email::RejectionCause::Other, |reply| {
+                    rejection_cause(&reply.to_string())
+                }),
         },
         other => other,
     }
@@ -284,15 +301,59 @@ fn map_smtp_error(err: &SmtpError, without_reply: EmailError) -> EmailError {
 mod tests {
     use super::*;
 
+    use crate::email::RejectionCause::{Other, Recipient};
+
     proptest::proptest! {
         #[test]
-        fn only_structured_recipient_address_failures_are_hard_bounces(detail in 0u16..=999) {
-            use crate::email::RejectionCause::{Other, Recipient};
-            assert_eq!(rejection_cause(true,Some((5,1,detail))),Recipient);
-            assert_eq!(rejection_cause(false,Some((5,1,detail))),Other);
-            assert_eq!(rejection_cause(true,Some((5,7,detail))),Other);
-            assert_eq!(rejection_cause(true,Some((4,1,detail))),Other);
-            assert_eq!(rejection_cause(true,None),Other);
+        fn only_the_five_recipient_address_details_are_hard_bounces(
+            subject in 0u16..=999,
+            detail in 0u16..=999,
+            text in ".{0,40}",
+        ) {
+            let expected = if subject == 1 && [1, 2, 3, 6, 10].contains(&detail) {
+                Recipient
+            } else {
+                Other
+            };
+            assert_eq!(rejection_cause(&format!("5.{subject}.{detail} {text}")), expected);
+            assert_eq!(rejection_cause(&format!("4.{subject}.{detail} {text}")), Other);
+        }
+
+        #[test]
+        fn any_reply_text_is_classified_without_a_panic(reply in ".*") {
+            let _ = rejection_cause(&reply);
+        }
+    }
+
+    #[test]
+    fn a_status_token_must_lead_the_reply_and_be_well_formed() {
+        assert_eq!(rejection_cause("5.1.1"), Recipient);
+        assert_eq!(rejection_cause("5.1.10 Null MX"), Recipient);
+        for reply in [
+            "",
+            " 5.1.1 leading space",
+            "User unknown 5.1.1",
+            "<ada@example.org>: 5.1.1",
+            "#5.1.1 Unknown",
+            "5.1.1: Unknown",
+            "5.1.1\tUnknown",
+            "5.1",
+            "5.1.",
+            "5..1",
+            "5.1.1.1",
+            "5.01.1",
+            "5.1.01",
+            "5.1.0001",
+            "5.1.+1",
+            "05.1.1",
+            "5.1.\u{661}",
+            // A class that differs from the 5xx reply code.
+            "2.1.1",
+            "4.1.1",
+            "5.1.7 Bad sender address",
+            "5.1.8 Bad sender domain",
+        ] {
+            assert_eq!(rejection_cause(reply), Other, "{reply:?}");
         }
     }
 
