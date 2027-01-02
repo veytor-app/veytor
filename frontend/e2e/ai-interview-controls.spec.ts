@@ -77,14 +77,28 @@ test("keyboard invitation, counters, history and link revocation", async ({ page
   await expect(control("practice-first")).toContainText("1");
   await expect(control("official-first")).toContainText("2");
   await expect(control("expiry-first")).toBeVisible();
-  await expect(control("attempt-practice")).toContainText(copy.states.timed_out);
+  await expect(control("attempt-practice")).toContainText(copy.states.in_progress);
+  await expect(control("attempt-practice")).toContainText(copy.deadline);
   await control("resend-first").press("Enter");
   await expect(page.getByRole("alertdialog")).toContainText(copy.resendWarning);
+  const answerLoss = copy.cancelWarning.split(". ").at(-1);
+  if (!answerLoss) throw new Error("Missing answer loss warning");
+  await expect(page.getByRole("alertdialog")).toContainText(answerLoss);
   await page.keyboard.press("Escape");
   await expect(control("resend-first")).toBeFocused();
   await control("resend-first").press("Enter");
   await control("confirm").press("Enter");
   await expect(control("notice")).toHaveText(copy.resent);
+  await expect(control("interview-first")).toContainText(copy.states.invited);
+  await expect(control("attempt-practice")).toContainText(copy.states.timed_out);
+  await expect(control("attempt-practice")).toContainText(copy.ended);
+  await expect(control("attempt-practice")).not.toContainText(copy.deadline);
+  expect(await page.evaluate(() => window.fixture.calls.slice(2))).toEqual([
+    "attempts:first",
+    "resend:first",
+    "refresh:application:first",
+    "attempts:first",
+  ]);
   await control("cancel-first").click();
   await expect(page.getByRole("alertdialog")).toContainText(copy.cancelWarning);
   await animationsFinished(page);
@@ -101,6 +115,24 @@ test("keyboard invitation, counters, history and link revocation", async ({ page
     "resend:first",
     "cancel:first",
   ]);
+});
+
+test("resend supersedes a pending practice read even when the interview stays invited", async ({ page, appLocale }) => {
+  const copy = (appLocale === "pt-BR" ? pt : en).interviews.ai;
+  await page.evaluate(() => {
+    window.fixture.hold();
+    window.fixture.show("invited");
+  });
+  await expect(page.getByTestId("ai-loading")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.fixture.calls)).toEqual(["attempts:first"]);
+  await page.getByTestId("ai-resend-first").click();
+  await page.getByTestId("ai-confirm").click();
+  const attempt = page.getByTestId("ai-attempt-practice");
+  await expect(attempt).toContainText(copy.states.timed_out);
+  await page.evaluate(() => window.fixture.release());
+  await expect.poll(() => page.evaluate(() => window.fixture.calls)).toContain("read-aborted");
+  await expect(attempt).toContainText(copy.states.timed_out);
+  await expect(attempt).toContainText(copy.ended);
 });
 
 test("invalid limits and server errors prevent a second invitation", async ({ page, appLocale }) => {
@@ -162,6 +194,10 @@ test("edition, permission changes and late responses stay scoped", async ({ page
   await page.evaluate(() => window.fixture.render({ edition: "enterprise", canRead: false }));
   await expect(page.getByTestId("ai-resend-first")).toBeVisible();
   expect(await page.evaluate(() => window.fixture.calls)).toEqual([]);
+  await page.getByTestId("ai-resend-first").click();
+  await page.getByTestId("ai-confirm").click();
+  await expect(page.getByTestId("ai-notice")).toHaveText(copy.resent);
+  expect(await page.evaluate(() => window.fixture.calls)).toEqual(["resend:first", "refresh:application:first"]);
   await page.evaluate(() => {
     window.fixture.hold();
     window.fixture.render({ canRead: true, canManage: false });
@@ -194,7 +230,9 @@ test("edition, permission changes and late responses stay scoped", async ({ page
     await expect.poll(() => page.evaluate(() => window.fixture.calls.at(-1))).toBe("aborted");
     await expect(page.getByTestId("ai-notice")).toHaveCount(0);
   }
-  expect(await page.evaluate(() => window.fixture.calls.some((call) => call.startsWith("refresh:")))).toBe(false);
+  expect(await page.evaluate(() => window.fixture.calls.filter((call) => call.startsWith("refresh:")))).toEqual([
+    "refresh:application:first",
+  ]);
 });
 
 test("invitation and attempt layouts fit the drawer", async ({ page }) => {
