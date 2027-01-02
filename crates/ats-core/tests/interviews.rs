@@ -94,6 +94,111 @@ async fn fixture() -> (
 }
 
 #[tokio::test]
+async fn room_consent_round_trips_in_the_existing_ledger() {
+    let (_database, pool, org, candidate, access, ..) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let mut grant = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(grant.source, ConsentSource::Portal);
+    grant.id = ConsentId::new();
+    grant.source = ConsentSource::InterviewRoom;
+    grant.evidence_message_id = None;
+    grant.occurred_at = "2026-12-01T10:01:00Z".parse().unwrap();
+    repo::privacy_consents::append(&mut tx, &grant)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let stored = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored.id, grant.id);
+    assert_eq!(stored.source.as_str(), "interview_room");
+    assert_eq!(stored.action, ConsentAction::Granted);
+}
+
+#[tokio::test]
+async fn room_turn_claims_are_tenant_scoped_and_allow_at_most_three_transcriptions() {
+    let (_database, pool, org, _, access, upload, now, _) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let human = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let room = uuid::Uuid::new_v4();
+    let attempt = uuid::Uuid::new_v4();
+    let unit = access.unit;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interviews (id, organization_id, business_unit_id, job_id, application_id,
+            candidate_id, stage_id, kind, status, locale, created_by, question_count, created_at)
+         SELECT '{room}', organization_id, business_unit_id, job_id, application_id, candidate_id,
+            stage_id, 'ai_autonomous_voice', 'in_progress', locale, created_by, 3, created_at
+         FROM interviews WHERE organization_id = '{org}' AND id = '{human}'"
+        ),
+    )
+    .await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interview_attempts (id, organization_id, business_unit_id, interview_id, mode,
+            number, status, started_at, deadline_at)
+         VALUES ('{attempt}', '{org}', '{unit}', '{room}', 'official', 1, 'in_progress',
+                 now(), now() + interval '1 hour')"
+        ),
+    )
+    .await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id, seq, kind,
+            question_id, client_turn_id, text, start_ms, end_ms, created_at, claim_expires_at, claim_count)
+         VALUES (gen_random_uuid(), '{org}', '{unit}', '{attempt}', 1, 'answer', 'one',
+                 gen_random_uuid(), '', 0, 1, now(), now() + interval '60 seconds', 1)"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let (other, _) = testing::create_organization(&pool, "other-room").await;
+    let mut foreign = testing::tenant_tx(&pool, other).await;
+    assert_eq!(
+        testing::count_rows(&mut foreign, "interview_turns").await,
+        0
+    );
+    foreign.rollback().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let retry = "UPDATE interview_turns SET claim_count = claim_count + 1,
+                 claim_expires_at = now() + interval '60 seconds'
+                 WHERE organization_id = $1 AND attempt_id = $2";
+    for _ in 2..=3 {
+        assert_eq!(
+            testing::try_execute(&mut tx, retry, org.as_uuid(), attempt)
+                .await
+                .unwrap(),
+            1
+        );
+    }
+    let error = testing::try_execute(&mut tx, retry, org.as_uuid(), attempt)
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("23514"), "{error}");
+}
+
+#[tokio::test]
 async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
     let (_database, pool, ..) = fixture().await;
     let tables = [

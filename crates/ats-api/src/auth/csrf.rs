@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 139] = [
+const KEY_ROUTES: [(&str, &str); 142] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
@@ -90,6 +90,18 @@ const KEY_ROUTES: [(&str, &str); 139] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
     ),
     (
         "DELETE",
@@ -472,10 +484,16 @@ const KEY_ROUTES: [(&str, &str); 139] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 32] = [
+const NON_KEY_ROUTES: [(&str, &str); 38] = [
     ("POST", "/v1/assessments/current/start"),
     ("PUT", "/v1/assessments/current/answers/{item_id}"),
     ("POST", "/v1/assessments/current/submit"),
+    ("POST", "/v1/interview-room/consent"),
+    ("POST", "/v1/interview-room/opt-out"),
+    ("POST", "/v1/interview-room/attempts"),
+    ("POST", "/v1/interview-room/attempts/{attempt_id}/answers"),
+    ("POST", "/v1/interview-room/attempts/{attempt_id}/end"),
+    ("PUT", "/v1/interview-room/attempts/{attempt_id}/recording"),
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("POST", "/v1/scheduling/current/book"),
     ("POST", "/v1/scheduling/current/reschedule"),

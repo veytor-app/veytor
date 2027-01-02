@@ -18,6 +18,7 @@ installation, follow [Install Veytor](install.md).
 | `SPAM_NETWORK_KEY` | At least 32 random bytes in standard base64 | [Spam network key](#spam-network-key) |
 | `PIPELINE_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Pipeline cursor key](#pipeline-cursor-key) |
 | `OFFER_LINK_KEY` | 32 random bytes in base64url, without padding | [Offer link key](#offer-link-key) |
+| `INTERVIEW_LINK_KEY` | 32 random bytes in base64url, without padding; optional | [Interview link key](#interview-link-key) |
 | `SCHEDULING_LINK_KEY` | 32 random bytes in base64url, without padding | [Scheduling link key](#scheduling-link-key) |
 | `TALENT_SEARCH_CURSOR_KEY` | 32 random bytes in base64url, without padding | [Talent pool](#talent-pool) |
 
@@ -59,6 +60,14 @@ value.
 
 Rotating this key ends every open offer link and onboarding link. There is no previous-key
 setting: after a rotation, staff send or share each open offer again.
+
+## Interview link key
+
+`INTERVIEW_LINK_KEY` derives the links that candidates open to enter an AI interview room. It is
+optional: without it, no link opens the room. It holds 32 random bytes encoded as base64url
+**without padding** (43 characters). Set the same value on every API instance, generate it as
+the pipeline cursor key above, and do not reuse another key's value. A value in any other form
+stops the API at startup. Rotating this key ends every open interview link.
 
 ## Scheduling link key
 

@@ -1197,12 +1197,20 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 45] = [
+const PUBLIC: [(&str, &str); 52] = [
     ("post", "/v1/assessments/current/start"),
     ("put", "/v1/assessments/current/answers/{item_id}"),
     ("post", "/v1/assessments/current/submit"),
     ("get", "/v1/assessments/current"),
     ("get", "/v1/assessments/current/submit-status"),
+    // Authenticated by the token of the interview link (AI interviewer spec §7.5).
+    ("get", "/v1/interview-room"),
+    ("post", "/v1/interview-room/consent"),
+    ("post", "/v1/interview-room/opt-out"),
+    ("post", "/v1/interview-room/attempts"),
+    ("post", "/v1/interview-room/attempts/{attempt_id}/answers"),
+    ("post", "/v1/interview-room/attempts/{attempt_id}/end"),
+    ("put", "/v1/interview-room/attempts/{attempt_id}/recording"),
     // Authenticated by the token of the screening link (screening spec §7.13).
     ("get", "/v1/screening/current"),
     // Authenticated by the token of the offer link (offers spec §7.6).

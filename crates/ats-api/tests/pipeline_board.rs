@@ -994,6 +994,7 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "createSchedulingLink",
             // A recorded interview changes no application or board card.
             "createCopilotInterview",
+            "inviteAiInterview",
             "createPipelineApplication",
             // Stores a submission only: it reaches a board at its confirmation.
             "submitApplication",

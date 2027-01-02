@@ -8,6 +8,7 @@
 //! sign-in ([`sso::SsoProvider`]).
 
 pub mod compliance;
+pub mod interviewer;
 pub mod license;
 pub mod onboarding;
 pub mod pii;
@@ -63,6 +64,7 @@ pub struct Extensions {
     pub license: Arc<dyn LicenseGate>,
     /// Starts onboarding for an accepted offer (offers spec §7.9).
     pub onboarding: Arc<dyn Onboarding>,
+    pub interviewer: Arc<dyn interviewer::AiInterviewer>,
 }
 
 impl Extensions {
@@ -85,6 +87,7 @@ impl Extensions {
             code_channel: Arc::new(UnavailableCodeChannel),
             license: Arc::new(CommunityLicenseGate),
             onboarding: Arc::new(CommunityOnboarding),
+            interviewer: Arc::new(interviewer::CommunityInterviewer),
         }
     }
 }
@@ -98,6 +101,7 @@ impl fmt::Debug for Extensions {
             .field("code_channel", &self.code_channel)
             .field("license", &self.license)
             .field("onboarding", &self.onboarding)
+            .field("interviewer", &self.interviewer)
             .finish()
     }
 }
@@ -116,7 +120,7 @@ mod tests {
             "Extensions { edition: Community, pii_masker: CommunityMasker, \
              compliance_exporter: CommunityExporter, \
              code_channel: UnavailableCodeChannel, license: CommunityLicenseGate, \
-             onboarding: CommunityOnboarding }"
+             onboarding: CommunityOnboarding, interviewer: CommunityInterviewer }"
         );
     }
 }

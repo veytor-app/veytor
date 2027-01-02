@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 135] = [
+pub const SWITCH_STEPS: [(&str, &str); 144] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -204,6 +204,15 @@ pub const SWITCH_STEPS: [(&str, &str); 135] = [
         "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
     ),
     ("post", COPILOT),
+    ("post", INVITE_AI),
+    ("post", RESEND_AI),
+    ("post", CANCEL_AI),
+    ("post", "/v1/interview-room/consent"),
+    ("post", "/v1/interview-room/opt-out"),
+    ("post", "/v1/interview-room/attempts"),
+    ("post", "/v1/interview-room/attempts/{attempt_id}/answers"),
+    ("post", "/v1/interview-room/attempts/{attempt_id}/end"),
+    ("put", "/v1/interview-room/attempts/{attempt_id}/recording"),
     ("put", SPEAKERS),
     ("delete", RECORDED_INTERVIEW),
     ("post", REVIEW_SPAM),
@@ -1353,6 +1362,12 @@ async fn run_switch_pass(
                 tenants[caller.index].id
             );
             assert_others_unchanged(&before, &after_digest, &tenants[caller.index], &what);
+            if disabled_interviewer(path) {
+                assert_eq!(
+                    before, after_digest,
+                    "disabled interviewer wrote tenant data: {what}"
+                );
+            }
             assert_eq!(after, settings, "stored organization settings: {what}");
             before = after_digest;
             switches += 1;
@@ -1376,9 +1391,19 @@ const SCHEDULING_LINKS: &str =
 const COPILOT: &str = "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot";
 const SPEAKERS: &str =
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers";
+const INVITE_AI: &str =
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai";
+const RESEND_AI: &str =
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend";
+const CANCEL_AI: &str =
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel";
 const RECORDED_INTERVIEW: &str =
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}";
 const REVIEW_SPAM: &str = "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review";
+
+fn disabled_interviewer(path: &str) -> bool {
+    matches!(path, INVITE_AI | RESEND_AI | CANCEL_AI) || path.starts_with("/v1/interview-room/")
+}
 
 async fn connect_calendar(pool: &PgPool, tenant: &Tenant, user: UserId) {
     ats_core::testing::system_execute(
@@ -1434,6 +1459,10 @@ async fn switch(
             | "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
         ) => (Auth::Staff, None, 200),
         ("post", COPILOT) => (Auth::Staff, None, 201),
+        ("post", INVITE_AI | RESEND_AI | CANCEL_AI) => (Auth::Staff, None, 403),
+        ("post" | "put", path) if path.starts_with("/v1/interview-room/") => {
+            (Auth::Public, None, 403)
+        }
         ("put", SPEAKERS) => (
             Auth::Staff,
             Some(json!({"roles":[{"label":"Alex","role":"candidate"}]})),
@@ -2143,6 +2172,10 @@ async fn switch(
             "/v1/business-units/{}/candidates/{id}/privacy-notice",
             caller.unit()
         ),
+        // The disabled room refuses before lookup. Use a distinct UUID per tenant as in the operations pass.
+        None if path.contains("{attempt_id}") => {
+            path.replace("{attempt_id}", &own.recorded_interview.to_string())
+        }
         None => caller.uri(path),
     };
     let peer = next_peer();
@@ -2846,6 +2879,12 @@ async fn switch(
             stored = Some(("llm_credentials", "model", caller.model.clone()));
         }
         ("put" | "delete", "/v1/sso/oidc") | ("post", "/v1/auth/sso/start") => {
+            assert_eq!(
+                json["type"], "urn:talvoro:problem:enterprise-feature",
+                "{what}"
+            );
+        }
+        (_, path) if disabled_interviewer(path) => {
             assert_eq!(
                 json["type"], "urn:talvoro:problem:enterprise-feature",
                 "{what}"

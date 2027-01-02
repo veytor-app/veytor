@@ -2,6 +2,7 @@
 //! (interviews spec §7.2 and §7.3; ADR 0026).
 
 pub(crate) mod media;
+pub mod room;
 
 use crate::app::AppState;
 use crate::error::{ApiJson, FieldError};

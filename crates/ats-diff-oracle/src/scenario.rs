@@ -1932,6 +1932,20 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
             .execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
     }
+    let invitation = run
+        .call(
+            "invite a candidate to an AI interview",
+            owner,
+            Method::POST,
+            &format!("{screening_application}/recorded-interviews/ai"),
+            Request::json(json!({"stage_id":screening})),
+        )
+        .await;
+    assert_eq!(invitation.status, 403);
+    assert_eq!(
+        invitation.body["type"],
+        "urn:talvoro:problem:enterprise-feature"
+    );
     let upload = format!(
         "--parity\r\nContent-Disposition: form-data; name=\"stage_id\"\r\n\r\n{screening}\r\n\
          --parity\r\nContent-Disposition: form-data; name=\"interviewer_user_id\"\r\n\r\n{owner_id}\r\n\
