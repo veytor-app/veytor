@@ -1289,6 +1289,203 @@ async fn recovery_goes_on_past_a_row_whose_queue_fails() {
     assert_eq!(all, [lower.to_string(), later.to_string()]);
 }
 
+/// Two sent invitations of one organization, in the order of their IDs.
+async fn two_invitations(fixture: &Fixture) -> [Uuid; 2] {
+    let (_, other) = fixture.other_application(jiff::Timestamp::now()).await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE jobs SET location_country_code = 'BR' WHERE organization_id = '{}' AND id = '{}'",
+            fixture.org, other.job_id
+        ),
+    )
+    .await;
+    let first = fixture.send(&mut tx).await.unwrap();
+    let second = fixture
+        .staff()
+        .send(
+            &mut tx,
+            other.application_id,
+            SendSettings {
+                template: fixture.template,
+                time_limit_minutes: None,
+                passing_score: None,
+                advance_to_stage_id: None,
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut issued = [first.as_uuid(), second.as_uuid()];
+    issued.sort();
+    issued
+}
+
+async fn set_column(fixture: &Fixture, id: Uuid, column: &str, ago: &str) {
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET {column} = now() - interval '{ago}'
+             WHERE organization_id = '{}' AND id = '{id}'",
+            fixture.org
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+}
+
+/// Makes every change to one submission fail until the trigger is dropped.
+async fn refuse_changes_to(fixture: &Fixture, id: Uuid) {
+    testing::system_execute(
+        &fixture.pool,
+        "CREATE FUNCTION public.test_refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'refused'; END $$",
+    )
+    .await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "CREATE TRIGGER test_refuse_change BEFORE UPDATE ON assessment_submissions
+             FOR EACH ROW WHEN (OLD.id = '{id}') EXECUTE FUNCTION public.test_refuse_change()"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+}
+
+async fn submission_status(fixture: &Fixture, id: Uuid) -> String {
+    testing::system_scalar(
+        &fixture.pool,
+        &format!(
+            "SELECT status FROM assessment_submissions
+             WHERE organization_id = '{}' AND id = '{id}'",
+            fixture.org
+        ),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sweep_goes_on_past_the_oldest_row_when_it_fails() {
+    use ats_core::assessments::{jobs, paging::Pace};
+    let fixture = Fixture::new().await;
+    // The older cutoff belongs to the higher ID, so the order is by cutoff.
+    let [newer, older] = two_invitations(&fixture).await;
+    set_column(&fixture, older, "expires_at", "2 hours").await;
+    set_column(&fixture, newer, "expires_at", "1 hour").await;
+    refuse_changes_to(&fixture, older).await;
+    let pace = Pace {
+        page: 1,
+        ..Pace::default()
+    };
+    let timeout = Duration::from_secs(5);
+    let mut cursor = None;
+
+    assert!(
+        jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
+            .await
+            .is_err()
+    );
+    assert_eq!(submission_status(&fixture, older).await, "invited");
+    assert_eq!(submission_status(&fixture, newer).await, "expired");
+
+    testing::system_execute(
+        &fixture.pool,
+        "DROP FUNCTION public.test_refuse_change() CASCADE",
+    )
+    .await;
+    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(submission_status(&fixture, older).await, "expired");
+    let closed = fixture.effects().await;
+    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(fixture.effects().await, closed);
+}
+
+#[tokio::test]
+async fn sweep_out_of_time_continues_with_the_next_row() {
+    use ats_core::assessments::{jobs, paging::Pace};
+    let fixture = Fixture::new().await;
+    let [newer, older] = two_invitations(&fixture).await;
+    set_column(&fixture, older, "expires_at", "2 hours").await;
+    set_column(&fixture, newer, "expires_at", "1 hour").await;
+    refuse_changes_to(&fixture, older).await;
+    let pace = Pace {
+        budget: Duration::ZERO,
+        ..Pace::default()
+    };
+    let timeout = Duration::from_secs(5);
+    let mut cursor = None;
+
+    assert!(
+        jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
+            .await
+            .is_err()
+    );
+    assert_eq!(submission_status(&fixture, newer).await, "invited");
+    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
+        .await
+        .unwrap();
+    assert_eq!(submission_status(&fixture, newer).await, "expired");
+    assert_eq!(submission_status(&fixture, older).await, "invited");
+}
+
+#[tokio::test]
+async fn recovery_goes_on_past_a_row_that_stays_due() {
+    use ats_core::assessments::{
+        delivery::{Delivery, Route},
+        paging::Pace,
+    };
+    let fixture = Fixture::new().await;
+    let [newer, older] = two_invitations(&fixture).await;
+    set_column(&fixture, older, "updated_at", "2 hours").await;
+    set_column(&fixture, newer, "updated_at", "1 hour").await;
+    // The older task is still queued, so recovery leaves that row due without an error.
+    testing::system_execute(
+        &fixture.pool,
+        &format!(
+            "DELETE FROM underway.task WHERE task_queue_name = 'assessments.invitation_email'
+             AND input->'step_input'->>'submission_id' = '{newer}'"
+        ),
+    )
+    .await;
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let route = Route::for_test(
+        "test-account",
+        "sender@example.test",
+        std::sync::Arc::new(ats_core::email::RecordingEmailSender::new()),
+    );
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let pace = Pace {
+        page: 1,
+        budget: Duration::ZERO,
+    };
+    let mut cursor = None;
+    let mut requeued = Vec::new();
+    for _ in 0..2 {
+        requeued.push(
+            delivery
+                .recover_from(fixture.org, &fixture.queue, pace, &mut cursor)
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(requeued, [0, 1]);
+}
+
 #[tokio::test]
 async fn erasure_scrubs_a_claimed_attempt_and_leaves_another_candidates_delivery_untouched() {
     use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};

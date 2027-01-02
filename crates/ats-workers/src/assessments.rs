@@ -1,17 +1,20 @@
 //! Assessment delivery and deadline recovery use independent scheduled jobs.
 
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 use ats_core::assessments::{
     credential::AssessmentLinkKey,
     delivery::{Delivery, Outcome, Route},
     jobs::{self, Producer},
+    paging::{Cursor, Pace},
 };
 use ats_core::db::DbError;
+use ats_core::ids::OrganizationId;
 use ats_core::queue::{
     AssessmentFinalization, AssessmentHandler, AssessmentInvitation, AssessmentWork, OrdinaryQueue,
     ProtectedAssessmentQueue, ProtectedQueueRuntime, run_assessment,
@@ -118,13 +121,16 @@ pub(crate) async fn add(
         supervisor.add_capped(jobs::INVITATION, &invitations, CONCURRENCY);
     }
     let worker_pool = pool.clone();
+    let cursors = Arc::new(Mutex::new(Cursors::default()));
     let sweep = Job::builder()
         .step(move |_, _: Tick| {
             let pool = worker_pool.clone();
             let producer = producer.clone();
             let mail = mail.clone();
+            let cursors = cursors.clone();
             async move {
-                sweep(&pool, &*producer, mail.as_deref(), timeout)
+                let mut cursors = cursors.lock().await;
+                sweep(&pool, &*producer, mail.as_deref(), timeout, &mut cursors)
                     .await
                     .map_err(retry)?;
                 To::done()
@@ -160,17 +166,34 @@ pub(crate) async fn add(
     Ok(observations)
 }
 
+/// Where each organization's bounded passes continue. A restart starts over.
+#[derive(Default)]
+struct Cursors {
+    deadlines: HashMap<OrganizationId, Cursor>,
+    invitations: HashMap<OrganizationId, Cursor>,
+}
+
 async fn sweep(
     pool: &PgPool,
     producer: &dyn ats_core::queue::AssessmentQueue,
     mail: Option<&Mail>,
     timeout: Duration,
+    cursors: &mut Cursors,
 ) -> Result<(), DbError> {
+    let pace = Pace::default();
     let mut failed = false;
     for org in jobs::organizations(pool).await? {
-        failed |= jobs::sweep(pool, org, timeout).await.is_err();
+        let cursor = cursors.deadlines.entry(org).or_default();
+        failed |= jobs::sweep_from(pool, org, timeout, pace, cursor)
+            .await
+            .is_err();
         if let Some(mail) = mail {
-            failed |= mail.delivery(pool).recover(org, producer).await.is_err();
+            let cursor = cursors.invitations.entry(org).or_default();
+            failed |= mail
+                .delivery(pool)
+                .recover_from(org, producer, pace, cursor)
+                .await
+                .is_err();
         }
     }
     if failed {
@@ -208,6 +231,7 @@ pub struct ProtectedHandler {
     mail: Option<Mail>,
     timeout: Duration,
     health: watch::Sender<Option<Observation>>,
+    cursors: Mutex<Cursors>,
 }
 
 impl ProtectedHandler {
@@ -223,6 +247,7 @@ impl ProtectedHandler {
             mail,
             timeout,
             health: watch::channel(None).0,
+            cursors: Mutex::default(),
         }
     }
 }
@@ -259,6 +284,7 @@ impl AssessmentHandler for ProtectedHandler {
                     self.producer.as_ref(),
                     self.mail.as_ref(),
                     self.timeout,
+                    &mut *self.cursors.lock().await,
                 )
                 .await
                 .map_err(|_| ())?,
