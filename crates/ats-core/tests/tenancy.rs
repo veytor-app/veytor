@@ -144,6 +144,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "intake_network_marks",
             "interview_attempts",
             "interview_pending_uploads",
+            "interview_syntheses",
             "interview_transcript_segments",
             "interview_turns",
             "interviewer_pool_members",

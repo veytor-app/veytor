@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 140] = [
+pub const SWITCH_STEPS: [(&str, &str); 141] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -191,6 +191,7 @@ pub const SWITCH_STEPS: [(&str, &str); 140] = [
         "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
     ),
     ("post", COPILOT),
+    ("post", SYNTHESIS),
     ("post", INVITE_AI),
     ("post", RESEND_AI),
     ("post", CANCEL_AI),
@@ -1341,6 +1342,8 @@ async fn run_switch_pass(
 const SCHEDULING_LINKS: &str =
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links";
 const COPILOT: &str = "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot";
+const SYNTHESIS: &str =
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis";
 const SPEAKERS: &str =
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers";
 const INVITE_AI: &str =
@@ -1395,6 +1398,7 @@ async fn switch(
     }
     let (auth, body, status): (Auth, Option<Value>, u16) = match (method, path) {
         ("post", COPILOT) => (Auth::Staff, None, 201),
+        ("post", SYNTHESIS) => (Auth::Staff, None, 409),
         ("post", INVITE_AI | RESEND_AI | CANCEL_AI) => (Auth::Staff, None, 403),
         ("post" | "put", path) if path.starts_with("/v1/interview-room/") => {
             (Auth::Public, None, 403)
@@ -2218,6 +2222,15 @@ async fn switch(
             caller.created.insert(id.clone());
             caller.recorded_interview = Some(id.clone());
             stored = Some(("interviews", "id", id));
+        }
+        ("post", SYNTHESIS) => {
+            assert!(
+                json["type"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("interview-state-conflict"),
+                "{what}"
+            );
         }
         ("put", SPEAKERS) => {
             let id = Caller::id(&caller.recorded_interview, "recorded interview");
