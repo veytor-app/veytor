@@ -791,7 +791,7 @@ proptest! {
         transcript in prop::collection::vec((0u8..4, "[a-zéã \t]{1,30}"), 1..=200),
         samples in prop::collection::vec((any::<usize>(), 0u8..6), 1..=5),
     ) {
-        use ats_core::interviews::{Segment, synthesis::validate};
+        use ats_core::interviews::{Segment, synthesis::{Answer, validate}};
         let speakers = [Speaker::Candidate, Speaker::Interviewer, Speaker::InterviewerAi, Speaker::Other];
         let segments: Vec<_> = transcript.iter().enumerate().map(|(i,(speaker, text))| Segment {
             segment_id: i as u32 + 1, speaker: speakers[*speaker as usize],
@@ -820,12 +820,13 @@ proptest! {
                 "citations":[{"segment_id":number,"quote":quote}]}));
         }
         let answer = serde_json::json!({"attributes":[{"attribute_id":id,"evidence":evidence,"suggested_rating":"yes"}]});
-        let (items,dropped) = validate(&[id], &segments, &answer).unwrap();
+        let answer: Answer = serde_json::from_value(answer).unwrap();
+        let (items,dropped) = validate(&[id], &segments, &answer);
         prop_assert_eq!(dropped as usize, evidence.len()-expected.len());
         prop_assert_eq!(items[0].suggested_rating.is_none(), expected.is_empty());
         let citations: Vec<_> = items[0].evidence.iter().map(|item| serde_json::to_value(&item.citations[0]).unwrap()).collect();
         prop_assert_eq!(citations,expected);
-        prop_assert_eq!(serde_json::to_value(items).unwrap(),serde_json::to_value(validate(&[id], &segments, &answer).unwrap().0).unwrap());
+        prop_assert_eq!(serde_json::to_value(items).unwrap(),serde_json::to_value(validate(&[id], &segments, &answer).0).unwrap());
     }
 }
 #[tokio::test]
@@ -934,13 +935,14 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     );
     let mut forbidden = answer.clone();
     forbidden["attributes"][0]["tone"] = serde_json::json!("calm");
-    assert!(synthesis::validate(&[attribute], &[], &forbidden).is_err());
+    assert!(serde_json::from_value::<synthesis::Answer>(forbidden.clone()).is_err());
     let schema = ats_core::ai::JsonSchema::new(fake.requests()[0].schema.clone()).unwrap();
     assert!(!schema.is_valid(&forbidden));
     let unknown = uuid::Uuid::new_v4();
     let mut mixed = answer.clone();
     mixed["attributes"][0]["attribute_id"] = serde_json::json!(unknown);
-    let (empty, dropped) = synthesis::validate(&[attribute], &[], &mixed).unwrap();
+    let mixed: synthesis::Answer = serde_json::from_value(mixed).unwrap();
+    let (empty, dropped) = synthesis::validate(&[attribute], &[], &mixed);
     assert_eq!(dropped, 4);
     assert!(empty[0].suggested_rating.is_none());
     assert!(empty[0].evidence.is_empty());
@@ -988,7 +990,7 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
                 next
             );
             tx.commit().await.unwrap();
-            let task = testing::system_scalar(&pool, "SELECT input::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize' AND delay = interval '15 minutes' ORDER BY created_at DESC LIMIT 1").await.unwrap();
+            let task = testing::system_scalar(&pool, "SELECT input::text FROM underway.task WHERE task_queue_name = 'interviews.synthesize' AND delay = interval '16 minutes' ORDER BY created_at DESC LIMIT 1").await.unwrap();
             assert!(task.contains(&next.to_string()));
             clock.set(now + jiff::Span::new().minutes(15));
             synthesis::run(&pool, &gateway, clock.as_ref(), input(next))
@@ -1105,4 +1107,112 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
             .as_deref(),
         Some("2")
     );
+}
+
+/// One draft requested on a transcript with one candidate segment, and an
+/// answer that is valid but for the attribute ID the caller puts in it.
+async fn synthesis_with_badly_typed_answer(bad_answers: usize) {
+    use ats_core::ai::{
+        ManualClock,
+        fake::{FakeProvider, FakeStep},
+    };
+    use ats_core::interviews::synthesis::{self, Input, SynthesisStatus};
+    use ats_core::jobs::drafts::AttributeInput;
+    use ats_core::scorecards::templates;
+    use ats_core::testing::ai_feature::fake_gateway;
+    use std::sync::Arc;
+    let (_db, pool, org, _candidate, access, upload, now, job) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let attribute = uuid::Uuid::new_v4();
+    templates::put(
+        &mut tx,
+        access.unit,
+        job,
+        upload.stage,
+        vec![AttributeInput {
+            id: Some(attribute),
+            name: "Design".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
+    let upload = Upload {
+        cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: First point\n").unwrap(),
+        ..upload
+    };
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        id,
+        &[("Alex", SpeakerRole::Candidate)],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    let first = synthesis::request(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let answer = |attribute_id: &str| {
+        serde_json::json!({"attributes":[{"attribute_id":attribute_id,"suggested_rating":"yes",
+            "evidence":[{"statement":"Example","polarity":"supporting",
+                "citations":[{"segment_id":1,"quote":"First point"}]}]}]})
+        .to_string()
+    };
+    let fake = Arc::new(FakeProvider::new());
+    for _ in 0..bad_answers {
+        fake.script(FakeStep::Respond(answer("communication")));
+    }
+    fake.script(FakeStep::Respond(answer(&attribute.to_string())));
+    let clock = Arc::new(
+        ManualClock::new(now).holding(ats_core::ai::GatewaySettings::default().request_timeout),
+    );
+    let gateway = fake_gateway(fake.clone(), clock.clone()).with_authorization_pool(pool.clone());
+    synthesis::run(
+        &pool,
+        &gateway,
+        clock.as_ref(),
+        Input {
+            organization_id: org.as_uuid(),
+            business_unit_id: access.unit.as_uuid(),
+            interview_id: id.as_uuid(),
+            synthesis_id: first,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fake.requests().len(), 2, "one answer and one repair");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
+    let audits = testing::count_rows(&mut tx, "ai_scoring_audit_logs").await;
+    if bad_answers < 2 {
+        assert!(matches!(draft.status, SynthesisStatus::Completed));
+        assert_eq!(draft.items.unwrap()[0].evidence.len(), 1);
+        assert_eq!(audits, 1);
+    } else {
+        assert!(matches!(draft.status, SynthesisStatus::Failed));
+        assert!(draft.items.is_none());
+        assert_eq!(audits, 0);
+        let next = synthesis::request(&mut tx, access, id, &|| now)
+            .await
+            .unwrap();
+        assert_ne!(next, first);
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn synthesis_repairs_an_answer_with_a_badly_typed_attribute_id() {
+    synthesis_with_badly_typed_answer(1).await;
+}
+
+#[tokio::test]
+async fn synthesis_fails_the_draft_when_the_repair_is_badly_typed_too() {
+    synthesis_with_badly_typed_answer(2).await;
 }

@@ -23,7 +23,7 @@ pub struct Evidence {
     pub citations: Vec<InterviewCitation>,
 }
 
-#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Polarity {
     Supporting,
@@ -38,9 +38,11 @@ pub struct InterviewCitation {
     pub quote: String,
 }
 
+/// What the model must answer. The gateway decodes into it, so that a wrongly
+/// typed answer gets its repair attempt before anything is validated.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Answer {
+pub struct Answer {
     attributes: Vec<Attribute>,
 }
 #[derive(Deserialize)]
@@ -91,7 +93,7 @@ fn exact<'a>(text: &'a str, quote: &str) -> Option<&'a str> {
     Some(&text[offsets[index]..=offsets[index + wanted.len() - 1]])
 }
 
-fn cite(segments: &HashMap<u32, &Segment>, reference: Reference) -> Option<InterviewCitation> {
+fn cite(segments: &HashMap<u32, &Segment>, reference: &Reference) -> Option<InterviewCitation> {
     let id = u32::try_from(reference.segment_id).ok()?;
     let segment = segments.get(&id)?;
     let quote = exact(&segment.text, &reference.quote)?;
@@ -105,12 +107,7 @@ fn cite(segments: &HashMap<u32, &Segment>, reference: Reference) -> Option<Inter
 
 /// All citations of an item must survive. Return one entry in template order,
 /// including attributes the answer omitted.
-pub fn validate(
-    template: &[Uuid],
-    transcript: &[Segment],
-    answer: &serde_json::Value,
-) -> Result<(Vec<Item>, u32), serde_json::Error> {
-    let answer: Answer = Answer::deserialize(answer)?;
+pub fn validate(template: &[Uuid], transcript: &[Segment], answer: &Answer) -> (Vec<Item>, u32) {
     let segments: HashMap<_, _> = transcript
         .iter()
         .filter(|s| s.speaker == Speaker::Candidate)
@@ -125,7 +122,7 @@ pub fn validate(
         })
         .collect();
     let mut dropped = 0;
-    for attr in answer.attributes {
+    for attr in &answer.attributes {
         let Some(item) = items
             .iter_mut()
             .find(|item| item.attribute_id == attr.attribute_id)
@@ -133,17 +130,17 @@ pub fn validate(
             dropped += attr.evidence.len() as u32;
             continue;
         };
-        for claim in attr.evidence {
+        for claim in &attr.evidence {
             let citations = claim
                 .citations
-                .into_iter()
+                .iter()
                 .map(|r| cite(&segments, r))
                 .collect::<Option<Vec<_>>>();
             if let Some(citations) =
                 citations.filter(|c| !c.is_empty() && c.len() <= 3 && item.evidence.len() < 5)
             {
                 item.evidence.push(Evidence {
-                    statement: claim.statement,
+                    statement: claim.statement.clone(),
                     polarity: claim.polarity,
                     citations,
                 });
@@ -153,5 +150,5 @@ pub fn validate(
             }
         }
     }
-    Ok((items, dropped))
+    (items, dropped)
 }

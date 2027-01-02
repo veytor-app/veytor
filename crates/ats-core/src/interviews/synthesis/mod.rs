@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use uuid::Uuid;
-pub use validation::{Item, validate};
+pub use validation::{Answer, Item, validate};
 pub use worker::{job, run};
 
 use super::{

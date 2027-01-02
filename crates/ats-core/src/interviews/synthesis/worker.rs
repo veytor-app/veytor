@@ -1,7 +1,7 @@
 //! One paid call per draft. A committed claim precedes dispatch. Replays can
 //! expire a stranded claim but never dispatch it again (ADR 0026 A4).
 use super::super::Segment;
-use super::{Input, Item, JOB, PURPOSE, VERSION, validate};
+use super::{Answer, Input, Item, JOB, PURPOSE, VERSION, validate};
 use crate::ai::BoxFuture;
 use crate::ai::{AiCallContext, AttemptCheck, AttemptRefusal, CandidateRequest, Clock, LlmGateway};
 use crate::config::DatabaseSettings;
@@ -24,6 +24,9 @@ use underway::job::{Job, To};
 use uuid::Uuid;
 
 const CLAIM_LIFETIME: Duration = Duration::from_secs(15 * 60);
+// The database clock times the recovery task and the app clock times the claim.
+// The margin keeps a small difference from running it before the claim expires.
+const RECOVERY_DELAY: Duration = CLAIM_LIFETIME.saturating_add(Duration::from_secs(60));
 
 const CURRENT: &str = concat!(
     super::super::privacy::before_withdrawal!(
@@ -254,7 +257,7 @@ async fn prepare(
     };
     // Commit the recovery task with the claim. A short retry can acknowledge
     // the live claim without losing its deadline, even if publication fails.
-    crate::talent::queue::enqueue(tx.conn(), JOB, input, CLAIM_LIFETIME).await?;
+    crate::talent::queue::enqueue(tx.conn(), JOB, input, RECOVERY_DELAY).await?;
     Ok(Some(Prepared {
         ticket: proof.ticket(),
         request,
@@ -299,7 +302,7 @@ pub async fn run(
         request_id: input.synthesis_id.to_string(),
     };
     let result = gateway
-        .complete_for_candidate::<Value>(&ctx, &ticket, request, &input)
+        .complete_for_candidate::<Answer>(&ctx, &ticket, request, &input)
         .await;
     let mut tx = input.begin(pool).await?;
     let guard = require_active_consent_at(
@@ -350,8 +353,7 @@ pub async fn run(
             .finish(&mut tx, now, "discarded_consent_changed", None)
             .await?;
     } else if let Ok(completion) = result {
-        let (items, dropped) = validate(&attributes, &segments, &completion.value)
-            .map_err(|e| DbError::Query(Box::new(e)))?;
+        let (items, dropped) = validate(&attributes, &segments, &completion.value);
         let audit=ai_audit::commit(&mut tx,NewAiAuditEntry {
             completion:&completion,feature:PURPOSE,prompt_version:VERSION,weights:&Weights::default(),
             outcome:&json!({"items":audit_items(&items),"dropped_items":dropped,"truncated":truncated})

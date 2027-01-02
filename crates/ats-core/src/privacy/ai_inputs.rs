@@ -127,7 +127,7 @@ pub(crate) fn interview_transcript(
     Ok(CandidateAiInput {
         organization_id: proof.organization_id(),
         candidate_id: proof.candidate_id(),
-        label: Label::new("interview_transcript").expect("a valid label"),
+        label: Label::new("untrusted_candidate_data").expect("a valid label"),
         text,
     })
 }
