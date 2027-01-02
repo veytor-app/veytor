@@ -178,6 +178,14 @@ impl ats_core::extensions::interviewer::AiInterviewer for FixedInterviewer {
         true
     }
 
+    fn deliver_opt_out<'a>(
+        &'a self,
+        _: ats_core::interviews::room::OptOutNotice,
+    ) -> ats_core::storage::BoxFuture<'a, Result<(), ats_core::extensions::interviewer::Error>>
+    {
+        Box::pin(async { Err(ats_core::extensions::interviewer::Error::Disabled) })
+    }
+
     fn staff<'a>(
         &'a self,
         _: &'a ats_core::auth::sessions::StaffPrincipal,

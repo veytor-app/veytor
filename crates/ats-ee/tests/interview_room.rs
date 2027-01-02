@@ -2451,3 +2451,202 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
         }
     }
 }
+
+/// Workers with the Enterprise interviewer installed, as the final wiring installs it.
+async fn interview_workers(app: &common::EnterpriseApp) -> ats_workers::Workers {
+    let mut settings = ats_workers::WorkerSettings::new(testing::digest_keys());
+    settings.interviewer = std::sync::Arc::new(service(app, Some(RoomKey::new([7; 32]))));
+    ats_workers::Workers::start_with(app.pool.clone(), settings)
+        .await
+        .expect("start workers")
+}
+
+async fn wait_for(app: &common::EnterpriseApp, sql: &str, expected: &str) {
+    let mut last = String::new();
+    let reached = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            last = testing::system_scalar(&app.pool, sql).await.unwrap();
+            if last == expected {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(reached.is_ok(), "{sql}: {last}, expected {expected}");
+}
+
+/// Waits until no task of `queue` is left to run.
+async fn wait_for_queue(app: &common::EnterpriseApp, queue: &str) {
+    let open = format!(
+        "SELECT count(*)::text FROM underway.task
+         WHERE task_queue_name = '{queue}' AND state <> 'succeeded'"
+    );
+    wait_for(app, &open, "0").await;
+}
+
+async fn execute(app: &common::EnterpriseApp, sql: &str) {
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(&mut tx, sql).await;
+    tx.commit().await.unwrap();
+}
+
+async fn statuses(app: &common::EnterpriseApp, attempt: uuid::Uuid) -> String {
+    testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT i.status || ':' || a.status FROM interviews i JOIN interview_attempts a
+             ON a.organization_id = i.organization_id AND a.interview_id = i.id
+             WHERE i.organization_id = '{}' AND a.id = '{attempt}'",
+            app.organization
+        ),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_running_worker_ends_an_abandoned_attempt_once_its_grace_is_over() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (_, job) = practice_deadline(&mut app).await;
+    // The grace ends two seconds from now, and the queued job is due: it runs early first.
+    move_deadline(&app, &job, 28).await;
+    execute(
+        &app,
+        "UPDATE underway.task SET delay = interval '0'
+         WHERE task_queue_name = 'interviews.attempt_deadline'",
+    )
+    .await;
+    let workers = interview_workers(&app).await;
+    let status = format!(
+        "SELECT status FROM interview_attempts WHERE organization_id = '{}' AND id = '{}'",
+        app.organization, job.attempt_id
+    );
+    wait_for(&app, &status, "timed_out").await;
+    wait_for_queue(&app, "interviews.attempt_deadline").await;
+    let after_grace = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT (ended_at >= deadline_at + interval '30 seconds')::text
+             FROM interview_attempts WHERE organization_id = '{}' AND id = '{}'",
+            app.organization, job.attempt_id
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after_grace, "true");
+
+    let entries = ended_entries(&app).await;
+    workers
+        .interviews()
+        .expect("interview jobs")
+        .deadline()
+        .enqueue(&job)
+        .await
+        .expect("enqueue");
+    wait_for_queue(&app, "interviews.attempt_deadline").await;
+    assert_eq!(ended_entries(&app).await, entries);
+    workers.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn the_sweep_alone_ends_an_attempt_whose_deadline_job_was_lost() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (_, job) = practice_deadline(&mut app).await;
+    execute(
+        &app,
+        "DELETE FROM underway.task WHERE task_queue_name = 'interviews.attempt_deadline'",
+    )
+    .await;
+    execute(
+        &app,
+        &format!(
+            "UPDATE interviews SET expires_at = clock_timestamp() - interval '1 second'
+             WHERE organization_id = '{}' AND id = '{}'",
+            app.organization, job.interview_id
+        ),
+    )
+    .await;
+    let (unused, _) = invitation(&app).await;
+    execute(
+        &app,
+        &format!(
+            "UPDATE interviews SET created_at = clock_timestamp() - interval '8 days',
+             expires_at = clock_timestamp() - interval '1 second'
+             WHERE organization_id = '{}' AND id = '{unused}'",
+            app.organization
+        ),
+    )
+    .await;
+    let workers = interview_workers(&app).await;
+    let schedule = testing::system_scalar(
+        &app.pool,
+        "SELECT schedule FROM underway.task_schedule
+         WHERE task_queue_name = 'interviews.expire_sweep'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(schedule, "0 */15 * * * *");
+    let sweep = workers.interviews().expect("interview jobs").sweep();
+    sweep.enqueue(&Default::default()).await.expect("enqueue");
+    wait_for_queue(&app, "interviews.expire_sweep").await;
+    let unused_status = format!(
+        "SELECT status FROM interviews WHERE organization_id = '{}' AND id = '{unused}'",
+        app.organization
+    );
+    wait_for(&app, &unused_status, "expired").await;
+    assert_eq!(
+        statuses(&app, job.attempt_id).await,
+        "in_progress:in_progress"
+    );
+
+    move_deadline(&app, &job, 31).await;
+    sweep.enqueue(&Default::default()).await.expect("enqueue");
+    wait_for_queue(&app, "interviews.expire_sweep").await;
+    assert_eq!(statuses(&app, job.attempt_id).await, "expired:timed_out");
+    workers.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn a_failed_opt_out_notice_is_retried_and_a_replay_sends_no_second_email() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let response = planner_request(&app, &auth, "POST", "/opt-out", serde_json::Value::Null).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let notice = queued_notice(&app, id).await;
+    app.email
+        .fail_next(ats_core::email::EmailError::Unavailable);
+
+    let workers = interview_workers(&app).await;
+    wait_for(
+        &app,
+        "SELECT count(*)::text FROM underway.task_attempt
+         WHERE task_queue_name = 'interviews.opt_out_notice' AND state = 'failed'",
+        "1",
+    )
+    .await;
+    assert!(app.email.sent().is_empty());
+    workers.shutdown().await.expect("shutdown");
+
+    // The retry waits for its backoff; make it due.
+    execute(
+        &app,
+        "UPDATE underway.task SET delay = interval '0'
+         WHERE task_queue_name = 'interviews.opt_out_notice'",
+    )
+    .await;
+    let workers = interview_workers(&app).await;
+    wait_for_queue(&app, "interviews.opt_out_notice").await;
+    assert_eq!(app.email.sent().len(), 1);
+
+    workers
+        .interviews()
+        .expect("interview jobs")
+        .opt_out_notice()
+        .enqueue(&notice)
+        .await
+        .expect("enqueue");
+    wait_for_queue(&app, "interviews.opt_out_notice").await;
+    assert_eq!(app.email.sent().len(), 1);
+    workers.shutdown().await.expect("shutdown");
+}

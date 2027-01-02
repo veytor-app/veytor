@@ -1,7 +1,11 @@
 //! The shared interview room contract (ADR 0026 A5–A6).
 use crate::auth::sessions::StaffPrincipal;
 use crate::ids::{ApplicationId, BusinessUnitId, InterviewAttemptId, InterviewId};
-use crate::interviews::{InterviewStatus, room::RoomLink, transcripts::Metadata};
+use crate::interviews::{
+    InterviewStatus,
+    room::{OptOutNotice, RoomLink},
+    transcripts::Metadata,
+};
 use crate::storage::{BoxFuture, ObjectStream};
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
@@ -284,6 +288,9 @@ pub trait AiInterviewer: fmt::Debug + Send + Sync {
         link: RoomLink,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>>;
+    /// Tells the inviter that the candidate asked for a human interview. The job queue retries
+    /// an error.
+    fn deliver_opt_out<'a>(&'a self, notice: OptOutNotice) -> BoxFuture<'a, Result<(), Error>>;
 }
 
 #[derive(Debug)]
@@ -306,6 +313,9 @@ impl AiInterviewer for CommunityInterviewer {
         _: RoomLink,
         _: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+    fn deliver_opt_out<'a>(&'a self, _: OptOutNotice) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async { Err(Error::Disabled) })
     }
 }

@@ -11,7 +11,17 @@ use std::time::Duration;
 use ats_api::app::{ApiConfig, PreparedApi};
 use ats_core::auth::bootstrap::{BootstrapInput, bootstrap};
 use ats_core::auth::password::Argon2Passwords;
+use ats_core::auth::sessions::StaffPrincipal;
+use ats_core::extensions::Extensions;
+use ats_core::extensions::interviewer::{
+    AiInterviewer, Error, RoomOperation, RoomResult, StaffOperation, StaffResult,
+};
+use ats_core::ids::BusinessUnitId;
 use ats_core::imports::commit::CommitJob;
+use ats_core::interviews::room::{
+    ATTEMPT_DEADLINE_JOB, AttemptDeadline, EXPIRE_SWEEP_JOB as INTERVIEW_SWEEP_JOB,
+    OPT_OUT_NOTICE_JOB, OptOutNotice, RoomLink,
+};
 use ats_core::jobs::indexing::IndexingAction;
 use ats_core::privacy::jobs as privacy;
 use ats_core::queue::{
@@ -24,6 +34,7 @@ use ats_core::queue::{
     StageEntryInput,
 };
 use ats_core::secret::Secret;
+use ats_core::storage::BoxFuture;
 use ats_core::talent::queue::{
     BACKFILL_QUEUE, BackfillInput, MAINTAIN_QUEUE, MaintainInput, PURGE_QUEUE, PurgeTalentInput,
     REDISCOVERY_QUEUE, REFRESH_QUEUE, RediscoveryInput, RefreshInput,
@@ -250,6 +261,23 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             )),
         ),
         (
+            ATTEMPT_DEADLINE_JOB,
+            value(serde_json::to_value(AttemptDeadline {
+                organization_id: org,
+                business_unit_id: id,
+                interview_id: id,
+                attempt_id: id,
+            })),
+        ),
+        (
+            OPT_OUT_NOTICE_JOB,
+            value(serde_json::to_value(OptOutNotice {
+                organization_id: org,
+                business_unit_id: id,
+                interview_id: id,
+            })),
+        ),
+        (
             privacy::DELIVER_NOTICE_JOB,
             value(serde_json::to_value(privacy::DeliverNotice {
                 organization_id: org,
@@ -350,6 +378,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         privacy::RETENTION_SWEEP_JOB,
         privacy::ENQUEUE_DUE_DELETIONS_JOB,
         ats_workers::screening::EXPIRE_SWEEP_JOB,
+        INTERVIEW_SWEEP_JOB,
         ats_workers::fast_apply_jobs::CONFIRMATION_EMAIL_JOB,
         ats_workers::fast_apply_jobs::UPLOAD_SWEEP_JOB,
         ats_workers::webhooks::RECOVERY_JOB,
@@ -366,6 +395,37 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
         inputs.insert(queue, empty());
     }
     inputs
+}
+
+/// An interviewer that is available, so that the workers register its jobs.
+#[derive(Debug)]
+struct AvailableInterviewer;
+
+impl AiInterviewer for AvailableInterviewer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn staff<'a>(
+        &'a self,
+        _: &'a StaffPrincipal,
+        _: BusinessUnitId,
+        _: StaffOperation,
+    ) -> BoxFuture<'a, Result<StaffResult, Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+
+    fn room<'a>(
+        &'a self,
+        _: RoomLink,
+        _: RoomOperation,
+    ) -> BoxFuture<'a, Result<RoomResult, Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+
+    fn deliver_opt_out<'a>(&'a self, _: OptOutNotice) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
 }
 
 /// Protected assessment workers opt in separately from the two-role startup inventory.
@@ -516,7 +576,11 @@ async fn serve_runs_the_job_workers_with_the_documented_two_role_grants() {
     config.database = api.settings(&test_db);
     let prepared = PreparedApi::prepare(&config)
         .await
-        .expect("prepare as the API role");
+        .expect("prepare as the API role")
+        .with_extensions(Extensions {
+            interviewer: std::sync::Arc::new(AvailableInterviewer),
+            ..Extensions::community()
+        });
 
     change_email_with_a_resume(&prepared, &owner_pool, &created, &suffix).await;
     keep_and_erase_a_phone_number(&prepared, &owner_pool, &created).await;
