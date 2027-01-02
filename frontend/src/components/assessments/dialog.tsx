@@ -2,13 +2,14 @@ import { useRef, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { Conflict, Manage, Send, Submission, VoidReason } from "./contract";
+import { Choice, ExpiryField, ProgressionFields } from "./fields";
 
 export type Action = { kind: "send" } | { kind: "resend" | "share" | "cancel" | "void"; item: Submission };
 
@@ -33,48 +34,9 @@ function errorKey(problem: Problem) {
   }
 }
 
-function Choice({
-  id,
-  label,
-  placeholder,
-  options,
-  value,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  placeholder: string;
-  options: readonly { id: string; label: string }[];
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <div className="grid gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Select value={value} onValueChange={onChange} required>
-        <SelectTrigger id={id} data-testid={id} className="w-full">
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map((option) => (
-            <SelectItem key={option.id} value={option.id} data-testid={`${id}-${option.id}`}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-
 function SendFields({ manage, input, update }: { manage: Manage; input: Send; update: (value: Send) => void }) {
   const { t } = useTranslation();
   const template = manage.templates.find((item) => item.id === input.template_id);
-  const current = manage.stages.findIndex((stage) => stage.id === manage.currentStageId);
-  const targets =
-    current < 0
-      ? []
-      : manage.stages.slice(current + 1).filter((stage) => stage.category === "active" && !stage.archived_at);
   const limit = template?.time_limit_minutes ?? 0;
   return (
     <>
@@ -84,7 +46,10 @@ function SendFields({ manage, input, update }: { manage: Manage; input: Send; up
         placeholder={t("assessments.staff.choose")}
         value={input.template_id}
         onChange={(template_id) => update({ template_id, expires_in_days: input.expires_in_days })}
-        options={manage.templates.map((item) => ({ id: item.id, label: item.title }))}
+        options={manage.templates.map((item) => ({
+          id: item.id,
+          label: <bdi {...USER_CONTENT}>{item.title}</bdi>,
+        }))}
       />
       {template && (
         <div className="grid gap-2">
@@ -105,38 +70,13 @@ function SendFields({ manage, input, update }: { manage: Manage; input: Send; up
           />
         </div>
       )}
-      {template?.scored && template.kind !== "disc" && targets.length > 0 && (
-        <>
-          <div className="grid gap-2">
-            <Label htmlFor="assessment-passing">{t("assessments.staff.passing")}</Label>
-            <Input
-              type="number"
-              id="assessment-passing"
-              data-testid="assessment-passing"
-              min={0}
-              max={100}
-              value={input.passing_score ?? ""}
-              onChange={(event) =>
-                update({
-                  ...input,
-                  passing_score: event.target.value ? Number(event.target.value) : undefined,
-                  advance_to_stage_id: event.target.value ? input.advance_to_stage_id : undefined,
-                })
-              }
-            />
-          </div>
-          {input.passing_score != null && (
-            <Choice
-              id="assessment-target"
-              label={t("assessments.staff.target")}
-              placeholder={t("assessments.staff.chooseStage")}
-              options={targets}
-              value={input.advance_to_stage_id ?? ""}
-              onChange={(advance_to_stage_id) => update({ ...input, advance_to_stage_id })}
-            />
-          )}
-        </>
-      )}
+      <ProgressionFields
+        stages={manage.stages}
+        currentStageId={manage.currentStageId}
+        template={template}
+        input={input}
+        update={update}
+      />
     </>
   );
 }
@@ -281,20 +221,10 @@ export function AssessmentDialog({
               />
             )}
             {(kind === "send" || (kind === "resend" && action.item.status === "invited")) && (
-              <div className="grid gap-2">
-                <Label htmlFor="assessment-expiry">{t("assessments.staff.expiry")}</Label>
-                <Input
-                  type="number"
-                  id="assessment-expiry"
-                  data-testid="assessment-expiry"
-                  min={1}
-                  max={30}
-                  value={input.expires_in_days ?? ""}
-                  onChange={(event) =>
-                    setInput({ ...input, expires_in_days: event.target.value ? Number(event.target.value) : undefined })
-                  }
-                />
-              </div>
+              <ExpiryField
+                days={input.expires_in_days}
+                change={(expires_in_days) => setInput({ ...input, expires_in_days })}
+              />
             )}
             {problem && (
               <div role="alert" className="grid gap-2">

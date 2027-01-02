@@ -1777,6 +1777,7 @@
       "notReady": "Esta vaga ainda não tem um funil ativo.",
       "exists": "Esta pessoa já tem uma candidatura para esta vaga.",
       "anonymized": "Uma pessoa anonimizada não pode ser adicionada a uma vaga.",
+      "assessmentDisabled": "As avaliações por etapa estão indisponíveis. Remova a avaliação para salvar as outras automações.",
       "placeholder": "Use apenas as variáveis disponíveis no editor.",
       "recipient": "Uma ou mais pessoas destinatárias não têm mais acesso aos dados da candidatura.",
       "validation": "Verifique os valores e tente novamente.",
@@ -5391,6 +5392,16 @@
       "scored_or_knockout_required": "Adicione uma pergunta com pontuação ou eliminatória."
     },
     "staff": {
+      "candidateProfile": "Candidato",
+      "idealProfile": "Perfil ideal",
+      "distance": "Distância até o perfil ideal {{value}}",
+      "selfReport": "O DISC é um autorrelato. Ele orienta as decisões de contratação, mas nunca decide por si só.",
+      "discIncomplete": "Perfil DISC incompleto",
+      "discUnavailable": "Perfil DISC indisponível",
+      "automatedMove": "Movimentação automática",
+      "assessmentMove": "Movido por avaliação",
+      "templatesError": "Não foi possível carregar os modelos de avaliação.",
+      "templateUnavailable": "Este modelo não está mais disponível. Selecione outro.",
       "title": "Avaliações",
       "loading": "Carregando avaliações",
       "retry": "Tentar novamente",
@@ -5436,7 +5447,7 @@
       "noMove": "Sem avanço automático",
       "back": "Voltar",
       "status": {
-        "invited": "Convite enviado",
+        "invited": "Aguardando início",
         "started": "Iniciada",
         "submitted": "Entregue",
         "timed_out": "Tempo esgotado",

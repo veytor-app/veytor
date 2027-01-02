@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 
 import { useTranslation } from "react-i18next";
 
+import { activeTemplates } from "@/components/assessments/staff-api";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
@@ -14,7 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useMe } from "@/lib/access";
+import { hasUnitPermission, useMe } from "@/lib/access";
 import { useActiveBusinessUnit } from "@/lib/active-business-unit";
 import { isApiError } from "@/lib/api-client";
 import { assertOnline, isNotSent } from "@/lib/not-sent";
@@ -75,6 +76,15 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
   const [reloading, setReloading] = useState(false);
   const [reloadFailed, setReloadFailed] = useState(false);
   const stages = useQuery(stagesQuery(unit, job));
+  const me = useMe();
+  const canConfigure =
+    editor?.mode === "automation" &&
+    editor.stage.category === "active" &&
+    hasUnitPermission(me, unit, "assessments.manage");
+  const templates = useQuery({
+    ...activeTemplates(unit, `${me?.organization.id}:${me?.user?.id ?? me?.api_key?.id}`),
+    enabled: canConfigure,
+  });
   function clearCreate(write: StageCreate) {
     if (readStageCreate(createKey)?.requestKey === write.requestKey) sessionStorage.removeItem(createKey);
     setCreateAttempt(undefined);
@@ -259,6 +269,28 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
           key={editorVersion}
           unit={unit}
           stage={editor.stage}
+          assessment={
+            canConfigure && templates.data
+              ? {
+                  templates: templates.data,
+                  currentStageId: editor.stage.id,
+                  stages: items.map((stage) => ({ ...stage, label: stageName(t, stage) })),
+                }
+              : undefined
+          }
+          assessmentStatus={
+            !canConfigure || templates.data ? undefined : templates.isError ? (
+              <QueryError
+                error={templates.error}
+                testId="assessment-templates-error"
+                message={t("assessments.staff.templatesError")}
+                retryLabel={t("assessments.staff.retry")}
+                onRetry={() => void templates.refetch()}
+              />
+            ) : (
+              <QueryLoading testId="assessment-templates-loading" label={t("assessments.staff.loading")} />
+            )
+          }
           busy={mutation.isPending || reloading}
           error={error}
           reload={automationConflict ? () => void reloadAutomations(editor.stage) : undefined}

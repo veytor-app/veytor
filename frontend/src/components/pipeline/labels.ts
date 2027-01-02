@@ -55,6 +55,9 @@ export function pipelineError(t: TFunction, error: unknown) {
     case "urn:talvoro:problem:candidate-anonymized":
       return t("pipeline.error.anonymized");
     default:
+      if (error.errors?.some(({ code }) => code === "automation.assessment_disabled")) {
+        return t("pipeline.error.assessmentDisabled");
+      }
       if (error.errors?.some(({ code }) => code === "automation.unknown_placeholder")) {
         return t("pipeline.error.placeholder");
       }

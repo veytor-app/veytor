@@ -11,7 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-type OpenFixture = (read?: boolean) => Promise<void>;
+type OpenFixture = (read?: boolean, flags?: string) => Promise<void>;
 
 const test = base.extend<{ open: OpenFixture; assessments: typeof enUS.assessments }, { fixtureOrigin: string }>({
   fixtureOrigin: [
@@ -52,8 +52,8 @@ const test = base.extend<{ open: OpenFixture; assessments: typeof enUS.assessmen
         body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body><script type="module" src="/e2e/staff-assessments/fixture.tsx"></script>',
       }),
     );
-    await use(async (read = false) => {
-      await page.goto(`${fixtureOrigin}/fixture.html?locale=${appLocale}${read ? "&read" : ""}`);
+    await use(async (read = false, flags = "") => {
+      await page.goto(`${fixtureOrigin}/fixture.html?locale=${appLocale}${read ? "&read" : ""}${flags}`);
       await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
       await expect(page.locator("html")).toHaveClass(appTheme);
     });
@@ -104,6 +104,9 @@ test("the seven delivery values are translated, with actions only for managers",
   for (const state of states) {
     await expect(page.getByTestId(`delivery-${state}`)).toHaveText(assessments.staff.delivery[state]);
   }
+  const { invited } = assessments.staff.status;
+  await expect(page.getByTestId("assessment-no_email")).toContainText(invited);
+  await expect(page.getByTestId("assessment-failed")).toContainText(invited);
   await expect(page.getByTestId("assessment-send")).toHaveCount(0);
   await expect(page.getByTestId("share-sent")).toHaveCount(0);
   await open();
@@ -264,7 +267,7 @@ test("share requires confirmation and a link belongs only to its own dialog", as
 test("send uses only forward active stages and clears progression for DISC", async ({ page, open }) => {
   await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
   const sent: components["schemas"]["SendAssessment"][] = [];
-  await page.route("**/send", (route) => {
+  await page.route("**/applications/application/assessments", (route) => {
     sent.push(route.request().postDataJSON());
     return route.fulfill({ json: submission });
   });
@@ -298,6 +301,7 @@ test("send uses only forward active stages and clears progression for DISC", asy
 });
 
 test("held and duplicate conflicts give translated next steps", async ({ page, open, assessments }) => {
+  const id = "86dd55e9-a7d4-43de-b9f5-efca2b5e884e";
   const winner = deferred<void>();
   let refreshPending = false;
   let duplicate = false;
@@ -305,20 +309,20 @@ test("held and duplicate conflicts give translated next steps", async ({ page, o
     if (!duplicate) return route.fulfill({ json: { items: [] } });
     refreshPending = true;
     await winner.promise;
-    return route.fulfill({ json: { items: [submission] } });
+    return route.fulfill({ json: { items: [{ ...submission, id }] } });
   });
   let held = true;
-  await page.route("**/send", (route) => {
+  await page.route("**/applications/application/assessments", (route) => {
     const conflict: components["schemas"]["SendConflict"] = {
       status: 409,
       detail: "",
       title: "",
       type: `urn:talvoro:problem:${held ? "application-held" : "assessment-already-sent"}`,
-      submission_id: held ? undefined : "one",
+      submission_id: held ? undefined : id,
     };
     duplicate = !held;
     held = false;
-    return route.fulfill({ status: 409, json: conflict });
+    return route.fulfill({ status: 409, contentType: "application/problem+json", json: conflict });
   });
   await open();
   await page.getByTestId("assessment-send").click();
@@ -331,9 +335,9 @@ test("held and duplicate conflicts give translated next steps", async ({ page, o
   await expect.poll(() => refreshPending).toBe(true);
   await page.getByTestId("assessment-existing").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTestId("assessment-one")).toHaveCount(0);
+  await expect(page.getByTestId(`assessment-${id}`)).toHaveCount(0);
   winner.resolve();
-  await expect(page.getByTestId("assessment-one")).toBeFocused();
+  await expect(page.getByTestId(`assessment-${id}`)).toBeFocused();
 });
 
 test("a late resend cannot close a newer shared link", async ({ page, open }) => {
@@ -419,7 +423,13 @@ test("results use the server decision, withhold erased or voided data and show a
     knockout_flagged: true,
     progression: { outcome: "knockout", transition_id: null },
   };
-  const disc = { ...result, id: "disc", template: { ...submission.template, kind: "disc", title: "DISC" } };
+  const disc: Submission = {
+    ...submission,
+    id: "disc",
+    status: "submitted",
+    template: { ...submission.template, kind: "disc", title: "DISC" },
+    disc: { d: 2500, i: 2500, s: 2500, c: 2500 },
+  };
   const items = [
     result,
     disc,
@@ -477,6 +487,10 @@ test("results use the server decision, withhold erased or voided data and show a
   await expect(score).toContainText(assessments.staff.passed);
   await expect(score).toContainText(assessments.staff.knockout);
   await expect(score).toContainText(assessments.staff.progression.knockout);
+  const profile = page.getByTestId("result-disc");
+  await expect(profile.getByTestId("disc-polygon-0")).toBeVisible();
+  await expect(profile).toContainText(assessments.staff.candidateProfile);
+  await expect(profile.getByTestId("disc-distance")).toHaveCount(0);
   for (const id of ["voided", "erased"]) {
     await expect(page.getByTestId(`result-${id}`)).toHaveCount(0);
     await expect(page.getByTestId(`detail-${id}`)).toHaveCount(0);
@@ -549,4 +563,130 @@ test("the section and send dialog fit the drawer at each viewport", async ({ pag
     expect(await page.getByRole("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.getByTestId("assessment-back").click();
   }
+});
+
+test("masked history conceals both principals and authorized history focuses the named submission", async ({
+  page,
+  open,
+  assessments,
+}) => {
+  await page.route("**/list", (route) => route.fulfill({ json: { items: [submission] } }));
+  await open(true, "&masked");
+  await expect(page.getByTestId("automated-move")).toHaveText([
+    assessments.staff.automatedMove,
+    assessments.staff.automatedMove,
+  ]);
+  await expect(page.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("link")).toHaveCount(0);
+  await open(true, "&history");
+  const move = page.getByTestId("assessment-history-first");
+  await expect(move).toContainText(submission.template.title);
+  await move.click();
+  await expect(page.getByTestId("assessment-one")).toBeFocused();
+});
+
+test("DISC compares two profiles and withholds incomplete, erased and voided charts", async ({
+  page,
+  open,
+  assessments,
+}) => {
+  const complete = {
+    ...submission,
+    status: "submitted",
+    template: { ...submission.template, kind: "disc" },
+    disc: { d: 2500, i: 2500, s: 2500, c: 2500 },
+    ideal_disc: { d: 5000, i: 1667, s: 1667, c: 1666 },
+    disc_distance: 2887,
+  };
+  const items = [
+    complete,
+    { ...complete, id: "incomplete", disc: null, disc_incomplete: true },
+    { ...complete, id: "missing", disc: null, disc_distance: null },
+    { ...complete, id: "waiting", status: "invited", disc: null, disc_distance: null },
+    { ...complete, id: "voided", results_voided: true },
+    { ...complete, id: "erased", results_erased: true },
+  ];
+  await page.route("**/list", (route) => route.fulfill({ json: { items } }));
+  await open(true);
+  await expect(page.getByTestId("disc-radar")).toHaveCount(1);
+  await expect(page.getByTestId(/^disc-polygon-/)).toHaveCount(2);
+  await expect(page.getByTestId("disc-distance")).toContainText("28.87");
+  await expect(page.getByTestId("assessment-one")).toContainText(assessments.staff.selfReport);
+  await expect(page.getByTestId("assessment-incomplete")).toContainText(assessments.staff.discIncomplete);
+  await expect(page.getByTestId("result-missing")).toHaveText(assessments.staff.discUnavailable);
+  await expect(page.getByTestId("assessment-waiting")).not.toContainText(assessments.staff.discUnavailable);
+  for (const width of [1440, 1280, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.getByTestId("assessment-one").scrollIntoViewIfNeeded();
+    const table = page.getByTestId("disc-radar").getByRole("table");
+    expect(await table.evaluate((element) => element.scrollWidth <= (element.parentElement?.clientWidth ?? 0))).toBe(
+      true,
+    );
+    await page.screenshot({ path: test.info().outputPath(`disc-${width}.png`) });
+  }
+  for (const index of [0, 1]) {
+    const values = await page.getByTestId(new RegExp(`^disc-value-${index}-`)).allTextContents();
+    expect(values.map((value) => Number(value.replace(/[.%]/g, ""))).reduce((sum, value) => sum + value, 0)).toBe(
+      10000,
+    );
+  }
+});
+
+test("stage entry admits one assessment and preserves an edited ID without unused fields", async ({
+  page,
+  open,
+  appLocale,
+}) => {
+  await page.route("**/automation", (route) =>
+    route.fulfill({
+      status: 422,
+      json: {
+        type: "urn:talvoro:problem:validation-failed",
+        title: "Validation failed",
+        status: 422,
+        errors: [
+          { pointer: "/entry_automations/0/type", code: "automation.assessment_disabled", message: "Unavailable" },
+        ],
+      },
+    }),
+  );
+  await open(false, "&editor");
+  await page.getByTestId("pipeline-automation-add").click();
+  await page.getByTestId("pipeline-automation-type-0").click();
+  await page.getByTestId("pipeline-automation-assessment-0").click();
+  await page.getByTestId("assessment-template").click();
+  await page.getByTestId("assessment-template-test").click();
+  await expect(page.getByTestId("assessment-expiry")).toHaveValue("7");
+  await expect(page.getByTestId("assessment-time")).toHaveCount(0);
+  await page.getByTestId("assessment-passing").fill("70");
+  await expect(page.getByTestId("pipeline-automation-save")).toBeDisabled();
+  await page.getByTestId("assessment-target").click();
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.getByTestId("assessment-target-next").click();
+  const request = page.waitForRequest("**/automation");
+  await page.getByTestId("pipeline-automation-save").click();
+  expect((await request).postDataJSON()).toEqual([
+    {
+      type: "send_assessment",
+      template_id: "test",
+      passing_score: 70,
+      advance_to_stage_id: "next",
+      expires_in_days: 7,
+    },
+  ]);
+  const locale = appLocale === "pt-BR" ? ptBR : enUS;
+  await expect(page.getByTestId("pipeline-stage-error")).toHaveText(locale.pipeline.error.assessmentDisabled);
+  await expect(page.getByTestId("assessment-passing")).toHaveValue("70");
+  await page.getByTestId("pipeline-automation-add").click();
+  await page.getByTestId("pipeline-automation-type-1").click();
+  await expect(page.getByTestId("pipeline-automation-assessment-1")).toHaveAttribute("aria-disabled", "true");
+  await open(false, "&editor&edit");
+  await page.getByTestId("assessment-template").click();
+  await page.getByTestId("assessment-template-disc").click();
+  await expect(page.getByTestId("assessment-passing")).toHaveCount(0);
+  const edited = page.waitForRequest("**/automation");
+  await page.getByTestId("pipeline-automation-save").click();
+  expect((await edited).postDataJSON()).toEqual([
+    { type: "send_assessment", id: "saved", template_id: "disc", expires_in_days: 14 },
+  ]);
 });

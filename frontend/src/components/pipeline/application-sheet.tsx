@@ -8,7 +8,6 @@ import { PersonAvatar } from "@/components/brand/person-avatar";
 import { USER_CONTENT } from "@/components/jobs/user-content";
 import { FitBreakdown } from "@/components/matching/fit-breakdown";
 import { OfferSection } from "@/components/offers/offer-section";
-import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { ResumeSection } from "@/components/resumes/resume-section";
 import { InterviewsSection } from "@/components/scheduling/interviews-section";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
@@ -23,6 +22,7 @@ import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import { shouldRetryQuery } from "@/lib/query-client";
 import { resumeParsesQuery } from "@/lib/resume-matching";
 
+import { ApplicationAssessments, ApplicationHistory } from "./application-assessments";
 import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
@@ -83,7 +83,6 @@ export function ApplicationSheet({
 
 function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: string }) {
   const { t } = useTranslation();
-  const formatDate = useFormatDateTime();
   const me = useMe();
   const client = useQueryClient();
   const application = useQuery(applicationQuery(unit, id));
@@ -157,6 +156,9 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   // A reload of the same application must not unmount the offer section: it would close its
   // dialogs and lose what was typed, and a share link that is shown only once.
   const offers = confirmed && !lost && (!erased || wiped);
+  // The assessments follow the same rule: erasure and lost access drop the scores at once, and a
+  // reload keeps the dialogs and the share link.
+  const assessments = offers && hasUnitPermission(me, unit, "assessments.read");
 
   // The resume section stays mounted while the application is loaded again, as the stages and
   // scorecards reads do: mounting it again would read without the background marker and close an
@@ -193,6 +195,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   const loading = application.isPending || (valid && stages.isPending);
   const failed = application.isError ? application : stages.isError ? stages : undefined;
   const ready = !loading && !failed && valid ? application.data : undefined;
+  const [stageId, setStageId] = useState(ready?.stage_id);
+  useEffect(() => {
+    if (ready) setStageId(ready.stage_id);
+  }, [ready]);
   const status = loading ? (
     <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />
   ) : failed ? (
@@ -279,25 +285,26 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           />
         </div>
       )}
+      {/* Hidden, not unmounted, during a reload: a share link is shown only once. */}
+      {assessments && (
+        <div hidden={Boolean(status)} className="space-y-6 empty:hidden">
+          <ApplicationAssessments
+            unit={unit}
+            application={id}
+            viewer={`${me?.organization.id}:${me?.user?.id}`}
+            stages={stages.data?.items ?? []}
+            currentStageId={ready?.stage_id ?? stageId ?? ""}
+            canManage={hasUnitPermission(me, unit, "assessments.manage")}
+            history={ready?.history}
+            name={name}
+          />
+        </div>
+      )}
       {ready && (
         <>
-          <div>
-            <h3 className="font-display mb-2 text-base font-semibold">{t("pipeline.history")}</h3>
-            <ol className="bg-card divide-y shadow-card rounded-xl border">
-              {ready.history.map((entry) => (
-                <li key={entry.id} className="flex flex-col gap-1 p-3 text-sm" data-testid="pipeline-history-entry">
-                  <span>
-                    {entry.from_stage_id
-                      ? t("pipeline.historyMove", { from: name(entry.from_stage_id), to: name(entry.to_stage_id) })
-                      : t("pipeline.historyCreated", { to: name(entry.to_stage_id) })}
-                  </span>
-                  <time dateTime={entry.moved_at} className="text-muted-foreground text-xs tabular-nums">
-                    {formatDate(entry.moved_at)}
-                  </time>
-                </li>
-              ))}
-            </ol>
-          </div>
+          {!hasUnitPermission(me, unit, "assessments.read") && (
+            <ApplicationHistory history={ready.history} name={name} />
+          )}
           <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />
         </>
       )}
