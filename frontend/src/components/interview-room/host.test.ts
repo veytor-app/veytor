@@ -295,6 +295,31 @@ describe("attempt host", () => {
     expect(harness.port.answer).toHaveBeenCalledTimes(1);
   });
 
+  it("records again for the attempt that took this one's place", async () => {
+    const harness = setup();
+    await begin(harness);
+    await answer(harness);
+    harness.port.answer.mockRejectedValueOnce(problem(409, "interview-state-conflict"));
+    harness.port.read.mockResolvedValueOnce(room({ current_attempt: attempt({ id: "attempt-2", number: 2 }) }));
+    await answer(harness);
+    expect(view(harness)).toMatchObject({ screen: "attempt", attempt: { id: "attempt-2" }, answer: "ready" });
+    expect(harness.lease.cancel).toHaveBeenCalled();
+    await harness.host.send();
+    expect(harness.port.answer).toHaveBeenCalledTimes(2);
+    await answer(harness);
+    expect(harness.lease.startAttempt).toHaveBeenCalledTimes(2);
+    expect(harness.port.answer.mock.calls[2]?.[0]).toBe("attempt-2");
+  });
+
+  it("stays closed when the re-read after a refused start says the link is invalid", async () => {
+    const harness = setup();
+    harness.port.start.mockRejectedValueOnce(problem(503));
+    harness.port.read.mockRejectedValueOnce(problem(401));
+    await begin(harness);
+    expect(harness.onInvalidLink).toHaveBeenCalledTimes(1);
+    expect(view(harness)).toEqual({ screen: "closed" });
+  });
+
   it("stops capture on abort, drops late results and sends nothing more", async () => {
     const harness = setup();
     let resolve: (value: Awaited<ReturnType<AttemptPort["answer"]>>) => void = () => {};

@@ -198,7 +198,15 @@ export function createAttemptHost(options: AttemptHostOptions) {
       const now = running();
       const current = room.current_attempt;
       if (now && current?.id === now.attempt.id) return otherwise();
-      if (current) return showAttempt(current);
+      if (current) {
+        // Another attempt took this one's place: neither its recording nor its unsent answer carries over.
+        if (now) {
+          clearTimeout(answerTimer);
+          release();
+          pending = undefined;
+        }
+        return showAttempt(current);
+      }
       if (now) {
         const late = Date.parse(now.attempt.deadline_at) - Date.parse(now.attempt.server_now);
         const timedOut = performance.now() - now.receivedAt >= late + graceMs;
@@ -209,7 +217,7 @@ export function createAttemptHost(options: AttemptHostOptions) {
       }
       showSetup("passed");
     });
-    if (!ok) otherwise();
+    if (!ok && !dead()) otherwise();
   }
 
   function ended(attempt: Attempt, heard = running()?.heard) {

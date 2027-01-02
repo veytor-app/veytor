@@ -12,12 +12,17 @@ test.use({
   launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
 });
 
-type Media = { constraints: MediaStreamConstraints[]; tracks: MediaStreamTrack[] };
+type Media = {
+  constraints: MediaStreamConstraints[];
+  tracks: MediaStreamTrack[];
+  /** One entry per recorder started: whether it has produced audio. */
+  recorded: boolean[];
+};
 
 /** Records what the room asks the browser for, and the tracks it is given. */
 async function watchMicrophone(page: Page) {
   await page.addInitScript(() => {
-    const media: Media = { constraints: [], tracks: [] };
+    const media: Media = { constraints: [], tracks: [], recorded: [] };
     Object.assign(window, { media });
     const request = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
     navigator.mediaDevices.getUserMedia = async (constraints = {}) => {
@@ -25,6 +30,14 @@ async function watchMicrophone(page: Page) {
       const stream = await request(constraints);
       media.tracks.push(...stream.getTracks());
       return stream;
+    };
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (timeslice) {
+      const index = media.recorded.push(false) - 1;
+      this.addEventListener("dataavailable", ({ data }) => {
+        if (data.size) media.recorded[index] = true;
+      });
+      start.call(this, timeslice);
     };
   });
 }
@@ -37,11 +50,11 @@ const calls = (page: Page) => page.evaluate(() => window.port.calls);
 
 async function record(page: Page) {
   const button = page.getByTestId("room-answer");
+  const next = await page.evaluate(() => (window as unknown as { media: Media }).media.recorded.length);
   await button.click();
   await expect(page.getByTestId("room-answer-status")).not.toBeEmpty();
-  // A clip needs media: wait for the recorder's clock, not a fixed time.
-  const from = await page.evaluate(() => performance.now());
-  await page.waitForFunction((start) => performance.now() - start > 300, from);
+  // A clip needs media: wait for the answer's recorder to hand over audio.
+  await page.waitForFunction((index) => (window as unknown as { media: Media }).media.recorded[index], next);
   await button.click();
 }
 
