@@ -155,6 +155,9 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   // A reload of the same application must not unmount the offer section: it would close its
   // dialogs and lose what was typed, and a share link that is shown only once.
   const offers = confirmed && !lost && (!erased || wiped);
+  // The assessments follow the same rule: erasure and lost access drop the scores at once, and a
+  // reload keeps the dialogs and the share link.
+  const assessments = offers && hasUnitPermission(me, unit, "assessments.read");
 
   // The resume section stays mounted while the application is loaded again, as the stages and
   // scorecards reads do: mounting it again would read without the background marker and close an
@@ -181,6 +184,10 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   const loading = application.isPending || (valid && stages.isPending);
   const failed = application.isError ? application : stages.isError ? stages : undefined;
   const ready = !loading && !failed && valid ? application.data : undefined;
+  const [stageId, setStageId] = useState(ready?.stage_id);
+  useEffect(() => {
+    if (ready) setStageId(ready.stage_id);
+  }, [ready]);
   const status = loading ? (
     <QueryLoading testId="pipeline-application-loading" label={t("pipeline.loading")} />
   ) : failed ? (
@@ -267,20 +274,24 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
           />
         </div>
       )}
+      {/* Hidden, not unmounted, during a reload: a share link is shown only once. */}
+      {assessments && (
+        <div hidden={Boolean(status)} className="space-y-6 empty:hidden">
+          <ApplicationAssessments
+            unit={unit}
+            application={id}
+            viewer={`${me?.organization.id}:${me?.user?.id}`}
+            stages={stages.data?.items ?? []}
+            currentStageId={ready?.stage_id ?? stageId ?? ""}
+            canManage={hasUnitPermission(me, unit, "assessments.manage")}
+            history={ready?.history}
+            name={name}
+          />
+        </div>
+      )}
       {ready && (
         <>
-          {hasUnitPermission(me, unit, "assessments.read") && stages.data ? (
-            <ApplicationAssessments
-              unit={unit}
-              application={id}
-              viewer={`${me?.organization.id}:${me?.user?.id}`}
-              stages={stages.data.items}
-              currentStageId={ready.stage_id}
-              canManage={hasUnitPermission(me, unit, "assessments.manage")}
-              history={ready.history}
-              name={name}
-            />
-          ) : (
+          {!hasUnitPermission(me, unit, "assessments.read") && (
             <ApplicationHistory history={ready.history} name={name} />
           )}
           <AutomationRuns runs={ready.automation_runs} history={ready.history} stageName={name} />

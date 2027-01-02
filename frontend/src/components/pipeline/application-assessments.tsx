@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { Submission } from "@/components/assessments/contract";
 import { activeTemplates, staffRequests } from "@/components/assessments/staff-api";
 import { StaffAssessments } from "@/components/assessments/staff-assessments";
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import { useFormatDateTime } from "@/components/privacy/portal-format";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Button } from "@/components/ui/button";
@@ -50,7 +51,9 @@ export function ApplicationHistory({ history, name, items, focus }: HistoryProps
                   data-testid={`assessment-history-${entry.id}`}
                   onClick={() => focus(item.id)}
                 >
-                  {t("assessments.staff.assessmentMoveTitle", { title: item.template.title })}
+                  <span>
+                    {t("assessments.staff.assessmentMove")} · <bdi {...USER_CONTENT}>{item.template.title}</bdi>
+                  </span>
                 </Button>
               ) : kind === "assessment" && focus ? (
                 <span>{t("assessments.staff.assessmentMove")}</span>
@@ -79,7 +82,9 @@ export function ApplicationAssessments({
   canManage,
   history,
   name,
-}: HistoryProps & {
+}: Omit<HistoryProps, "history" | "items" | "focus"> & {
+  /** Absent while the application is loaded again. */
+  history: Transition[] | undefined;
   unit: string;
   application: string;
   viewer: string;
@@ -90,34 +95,34 @@ export function ApplicationAssessments({
   const { t } = useTranslation();
   const { reads, actions } = useMemo(() => staffRequests(unit, application), [unit, application]);
   const templates = useQuery({ ...activeTemplates(unit, viewer), enabled: canManage });
-  const manage =
-    canManage && templates.isSuccess
-      ? {
-          ...actions,
-          templates: templates.data,
-          stages: stages.map((stage) => ({ ...stage, label: stageName(t, stage) })),
-          currentStageId,
-        }
-      : undefined;
+  // Only a new send needs the templates. A failed background refresh keeps the last list, so an
+  // open dialog stays open.
+  const manage = canManage
+    ? {
+        ...actions,
+        templates: templates.data ?? [],
+        stages: stages.map((stage) => ({ ...stage, label: stageName(t, stage) })),
+        currentStageId,
+        sendStatus: templates.data ? undefined : templates.isError ? (
+          <QueryError
+            error={templates.error}
+            testId="assessment-templates-error"
+            message={t("assessments.staff.templatesError")}
+            retryLabel={t("assessments.staff.retry")}
+            onRetry={() => void templates.refetch()}
+          />
+        ) : (
+          <QueryLoading testId="assessment-templates-loading" label={t("assessments.staff.loading")} />
+        ),
+      }
+    : undefined;
   return (
-    <>
-      <StaffAssessments
-        {...reads}
-        manage={manage}
-        history={(items, focus) => <ApplicationHistory history={history} name={name} items={items} focus={focus} />}
-      />
-      {canManage && templates.isPending && (
-        <QueryLoading testId="assessment-templates-loading" label={t("assessments.staff.loading")} />
-      )}
-      {canManage && templates.isError && (
-        <QueryError
-          error={templates.error}
-          testId="assessment-templates-error"
-          message={t("assessments.staff.loadError")}
-          retryLabel={t("assessments.staff.retry")}
-          onRetry={() => void templates.refetch()}
-        />
-      )}
-    </>
+    <StaffAssessments
+      {...reads}
+      manage={manage}
+      history={(items, focus) =>
+        history && <ApplicationHistory history={history} name={name} items={items} focus={focus} />
+      }
+    />
   );
 }
