@@ -2,6 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
 
+import type { components } from "../src/lib/api-types.gen";
 import en from "../src/locales/en-US.json" with { type: "json" };
 import pt from "../src/locales/pt-BR.json" with { type: "json" };
 import { expect, test } from "./support/app-test";
@@ -158,10 +159,17 @@ test("invalid limits and server errors prevent a second invitation", async ({ pa
   await send.click();
   await expect(page.getByRole("alert")).toHaveText(copy.missing);
   await expect(send).toBeDisabled();
-  await page.evaluate(() => {
+  const alreadyOpen: components["schemas"]["InterviewAlreadyOpen"] = {
+    type: "urn:talvoro:problem:interview-already-open",
+    title: "Interview already open",
+    detail: "This application already has an open interview.",
+    status: 409,
+    interview_id: "first",
+  };
+  await page.evaluate((problem) => {
     window.fixture.render({ email: "updated@example.org" });
-    window.fixture.fail({ status: 409, type: "urn:talvoro:problem:interview-already-open", interview_id: "first" });
-  });
+    window.fixture.fail(problem);
+  }, alreadyOpen);
   await send.click();
   await expect(page.getByTestId("ai-notice")).toHaveText(copy.duplicate);
   await expect(send).toHaveCount(0);
