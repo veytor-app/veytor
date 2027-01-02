@@ -1874,6 +1874,257 @@ async fn handover_routes(s3: bool, phone: bool) {
     w.clear_audio(store.as_ref()).await;
 }
 
+fn refusal(response: TestResponse) -> Value {
+    assert_eq!(response.status, 404, "{}", response.text);
+    assert!(!response.headers.contains_key("location"));
+    assert!(!response.text.contains("/v1/files/"));
+    assert!(!response.text.contains("screening/"));
+    let mut body = response.json();
+    body.as_object_mut().unwrap().remove("trace_id");
+    assert_eq!(body["instance"], "/v1/screening-audio");
+    body
+}
+
+#[tokio::test]
+async fn audio_refusals_are_identical_across_routes_before_storage_cleanup() {
+    for s3 in [false, true] {
+        for scheduled in [false, true] {
+            let (w, configured, _root) = audio_world(s3).await;
+            let store = configured.store();
+            if scheduled {
+                w.sql("UPDATE candidates SET country_code = 'US'").await;
+            }
+            let message = w.audio_in(Some(store.as_ref())).await;
+            let key = testing::snapshot(&w.app.pool, "messaging_messages").await;
+            let key: Value = serde_json::from_str(&key[0]).unwrap();
+            let object = ats_core::storage::ObjectKey::parse_stored(
+                key["media_object_key"].as_str().unwrap(),
+            )
+            .unwrap();
+            let request = w.checked_export().await;
+            let staff = w
+                .staff_download(Some(&request.to_string()))
+                .await
+                .finish()
+                .await
+                .0;
+            assert_eq!(listed_audio(&staff), [message]);
+            let portal = w.portal_download().await.finish().await.0;
+            let link = portal["screenings"][0]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|m| m["audio"]["link"]["url"].as_str())
+                .unwrap();
+            let path = link.strip_prefix(common::ORIGIN).unwrap();
+            let requests = w.requests().await;
+            let staff_proof = requests
+                .iter()
+                .find(|row| row["id"] == request.to_string())
+                .unwrap();
+            assert_eq!(staff_proof["proof_kind"], "identity_check");
+            assert!(!staff_proof["proof_phone_revision"].is_null());
+            assert_eq!(
+                staff_proof["proof_phone_revision"],
+                staff_proof["identity_checked_phone_revision"]
+            );
+            let portal_request = requests
+                .iter()
+                .find(|row| row["proof_kind"] == "email")
+                .unwrap()["id"]
+                .as_str()
+                .unwrap();
+            let unit = w.org.unit;
+            let session = testing::snapshot(&w.app.pool, "messaging_sessions").await;
+            let session: Value = serde_json::from_str(&session[0]).unwrap();
+            let playback = format!(
+                "/v1/business-units/{unit}/screening-sessions/{}/messages/{message}/audio",
+                session["id"].as_str().unwrap()
+            );
+            let handover = format!(
+                "/v1/business-units/{unit}/privacy-requests/{request}/screening-audio/{message}"
+            );
+            let expected = refusal(
+                common::get(&w.app.router, "/v1/export-files/screening-audio/invalid").await,
+            );
+            let get = |uri: String| {
+                let router = w.app.router.clone();
+                let token = w.admin_token.clone();
+                async move { refusal(call(&router, "GET", &uri, &token, None).await) }
+            };
+            assert_eq!(
+                get(handover.replace(&request.to_string(), portal_request)).await,
+                expected
+            );
+            let other = create_candidate(&w.app, &w.org.owner_token, unit,
+                json!({"full_name":"Other Candidate","email":"other@example.com","country_code":"BR"})).await;
+            assert_eq!(other.status, 201);
+            let other_id =
+                CandidateId::from_uuid(serde_json::from_value(other.json()["id"].clone()).unwrap());
+            let (_, other_session) = insert_portal_session(
+                &w.app.pool,
+                w.org.id,
+                unit,
+                other_id,
+                "other@example.com",
+                w.app.clock.now(),
+            )
+            .await;
+            assert_eq!(
+                portal_call(
+                    &w.app.router,
+                    "GET",
+                    "/v1/portal/export",
+                    other_session.cookie_value(),
+                    None
+                )
+                .await
+                .status,
+                200
+            );
+            let other_request = w
+                .requests()
+                .await
+                .into_iter()
+                .find(|row| row["candidate_id"] == other.json()["id"])
+                .unwrap();
+            let other_request_id = serde_json::from_value(other_request["id"].clone()).unwrap();
+            let token = common::screening_config().page_key.export_audio(
+                w.org.id.as_uuid(),
+                other_request_id,
+                message,
+            );
+            assert_eq!(
+                refusal(
+                    common::get(
+                        &w.app.router,
+                        &format!("/v1/export-files/screening-audio/{}", token.expose())
+                    )
+                    .await
+                ),
+                expected
+            );
+            assert_eq!(
+                get(handover.replace(&request.to_string(), other_request["id"].as_str().unwrap()))
+                    .await,
+                expected
+            );
+            let key = call(
+                &w.app.router,
+                "POST",
+                "/v1/api-keys",
+                &w.admin_token,
+                Some(json!({"name":"Screening","grant":{"role":"admin"}})),
+            )
+            .await;
+            assert_eq!(key.status, 201);
+            let mut api_request = session_request("GET", &handover, None, None);
+            api_request.headers_mut().insert(
+                "authorization",
+                format!("Bearer {}", key.json()["key"].as_str().unwrap())
+                    .parse()
+                    .unwrap(),
+            );
+            assert_eq!(common::send(&w.app.router, api_request).await.status, 403);
+            w.sql("UPDATE messaging_sessions SET recipient_unverified_at = now()")
+                .await;
+            assert_eq!(get(playback.clone()).await, expected);
+            assert_eq!(get(handover.clone()).await, expected);
+            assert_eq!(refusal(common::get(&w.app.router, path).await), expected);
+            w.sql("UPDATE messaging_sessions SET recipient_unverified_at = NULL")
+                .await;
+            let receipt = w.erase().await;
+            assert_eq!(receipt.status, 200, "{}", receipt.text);
+            if scheduled {
+                assert_eq!(receipt.json()["status"], "scheduled");
+            } else {
+                let pending = testing::snapshot(&w.app.pool, "object_deletions").await;
+                assert_eq!(pending.len(), 1);
+            }
+            assert_eq!(get(handover).await, expected);
+            assert_eq!(refusal(common::get(&w.app.router, path).await), expected);
+            if !scheduled {
+                assert_eq!(get(playback).await, expected);
+            }
+            assert_eq!(w.audited("screening.audio_accessed").await, 0);
+            store.delete_permanently(&object).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn concurrent_portal_streams_sign_only_the_winning_membership() {
+    for s3 in [false, true] {
+        for earlier_wins in [false, true] {
+            let (w, configured, _root) = audio_world(s3).await;
+            let store = configured.store();
+            let first = w.audio_in(Some(store.as_ref())).await;
+            let earlier = w.portal_download().await;
+            let second = w.audio_in(Some(store.as_ref())).await;
+            let question = uuid::Uuid::new_v4();
+            let criterion = uuid::Uuid::new_v4();
+            let results = json!([{"criterion_id":criterion,"met":true,"unverified":false,
+                "evidence":[{"message_id":second,"start":0,"end":6}]}]);
+            w.sql(&format!("UPDATE messaging_messages SET transcript = 'Answer', transcript_status = 'done', question_id = '{question}' WHERE id = '{second}'")).await;
+            w.sql(&format!("UPDATE messaging_sessions SET questions_snapshot = '[{{\"id\":\"{question}\",\"text\":\"Why?\",\"criteria\":[]}}]' WHERE id = (SELECT session_id FROM messaging_messages WHERE id = '{second}')")).await;
+            w.sql(&format!("INSERT INTO screening_answer_scores (id, organization_id, business_unit_id, candidate_id, session_id, question_id, status, score, vague, criteria_results, scored_at) SELECT gen_random_uuid(), organization_id, business_unit_id, candidate_id, session_id, question_id, 'scored', 100, false, '{results}', now() FROM messaging_messages WHERE id = '{second}'")).await;
+            let later = w.portal_download().await;
+            let (winner, loser) = if earlier_wins {
+                (earlier, later)
+            } else {
+                (later, earlier)
+            };
+            let winner = winner.finish().await.0;
+            let requests = w.requests().await;
+            assert_eq!(requests.len(), 1);
+            let original = requests[0].clone();
+            w.app.clock.advance(std::time::Duration::from_secs(120));
+            let loser = loser.finish().await.0;
+            let repeat = w.portal_download().await.finish().await.0;
+            assert_eq!(w.requests().await, [original]);
+            for (document, both) in [
+                (&winner, !earlier_wins),
+                (&loser, false),
+                (&repeat, !earlier_wins),
+            ] {
+                let messages: Vec<_> = document["screenings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|session| session["messages"].as_array().unwrap())
+                    .collect();
+                for session in document["screenings"].as_array().unwrap() {
+                    if let Some(evidence) = session["questions"][0]["score"]["criteria_results"][0]
+                        ["evidence"][0]
+                        .as_object()
+                    {
+                        assert_eq!(evidence["quote"], "Answer");
+                        assert!(messages.iter().any(|m| m["id"] == evidence["message_id"]));
+                    }
+                }
+                let links: Vec<_> = messages
+                    .iter()
+                    .filter(|m| !m["audio"]["link"].is_null())
+                    .collect();
+                assert_eq!(links.len(), if both { 2 } else { 1 });
+                assert!(links.iter().any(|m| m["id"] == first.to_string()));
+                assert_eq!(links.iter().any(|m| m["id"] == second.to_string()), both);
+                for message in links {
+                    let original_link = winner["screenings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|session| session["messages"].as_array().unwrap())
+                        .find(|m| m["id"] == message["id"])
+                        .unwrap();
+                    assert_eq!(message["audio"]["link"], original_link["audio"]["link"]);
+                }
+            }
+            w.clear_audio(store.as_ref()).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn portal_audio_is_bound_to_the_winning_export_and_its_original_deadline() {
     for s3 in [false, true] {
@@ -1934,7 +2185,27 @@ async fn portal_audio(s3: bool) {
     let expired = common::get(&w.app.router, path).await;
     assert_eq!(expired.status, 404);
     assert!(!expired.text.contains(path));
-    assert_eq!(w.audited("screening.audio_accessed").await, 1);
+    let expected = refusal(expired);
+    use ats_core::candidates::identity::ProofKind;
+    let digest = testing::digest_keys()
+        .proof_key_digest(w.org.id, ProofKind::Phone, PHONE)
+        .to_array();
+    w.sql("UPDATE candidates SET phone_enrolled_at = now(), phone_enrollment_seq = nextval('identity_order_seq')").await;
+    w.sql(&format!("UPDATE privacy_requests SET completed_at = clock_timestamp(), proof_kind = 'phone', proof_key_digest = decode('{}', 'hex'), proof_phone_revision = (SELECT phone_revision FROM candidates) WHERE kind = 'export'", hex::encode(digest))).await;
+    let response = w
+        .app
+        .router
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    w.sql("UPDATE candidates SET phone_revision = phone_revision + 1")
+        .await;
+    assert_eq!(refusal(common::get(&w.app.router, path).await), expected);
+    w.sql("UPDATE privacy_requests SET proof_kind = NULL, proof_key_digest = NULL, proof_phone_revision = NULL").await;
+    assert_eq!(refusal(common::get(&w.app.router, path).await), expected);
+    assert_eq!(w.audited("screening.audio_accessed").await, 2);
     w.clear_audio(store.as_ref()).await;
 }
 
@@ -1977,6 +2248,15 @@ async fn audio_proofs_stay_revoked_when_the_original_contact_is_restored() {
         };
         assert_eq!(get(portal.to_owned()).await, 200);
         assert_eq!(get(staff.clone()).await, 200);
+        let repeat = w.portal_download().await.finish().await.0;
+        let repeated = repeat["screenings"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|m| m["audio"]["link"]["url"].as_str())
+            .unwrap();
+        assert_eq!(repeated, link);
+        assert_eq!(get(portal.to_owned()).await, 200);
         for email in ["changed@example.test", "ana@example.com"] {
             let corrected = call(
                 &w.app.router,
@@ -2008,7 +2288,26 @@ async fn audio_proofs_stay_revoked_when_the_original_contact_is_restored() {
                 json!([])
             );
         }
-        assert_eq!(w.audited("screening.audio_accessed").await, 4);
+        let (_, fresh_session) = insert_portal_session(
+            &w.app.pool,
+            w.org.id,
+            w.org.unit,
+            w.id,
+            "ana@example.com",
+            w.app.clock.now(),
+        )
+        .await;
+        let fresh = portal_call(
+            &w.app.router,
+            "GET",
+            "/v1/portal/export",
+            fresh_session.cookie_value(),
+            None,
+        )
+        .await;
+        assert_eq!(fresh.status, 200);
+        assert_eq!(get(portal.to_owned()).await, 404);
+        assert_eq!(w.audited("screening.audio_accessed").await, 5);
         w.clear_audio(store.as_ref()).await;
     }
 }

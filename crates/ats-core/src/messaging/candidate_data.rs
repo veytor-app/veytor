@@ -202,12 +202,35 @@ pub(crate) fn export_audio(
     document: &mut ExportSection,
     original: Option<&[Uuid]>,
 ) -> Result<Vec<Uuid>, DbError> {
-    let mut ids = Vec::new();
     let sessions = document
         .get_mut("screenings")
-        .and_then(Value::as_array_mut)
         .ok_or_else(|| DbError::Query("missing screening export".into()))?;
+    filter_audio(sessions, original)
+}
+
+pub(crate) fn filter_audio(
+    sessions: &mut Value,
+    original: Option<&[Uuid]>,
+) -> Result<Vec<Uuid>, DbError> {
+    let mut ids = Vec::new();
+    let sessions = sessions
+        .as_array_mut()
+        .ok_or_else(|| DbError::Query("invalid screening export".into()))?;
     for session in sessions {
+        // A transcript can still support a score when the recording is outside the export.
+        let cited: std::collections::HashSet<Uuid> = session["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|q| {
+                q["score"]["criteria_results"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+            })
+            .flat_map(|criterion| criterion["evidence"].as_array().into_iter().flatten())
+            .filter_map(|evidence| evidence["message_id"].as_str()?.parse().ok())
+            .collect();
         let Some(messages) = session.get_mut("messages").and_then(Value::as_array_mut) else {
             continue;
         };
@@ -221,7 +244,9 @@ pub(crate) fn export_audio(
                 let fields = message
                     .as_object_mut()
                     .ok_or_else(|| DbError::Query("invalid screening message".into()))?;
-                fields.remove("id");
+                if !cited.contains(&id) {
+                    fields.remove("id");
+                }
                 fields.remove("audio");
             } else {
                 ids.push(id);

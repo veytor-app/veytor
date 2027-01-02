@@ -170,6 +170,15 @@ impl World {
         store: &dyn ObjectStore,
         fake: &Arc<ats_core::ai::FakeProvider>,
     ) -> bool {
+        self.run_answer(0, store, fake).await
+    }
+
+    async fn run_answer(
+        &self,
+        index: usize,
+        store: &dyn ObjectStore,
+        fake: &Arc<ats_core::ai::FakeProvider>,
+    ) -> bool {
         let gateway = ats_core::testing::ai_feature::fake_gateway(
             fake.clone(),
             Arc::new(ats_core::ai::SystemClock),
@@ -186,7 +195,7 @@ impl World {
             &self.fixture.pool,
             &self.services(),
             LOCK,
-            self.job(0),
+            self.job(index),
             &settings,
         )
         .await
@@ -194,24 +203,21 @@ impl World {
     }
 
     async fn voice(&self, seconds: u32) {
-        let bytes = ats_core::ai::ogg::opus_fixture(
-            seconds,
-            &[("VEYTOR_FAKE_TRANSCRIPT", "private-canary")],
-        );
+        self.voice_part("voice", seconds, "private-canary").await;
+    }
+
+    async fn voice_part(&self, id: &str, seconds: u32, text: &str) {
+        let bytes = ats_core::ai::ogg::opus_fixture(seconds, &[("VEYTOR_FAKE_TRANSCRIPT", text)]);
         self.channel.serve_media(
-            "voice",
+            id,
             ats_core::messaging::AudioMedia {
                 size: bytes.len() as u64,
                 bytes,
                 media_type: "audio/ogg".to_owned(),
             },
         );
-        self.send(
-            "voice",
-            Content::Audio(Secret::new("voice".to_owned())),
-            None,
-        )
-        .await;
+        self.send(id, Content::Audio(Secret::new(id.to_owned())), None)
+            .await;
     }
 
     async fn reply(&self, id: &str, text: &str, button: Option<Digit>) {
@@ -551,12 +557,16 @@ async fn a_withdrawal_before_admission_is_audited_even_after_a_regrant() {
         let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
         assert!(world.run_voice(backend.store(), &fake).await);
         assert!(fake.transcribe_requests().is_empty());
+        assert!(fake.requests().is_empty());
+        for feature in ["screening.transcription", "screening.score"] {
+            assert_eq!(world.fixture.count(&format!("SELECT count(*) FROM audit_logs WHERE action = 'ai.skipped_no_consent' AND details->>'feature' = '{feature}'")).await, 1);
+        }
         assert_eq!(
             world
                 .fixture
-                .count("SELECT count(*) FROM audit_logs WHERE action = 'ai.skipped_no_consent'")
+                .text("SELECT reason FROM screening_answer_scores")
                 .await,
-            1
+            "no_consent"
         );
         assert_eq!(world.fixture.count("SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'confirmed' AND transcript IS NULL").await, 1);
     }
@@ -1736,6 +1746,9 @@ async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evide
             .await,
         0
     );
+    fake.respond_for("screening.score", serde_json::json!({"vague": false, "criteria": [{
+        "criterion_id":criterion, "met":true, "evidence":[{"part":"m1","quote":"private-canary"}]
+    }]}));
     world.reply("probe", "An example", None).await;
     world.queued_turn(1, &backend, &fake).await;
     world.queued_delivery().await;
@@ -1745,7 +1758,7 @@ async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evide
     assert!(fake.requests()[1].content.contains("private-canary"));
     assert_eq!(
         fixture
-            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 100")
+            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 100 AND vague")
             .await,
         1
     );
@@ -1756,6 +1769,18 @@ async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evide
         2
     );
     assert_eq!(fixture.count("SELECT count(*) FROM messaging_messages WHERE direction = 'outbound' AND body LIKE '%private-canary%'").await, 0);
+    for (ids, lengths) in [
+        (vec![world.job(0).trigger_message_id], vec![14]),
+        (
+            vec![
+                world.job(0).trigger_message_id,
+                world.job(1).trigger_message_id,
+            ],
+            vec![14, 10],
+        ),
+    ] {
+        assert_eq!(fixture.count(&format!("SELECT count(*) FROM ai_audit_payloads WHERE outcome::jsonb->'message_ids' = '{}'::jsonb AND outcome::jsonb->'part_lengths' = '{}'::jsonb AND to_jsonb(ai_audit_payloads)::text NOT LIKE '%private-canary%' AND to_jsonb(ai_audit_payloads)::text NOT LIKE '%An example%'", serde_json::json!(ids), serde_json::json!(lengths))).await, 1);
+    }
     fake.respond_for(
         "screening.score",
         serde_json::json!({"vague":false, "criteria":[{
@@ -1781,7 +1806,16 @@ async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evide
             .unwrap()
             .verified
     );
+    let original_audit = fixture
+        .uuid("SELECT ai_audit_log_id FROM screening_answer_scores WHERE vague")
+        .await;
     world.consent(ConsentAction::Withdrawn).await;
+    assert_eq!(
+        fixture
+            .uuid("SELECT ai_audit_log_id FROM screening_answer_scores WHERE vague")
+            .await,
+        original_audit
+    );
     assert_eq!(
         fixture
             .count("SELECT count(*) FROM screening_answer_scores WHERE score = 100")
@@ -1792,7 +1826,170 @@ async fn scoring_asks_one_probe_then_scores_both_parts_and_withdraws_audio_evide
 }
 
 #[tokio::test]
+async fn scoring_repairs_a_missing_criterion_once() {
+    let world = World::with_choice(Digit::One).await;
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let criterion = world
+        .fixture
+        .uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    fake.script(ats_core::ai::FakeStep::Respond(
+        serde_json::json!({"vague":true,"criteria":[]}).to_string(),
+    ));
+    fake.respond_for(
+        "screening.score",
+        serde_json::json!({"vague":false,"criteria":[{
+            "criterion_id":criterion,"met":false,"evidence":[]
+        }]}),
+    );
+    world.reply("first", "One example", None).await;
+    world.reply("second", "Another example", None).await;
+    assert!(world.run_answer(1, backend.store(), &fake).await);
+    assert_eq!(fake.requests().len(), 2);
+    assert_eq!(world.sent("follow_up").await, 0);
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 0 AND NOT vague")
+            .await,
+        1
+    );
+    let ids = serde_json::json!([
+        world.job(0).trigger_message_id,
+        world.job(1).trigger_message_id
+    ]);
+    assert_eq!(world.fixture.count(&format!("SELECT count(*) FROM ai_audit_payloads WHERE outcome::jsonb->'message_ids' = '{ids}'::jsonb AND outcome::jsonb->'part_lengths' = '[11,15]'::jsonb AND outcome NOT LIKE '%example%'")).await, 1);
+}
+
+#[tokio::test]
+async fn scoring_resumes_the_probe_and_preserves_the_first_flag_on_failure() {
+    for custom in [true, false] {
+        let world = World::with_choice(Digit::One).await;
+        let f = &world.fixture;
+        if custom {
+            f.run("UPDATE messaging_sessions SET questions_snapshot = jsonb_set(questions_snapshot, '{0,follow_up}', to_jsonb('Which project?'::text))").await;
+        } else {
+            f.run("UPDATE messaging_sessions SET questions_snapshot = jsonb_set(questions_snapshot, '{0,follow_up}', 'null')").await;
+        }
+        let criterion = f.uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions").await;
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        fake.respond_for("screening.score", serde_json::json!({"vague":true,"criteria":[{"criterion_id":criterion,"met":false,"evidence":[]}]}));
+        world.reply("first", "My project", None).await;
+        f.run(
+            "UPDATE messaging_sessions SET last_inbound_at = last_inbound_at - interval '25 hours'",
+        )
+        .await;
+        assert!(world.run_voice(backend.store(), &fake).await);
+        world.deliver_all().await;
+        assert_eq!(world.sent("resume").await, 1);
+        world.reply("resume", "Hello", None).await;
+        assert!(world.run(world.job(1)).await);
+        world.deliver_all().await;
+        assert_eq!(f.count("SELECT count(*) FROM messaging_messages WHERE role = 'follow_up' AND delivery_status = 'sent'").await, 1);
+        assert_eq!(world.sent("question").await, 1);
+        let prompt = f.text("SELECT body FROM messaging_messages WHERE role = 'follow_up' AND delivery_status = 'sent' AND question_id = (SELECT (questions_snapshot->0->>'id')::uuid FROM messaging_sessions)").await;
+        if custom {
+            assert_eq!(prompt, "Which project?");
+        }
+        world.reply("probe", "A concrete reply", None).await;
+        if custom {
+            fake.respond_for("screening.score", serde_json::json!({"vague":false,"criteria":[{"criterion_id":criterion,"met":true,"evidence":[{"part":"m2","quote":"concrete"}]}]}));
+        } else {
+            fake.respond_for(
+                "screening.score",
+                serde_json::json!({"vague":false,"criteria":[]}),
+            );
+        }
+        assert!(world.run_answer(2, backend.store(), &fake).await);
+        assert_eq!(fake.requests().len(), if custom { 2 } else { 3 });
+        assert!(fake.requests()[1].content.contains(&prompt));
+        assert!(fake.requests()[1].content.contains("A concrete reply"));
+        let expected = if custom {
+            "score = 100 AND criteria_results::text LIKE '%message_id%'"
+        } else {
+            "reason = 'evaluation_failed' AND score IS NULL"
+        };
+        assert_eq!(
+            f.count(&format!(
+                "SELECT count(*) FROM screening_answer_scores WHERE vague AND {expected}"
+            ))
+            .await,
+            1
+        );
+        assert_eq!(f.count("SELECT count(*) FROM ai_audit_payloads WHERE to_jsonb(ai_audit_payloads)::text LIKE '%message_ids%' AND to_jsonb(ai_audit_payloads)::text NOT LIKE '%My project%'").await, if custom { 2 } else { 1 });
+    }
+}
+
+#[tokio::test]
+async fn scoring_skips_a_cleared_transcript_even_after_regrant() {
+    use ats_core::privacy::consents::ConsentAction;
+    for regrant in [false, true] {
+        let world = World::with_choice(Digit::One).await;
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        world.voice(3).await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        fake.script_transcription(ats_core::ai::TranscribeStep::Gated {
+            started: started.clone(),
+            release: release.clone(),
+        });
+        let (won, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::join!(world.run_voice(backend.store(), &fake), async {
+                started.notified().await;
+                world.reply("more", "Another part", None).await;
+                release.notify_one();
+            })
+        })
+        .await
+        .unwrap();
+        assert!(!won);
+        assert_eq!(
+            world
+                .fixture
+                .text(
+                    "SELECT transcript_status FROM messaging_messages WHERE content_kind = 'audio'"
+                )
+                .await,
+            "done"
+        );
+        world.consent(ConsentAction::Withdrawn).await;
+        if regrant {
+            world.consent(ConsentAction::Granted).await;
+        }
+        assert!(world.run_answer(1, backend.store(), &fake).await);
+        assert!(fake.requests().is_empty());
+        assert_eq!(
+            world
+                .fixture
+                .text("SELECT reason FROM screening_answer_scores")
+                .await,
+            "no_consent"
+        );
+        assert_eq!(world.fixture.count("SELECT count(*) FROM audit_logs WHERE action = 'ai.skipped_no_consent' AND details->>'feature' = 'screening.score'").await, 1);
+    }
+}
+
+#[tokio::test]
 async fn scoring_discards_a_superseded_call_and_only_the_winner_advances() {
+    gated_scoring("supersede").await;
+}
+
+#[tokio::test]
+async fn scoring_fences_duplicate_jobs_and_recovers_a_spent_attempt() {
+    gated_scoring("duplicate").await;
+    gated_scoring("expire").await;
+}
+
+#[tokio::test]
+async fn scoring_discards_on_either_withdrawal() {
+    gated_scoring("recording").await;
+    gated_scoring("scoring").await;
+}
+
+async fn gated_scoring(scenario: &str) {
     let world = World::with_choice(Digit::One).await;
     let criterion = world
         .fixture
@@ -1808,7 +2005,7 @@ async fn scoring_discards_a_superseded_call_and_only_the_winner_advances() {
     let fake = Arc::new(ats_core::ai::FakeProvider::new());
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let judgment = serde_json::json!({"vague": false, "criteria": [{
+    let judgment = serde_json::json!({"vague": matches!(scenario, "recording" | "scoring"), "criteria": [{
         "criterion_id":criterion, "met":true, "evidence":[{"part":"m1","quote":"example"}]
     }]});
     fake.script(ats_core::ai::FakeStep::Gated {
@@ -1817,15 +2014,22 @@ async fn scoring_discards_a_superseded_call_and_only_the_winner_advances() {
         release: release.clone(),
     });
     fake.respond_for("screening.score", judgment);
-    world.reply("first", "An example", None).await;
+    let withdrawal = matches!(scenario, "recording" | "scoring");
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    if withdrawal {
+        world.voice(3).await;
+    } else {
+        world.reply("first", "An example", None).await;
+    }
     let gateway = ats_core::testing::ai_feature::fake_gateway(
         fake.clone(),
         Arc::new(ats_core::ai::SystemClock),
     )
     .with_authorization_pool(world.fixture.pool.clone());
     let settings = ats_core::messaging::audio::Settings {
-        store: None,
-        channels: &[],
+        store: Some(backend.store()),
+        channels: &channels,
         gateway: Some(&gateway),
         upload: Default::default(),
     };
@@ -1842,14 +2046,75 @@ async fn scoring_discards_a_superseded_call_and_only_the_winner_advances() {
     let (first, second) = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(run(world.job(0)), async {
             started.notified().await;
-            world.reply("second", "More details", None).await;
-            let result = run(world.job(1)).await;
+            let result = match scenario {
+                "supersede" => {
+                    world.reply("second", "More details", None).await;
+                    run(world.job(1)).await
+                }
+                "expire" => {
+                    world.fixture.run("UPDATE messaging_sessions SET turn_claimed_until = clock_timestamp() - interval '1 second'").await;
+                    run(world.job(0)).await
+                }
+                "duplicate" => run(world.job(0)).await,
+                _ => {
+                    let f = &world.fixture;
+                    let purpose = if scenario == "recording" { ats_core::country_packs::Purpose::InterviewRecording } else { ats_core::country_packs::Purpose::AiScoring };
+                    ats_core::testing::ai_feature::append_consent(&f.pool, f.org, f.unit,
+                        CandidateId::from_uuid(f.uuid("SELECT candidate_id FROM messaging_sessions").await),
+                        purpose, ats_core::privacy::consents::ConsentAction::Withdrawn, 1, None, Timestamp::now()).await;
+                    Ok(false)
+                }
+            };
             release.notify_one();
             result
         })
     })
     .await
     .unwrap();
+    if scenario != "supersede" {
+        assert_eq!(fake.requests().len(), 1);
+        assert_eq!(first.unwrap(), scenario != "expire");
+        assert_eq!(second.unwrap(), scenario == "expire");
+        if scenario != "duplicate" {
+            let reason = if withdrawal {
+                "no_consent"
+            } else {
+                "evaluation_failed"
+            };
+            assert_eq!(
+                world
+                    .fixture
+                    .text("SELECT reason FROM screening_answer_scores WHERE score IS NULL")
+                    .await,
+                reason
+            );
+            assert_eq!(world.fixture.count("SELECT count(*) FROM ai_scoring_audit_logs WHERE feature = 'screening.score'").await, 0);
+            assert_eq!(world.sent("follow_up").await, 0);
+            let action = if withdrawal {
+                "ai.discarded_consent_changed"
+            } else {
+                "ai.discarded_superseded"
+            };
+            assert_eq!(
+                world
+                    .fixture
+                    .count(&format!(
+                        "SELECT count(*) FROM audit_logs WHERE action = '{action}'"
+                    ))
+                    .await,
+                1
+            );
+            if withdrawal {
+                let purpose = if scenario == "recording" {
+                    "interview_recording"
+                } else {
+                    "ai_scoring"
+                };
+                assert_eq!(world.fixture.count(&format!("SELECT count(*) FROM audit_logs WHERE action = '{action}' AND details->>'purpose' = '{purpose}'")).await, 1);
+            }
+        }
+        return;
+    }
     assert!(!first.unwrap());
     assert!(second.unwrap());
     assert_eq!(fake.requests().len(), 2);
@@ -1877,6 +2142,123 @@ async fn scoring_discards_a_superseded_call_and_only_the_winner_advances() {
     );
 }
 
+fn labelled_scoring_inputs(
+    request: &ats_core::ai::provider::ProviderRequest,
+) -> Vec<serde_json::Value> {
+    request
+        .content
+        .split("\n\n")
+        .zip(["screening_rubric", "untrusted_candidate_data"])
+        .map(|(part, label)| {
+            let mut lines = part.lines();
+            assert!(
+                lines
+                    .next()
+                    .unwrap()
+                    .contains(&format!("label=\"{label}\""))
+            );
+            serde_json::from_str(lines.next().unwrap()).unwrap()
+        })
+        .collect()
+}
+
+fn quote_last_part(request: &ats_core::ai::provider::ProviderRequest) -> serde_json::Value {
+    let inputs = labelled_scoring_inputs(request);
+    let part = inputs[1]["answer"].as_array().unwrap().last().unwrap();
+    serde_json::json!({"vague":false,"criteria":[{
+        "criterion_id":inputs[0]["criteria"][0]["id"],"met":true,
+        "evidence":[{"part":part["part"],"quote":part["text"]}]
+    }]})
+}
+
+async fn compare_channels(parts: Vec<String>) -> proptest::test_runner::TestCaseResult {
+    use proptest::prelude::*;
+    let mut outputs = Vec::new();
+    for audio in [false, true] {
+        let world = World::with_choice(Digit::One).await;
+        let fixture = &world.fixture;
+        let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+        let fake = Arc::new(ats_core::ai::FakeProvider::new());
+        let criterion = Uuid::from_u128(1);
+        fixture.run(&format!("UPDATE messaging_sessions SET questions_snapshot = jsonb_set(questions_snapshot, '{{0,criteria,0,id}}', to_jsonb('{criterion}'::text))")).await;
+        for (index, part) in parts.iter().enumerate() {
+            let id = format!("part-{index}");
+            if audio {
+                world.voice_part(&id, 3, part).await;
+            } else {
+                world.reply(&id, part, None).await;
+            }
+        }
+        let quote = parts.last().unwrap();
+        fake.respond_with("screening.score", quote_last_part);
+        prop_assert!(
+            world
+                .run_answer(parts.len() - 1, backend.store(), &fake)
+                .await
+        );
+        prop_assert_eq!(
+            fake.transcribe_requests().len(),
+            if audio { parts.len() } else { 0 }
+        );
+        let calls = fake.requests();
+        prop_assert_eq!(calls.len(), 1);
+        let request = &calls[0];
+        prop_assert!(request.content.contains("screening_rubric"));
+        prop_assert!(request.content.contains("untrusted_candidate_data"));
+        let result = fixture.text("SELECT jsonb_build_object('score', score, 'vague', vague, 'quote', substring(coalesce(m.transcript, m.body) FROM (e->>'start')::int + 1 FOR (e->>'end')::int - (e->>'start')::int))::text FROM screening_answer_scores s CROSS JOIN LATERAL jsonb_array_elements(s.criteria_results->0->'evidence') e JOIN messaging_messages m ON m.id = (e->>'message_id')::uuid").await;
+        let stored: serde_json::Value = serde_json::from_str(&result).unwrap();
+        prop_assert_eq!(
+            &stored,
+            &serde_json::json!({"score":100,"vague":false,"quote":quote})
+        );
+        outputs.push((
+            labelled_scoring_inputs(request),
+            quote_last_part(request),
+            stored,
+        ));
+    }
+    prop_assert_eq!(&outputs[0], &outputs[1]);
+    Ok(())
+}
+
+#[test]
+fn scoring_matches_across_whatsapp_text_and_transcribed_audio() {
+    use proptest::test_runner::{Config, TestRunner};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut runner = TestRunner::new(Config {
+        cases: 6,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let compare = |parts| runtime.block_on(compare_channels(parts));
+    compare(vec!["x".into()]).unwrap();
+    compare(vec!["a".into(), "b".into(), "z".repeat(3998)]).unwrap();
+    runner
+        .run(&(1usize..=3, 1usize..=4000), |(count, length)| {
+            let size = length.max(count);
+            let chars: Vec<_> = "a\u{1f30d}\n\u{6f22}\u{e9}"
+                .chars()
+                .cycle()
+                .take(size)
+                .collect();
+            let parts = (0..count)
+                .map(|index| {
+                    let mut part = chars[index * size / count..(index + 1) * size / count].to_vec();
+                    if part[0] == '\n' {
+                        part[0] = 'x';
+                    }
+                    let last = part.len() - 1;
+                    if part[last] == '\n' {
+                        part[last] = 'y';
+                    }
+                    part.into_iter().collect()
+                })
+                .collect();
+            compare(parts)
+        })
+        .unwrap();
+}
+
 #[test]
 fn scoring_never_sends_a_second_probe_or_model_text() {
     use proptest::prelude::*;
@@ -1887,43 +2269,80 @@ fn scoring_never_sends_a_second_probe_or_model_text() {
         failure_persistence: None,
         ..Config::default()
     });
-    runner.run(&(any::<bool>(), any::<bool>(), 1usize..=3), |(first, second, count)| {
-        runtime.block_on(async {
-            let world = World::with_choice(Digit::One).await;
-            let fixture = &world.fixture;
-            let criterion = fixture.uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions").await;
-            let fake = Arc::new(ats_core::ai::FakeProvider::new());
-            let gateway = ats_core::testing::ai_feature::fake_gateway(fake.clone(), Arc::new(ats_core::ai::SystemClock))
-                .with_authorization_pool(fixture.pool.clone());
-            let settings = ats_core::messaging::audio::Settings {
-                store: None, channels: &[], gateway: Some(&gateway), upload: Default::default(),
-            };
-            let mut messages = 0;
-            for (round, vague) in [first, second].into_iter().enumerate() {
-                fake.respond_for("screening.score", serde_json::json!({"vague":vague,"criteria":[{
+    let check = |input| runtime.block_on(check_probe_bounds(input));
+    check((true, false, 6, true, true)).unwrap();
+    runner
+        .run(
+            &(
+                any::<bool>(),
+                any::<bool>(),
+                1usize..=6,
+                any::<bool>(),
+                any::<bool>(),
+            ),
+            check,
+        )
+        .unwrap();
+}
+
+async fn check_probe_bounds(
+    (first, second, count, interleave, audio): (bool, bool, usize, bool, bool),
+) -> proptest::test_runner::TestCaseResult {
+    use proptest::prelude::*;
+    let world = World::with_choice(Digit::One).await;
+    let fixture = &world.fixture;
+    let criterion = fixture
+        .uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let mut messages = 0;
+    for (round, vague) in [first, second].into_iter().enumerate() {
+        fake.respond_for("screening.score", serde_json::json!({"vague":vague,"criteria":[{
                     "criterion_id":criterion, "met":true, "evidence":[{"part":"m1","quote":"model-only-canary"}]
                 }]}));
-                for index in 0..count {
-                    world.reply(&format!("reply-{round}-{index}"), "Example", None).await;
-                    messages += 1;
-                }
-                for index in messages-count..messages {
-                    let won = ats_core::messaging::turns::handle_audio(
-                        &fixture.pool, &world.services(), LOCK, world.job(index), &settings
-                    ).await.unwrap();
-                    prop_assert_eq!(won, index + 1 == messages);
-                }
-                world.deliver_all().await;
-                if !first { break; }
+        let start = messages;
+        for index in 0..count {
+            let id = format!("reply-{round}-{index}");
+            if audio && index % 2 == 0 {
+                world.voice_part(&id, 3, "Example").await;
+            } else {
+                world.reply(&id, "Example", None).await;
             }
-            prop_assert_eq!(world.sent("follow_up").await, i64::from(first));
-            prop_assert_eq!(fake.requests().len(), 1 + usize::from(first));
-            prop_assert!(fake.requests().len() <= messages);
-            prop_assert_eq!(fixture.count("SELECT count(*) FROM screening_answer_scores WHERE score = 0").await, 1);
-            prop_assert_eq!(fixture.count("SELECT count(*) FROM messaging_messages WHERE direction = 'outbound' AND body LIKE '%model-only-canary%'").await, 0);
-            Ok(())
-        })
-    }).unwrap();
+            if index < 5 {
+                messages += 1;
+                if interleave && index > 0 {
+                    prop_assert!(!world.run_answer(messages - 2, backend.store(), &fake).await);
+                }
+            }
+        }
+        prop_assert_eq!(world.turns.enqueued.lock().unwrap().len(), messages);
+        for index in start..messages {
+            let won = world.run_answer(index, backend.store(), &fake).await;
+            prop_assert_eq!(won, index + 1 == messages);
+        }
+        prop_assert!(!world.run_answer(messages - 1, backend.store(), &fake).await);
+        world.deliver_all().await;
+        if !first {
+            break;
+        }
+    }
+    prop_assert_eq!(world.sent("follow_up").await, i64::from(first));
+    prop_assert_eq!(fake.requests().len(), 1 + usize::from(first));
+    prop_assert!(fake.requests().len() <= messages);
+    let audio_count = fixture
+        .count("SELECT count(*) FROM messaging_messages WHERE counted AND content_kind = 'audio'")
+        .await;
+    prop_assert_eq!(fake.transcribe_requests().len(), audio_count as usize);
+    prop_assert_eq!(fixture.count("SELECT count(*) FROM messaging_messages WHERE counted AND role IN ('answer','follow_up_answer')").await, messages as i64);
+    prop_assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 0")
+            .await,
+        1
+    );
+    prop_assert_eq!(fixture.count("SELECT count(*) FROM messaging_messages WHERE direction = 'outbound' AND body LIKE '%model-only-canary%'").await, 0);
+    Ok(())
 }
 
 const QUEUE_IDLE: &str = "SELECT NOT EXISTS (

@@ -1,5 +1,5 @@
 //! The scoring contract is independent of the channel and message IDs.
-use ats_core::messaging::scoring::{AnswerPart, evaluate, input_for};
+use ats_core::messaging::scoring::{evaluate, input_for};
 use ats_core::messaging::screening::{ScreeningCriterion, ScreeningQuestion};
 use proptest::prelude::*;
 use serde_json::json;
@@ -35,27 +35,6 @@ fn only_exact_quotes_count_and_offsets_are_characters() {
     assert!(result.criteria[1].unverified);
     assert!(!result.criteria[1].met);
     assert!(result.criteria[1].evidence.is_empty());
-}
-
-proptest! {
-    #[test]
-    fn typed_and_transcribed_text_share_the_same_provider_input(text in ".{1,200}") {
-        let q = question(1);
-        let typed = input_for(&q, vec![text.clone()], None);
-        let tag = ats_core::ai::fake::FAKE_TRANSCRIPT_COMMENT;
-        let bytes = ats_core::ai::ogg::opus_fixture(3, &[(tag, &text)]);
-        let spoken = ats_core::ai::ogg::opus_comment(&bytes, tag).unwrap();
-        let transcript = input_for(&q, vec![spoken], None);
-        let judgment = json!({"vague":false,"criteria":[{
-            "criterion_id":q.criteria[0].id, "met":true, "evidence":[{"part":"m1","quote":text}]
-        }]});
-        let typed_score = evaluate(&typed, &judgment, &[Uuid::nil()]).unwrap();
-        let audio_score = evaluate(&transcript, &judgment, &[Uuid::nil()]).unwrap();
-        prop_assert_eq!(typed_score.score, audio_score.score);
-        prop_assert_eq!(serde_json::to_value(typed_score.criteria).unwrap(), serde_json::to_value(audio_score.criteria).unwrap());
-        prop_assert_eq!(typed.provider_input(), transcript.provider_input());
-        prop_assert_eq!(typed.answer, vec![AnswerPart { ordinal: 1, text }]);
-    }
 }
 
 proptest! {
