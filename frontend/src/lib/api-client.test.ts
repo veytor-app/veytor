@@ -291,7 +291,12 @@ describe("createApiClient", () => {
       );
       return (await rejection(jobs.GET("/jobs"))) as ApiError;
     };
-    expect((await answer([automation])).addPlan).toEqual({ plan_token: "next", stage, automations: [automation] });
+    const assessment = { ...automation, kind: "send_assessment" };
+    expect((await answer([automation, assessment])).addPlan).toEqual({
+      plan_token: "next",
+      stage,
+      automations: [automation, assessment],
+    });
     expect((await answer([automation, { ...automation, outcome: "later" }])).addPlan).toBeUndefined();
   });
 

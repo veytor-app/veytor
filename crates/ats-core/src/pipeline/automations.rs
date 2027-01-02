@@ -312,7 +312,6 @@ async fn deliver_one(
                 Some("template_archived")
             }
             Err(StaffError::Template(TemplateError::Blocked(_))) => Some("compliance_blocked"),
-            Err(StaffError::Held | StaffError::Invalid(_, _)) => Some("stage_left"),
             Err(
                 StaffError::Database(error) | StaffError::Template(TemplateError::Database(error)),
             ) => return Err(error),

@@ -383,7 +383,7 @@ function readAddPlan(status: number, body: Record<string, unknown>): AddPlan | u
   const automations = plan.automations.flatMap((item: unknown): AddPlan["automations"] => {
     const { id, kind, outcome } = (item ?? {}) as Record<string, unknown>;
     return conflictId(id) &&
-      (kind === "send_candidate_email" || kind === "notify_users") &&
+      (kind === "send_candidate_email" || kind === "notify_users" || kind === "send_assessment") &&
       (outcome === "runs" || outcome === "unavailable_no_email")
       ? [{ id: id as string, kind, outcome }]
       : [];

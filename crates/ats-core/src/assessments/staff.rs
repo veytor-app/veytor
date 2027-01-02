@@ -154,6 +154,10 @@ fn expires(days: Option<i64>) -> Result<i16, StaffError> {
     }
 }
 
+fn has_scored_question(content: &Content) -> bool {
+    content.questions.iter().any(|question| question.points > 0)
+}
+
 async fn validate_target(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -172,7 +176,7 @@ async fn validate_target(
             ));
         }
     };
-    if !content.questions.iter().any(|question| question.points > 0) {
+    if !has_scored_question(content) {
         return Err(StaffError::Invalid(
             "/passing_score",
             "assessment.no_passing_score",
@@ -508,7 +512,7 @@ async fn issue(
     unit: BusinessUnitId,
     queue: &dyn AssessmentQueue,
     application: Uuid,
-    input: SendSettings,
+    mut input: SendSettings,
     inviter: Inviter,
 ) -> Result<AssessmentSubmissionId, StaffError> {
     let (candidate, job, stage, held) = lock_application(tx, unit, application).await?;
@@ -527,7 +531,19 @@ async fn issue(
             "assessment.time_limit_range",
         ));
     }
-    validate_target(tx, unit, job, stage, &template.content, &input).await?;
+    match &inviter {
+        Inviter::Staff(..) => {
+            validate_target(tx, unit, job, stage, &template.content, &input).await?;
+        }
+        // A run always sends: the settings were checked at save, and what changed since is
+        // decided at finalization. Without a scored question there is no score to keep.
+        Inviter::Automation { .. } => {
+            if !has_scored_question(&template.content) {
+                input.passing_score = None;
+                input.advance_to_stage_id = None;
+            }
+        }
+    }
     let history = repo::applications::history(tx, unit, job, application).await?;
     let transition = history
         .first()

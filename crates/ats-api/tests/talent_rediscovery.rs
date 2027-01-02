@@ -1362,6 +1362,53 @@ async fn an_add_creates_the_application_and_decides_the_suggestion_once() {
 }
 
 #[tokio::test]
+async fn an_add_plan_lists_an_assessment_that_runs_with_and_without_an_email() {
+    for email in [true, false] {
+        let org = org().await;
+        let candidate = org.candidate().await;
+        if !email {
+            org.sql(&format!(
+                "UPDATE candidates SET email = NULL,
+                     linkedin_url = 'https://www.linkedin.com/in/ana' WHERE id = '{}'",
+                candidate.as_uuid()
+            ))
+            .await;
+        }
+        let job = org.suggested_job().await;
+        let template = call(
+            &org.app.router,
+            "POST",
+            &org.jobs_uri().replace("/jobs", "/assessment-templates"),
+            &org.owner,
+            Some(
+                json!({ "kind": "disc", "title": "Work style", "language": "en-US",
+                "instructions": "Choose the closest answer." }),
+            ),
+        )
+        .await;
+        assert_eq!(template.status, 201, "{}", template.text);
+        org.automate(
+            &job,
+            json!([{ "type": "send_assessment", "template_id": template.json()["id"],
+                "expires_in_days": 7 }]),
+        )
+        .await;
+        let suggestion = org.suggestion_of(candidate).await;
+        let plan = org.plan(&suggestion).await;
+        assert_eq!(plan["automations"][0]["kind"], "send_assessment");
+        assert_eq!(plan["automations"][0]["outcome"], "runs");
+
+        org.add(&suggestion, &plan, 201).await;
+
+        assert_eq!(
+            org.count("stage_automation_runs WHERE status = 'pending'")
+                .await,
+            1
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_candidate_without_an_email_is_added_and_is_sent_nothing() {
     let org = org().await;
     let candidate = org.candidate().await;

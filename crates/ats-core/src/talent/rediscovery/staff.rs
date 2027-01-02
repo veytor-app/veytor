@@ -98,7 +98,7 @@ pub enum PlanOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanAutomation {
     pub id: Uuid,
-    /// `send_candidate_email` or `notify_users`.
+    /// `send_candidate_email`, `notify_users` or `send_assessment`.
     pub kind: &'static str,
     pub outcome: PlanOutcome,
 }
@@ -426,9 +426,7 @@ async fn plan(
                 (*id, "send_candidate_email", PlanOutcome::Runs)
             }
             Automation::NotifyUsers { id, .. } => (*id, "notify_users", PlanOutcome::Runs),
-            Automation::SendAssessment { .. } => {
-                return Err(DbError::Query("assessment dispatch is disabled".into()).into());
-            }
+            Automation::SendAssessment { id, .. } => (*id, "send_assessment", PlanOutcome::Runs),
         };
         let stored =
             serde_json::to_string(automation).map_err(|error| DbError::Query(Box::new(error)))?;

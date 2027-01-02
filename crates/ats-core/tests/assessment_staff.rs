@@ -4596,6 +4596,14 @@ mod progression {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        begin(f, id, template).await
+    }
+
+    async fn begin(
+        f: &Fixture,
+        id: AssessmentSubmissionId,
+        template: templates::Template,
+    ) -> Attempt {
         let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
         let attempt = Attempt {
             token: key.issue(id.as_uuid(), 1),
@@ -4620,6 +4628,148 @@ mod progression {
             .await
             .unwrap();
         attempt
+    }
+
+    #[tokio::test]
+    async fn a_run_sends_when_its_progression_settings_are_no_longer_valid() {
+        for case in ["archived", "reordered", "unscored"] {
+            let f = Fixture::new().await;
+            let screening = open_job(&f).await;
+            let rows = testing::snapshot(&f.pool, "pipeline_stages").await;
+            let offer: Uuid = rows
+                .iter()
+                .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
+                .find(|row| row["default_key"] == "offer")
+                .map(|row| serde_json::from_value(row["id"].clone()).unwrap())
+                .unwrap();
+            let mut tx = f.transaction().await;
+            let template = f.questionnaire(&mut tx, 1, 1, JobLanguage::EnUs).await;
+            tx.commit().await.unwrap();
+            configure(
+                &f,
+                f.target,
+                "Interview",
+                vec![assessment(template.id, Some(offer))],
+            )
+            .await;
+            let mut tx = f.transaction().await;
+            let job = JobId::from_uuid(f.job);
+            let target = PipelineStageId::from_uuid(offer);
+            let now = jiff::Timestamp::now();
+            let template = match case {
+                "archived" => {
+                    stages::archive(&mut tx, f.unit, job, target, now)
+                        .await
+                        .unwrap();
+                    template
+                }
+                "reordered" => {
+                    let patch = StagePatch {
+                        name: None,
+                        after_stage_id: Some(Some(PipelineStageId::from_uuid(screening))),
+                        entry_automations: None,
+                        expected_entry_automations: None,
+                    };
+                    stages::update(&mut tx, f.unit, job, target, patch, now)
+                        .await
+                        .unwrap();
+                    template
+                }
+                _ => {
+                    let knockout = &template.content.questions[1];
+                    let question = templates::QuestionInput {
+                        id: Some(knockout.id.as_uuid()),
+                        kind: templates::QuestionType::SingleChoice,
+                        prompt: knockout.prompt.clone(),
+                        points: 0,
+                        options: knockout
+                            .options
+                            .iter()
+                            .map(|option| templates::ChoiceInput {
+                                id: Some(option.id.as_uuid()),
+                                label: option.label.clone(),
+                                correct: false,
+                            })
+                            .collect(),
+                        disqualifying_option_ids: Some(vec![knockout.options[1].id.as_uuid()]),
+                    };
+                    templates::update(
+                        &mut tx,
+                        f.unit,
+                        CountryCode::parse("BR").unwrap(),
+                        template.id,
+                        templates::TemplatePatch {
+                            title: None,
+                            language: None,
+                            instructions: None,
+                            time_limit_minutes: None,
+                            questions: Some(vec![question]),
+                        },
+                        now,
+                    )
+                    .await
+                    .unwrap()
+                    .0
+                }
+            };
+            tx.commit().await.unwrap();
+
+            let transition = enter(&f, f.application, f.target).await;
+            let sender = RecordingEmailSender::new();
+            dispatch(&f, transition, &sender, true).await;
+
+            let mut tx = f.transaction().await;
+            let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, f.application)
+                .await
+                .unwrap();
+            assert_eq!(runs[0].status, "sent", "{case}");
+            assert_eq!(runs[0].outcome_code, None, "{case}");
+            let sent = staff::read(&mut tx, f.unit, Some(f.application), None)
+                .await
+                .unwrap();
+            assert_eq!(sent.len(), 1, "{case}");
+            let kept = case != "unscored";
+            assert_eq!(sent[0].passing_score, kept.then_some(70), "{case}");
+            assert_eq!(sent[0].advance_to_stage_id, kept.then_some(offer), "{case}");
+            if case == "archived" {
+                let manual = f
+                    .staff()
+                    .send(
+                        &mut tx,
+                        f.application,
+                        SendSettings {
+                            template: template.id,
+                            time_limit_minutes: None,
+                            passing_score: Some(70),
+                            advance_to_stage_id: Some(offer),
+                            expires_in_days: None,
+                        },
+                    )
+                    .await;
+                assert!(matches!(
+                    manual,
+                    Err(staff::StaffError::Invalid(
+                        "/advance_to_stage_id",
+                        "assessment.target_not_forward"
+                    ))
+                ));
+            }
+            tx.commit().await.unwrap();
+
+            let attempt = begin(&f, AssessmentSubmissionId::from_uuid(sent[0].id), template).await;
+            let knockout = (case == "unscored").then_some(false);
+            let answers = attempt.answers(true, if kept { Some(false) } else { knockout });
+            attempt.runner(&f).submit(Some(answers)).await.unwrap();
+            let mut tx = f.transaction().await;
+            let detail = staff::detail(&mut tx, f.unit, attempt.id).await.unwrap();
+            assert_eq!(
+                detail.progression.as_deref(),
+                kept.then_some("target_unavailable"),
+                "{case}"
+            );
+            assert_eq!(testing::count_rows(&mut tx, "stage_transitions").await, 2);
+            tx.commit().await.unwrap();
+        }
     }
 
     #[tokio::test]
