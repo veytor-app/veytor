@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ats_core::ai::{
-    Clock, EnvCredentialResolver, FakeProvider, GatewaySettings, LlmGateway, PgUsageStore,
-    ProviderHttp, ProviderKind, SystemClock, adapter_for,
+    Clock, CredentialResolver, EnvCredentialResolver, FakeProvider, GatewaySettings, LlmGateway,
+    PgUsageStore, ProviderHttp, ProviderKind, SystemClock, adapter_for,
 };
 use ats_core::auth::SessionSettings;
 use ats_core::auth::password::{Argon2Passwords, PasswordHasher};
@@ -1420,16 +1420,31 @@ pub fn build_llm_gateway(
     pool: &PgPool,
     clock: Arc<dyn Clock>,
 ) -> Result<LlmGateway, StartupError> {
+    let resolver = stored_credentials(config, pool);
+    llm_gateway_over(config, pool, clock, Arc::new(resolver))
+}
+
+fn stored_credentials(
+    config: &ApiConfig,
+    pool: &PgPool,
+) -> ats_core::llm_credentials::DbCredentialResolver {
+    ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())
+        .with_fallback(config.llm_credentials_fallback, config.llm.clone())
+}
+
+fn llm_gateway_over(
+    config: &ApiConfig,
+    pool: &PgPool,
+    clock: Arc<dyn Clock>,
+    resolver: Arc<dyn CredentialResolver>,
+) -> Result<LlmGateway, StartupError> {
     let mut http = ProviderHttp::new(clock.clone())?;
     if config.llm_private_endpoints == PrivateEndpoints::Deny {
         http = http.deny_private_endpoints()?;
     }
-    let resolver =
-        ats_core::llm_credentials::DbCredentialResolver::new(pool.clone(), config.secrets.clone())
-            .with_fallback(config.llm_credentials_fallback, config.llm.clone());
     let mut gateway = LlmGateway::new(
         config.llm_limits.clone(),
-        Arc::new(resolver),
+        resolver,
         Arc::new(PgUsageStore::new(pool.clone())),
         clock,
     )
@@ -1761,6 +1776,28 @@ impl PreparedApi {
         self
     }
 
+    /// For a test server only. `credentials` wraps the organizations' stored providers, and
+    /// `stand_in` answers the organizations it resolves to `stand_in`'s kind. No setting
+    /// reaches this, so a server built from the shipped binaries cannot use it. The talent
+    /// index keeps the stored providers.
+    pub fn with_llm_stand_in(
+        mut self,
+        config: &ApiConfig,
+        stand_in: Arc<dyn ats_core::ai::provider::LlmProvider>,
+        credentials: impl FnOnce(Arc<dyn CredentialResolver>) -> Arc<dyn CredentialResolver>,
+    ) -> Result<Self, StartupError> {
+        let stored = Arc::new(stored_credentials(config, &self.state.pool));
+        let gateway = llm_gateway_over(
+            config,
+            &self.state.pool,
+            self.state.clock.clone(),
+            credentials(stored),
+        )?
+        .with_provider(stand_in);
+        self.state.llm_gateway = Some(gateway);
+        Ok(self)
+    }
+
     /// The same task tracker used by the request handlers and graceful shutdown.
     pub fn background(&self) -> BackgroundTasks {
         self.state.background.clone()
@@ -1907,7 +1944,8 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
     Ok(())
 }
 
-fn served_fake() -> FakeProvider {
+/// The fake provider with the committed Community fixtures.
+pub fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);

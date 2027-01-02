@@ -1,5 +1,7 @@
 //! Playwright-only Enterprise server. Like `veytor-ee-test`, it trusts only the committed test
-//! license key, and it adds the recording phone channel.
+//! license key, and it adds the recording phone channel
+//! and, for marked organizations, the fake AI provider.
+mod llm_stand_in;
 #[path = "../../ats-api/examples/phone/mod.rs"]
 mod phone;
 
@@ -27,7 +29,10 @@ async fn run() -> std::process::ExitCode {
         eprintln!("Enterprise extension setup failed");
         return std::process::ExitCode::FAILURE;
     };
-    if phone::serve(extensions).await.is_ok() {
+    if phone::serve(extensions, llm_stand_in::install)
+        .await
+        .is_ok()
+    {
         return std::process::ExitCode::SUCCESS;
     }
     eprintln!("Enterprise phone test server failed");
