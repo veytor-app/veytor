@@ -15,6 +15,7 @@
 pub mod fit;
 pub mod normalize;
 pub mod scenario;
+pub mod screening;
 pub mod server;
 pub mod talent_search;
 

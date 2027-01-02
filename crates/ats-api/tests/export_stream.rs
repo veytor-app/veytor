@@ -1296,14 +1296,37 @@ impl World {
             self.app.clock.now(),
         )
         .await;
-        let (session, _) = common::world::screening_session(
-            pool,
-            self.org.id,
-            self.org.unit,
-            &application,
-            self.admin,
-        )
-        .await;
+        let session = if store.is_some() {
+            let account = uuid::Uuid::new_v4();
+            let session = uuid::Uuid::new_v4();
+            self.sql(&format!("INSERT INTO messaging_channel_accounts
+                (id, organization_id, kind, adapter, display_name, sender_id, provider_account_id,
+                 access_secret, webhook_secret, webhook_secret_digest, verify_token, created_at, updated_at)
+                VALUES ('{account}', '{}', 'whatsapp', 'whatsapp_cloud', 'WhatsApp', '100', '200',
+                 decode(repeat('12', 40), 'hex'), decode(repeat('12', 40), 'hex'),
+                 decode(repeat('ab', 32), 'hex'), decode(repeat('12', 40), 'hex'), now(), now())
+                 ON CONFLICT DO NOTHING", self.org.id)).await;
+            self.sql(&format!("INSERT INTO messaging_sessions
+                (id, organization_id, business_unit_id, job_id, application_id, candidate_id,
+                channel, locale, status, ai_review, questions_snapshot, notice_snapshot,
+                started_by, started_at, ended_at, account_id, recipient_address, contact_permission)
+                SELECT '{session}', organization_id, '{}', '{}', '{}', '{}', 'whatsapp', 'en-US',
+                'completed', 'declined', '[]', '[]', jsonb_build_object('kind','user','id','{}'::uuid),
+                now(), now(), id, '{PHONE}', '{{}}'
+                FROM messaging_channel_accounts WHERE organization_id = '{}' AND kind = 'whatsapp'",
+                self.org.unit, application.job_id, application.application_id, self.id, self.admin, self.org.id)).await;
+            session
+        } else {
+            common::world::screening_session(
+                pool,
+                self.org.id,
+                self.org.unit,
+                &application,
+                self.admin,
+            )
+            .await
+            .0
+        };
         common::insert_audio_answer(pool, self.org.id, session, store)
             .await
             .0
@@ -1649,7 +1672,21 @@ async fn handover_routes_release_only_the_checked_exports_recordings() {
 async fn handover_routes(s3: bool, phone: bool) {
     let (w, configured, _root) = audio_world(s3).await;
     let store = configured.store();
+    let candidate = format!("/v1/business-units/{}/candidates/{}", w.org.unit, w.id);
+    if phone {
+        let changed = call(
+            &w.app.router,
+            "PATCH",
+            &candidate,
+            &w.org.owner_token,
+            Some(json!({"email":null})),
+        )
+        .await;
+        assert_eq!(changed.status, 200, "{}", changed.text);
+        assert!(changed.json()["email"].is_null());
+    }
     let message = w.audio_in(Some(store.as_ref())).await;
+    let second = w.audio_in(Some(store.as_ref())).await;
     let request = if phone {
         w.checked_phone_request(true).await
     } else {
@@ -1703,33 +1740,57 @@ async fn handover_routes(s3: bool, phone: bool) {
     assert_eq!(missing.status, 404);
     let list = call(&w.app.router, "GET", &path, &w.admin_token, None).await;
     assert_eq!(list.status, 200, "{}", list.text);
-    assert_eq!(list.json()["items"].as_array().unwrap().len(), 1);
-    assert_eq!(list.json()["items"][0]["message_id"], message.to_string());
-    let response = w
-        .app
-        .router
-        .clone()
-        .oneshot(session_request(
-            "GET",
-            &format!("{path}/{message}"),
-            Some(&w.admin_token),
-            None,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(response.headers()["content-disposition"], "attachment");
-    assert_eq!(
-        response
-            .into_body()
-            .collect()
+    let items = list.json()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 2);
+    assert_ne!(items[0]["session_id"], items[1]["session_id"]);
+    for message in [message, second] {
+        assert!(
+            items
+                .iter()
+                .any(|item| item["message_id"] == message.to_string())
+        );
+        let response = w
+            .app
+            .router
+            .clone()
+            .oneshot(session_request(
+                "GET",
+                &format!("{path}/{message}"),
+                Some(&w.admin_token),
+                None,
+            ))
             .await
-            .unwrap()
-            .to_bytes()
-            .as_ref(),
-        ats_core::ai::ogg::opus_fixture(3, &[])
-    );
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.headers()["content-disposition"], "attachment");
+        assert_eq!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            ats_core::ai::ogg::opus_fixture(3, &[])
+        );
+    }
+    let audits: Vec<Value> = testing::snapshot(&w.app.pool, "audit_logs")
+        .await
+        .iter()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .filter(|row| row["action"] == "screening.audio_accessed")
+        .collect();
+    assert_eq!(audits.len(), 2);
+    for id in [message, second] {
+        assert_eq!(
+            audits
+                .iter()
+                .filter(|row| row["details"] == json!({"request_id":request,"message_id":id}))
+                .count(),
+            1
+        );
+    }
     let refused = call(
         &w.app.router,
         "GET",
@@ -1762,7 +1823,54 @@ async fn handover_routes(s3: bool, phone: bool) {
         expected.as_object_mut().unwrap().remove("trace_id");
         assert_eq!(body, expected);
     }
-    assert_eq!(w.audited("screening.audio_accessed").await, 1);
+    let stale = if phone {
+        w.checked_phone_request(true).await
+    } else {
+        w.checked_export().await
+    };
+    let corrected = call(
+        &w.app.router,
+        "PATCH",
+        &candidate,
+        &w.org.owner_token,
+        Some(json!({"phone":"+14155550111"})),
+    )
+    .await;
+    assert_eq!(corrected.status, 200, "{}", corrected.text);
+    w.staff_download(Some(&stale.to_string()))
+        .await
+        .finish()
+        .await;
+    let stale_request = w
+        .requests()
+        .await
+        .into_iter()
+        .find(|row| row["id"] == stale.to_string())
+        .unwrap();
+    assert!(stale_request["proof_kind"].is_null());
+    assert!(stale_request["proof_phone_revision"].is_null());
+    let stale_path = path.replace(&request.to_string(), &stale.to_string());
+    assert_eq!(
+        call(&w.app.router, "GET", &stale_path, &w.admin_token, None)
+            .await
+            .json()["items"],
+        json!([])
+    );
+    for id in [message, second] {
+        assert_eq!(
+            call(
+                &w.app.router,
+                "GET",
+                &format!("{stale_path}/{id}"),
+                &w.admin_token,
+                None
+            )
+            .await
+            .status,
+            404
+        );
+    }
+    assert_eq!(w.audited("screening.audio_accessed").await, 2);
     w.clear_audio(store.as_ref()).await;
 }
 
@@ -1828,4 +1936,162 @@ async fn portal_audio(s3: bool) {
     assert!(!expired.text.contains(path));
     assert_eq!(w.audited("screening.audio_accessed").await, 1);
     w.clear_audio(store.as_ref()).await;
+}
+
+#[tokio::test]
+async fn audio_proofs_stay_revoked_when_the_original_contact_is_restored() {
+    for s3 in [false, true] {
+        let (w, configured, _root) = audio_world(s3).await;
+        let store = configured.store();
+        let message = w.audio_in(Some(store.as_ref())).await;
+        let request = w.checked_export().await;
+        w.staff_download(Some(&request.to_string()))
+            .await
+            .finish()
+            .await;
+        let (doc, _) = w.portal_download().await.finish().await;
+        let link = doc["screenings"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|m| m["audio"]["link"]["url"].as_str())
+            .unwrap();
+        let portal = link.strip_prefix(common::ORIGIN).unwrap();
+        let list = format!(
+            "/v1/business-units/{}/privacy-requests/{request}/screening-audio",
+            w.org.unit
+        );
+        let staff = format!("{list}/{message}");
+        let candidate = format!("/v1/business-units/{}/candidates/{}", w.org.unit, w.id);
+        w.sql("UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'").await;
+        let get = |path: String| {
+            let router = w.app.router.clone();
+            let token = w.admin_token.clone();
+            async move {
+                router
+                    .oneshot(session_request("GET", &path, Some(&token), None))
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+        assert_eq!(get(portal.to_owned()).await, 200);
+        assert_eq!(get(staff.clone()).await, 200);
+        for email in ["changed@example.test", "ana@example.com"] {
+            let corrected = call(
+                &w.app.router,
+                "PATCH",
+                &candidate,
+                &w.org.owner_token,
+                Some(json!({"email":email})),
+            )
+            .await;
+            assert_eq!(corrected.status, 200, "{}", corrected.text);
+            assert_eq!(get(portal.to_owned()).await, 404);
+            assert_eq!(get(staff.clone()).await, 200);
+        }
+        for phone in ["+14155550111", PHONE] {
+            let corrected = call(
+                &w.app.router,
+                "PATCH",
+                &candidate,
+                &w.org.owner_token,
+                Some(json!({"phone":phone})),
+            )
+            .await;
+            assert_eq!(corrected.status, 200, "{}", corrected.text);
+            assert_eq!(get(staff.clone()).await, 404);
+            assert_eq!(
+                call(&w.app.router, "GET", &list, &w.admin_token, None)
+                    .await
+                    .json()["items"],
+                json!([])
+            );
+        }
+        assert_eq!(w.audited("screening.audio_accessed").await, 4);
+        w.clear_audio(store.as_ref()).await;
+    }
+}
+
+#[tokio::test]
+async fn audio_admission_rechecks_authority_and_deadlines_after_storage_io() {
+    use ats_core::storage::{ConfiguredStore, DEFAULT_MAX_OBJECT_BYTES, S3ObjectStore};
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    for change in ["portal", "handover", "membership", "authority", "recording"] {
+        let (mut w, configured, _root) = audio_world(false).await;
+        let message = w.audio_in(Some(configured.store().as_ref())).await;
+        let request = w.checked_export().await;
+        w.staff_download(Some(&request.to_string()))
+            .await
+            .finish()
+            .await;
+        let (doc, _) = w.portal_download().await.finish().await;
+        let link = doc["screenings"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|m| m["audio"]["link"]["url"].as_str())
+            .unwrap();
+        let portal = link.strip_prefix(common::ORIGIN).unwrap();
+        let staff = format!(
+            "/v1/business-units/{}/privacy-requests/{request}/screening-audio/{message}",
+            w.org.unit
+        );
+        w.sql("UPDATE privacy_requests SET completed_at = clock_timestamp() WHERE status = 'completed'").await;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let mut settings = testing::s3::settings_from_env();
+        settings.endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let store = S3ObjectStore::new(
+            settings,
+            DEFAULT_MAX_OBJECT_BYTES,
+            Arc::new(ats_core::ai::SystemClock),
+        )
+        .unwrap();
+        w.app.configure_scheduling(|mut state| {
+            state.screening = Some(common::screening_config());
+            state.with_storage(ConfiguredStore::S3(Arc::new(store)))
+        });
+        let read = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let statement = match change {
+                "portal" => {
+                    "UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '1 hour' WHERE proof_kind = 'email'"
+                }
+                "handover" => {
+                    "UPDATE privacy_requests SET completed_at = clock_timestamp() - interval '7 days' WHERE proof_kind = 'identity_check'"
+                }
+                "membership" => "DELETE FROM screening_audio_exports",
+                "authority" => "UPDATE users SET org_role = 'member' WHERE org_role = 'admin'",
+                "recording" => {
+                    "UPDATE messaging_messages SET media_sha256 = sha256('new recording') WHERE content_kind = 'audio'"
+                }
+                _ => unreachable!(),
+            };
+            w.sql(statement).await;
+            let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\nContent-Length: {}\r\nx-amz-meta-sha256: {:x}\r\nConnection: close\r\n\r\n",
+                bytes.len(),
+                Sha256::digest(&bytes)
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&bytes).await.unwrap();
+        };
+        let request = if change == "portal" {
+            Request::get(portal).body(Body::empty()).unwrap()
+        } else {
+            session_request("GET", &staff, Some(&w.admin_token), None)
+        };
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(common::send(&w.app.router, request), read)
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.status, 404, "{change}");
+        assert_eq!(response.json()["instance"], "/v1/screening-audio");
+        assert_eq!(w.audited("screening.audio_accessed").await, 0);
+    }
 }

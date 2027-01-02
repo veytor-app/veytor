@@ -53,6 +53,9 @@ impl CandidateDataProvider for Screenings {
                     "template": row.template.map(|template| template.0),
                     "at": from_micros(row.at_micros).to_string(),
                 });
+                if row.direction == "inbound" && row.content_kind != "audio" {
+                    message["id"] = json!(row.id);
+                }
                 if row.content_kind == "audio"
                     && let (Some(seconds), Some(bytes), Some(sha256)) =
                         (row.media_seconds, row.media_bytes, row.media_sha256)
@@ -65,34 +68,87 @@ impl CandidateDataProvider for Screenings {
                 }
                 messages.entry(row.session_id).or_default().push(message);
             }
-            let screenings: Vec<Value> = sessions
-                .into_iter()
-                .map(|session| {
-                    let sms = session.channel == "sms";
-                    let mut entry = json!({
-                        "job_title": session.job_title,
-                        "channel": session.channel,
-                        "status": session.status,
-                        "started_at": from_micros(session.started_at_micros).to_string(),
-                        "ended_at": session
-                            .ended_at_micros
-                            .map(|at| from_micros(at).to_string()),
-                        "recipient_unverified": session.recipient_unverified,
-                    });
-                    if !session.recipient_unverified {
-                        let mut timeline = messages.remove(&session.id).unwrap_or_default();
-                        // An SMS sender is not authenticated by the channel (spec §7.12).
-                        for message in &mut timeline {
-                            let inbound = message["direction"] == json!("inbound");
-                            message["sender_unverified"] = json!(sms && inbound);
-                        }
-                        entry["ai_review"] = json!(session.ai_review);
-                        entry["questions"] = session.questions_snapshot.0;
-                        entry["messages"] = Value::Array(timeline);
+            let mut screenings = Vec::with_capacity(sessions.len());
+            for session in sessions {
+                let sms = session.channel == "sms";
+                let mut entry = json!({
+                    "job_title": session.job_title,
+                    "channel": session.channel,
+                    "status": session.status,
+                    "started_at": from_micros(session.started_at_micros).to_string(),
+                    "ended_at": session
+                        .ended_at_micros
+                        .map(|at| from_micros(at).to_string()),
+                    "recipient_unverified": session.recipient_unverified,
+                });
+                if !session.recipient_unverified {
+                    let mut timeline = messages.remove(&session.id).unwrap_or_default();
+                    // An SMS sender is not authenticated by the channel (spec §7.12).
+                    for message in &mut timeline {
+                        let inbound = message["direction"] == json!("inbound");
+                        message["sender_unverified"] = json!(sms && inbound);
                     }
-                    entry
-                })
-                .collect();
+                    let scores =
+                        repo::screening_answer_scores::for_session(tx, unit, session.id).await?;
+                    let mut total = 0i32;
+                    let mut count = 0i32;
+                    let mut by_question = HashMap::new();
+                    for score in scores {
+                        if let Some(points) = score.score {
+                            total += i32::from(points);
+                            count += 1;
+                        }
+                        let mut results = json!(
+                            score
+                                .criteria_results
+                                .map(|value| value.0)
+                                .unwrap_or_default()
+                        );
+                        for result in results.as_array_mut().into_iter().flatten() {
+                            for evidence in result["evidence"].as_array_mut().into_iter().flatten()
+                            {
+                                let source = timeline
+                                    .iter()
+                                    .find(|message| message["id"] == evidence["message_id"])
+                                    .and_then(|message| {
+                                        message["body"]
+                                            .as_str()
+                                            .or_else(|| message["transcript"].as_str())
+                                    });
+                                let (Some(text), Some(start), Some(end)) =
+                                    (source, evidence["start"].as_u64(), evidence["end"].as_u64())
+                                else {
+                                    continue;
+                                };
+                                if start < end && end <= text.chars().count() as u64 {
+                                    evidence["quote"] = json!(
+                                        text.chars()
+                                            .skip(start as usize)
+                                            .take((end - start) as usize)
+                                            .collect::<String>()
+                                    );
+                                }
+                            }
+                        }
+                        by_question.insert(score.question_id, json!({"status": score.status, "reason": score.reason,
+                                "score": score.score, "criteria_results":results, "vague": score.vague.unwrap_or_default(),
+                                "sender_unverified": sms}));
+                    }
+                    let mut questions = session.questions_snapshot.0;
+                    for question in questions.as_array_mut().into_iter().flatten() {
+                        let id: Uuid = serde_json::from_value(question["id"].clone())
+                            .map_err(|_| DbError::Query("invalid screening question ID".into()))?;
+                        question["score"] = by_question.remove(&id).unwrap_or(Value::Null);
+                    }
+                    entry["overall_score"] =
+                        json!((count > 0).then(|| (total + count / 2) / count));
+                    entry["overall_score_sender_unverified"] = json!(sms && count > 0);
+                    entry["ai_review"] = json!(session.ai_review);
+                    entry["questions"] = questions;
+                    entry["messages"] = Value::Array(timeline);
+                }
+                screenings.push(entry);
+            }
             Ok(Map::from_iter([(
                 "screenings".into(),
                 Value::Array(screenings),

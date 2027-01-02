@@ -120,7 +120,7 @@ pub(super) struct Held {
 #[derive(Clone, Copy)]
 pub(super) struct Flags {
     pub(super) resume_pending: bool,
-    follow_up_pending: bool,
+    pub(super) follow_up_pending: bool,
     pub(super) reply_due_at: Option<Timestamp>,
 }
 

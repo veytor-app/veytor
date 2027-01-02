@@ -191,6 +191,10 @@ async fn session_body(
         .await?
         .ok_or(ApiError::NotFound)?;
     let sms = found.header.channel == "sms";
+    if !reveals(state, scope) {
+        found.scores.clear();
+        found.header.overall_score = None;
+    }
     Ok(ScreeningSessionBody {
         summary: summary(found.header)?,
         questions: found

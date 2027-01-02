@@ -7816,7 +7816,10 @@ export interface components {
             ended_at: string | null;
             job_title: string;
             messages?: components["schemas"]["ExportScreeningMessage"][];
-            questions?: components["schemas"]["ScreeningQuestionBody"][];
+            /** Format: int32 */
+            overall_score?: number | null;
+            overall_score_sender_unverified?: boolean | null;
+            questions?: components["schemas"]["ExportScreeningQuestion"][];
             recipient_unverified: boolean;
             /** Format: date-time */
             started_at: string;
@@ -7840,7 +7843,7 @@ export interface components {
             direction: string;
             /**
              * Format: uuid
-             * @description Present with a confirmed recording in a staff export.
+             * @description Present on inbound text and confirmed audio messages.
              */
             id?: string;
             role: string;
@@ -7848,8 +7851,17 @@ export interface components {
             sender_unverified: boolean;
             /** @description The provider template sent in place of a text. */
             template: unknown;
+            transcript: string | null;
             /** Format: int32 */
             turn: number;
+        };
+        ExportScreeningQuestion: {
+            criteria: components["schemas"]["ScreeningSessionCriterion"][];
+            follow_up?: string | null;
+            /** Format: uuid */
+            id: string;
+            score: null | components["schemas"]["ScreeningScore"];
+            text: string;
         };
         /** @description One of the candidate's applications in a suspected spam cluster. */
         ExportSpamEntry: {
