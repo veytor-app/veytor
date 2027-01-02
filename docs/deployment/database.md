@@ -15,6 +15,8 @@ records), and decision B5 of the consent and privacy spec (`docs/specs/consent-p
    - an **API role** (below, `talvoro_api`) that the API and the job workers connect as. It
      owns nothing and holds only `SELECT` and `INSERT` on the append-only tables.
    Protected deployments also need the registry and gate roles described below, even while the assessment runner is off.
+   Version 1.1.0 does not ship the registry, gate or release parts. They are for a later release,
+   as [ADR 0013](../adr/0013-assessment-runner-and-finalization.md#scope-in-110) states.
 3. **The append-only tables accept `INSERT` and `SELECT` only.** They are:
    - `privacy_consents`, the consent ledger;
    - `audit_logs`, the compliance audit trail;
@@ -636,6 +638,11 @@ append-only tables: they write `withdrawn` and `expired` consent rows and audit 
 change or delete one. They need no privilege beyond the ones above.
 
 ### Assessment signing registry and maintenance gate
+
+> **Not in version 1.1.0.** The signing registry, the maintenance gate and the release parts, with
+> their roles and the `ats-api provision-assessment` command, are for a later release. See
+> [Scope in 1.1.0](../adr/0013-assessment-runner-and-finalization.md#scope-in-110).
+> The protected queue operations described below do ship.
 
 When the assessment runner is enabled, provision the signing registry as specified in
 [ADR 0013 §A1](../adr/0013-assessment-runner-and-finalization.md#a1-a-credential-for-one-submission).
