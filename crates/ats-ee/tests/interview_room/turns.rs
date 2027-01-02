@@ -533,3 +533,58 @@ async fn the_attempt_not_chosen_loses_its_recording_and_takes_no_other() {
         Err(Error::StateConflict)
     ));
 }
+
+/// A final state without a transcript keeps nothing of an attempt, also of one that had ended
+/// before it (§6.1). The sweep takes an upload that arrived after `expires_at` with it.
+#[tokio::test]
+async fn cancel_and_expiry_delete_the_content_of_attempts_that_had_ended() {
+    for action in ["cancel", "expiry"] {
+        let room = Room::new().await;
+        let attempt = room.start(AttemptMode::Official).await;
+        room.answer(attempt.id, clip(attempt.question.as_ref().unwrap(), 1))
+            .await
+            .unwrap();
+        room.end(attempt.id).await;
+        let link = room.link().await;
+        if action == "cancel" {
+            // A cancel closes the link, so the upload comes first.
+            room.upload(attempt.id, recording(2)).await.unwrap();
+            revoke(&room.app, &link, room.id, action).await;
+        } else {
+            revoke(&room.app, &link, room.id, action).await;
+            room.upload(attempt.id, recording(2)).await.unwrap();
+            let org = room.app.organization;
+            assert!(
+                ats_ee::interviewer::expire(&room.app.pool, org, room.app.unit, room.id)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_no_attempt_content(&room, action).await;
+    }
+}
+
+async fn assert_no_attempt_content(room: &Room, action: &str) {
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM interview_turns WHERE organization_id=$org")
+            .await,
+        "0",
+        "{action}"
+    );
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM interview_attempts WHERE organization_id=$org AND num_nonnulls(plan, recording_object_key, recording_size_bytes, recording_sha256) > 0").await,
+        "0",
+        "{action}"
+    );
+    assert_eq!(
+        room.scalar("SELECT status FROM interview_attempts WHERE organization_id=$org")
+            .await,
+        "ended_by_candidate",
+        "{action}"
+    );
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%' AND reason<>'upload_reconcile'").await,
+        "1",
+        "{action}"
+    );
+}
