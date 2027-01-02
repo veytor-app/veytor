@@ -3,7 +3,10 @@
 use super::super::Segment;
 use super::{Answer, Input, Item, JOB, PURPOSE, VERSION, validate};
 use crate::ai::BoxFuture;
-use crate::ai::{AiCallContext, AttemptCheck, AttemptRefusal, CandidateRequest, Clock, LlmGateway};
+use crate::ai::{
+    AiCallContext, AttemptCheck, AttemptRefusal, CandidateCallError, CandidateRequest, Clock,
+    LlmGateway,
+};
 use crate::config::DatabaseSettings;
 use crate::country_packs::Purpose;
 use crate::db::DbError;
@@ -382,6 +385,39 @@ pub async fn run(
             }
         }
     } else {
+        // A billed call with no stored result still shows in the candidate's audit log.
+        if let Err(
+            CandidateCallError::AfterDispatch { sent, .. }
+            | CandidateCallError::AccountingUnavailable { sent }
+            | CandidateCallError::AuthorizationUnavailable { sent }
+            | CandidateCallError::AttemptRefused { sent, .. },
+        ) = result
+            && !sent.is_empty()
+        {
+            crate::repo::audit_logs::append(
+                &mut tx,
+                &crate::privacy::audit::NewAuditEntry {
+                    business_unit_id: Some(input.unit()),
+                    actor: Actor::System,
+                    subject: crate::privacy::audit::Subject::Candidate(ticket.candidate_id()),
+                    event: crate::privacy::audit::AuditEvent::AiFailedAfterCall {
+                        feature: PURPOSE,
+                        failure_code: "synthesis_failed",
+                        provider: None,
+                        model: None,
+                        call: crate::privacy::audit::DispatchedCall {
+                            parse_id: input.synthesis_id,
+                            attempt_key: input.synthesis_id.to_string(),
+                            usage_record_ids: sent,
+                            evaluation: None,
+                        },
+                    },
+                    trace_id: None,
+                    occurred_at: now,
+                },
+            )
+            .await?;
+        }
         input.finish(&mut tx, now, "failed", None).await?;
     }
     tx.commit().await

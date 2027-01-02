@@ -1296,7 +1296,16 @@ async fn synthesis_with_badly_typed_answer(bad_answers: usize) {
     let mut tx = testing::tenant_tx(&pool, org).await;
     let draft = synthesis::read(&mut tx, access, id).await.unwrap().unwrap();
     let audits = testing::count_rows(&mut tx, "ai_scoring_audit_logs").await;
+    // A failed draft still records that the candidate's speech went to the provider.
+    let failed = testing::system_scalar(
+        &pool,
+        "SELECT coalesce(jsonb_agg(jsonb_build_array(details->>'feature',
+             details->>'failure_code', jsonb_array_length(details->'usage_record_ids'))), '[]')::text
+         FROM audit_logs WHERE action = 'ai.failed_after_call'",
+    )
+    .await;
     if bad_answers < 2 {
+        assert_eq!(failed.as_deref(), Some("[]"));
         assert!(matches!(draft.status, SynthesisStatus::Completed));
         assert_eq!(draft.items.unwrap()[0].evidence.len(), 1);
         assert_eq!(audits, 1);
@@ -1304,6 +1313,10 @@ async fn synthesis_with_badly_typed_answer(bad_answers: usize) {
         assert!(matches!(draft.status, SynthesisStatus::Failed));
         assert!(draft.items.is_none());
         assert_eq!(audits, 0);
+        assert_eq!(
+            failed.as_deref(),
+            Some(r#"[["interviews.copilot_scorecard", "synthesis_failed", 2]]"#)
+        );
         let next = synthesis::request(&mut tx, access, id, &|| now)
             .await
             .unwrap();
