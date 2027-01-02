@@ -1,1 +1,6 @@
+Human interview requested
+---
 The candidate for {job} at {organization} chose a human interview. Please contact the candidate to arrange it.
+
+Open the application:
+{link}

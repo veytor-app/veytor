@@ -212,30 +212,33 @@ impl Interviewer {
     }
 
     async fn send(&self, org: OrganizationId, mail: Mail) -> Result<(), Error> {
+        let origin = self.origin.trim_end_matches('/');
+        // The opt-out notice goes to the inviter, so it links to the application.
         let link = if mail.opt_out {
-            String::new()
+            format!(
+                "{origin}/jobs/{}/pipeline?application={}",
+                mail.job, mail.application
+            )
         } else {
             let key = self.key.as_ref().ok_or(Error::Unavailable)?;
             format!(
-                "{}/interview-room/open#token={}",
-                self.origin.trim_end_matches('/'),
+                "{origin}/interview-room/open#token={}",
                 key.token(org, mail.interview, mail.version)
             )
         };
-        let body = fill(
-            mail.template,
-            &[
-                ("organization", &mail.organization),
-                ("job", &mail.title),
-                ("expiry", &mail.expires_at.to_string()),
-                ("link", &link),
-            ],
-        );
-        let subject = match (mail.locale, mail.opt_out) {
-            (ats_core::country_packs::NoticeLocale::EnUs, false) => "Interview invitation",
-            (ats_core::country_packs::NoticeLocale::EnUs, true) => "Human interview requested",
-            (ats_core::country_packs::NoticeLocale::PtBr, _) => "Veytor",
-        };
+        let expiry = mail.expires_at.strftime("%Y-%m-%d %H:%M UTC").to_string();
+        let (subject, body) = mail
+            .template
+            .split_once("\n---\n")
+            .ok_or(Error::Unavailable)?;
+        let values = [
+            ("organization", mail.organization.as_str()),
+            ("job", mail.title.as_str()),
+            ("expiry", expiry.as_str()),
+            ("link", link.as_str()),
+        ];
+        let subject = fill(subject.trim(), &values);
+        let body = fill(body, &values);
         let key = if mail.opt_out {
             format!("interview.{}.opt-out", mail.interview)
         } else {
@@ -243,7 +246,7 @@ impl Interviewer {
         };
         let id = IdempotencyKey::new(&key).map_err(|_| Error::Unavailable)?;
         let recipient = Mailbox::new(&mail.recipient).map_err(|_| Error::Unavailable)?;
-        let email = OutboundEmail::new(vec![recipient], subject, body, id)
+        let email = OutboundEmail::new(vec![recipient], &subject, body, id)
             .map_err(|_| Error::Unavailable)?;
         self.sender
             .send(email)

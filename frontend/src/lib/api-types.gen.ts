@@ -25381,7 +25381,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Resend. */
+            /** @description Resend. The status stays and link_version goes up by 1, so earlier links stop working. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25417,7 +25417,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description interview-state-conflict */
+            /** @description interview-state-conflict, also when no official attempt is left. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28304,7 +28304,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Opt out. */
+            /** @description Opt out. link_version goes up by 1, as it does when an invitation expires, so the link stops working. */
             200: {
                 headers: {
                     [name: string]: unknown;
