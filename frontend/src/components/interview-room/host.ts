@@ -62,6 +62,8 @@ export function createAttemptHost(options: AttemptHostOptions) {
   let recordingAttempt = false;
   let stopping: Promise<"recorded" | "rejected"> | undefined;
   let answering = false;
+  /** Set while an answer waits for the microphone. */
+  let arming = false;
   /** The answer not yet accepted: a retry sends exactly this again. */
   let pending: AnswerUpload | undefined;
   /** The finished official recording: every upload sends this same Blob. */
@@ -179,7 +181,9 @@ export function createAttemptHost(options: AttemptHostOptions) {
     clearTimeout(deadlineTimer);
     const left = Date.parse(attempt.deadline_at) - Date.parse(attempt.server_now) + graceMs + 1_000;
     const elapsed = performance.now() - (running()?.receivedAt ?? performance.now());
-    deadlineTimer = setTimeout(() => void checkDeadline(), Math.max(atLeast, left - elapsed));
+    // A deadline that cannot be read gives no time to wait for: ask the server at the usual pace.
+    const wait = Number.isNaN(left) ? rereadMs : Math.max(atLeast, left - elapsed);
+    deadlineTimer = setTimeout(() => void checkDeadline(), wait);
   }
 
   /** Past the cutoff, asks the server whether the attempt still runs. */
@@ -367,7 +371,7 @@ export function createAttemptHost(options: AttemptHostOptions) {
 
   async function record() {
     const now = running();
-    if (!now?.attempt.question || (now.answer !== "ready" && now.answer !== "rejected") || answering) return;
+    if (!now?.attempt.question || (now.answer !== "ready" && now.answer !== "rejected") || answering || arming) return;
     const { attempt } = now;
     const begin = (lease: InterviewAudio) => {
       startRecording(attempt);
@@ -380,7 +384,10 @@ export function createAttemptHost(options: AttemptHostOptions) {
       } catch {
         // A resumed attempt, or a capture that failed: take the microphone again.
         release();
-        const lease = await acquire();
+        arming = true;
+        const lease = await acquire().finally(() => {
+          arming = false;
+        });
         // The screen moved on while the browser asked: keep no microphone open.
         if (running()?.attempt.id !== attempt.id || running()?.answer !== now.answer) return release();
         begin(lease);
