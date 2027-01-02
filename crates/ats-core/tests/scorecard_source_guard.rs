@@ -392,6 +392,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/export_link.rs",
     "crates/ats-core/src/interviews/recording.rs",
     "crates/ats-core/src/interviews/room.rs",
+    "crates/ats-core/src/interviews/room/attempts.rs",
     "crates/ats-core/src/interviews/room/link.rs",
     "crates/ats-core/src/interviews/room/revoke.rs",
     "crates/ats-core/src/interviews/room/staff.rs",

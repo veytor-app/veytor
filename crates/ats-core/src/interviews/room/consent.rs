@@ -72,7 +72,7 @@ impl LockedRoom {
                 max_practice: self.state.max_practice_attempts as u16,
                 max_official: self.state.max_official_attempts as u16,
             },
-            current_attempt: None,
+            current_attempt: self.current_attempt().await?,
             expires_at: self.expires_at().to_string(),
         };
         self.commit().await?;

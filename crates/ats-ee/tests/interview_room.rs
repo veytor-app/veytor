@@ -622,6 +622,85 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
 }
 
 #[tokio::test]
+async fn concurrent_practice_starts_consume_only_one_attempt() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, _) = invitation(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    install(&mut app, key);
+    let open = || {
+        app.send_with_auth(
+            "GET",
+            "/v1/interview-room",
+            None,
+            Some(&auth),
+            serde_json::Value::Null,
+        )
+    };
+    let start = || {
+        app.send_with_auth(
+            "POST",
+            "/v1/interview-room/attempts",
+            None,
+            Some(&auth),
+            serde_json::json!({"mode":"practice"}),
+        )
+    };
+    common::assert_problem(&start().await, 409, "consent-required");
+    let room = open().await;
+    let notice = &room.json["notices"]["interview_recording"];
+    let grant = app
+        .send_with_auth(
+            "POST",
+            "/v1/interview-room/consent",
+            None,
+            Some(&auth),
+            serde_json::json!({
+                "notice_version":notice["version"], "notice_sha256":notice["sha256"]
+            }),
+        )
+        .await;
+    assert_eq!(grant.status, 200);
+    let (first, second) = tokio::join!(start(), start());
+    let (created, refused) = if first.status == 201 {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(created.status, 201, "{}", created.text);
+    common::assert_problem(&refused, 409, "attempt-in-progress");
+    assert_eq!(created.json["number"], 1);
+    assert_eq!(created.json["mode"], "practice");
+    assert!(
+        created.json["question"]["text"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    let room = open().await;
+    assert_eq!(room.json["attempts"]["practice_used"], 1);
+    assert_eq!(room.json["attempts"]["official_used"], 0);
+    assert_eq!(room.json["current_attempt"]["id"], created.json["id"]);
+    assert_eq!(
+        room.json["current_attempt"]["question"],
+        created.json["question"]
+    );
+    let job = testing::system_scalar(
+        &app.pool,
+        "SELECT (input->'step_input')::text FROM underway.task
+         WHERE task_queue_name = 'interviews.attempt_deadline' AND delay = interval '150 seconds'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&job).unwrap(),
+        serde_json::json!({
+            "organization_id":app.organization.as_uuid(), "business_unit_id":app.unit.as_uuid(),
+            "interview_id":id.as_uuid(), "attempt_id":created.json["id"]
+        })
+    );
+}
+
+#[tokio::test]
 async fn room_expiry_blocks_starts_and_sweep_revokes_an_idle_link() {
     let app = common::EnterpriseApp::new().await;
     let (id, _) = invitation(&app).await;

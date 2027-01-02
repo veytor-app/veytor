@@ -191,6 +191,13 @@ impl AiInterviewer for Interviewer {
                         status: OptedOut::OptedOut,
                     }))
                 }
+                RoomOperation::Start(StartAttempt {
+                    mode: AttemptMode::Practice,
+                }) => {
+                    self.licensed(org)?;
+                    let room = link.lock(&self.pool, None).await?;
+                    Ok(RoomResult::Attempt(room.start_practice().await?))
+                }
                 _ => Err(Error::Disabled),
             }
         })

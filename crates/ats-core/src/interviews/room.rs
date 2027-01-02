@@ -1,4 +1,5 @@
 //! Short transactions for the AI interview room. No provider call holds these locks.
+mod attempts;
 mod consent;
 mod link;
 mod revoke;
@@ -13,6 +14,7 @@ use crate::{
     repo::{self, tenant_sql},
     tenancy::{TenantScope, TenantTx},
 };
+pub use attempts::{ATTEMPT_DEADLINE_JOB, AttemptDeadline};
 pub use consent::{OPT_OUT_NOTICE_JOB, OptOutNotice};
 use jiff::Timestamp;
 pub use link::{RoomKey, RoomLink, admit, authenticate};
