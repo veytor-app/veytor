@@ -7584,12 +7584,27 @@ export interface components {
             started_at: string;
             status: string;
         };
+        /** @description Staff receive the recording's metadata without a bearer link. */
+        ExportScreeningAudio: {
+            /** Format: int32 */
+            bytes: number;
+            link: string | null;
+            /** Format: int64 */
+            seconds: number;
+            sha256: string;
+        };
         ExportScreeningMessage: {
             /** Format: date-time */
             at: string;
+            audio?: components["schemas"]["ExportScreeningAudio"];
             body: string | null;
             content_kind: string;
             direction: string;
+            /**
+             * Format: uuid
+             * @description Present with a confirmed recording in a staff export.
+             */
+            id?: string;
             role: string;
             /** @description An SMS sender is not authenticated by the channel. */
             sender_unverified: boolean;

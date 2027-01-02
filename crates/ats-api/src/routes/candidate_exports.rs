@@ -359,6 +359,11 @@ pub struct ExportScreening {
 
 #[derive(ToSchema)]
 pub struct ExportScreeningMessage {
+    /// Present with a confirmed recording in a staff export.
+    #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+    pub id: Option<Uuid>,
+    #[schema(nullable = false)]
+    pub audio: Option<ExportScreeningAudio>,
     pub direction: String,
     pub role: String,
     pub turn: i32,
@@ -372,6 +377,16 @@ pub struct ExportScreeningMessage {
     pub at: String,
     /// An SMS sender is not authenticated by the channel.
     pub sender_unverified: bool,
+}
+
+/// Staff receive the recording's metadata without a bearer link.
+#[derive(ToSchema)]
+pub struct ExportScreeningAudio {
+    pub seconds: i64,
+    pub bytes: i32,
+    pub sha256: String,
+    #[schema(required = true)]
+    pub link: Option<String>,
 }
 
 /// One application the candidate sent through a public form and confirmed.

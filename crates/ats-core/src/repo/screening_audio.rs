@@ -439,3 +439,64 @@ pub(crate) async fn stop(
     }
     Ok(())
 }
+
+/// Persist the winning stream's IDs without consulting the live message set.
+pub(crate) async fn record_export(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    request: Uuid,
+    messages: &[Uuid],
+) -> Result<(), DbError> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    const INSERT: &str = "INSERT INTO screening_audio_exports
+        (organization_id, business_unit_id, candidate_id, request_id, message_id)
+        SELECT r.organization_id, r.business_unit_id, r.candidate_id, r.id, ids.message_id
+        FROM privacy_requests r CROSS JOIN unnest($5::uuid[]) AS ids(message_id)
+        WHERE /*tenant*/r.organization_id = $1 AND r.business_unit_id = $2
+          AND r.candidate_id = $3 AND r.id = $4 AND r.kind = 'export' AND r.status = 'completed'";
+    let inserted = sqlx::query(&tenant_sql(INSERT))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(request)
+        .bind(messages)
+        .execute(tx.conn())
+        .await?;
+    if inserted.rows_affected() != messages.len() as u64 {
+        return Err(DbError::Query("missing completed screening export".into()));
+    }
+    Ok(())
+}
+
+/// The original membership intersected with the recordings still visible now.
+/// The caller holds the candidate lock. An absent set, including a legacy request, is empty.
+pub(crate) async fn exported(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    request: Uuid,
+) -> Result<Vec<Uuid>, DbError> {
+    const MEMBERS: &str = "SELECT e.message_id
+        FROM screening_audio_exports e
+        JOIN messaging_messages m
+          ON (m.organization_id, m.business_unit_id, m.candidate_id, m.id) =
+             (e.organization_id, e.business_unit_id, e.candidate_id, e.message_id)
+        JOIN messaging_sessions s
+          ON (s.organization_id, s.business_unit_id, s.candidate_id, s.id) =
+             (m.organization_id, m.business_unit_id, m.candidate_id, m.session_id)
+        WHERE /*tenant*/e.organization_id = $1 AND e.business_unit_id = $2
+          AND e.candidate_id = $3 AND e.request_id = $4
+          AND s.recipient_unverified_at IS NULL AND m.content_kind = 'audio'
+          AND m.media_upload_state = 'confirmed' AND m.media_object_key IS NOT NULL
+        ORDER BY e.message_id";
+    Ok(sqlx::query_scalar(&tenant_sql(MEMBERS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(request)
+        .fetch_all(tx.conn())
+        .await?)
+}
