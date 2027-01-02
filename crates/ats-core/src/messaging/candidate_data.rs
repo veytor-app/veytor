@@ -136,9 +136,13 @@ impl CandidateDataProvider for Screenings {
                     }
                     let mut questions = session.questions_snapshot.0;
                     for question in questions.as_array_mut().into_iter().flatten() {
-                        let id: Uuid = serde_json::from_value(question["id"].clone())
-                            .map_err(|_| DbError::Query("invalid screening question ID".into()))?;
-                        question["score"] = by_question.remove(&id).unwrap_or(Value::Null);
+                        // No score can belong to a question without an ID, and one bad snapshot
+                        // must not fail the candidate's whole export.
+                        question["score"] = question["id"]
+                            .as_str()
+                            .and_then(|id| id.parse::<Uuid>().ok())
+                            .and_then(|id| by_question.remove(&id))
+                            .unwrap_or(Value::Null);
                     }
                     entry["overall_score"] =
                         json!((count > 0).then(|| (total + count / 2) / count));
