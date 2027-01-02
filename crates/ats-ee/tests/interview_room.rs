@@ -72,13 +72,17 @@ use ats_ee::interviewer::{RoomKey, authenticate};
 use uuid::Uuid;
 
 async fn invitation(app: &common::EnterpriseApp) -> (InterviewId, ApplicationId) {
+    invitation_for(app, "candidate@example.test").await
+}
+
+async fn invitation_for(app: &common::EnterpriseApp, email: &str) -> (InterviewId, ApplicationId) {
     let candidate = testing::insert_candidate(
         &app.pool,
         app.organization,
         app.unit,
         app.owner,
         "Candidate",
-        "candidate@example.test",
+        email,
         common::now(),
     )
     .await;
@@ -2567,7 +2571,7 @@ async fn the_sweep_alone_ends_an_attempt_whose_deadline_job_was_lost() {
         ),
     )
     .await;
-    let (unused, _) = invitation(&app).await;
+    let (unused, _) = invitation_for(&app, "unused@example.test").await;
     execute(
         &app,
         &format!(
