@@ -29,6 +29,7 @@ const NAMESPACES = [
   "analytics",
   "talentPool",
   "assessments",
+  "roomAttempt",
   "spam",
 ];
 
