@@ -2,6 +2,7 @@
 //! API, downloads inbound audio, and checks an account before it is stored. No retries here, no
 //! redirects, and no token, number, body, or provider response in any error or log line.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -16,6 +17,9 @@ use crate::config::{ConfigError, lookup_var};
 use crate::country_packs::messaging::{MessageKind, placeholders};
 use crate::country_packs::{CountryPackRegistry, NoticeLocale};
 use crate::messaging::accounts::{AccountCheck, AccountValidator};
+use crate::messaging::templates::{
+    TemplateButton, TemplateDefinition, TemplateReadError, TemplateReader, TemplateText,
+};
 use crate::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundBody, OutboundMessage, SendFailure, SendResult, Sent, WindowDecision,
@@ -589,6 +593,72 @@ impl MessagingChannel for WhatsappCloud {
                 .unwrap_or(Err(MediaError::Retryable))
         })
     }
+}
+
+impl TemplateReader for WhatsappCloud {
+    fn templates<'a>(
+        &'a self,
+        account: &'a AccountCheck,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<TemplateDefinition>, TemplateReadError>> {
+        Box::pin(async move {
+            let query = [
+                ("name", name),
+                ("fields", "name,language,status,components"),
+            ];
+            let found = self
+                .list(account, "message_templates", &query)
+                .await
+                .map_err(|failure| match failure {
+                    Failure::Transient | Failure::Unread => TemplateReadError::Unreachable,
+                    Failure::Refused(..) => TemplateReadError::Refused,
+                })?;
+            // The provider's name filter also matches longer names.
+            Ok(found
+                .iter()
+                .filter(|template| template["name"].as_str() == Some(name))
+                .filter_map(definition)
+                .collect())
+        })
+    }
+}
+
+/// A template of the Graph API's list.
+fn definition(template: &Value) -> Option<TemplateDefinition> {
+    let mut text = TemplateText::default();
+    for component in template["components"].as_array().into_iter().flatten() {
+        let content = component["text"].as_str().map(str::to_owned);
+        match component["type"].as_str() {
+            Some("HEADER") => text.header = content,
+            Some("BODY") => text.body = content.unwrap_or_default(),
+            Some("FOOTER") => text.footer = content,
+            Some("BUTTONS") => {
+                text.buttons = component["buttons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|button| TemplateButton {
+                        quick_reply: button["type"].as_str() == Some("QUICK_REPLY"),
+                        text: button["text"].as_str().unwrap_or_default().to_owned(),
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+    let parameters: BTreeSet<&str> = text
+        .body
+        .split("{{")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("}}").map(|(name, _)| name.trim()))
+        .collect();
+    let body_parameters = u16::try_from(parameters.len()).unwrap_or(u16::MAX);
+    Some(TemplateDefinition {
+        status: template["status"].as_str()?.to_owned(),
+        language: template["language"].as_str()?.to_owned(),
+        body_parameters,
+        text,
+    })
 }
 
 impl AccountValidator for WhatsappCloud {

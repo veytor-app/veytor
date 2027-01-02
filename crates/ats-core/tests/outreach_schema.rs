@@ -45,7 +45,8 @@ async fn outreach_tables_force_tenant_isolation() {
            AND c.relrowsecurity AND c.relforcerowsecurity
            AND p.polname = 'tenant_isolation'
            AND c.relname IN ('candidate_sourcing_profiles', 'job_prospects',
-                             'outreach_sequences', 'outreach_link_key_revocations')
+                             'outreach_sequences', 'outreach_link_key_revocations',
+                             'outreach_template_checks')
          ORDER BY c.relname",
     )
     .fetch_all(&pool)
@@ -58,6 +59,7 @@ async fn outreach_tables_force_tenant_isolation() {
             "job_prospects",
             "outreach_link_key_revocations",
             "outreach_sequences",
+            "outreach_template_checks",
         ]
     );
 }

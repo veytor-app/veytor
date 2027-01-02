@@ -16,6 +16,7 @@ use crate::db::DbError;
 use crate::ids::{ChannelAccountId, OrganizationId};
 use crate::messaging::ChannelKind;
 use crate::messaging::accounts::{AccountStatus, Templates};
+use crate::repo::outreach::template_checks;
 use crate::repo::{from_micros, micros, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
 
@@ -158,7 +159,8 @@ UPDATE messaging_channel_accounts SET
     webhook_secret_digest = COALESCE($8, webhook_secret_digest),
     templates = COALESCE($9::text::jsonb, templates),
     verification_revision = verification_revision + CASE WHEN $10 THEN 1 ELSE 0 END,
-    updated_at = to_timestamp($11::float8 / 1000000)
+    updated_at = greatest(updated_at + interval '1 microsecond',
+        to_timestamp($11::float8 / 1000000))
 WHERE /*tenant*/organization_id = $1 AND id = $2
 RETURNING id, organization_id, kind, display_name, sender_id, provider_account_id, access_secret,
     webhook_secret, templates::text AS templates, status, verification_revision,
@@ -169,7 +171,8 @@ const DISABLE: &str = "\
 UPDATE messaging_channel_accounts SET
     status = 'disabled',
     verification_revision = verification_revision + 1,
-    updated_at = to_timestamp($3::float8 / 1000000)
+    updated_at = greatest(updated_at + interval '1 microsecond',
+        to_timestamp($3::float8 / 1000000))
 WHERE /*tenant*/organization_id = $1 AND id = $2 AND status = 'active'
 RETURNING id, organization_id, kind, display_name, sender_id, provider_account_id, access_secret,
     webhook_secret, templates::text AS templates, status, verification_revision,
@@ -292,6 +295,23 @@ pub async fn get_for_update(
     row.as_ref().map(stored).transpose()
 }
 
+/// The organization's lock of one channel (ADR 0017 B1), held until the transaction ends. An
+/// account write takes it before it changes account state, and so does whatever must see the
+/// active account and its checks unchanged. Take it after candidate and address locks and before
+/// enrollment, message, and sequence locks.
+pub async fn lock_channel(tx: &mut TenantTx, kind: ChannelKind) -> Result<(), DbError> {
+    let organization_id = tx.organization_id();
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+             'messaging.channel:' || $1::text || ':' || $2::text, 0))",
+    )
+    .bind(organization_id.as_uuid())
+    .bind(kind.as_str())
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 /// Whether an open screening session, in any unit, runs on the account. Under the account's
 /// `FOR UPDATE` lock the answer holds until commit: a start's session insert waits for that lock.
 pub async fn has_open_session(tx: &mut TenantTx, id: ChannelAccountId) -> Result<bool, DbError> {
@@ -334,6 +354,9 @@ pub async fn insert(
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
+    if account.kind == ChannelKind::Whatsapp {
+        template_checks::enqueue(tx, account.id).await?;
+    }
     get(tx, account.id)
         .await?
         .ok_or_else(|| unknown("messaging_channel_accounts.id").into())
@@ -372,7 +395,15 @@ pub async fn update(
         .bind(micros(now))
         .fetch_optional(tx.conn())
         .await?;
-    Ok(row.as_ref().map(stored).transpose()?)
+    let account = row.as_ref().map(stored).transpose()?;
+    // Any update advances `updated_at` and so makes the checks stale.
+    if account
+        .as_ref()
+        .is_some_and(|a| a.kind == ChannelKind::Whatsapp && a.status == AccountStatus::Active)
+    {
+        template_checks::enqueue(tx, id).await?;
+    }
+    Ok(account)
 }
 
 /// Disables an `active` account and advances its revision. `None` when the account does not

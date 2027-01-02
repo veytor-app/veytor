@@ -4654,6 +4654,7 @@ fn check(seed: u64, cases: u32) {
         "job_prospects",
         "outreach_sequences",
         "outreach_link_key_revocations",
+        "outreach_template_checks",
         "ai_audit_chain_heads",
         "ai_audit_payloads",
         "ai_scoring_audit_logs",

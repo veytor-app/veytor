@@ -313,3 +313,40 @@ fn both_openings_match_the_approved_bodies_and_require_the_new_wording() {
         assert!(!is_the_opening(&template, locale));
     }
 }
+
+#[test]
+fn a_listed_template_gives_its_parameters_buttons_and_fixed_text() {
+    let listed = serde_json::json!({
+        "name": "intro", "language": "en_US", "status": "APPROVED",
+        "components": [
+            {"type": "HEADER", "format": "TEXT", "text": "A role"},
+            {"type": "BODY", "text": "Hi {{1}}, {{2}} and {{1}}."},
+            {"type": "FOOTER", "text": "Reply STOP"},
+            {"type": "BUTTONS", "buttons": [
+                {"type": "QUICK_REPLY", "text": "STOP"},
+                {"type": "URL", "text": "Read", "url": "https://example.com"}
+            ]}
+        ]
+    });
+    let found = super::definition(&listed).expect("a template");
+    assert_eq!(found.body_parameters, 2);
+    assert_eq!(
+        found.text.parts().collect::<Vec<_>>(),
+        [
+            "A role",
+            "Hi {{1}}, {{2}} and {{1}}.",
+            "Reply STOP",
+            "STOP",
+            "Read"
+        ]
+    );
+    assert_eq!(
+        found
+            .text
+            .buttons
+            .iter()
+            .map(|b| b.quick_reply)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+}

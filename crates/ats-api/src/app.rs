@@ -771,6 +771,8 @@ pub struct AppState {
     /// without one stores its accounts without a provider check until its adapter registers
     /// its validator (S2 for WhatsApp, S4 for SMS).
     pub account_validators: ats_core::messaging::accounts::AccountValidators,
+    /// Reads the WhatsApp templates a sequence is checked against (outreach spec §7.6).
+    pub template_reader: Option<Arc<dyn ats_core::messaging::templates::TemplateReader>>,
     /// The live pipeline hub of this instance (spec §7.10, ADR 0009).
     pub live: Arc<LiveHub>,
     /// The talent search. A state built from no configuration has a cursor key of its own.
@@ -880,6 +882,7 @@ impl AppState {
             email_send_deadline: DEFAULT_EMAIL_SEND_DEADLINE,
             llm_gateway: None,
             account_validators: ats_core::messaging::accounts::AccountValidators::default(),
+            template_reader: None,
             live,
         }
     }
@@ -1692,6 +1695,7 @@ impl PreparedApi {
             ats_core::messaging::accounts::AccountValidators::default()
                 .with(ChannelKind::Whatsapp, Arc::new(config.whatsapp.clone())),
         );
+        state.template_reader = Some(Arc::new(config.whatsapp.clone()));
         state.scheduling_link_key = SchedulingLinkKey::parse(config.scheduling_link_key.expose())
             .map_err(|_| ConfigError::Invalid {
             name: ats_core::scheduling::booking::link::KEY_VARIABLE,
@@ -1826,6 +1830,8 @@ impl PreparedApi {
             outreach_domain: self.state.outreach_domain.clone(),
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
+            template_reader: self.state.template_reader.clone(),
+            secrets: self.state.secrets.clone(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),

@@ -175,6 +175,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "organizations",
             "outreach_link_key_revocations",
             "outreach_sequences",
+            "outreach_template_checks",
             "password_reset_tokens",
             "pipeline_events",
             "pipeline_stage_count_entries",

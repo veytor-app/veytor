@@ -1,5 +1,6 @@
 //! All reads and writes use the caller's organization and business unit.
 pub mod notice;
+pub mod template_checks;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, postgres::PgRow, types::Json};

@@ -5,6 +5,8 @@ pub mod inbound_email;
 
 pub mod keys;
 pub mod render;
+pub mod template;
+pub mod template_check;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 

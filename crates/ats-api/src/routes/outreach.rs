@@ -251,12 +251,21 @@ pub struct SequencePreview {
     pub steps: Vec<PreviewStep>,
 }
 use super::{candidates, masking::PersonMasker};
+use std::collections::BTreeMap;
+
 use crate::{
     app::AppState,
     auth::BusinessUnitScope,
     error::{ApiError, ApiJson, FieldError, ProblemDetails},
     request_id::RequestId,
 };
+use ats_core::messaging::{
+    ChannelKind,
+    accounts::{self, AccountCheck, AccountStatus},
+    templates::{TemplateDefinition, TemplateReadError},
+};
+use ats_core::outreach::{WhatsAppTemplate, template};
+use ats_core::repo::outreach::template_checks;
 use ats_core::{
     auth::permissions::UnitPermission,
     candidates::{
@@ -280,6 +289,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
 };
+use jiff::Timestamp;
 
 fn invalid(pointer: &str) -> ApiError {
     ApiError::Validation(vec![FieldError::with_code(
@@ -1332,23 +1342,76 @@ enum SequenceChange {
     Archive,
 }
 
-async fn change_sequence(
+/// The active WhatsApp account that a check reads.
+async fn whatsapp_account(
+    tx: &mut TenantTx,
+) -> Result<Option<repo::messaging_accounts::StoredAccount>, ApiError> {
+    Ok(repo::messaging_accounts::list(tx)
+        .await?
+        .into_iter()
+        .find(|account| {
+            account.kind == ChannelKind::Whatsapp && account.status == AccountStatus::Active
+        }))
+}
+
+fn whatsapp_steps(steps: &[Step]) -> impl Iterator<Item = (usize, &WhatsAppTemplate)> {
+    steps.iter().enumerate().filter_map(|(index, step)| {
+        (step.channel == Channel::Whatsapp)
+            .then_some(step.whatsapp_template.as_ref())
+            .flatten()
+            .map(|template| (index, template))
+    })
+}
+
+fn template_error(index: usize, code: impl Into<String>, message: &'static str) -> FieldError {
+    FieldError::with_code(format!("/steps/{index}/whatsapp_template"), code, message)
+}
+
+/// A requested change, applied to the stored sequence and validated, not yet written.
+struct Staged {
+    row: Sequence,
+    job: repo::jobs::Job,
+    event: AuditEvent,
+    stored_at: Timestamp,
+    /// The change activates the sequence or changes the steps of an active one, and it has a
+    /// WhatsApp step: its templates are read before it is written.
+    check_templates: bool,
+}
+
+async fn stage(
+    tx: &mut TenantTx,
     state: &AppState,
-    scope: &BusinessUnitScope,
+    unit: BusinessUnitId,
     raw: &str,
-    change: SequenceChange,
-) -> Result<Json<OutreachSequence>, ApiError> {
-    let unit = scope.business_unit.id;
-    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
-    let (mut row, job) = load_sequence(&mut tx, unit, raw, true).await?;
+    change: &SequenceChange,
+    now: Timestamp,
+    read_at: Option<Timestamp>,
+) -> Result<Staged, ApiError> {
+    let (mut row, job) = load_sequence(tx, unit, raw, true).await?;
+    let stored_at = row.updated_at;
+    if read_at.is_some_and(|read_at| read_at != stored_at) {
+        return Err(changed_during_check());
+    }
     let sequence_id = row.id;
     let job_id = row.job;
-    let now = state.clock.now();
+    let old_steps = serde_json::to_value(&row.steps).map_err(ApiError::internal)?;
+    // The template warnings of the last check, which only a new check replaces.
+    let template_findings: Vec<_> = row
+        .findings
+        .iter()
+        .filter(|finding| {
+            finding["pointer"]
+                .as_str()
+                .is_some_and(|p| p.ends_with("/whatsapp_template"))
+        })
+        .cloned()
+        .collect();
+    let mut activates = false;
     let event = match change {
         SequenceChange::Edit(request) if row.status != SequenceStatus::Archived => {
             let mut fields = Vec::new();
-            if let Some(name) = request.name {
-                let name = name.ok_or_else(|| invalid("/name"))?;
+            if let Some(name) = &request.name {
+                let name = name.as_ref().ok_or_else(|| invalid("/name"))?;
                 row.name = name.trim().to_owned();
                 fields.push("name");
             }
@@ -1357,9 +1420,9 @@ async fn change_sequence(
                 row.locale = NoticeLocale::from(locale).as_str().to_owned();
                 fields.push("locale");
             }
-            if let Some(steps) = request.steps {
-                let steps = steps.ok_or_else(|| invalid("/steps"))?;
-                row.steps = steps;
+            if let Some(steps) = &request.steps {
+                let steps = steps.as_ref().ok_or_else(|| invalid("/steps"))?;
+                row.steps = steps.clone();
                 fields.push("steps");
             }
             AuditEvent::OutreachSequenceUpdated {
@@ -1372,6 +1435,7 @@ async fn change_sequence(
             if !jobs::accepts_applications(&job) {
                 return Err(ApiError::JobStateConflict { status: job.status });
             }
+            activates = true;
             row.status = SequenceStatus::Active;
             AuditEvent::OutreachSequenceActivated {
                 sequence_id,
@@ -1390,13 +1454,187 @@ async fn change_sequence(
         _ => return Err(ApiError::OutreachSequenceState),
     };
     row.updated_at = now;
+    let steps_changed = serde_json::to_value(&row.steps).map_err(ApiError::internal)? != old_steps;
     if row.status != SequenceStatus::Archived {
         validate_sequence(
             &mut row,
             &job,
             state.auth.public_origin.as_deref().unwrap_or_default(),
         )?;
+        if !steps_changed {
+            row.findings.extend(template_findings);
+        }
     }
+    let check_templates = row.status == SequenceStatus::Active
+        && (activates || steps_changed)
+        && whatsapp_steps(&row.steps).next().is_some();
+    Ok(Staged {
+        row,
+        job,
+        event,
+        stored_at,
+        check_templates,
+    })
+}
+
+fn changed_during_check() -> ApiError {
+    ApiError::service_unavailable(
+        "the sequence or the account changed while its templates were read",
+    )
+}
+
+/// Compares each WhatsApp step with its template and judges the fixed text under the sequence's
+/// job, adding its warnings to the sequence. A step that fails is a `422` at its template.
+fn judge_templates(
+    row: &mut Sequence,
+    job: &repo::jobs::Job,
+    definitions: &BTreeMap<String, Vec<TemplateDefinition>>,
+) -> Result<Vec<template_checks::Check>, ApiError> {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let mut checks = Vec::new();
+    for (index, step) in whatsapp_steps(&row.steps) {
+        let found = definitions.get(&step.name).map_or(&[][..], Vec::as_slice);
+        let definition = match template::compare(found, &step.language, step.parameters.len()) {
+            Ok(definition) => definition,
+            Err(mismatch) => {
+                errors.push(template_error(index, mismatch.code(), mismatch.message()));
+                continue;
+            }
+        };
+        let findings = definition.text.parts().flat_map(|text| {
+            JobGuardrail::check_text(
+                text,
+                job.content.location.country,
+                FieldKind::Text,
+                job.content.language,
+            )
+        });
+        for mut finding in findings {
+            if finding.severity == Severity::Block {
+                errors.push(template_error(
+                    index,
+                    finding.code(),
+                    "This wording is blocked by the job guardrail.",
+                ));
+                break;
+            }
+            finding.pointer = format!("/steps/{index}/whatsapp_template");
+            warnings.push(
+                serde_json::to_value(super::jobs::finding_body(finding))
+                    .map_err(ApiError::internal)?,
+            );
+        }
+        checks.push(template_checks::Check {
+            template_name: step.name.clone(),
+            language: step.language.clone(),
+            template_sha256: template::sha256(Some(definition)),
+            passed: true,
+            body_parameters: Some(definition.body_parameters),
+            fixed_text: Some(definition.text.clone()),
+        });
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::Validation(errors));
+    }
+    row.findings.extend(warnings);
+    Ok(checks)
+}
+
+/// Reads every template the WhatsApp steps name. Holds no transaction.
+async fn read_templates(
+    state: &AppState,
+    account: &repo::messaging_accounts::StoredAccount,
+    steps: &[Step],
+) -> Result<BTreeMap<String, Vec<TemplateDefinition>>, ApiError> {
+    let reader = state
+        .template_reader
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable("no template reader is configured"))?;
+    let access_secret = accounts::decrypt_secret(
+        state.secrets.as_deref(),
+        account.organization_id,
+        accounts::ACCESS_COLUMN,
+        &account.access_secret,
+    )
+    .map_err(|_| ApiError::service_unavailable("the access secret could not be read"))?;
+    let check = AccountCheck {
+        kind: account.kind,
+        sender_id: account.sender_id.clone(),
+        provider_account_id: account.provider_account_id.clone(),
+        access_secret,
+        templates: Default::default(),
+    };
+    let mut definitions = BTreeMap::new();
+    for (index, template) in whatsapp_steps(steps) {
+        if definitions.contains_key(&template.name) {
+            continue;
+        }
+        match reader.templates(&check, &template.name).await {
+            Ok(found) => {
+                definitions.insert(template.name.clone(), found);
+            }
+            Err(TemplateReadError::Unreachable) => {
+                return Err(ApiError::service_unavailable(
+                    TemplateReadError::Unreachable,
+                ));
+            }
+            Err(TemplateReadError::Refused) => {
+                return Err(ApiError::Validation(vec![template_error(
+                    index,
+                    "provider.refused",
+                    "WhatsApp refused the account's access.",
+                )]));
+            }
+        }
+    }
+    Ok(definitions)
+}
+
+async fn change_sequence(
+    state: &AppState,
+    scope: &BusinessUnitScope,
+    raw: &str,
+    change: SequenceChange,
+) -> Result<Json<OutreachSequence>, ApiError> {
+    let unit = scope.business_unit.id;
+    let now = state.clock.now();
+    let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+    let mut staged = stage(&mut tx, state, unit, raw, &change, now, None).await?;
+    if staged.check_templates {
+        // The provider is called with no transaction open; the write starts again after it.
+        let Some(account) = whatsapp_account(&mut tx).await? else {
+            return Err(ApiError::Validation(
+                whatsapp_steps(&staged.row.steps)
+                    .map(|(index, _)| {
+                        template_error(
+                            index,
+                            "no_channel_account",
+                            "Connect a WhatsApp account before using a WhatsApp step.",
+                        )
+                    })
+                    .collect(),
+            ));
+        };
+        tx.commit().await?;
+        let definitions = read_templates(state, &account, &staged.row.steps).await?;
+
+        tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
+        repo::messaging_accounts::lock_channel(&mut tx, ChannelKind::Whatsapp).await?;
+        let read_at = Some(staged.stored_at);
+        staged = stage(&mut tx, state, unit, raw, &change, now, read_at).await?;
+        let current = whatsapp_account(&mut tx).await?;
+        if current.is_none_or(|current| {
+            current.id != account.id || current.updated_at != account.updated_at
+        }) {
+            return Err(changed_during_check());
+        }
+        for check in judge_templates(&mut staged.row, &staged.job, &definitions)? {
+            template_checks::record(&mut tx, account.id, account.updated_at, &check, now).await?;
+        }
+    }
+    let Staged { mut row, event, .. } = staged;
+    let job_id = row.job;
     row.updated_at = outreach::save_sequence(&mut tx, unit, &row).await?;
     audit(&mut tx, scope, Subject::Job(job_id), event, now).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
