@@ -75,7 +75,8 @@ invitation.
 `INTERVIEW_TURN_TIMEOUT_SECONDS` (optional, default `60`, from `1` to `300`) is how long one
 answer may wait for the AI provider. A reverse proxy in front of the API must wait longer than
 that, because the API answers `503` only after the timeout and one more database transaction: for
-the default of 60 seconds, set the proxy to 75 seconds. One API process takes 16 answers at once, and 4 of them for one organization. The next one
+the default of 60 seconds, set the proxy to 75 seconds. One API process takes 16 answers at once,
+and 4 of them for one organization. The next one
 gets `503` with `Retry-After`, and the room sends it again. The recording of an attempt needs
 [object storage](#required-by-a-feature).
 

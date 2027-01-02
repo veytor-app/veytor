@@ -781,6 +781,67 @@ async fn an_expired_claim_commits_nothing_over_a_later_answer() {
     assert_eq!(room.scalar(ANSWERS).await, "1");
 }
 
+fn fail_next_transcription(room: &Room) {
+    room.fake
+        .script_transcription(TranscribeStep::Fail(LlmError::ProviderRejected {
+            status: 500,
+        }));
+}
+
+#[tokio::test]
+async fn a_failed_turn_is_not_claimed_again_over_an_earlier_answer() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let earlier = offsets(question, 1_000, 9_000);
+    let later = offsets(question, 2_000, 3_000);
+    for clip in [&earlier, &later] {
+        fail_next_transcription(&room);
+        assert!(room.answer(attempt.id, again(clip)).await.is_err());
+    }
+    room.answer(attempt.id, earlier).await.unwrap();
+
+    let calls = room.fake.transcribe_requests().len();
+    assert!(matches!(
+        room.answer(attempt.id, later).await,
+        Err(Error::StateConflict)
+    ));
+    assert_eq!(room.fake.transcribe_requests().len(), calls);
+}
+
+#[tokio::test]
+async fn an_expired_claim_commits_nothing_over_an_earlier_answer() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let earlier = offsets(question, 1_000, 9_000);
+    fail_next_transcription(&room);
+    assert!(room.answer(attempt.id, again(&earlier)).await.is_err());
+    let (started, release) = gate(&room);
+
+    let slow = room.answer(attempt.id, offsets(question, 2_000, 3_000));
+    let meanwhile = async {
+        started.notified().await;
+        let mut tx = testing::tenant_tx(&room.app.pool, room.app.organization).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE interview_turns SET claim_expires_at=clock_timestamp()
+                 WHERE organization_id='{}' AND kind='answer'",
+                room.app.organization
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        room.answer(attempt.id, earlier).await.unwrap();
+        release.notify_one();
+    };
+    let (slow, ()) = tokio::join!(slow, meanwhile);
+
+    assert!(matches!(slow, Err(Error::StateConflict)));
+    assert_eq!(room.scalar(ANSWERS).await, "1");
+}
+
 #[tokio::test]
 async fn a_turn_that_outlasts_its_timeout_may_be_sent_again() {
     let room = Room::with_turn_timeout(Duration::from_secs(3)).await;

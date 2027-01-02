@@ -36,6 +36,7 @@ pub struct TurnClaim {
     row: Uuid,
     count: i16,
     seq: i16,
+    start_ms: i32,
     end_ms: i32,
     question_id: String,
     attempt: InterviewAttemptId,
@@ -110,6 +111,7 @@ struct TurnRow {
     seq: i16,
     question_id: String,
     text: String,
+    start_ms: i32,
     end_ms: i32,
     claim_count: i16,
     /// `None` once the turn is committed.
@@ -145,7 +147,7 @@ impl LockedRoom {
         timeout: Duration,
     ) -> Result<Claimed, Error> {
         let stored: Option<TurnRow> = sqlx::query_as(&tenant_sql(
-            "SELECT id,seq,question_id,text,end_ms,claim_count,
+            "SELECT id,seq,question_id,text,start_ms,end_ms,claim_count,
              (extract(epoch FROM claim_expires_at)*1000000)::bigint AS claim_expires
              FROM interview_turns WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2
               AND attempt_id=$3 AND client_turn_id=$4",
@@ -176,7 +178,7 @@ impl LockedRoom {
         let turn = match stored {
             Some(turn) if turn.claim_count >= MAX_CLAIMS => return Err(Error::StateConflict),
             Some(mut turn) => {
-                room.require_no_later_overlap(attempt, turn.seq, turn.end_ms)
+                room.require_no_overlap(attempt, turn.seq, turn.start_ms, turn.end_ms)
                     .await?;
                 turn.claim_count += 1;
                 sqlx::query(&tenant_sql(
@@ -267,24 +269,27 @@ impl LockedRoom {
             seq,
             question_id,
             text: String::new(),
+            start_ms,
             end_ms,
             claim_count: 1,
             claim_expires: None,
         })
     }
 
-    /// A claim that expired holds no time, so a later answer may have taken its range. Such a
-    /// turn is neither claimed again nor committed: the timeline only moves forward.
-    async fn require_no_later_overlap(
+    /// A claim that expired holds no time, so another answer may have taken its range: a later
+    /// one that starts before this turn ends, or an earlier one that ends after it starts. Such
+    /// a turn is neither claimed again nor committed: the timeline only moves forward.
+    async fn require_no_overlap(
         &mut self,
         attempt: InterviewAttemptId,
         seq: i16,
+        start_ms: i32,
         end_ms: i32,
     ) -> Result<(), Error> {
         let overlaps: bool = sqlx::query_scalar(&tenant_sql(
             "SELECT EXISTS (SELECT 1 FROM interview_turns
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND attempt_id=$3
-              AND kind='answer' AND seq > $4 AND start_ms < $5
+              AND kind='answer' AND ((seq > $4 AND start_ms < $5) OR (seq < $4 AND end_ms > $7))
               AND (claim_expires_at IS NULL OR claim_expires_at > $6::text::timestamptz))",
         ))
         .bind(self.link.org.as_uuid())
@@ -293,6 +298,7 @@ impl LockedRoom {
         .bind(seq)
         .bind(end_ms)
         .bind(self.now.to_string())
+        .bind(start_ms)
         .fetch_one(self.tx.conn())
         .await?;
         if overlaps {
@@ -341,6 +347,7 @@ impl LockedRoom {
             row: turn.id,
             count: turn.claim_count,
             seq: turn.seq,
+            start_ms: turn.start_ms,
             end_ms: turn.end_ms,
             question_id: turn.question_id,
             attempt,
@@ -391,7 +398,7 @@ impl LockedRoom {
         if !self.require_active(claim.attempt)?.matches(&claim.ticket) {
             return Err(Error::StateConflict);
         }
-        self.require_no_later_overlap(claim.attempt, claim.seq, claim.end_ms)
+        self.require_no_overlap(claim.attempt, claim.seq, claim.start_ms, claim.end_ms)
             .await?;
         let text: String = heard
             .value
