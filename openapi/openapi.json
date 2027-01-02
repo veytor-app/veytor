@@ -7128,6 +7128,22 @@
         ],
         "type": "object"
       },
+      "ExportAudioLink": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "ExportCandidate": {
         "properties": {
           "business_unit_id": {
@@ -8188,9 +8204,13 @@
             "type": "integer"
           },
           "link": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportAudioLink"
+              }
             ]
           },
           "seconds": {
@@ -9167,6 +9187,51 @@
           "model",
           "prompt_version",
           "usage_record_id"
+        ],
+        "type": "object"
+      },
+      "HandoverItem": {
+        "properties": {
+          "bytes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "message_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "session_id",
+          "seconds",
+          "bytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "HandoverList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HandoverItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -40583,6 +40648,214 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio": {
+      "get": {
+        "operationId": "listScreeningHandoverAudio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoverList"
+                }
+              }
+            },
+            "description": "Available recordings."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service unavailable."
+          }
+        },
+        "summary": "List the recordings still available from an identity-checked export.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}": {
+      "get": {
+        "operationId": "downloadScreeningHandoverAudio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The verified Ogg attachment.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Audio unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Download capacity is in use."
+          }
+        },
+        "summary": "Download a recording for staff handover within seven days of completion.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}": {
       "delete": {
         "description": "Requires `interviews.manage`.",
@@ -44413,6 +44686,93 @@
         "summary": "Play a candidate's recording from a completed portal export.",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/v1/export-files/screening-audio/{token}": {
+      "get": {
+        "operationId": "downloadExportScreeningAudio",
+        "parameters": [
+          {
+            "description": "The audio link from a candidate export.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Verified Ogg bytes.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Audio unavailable."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Download capacity is in use."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Redeem the candidate's export link, rechecking its original proof at byte admission.",
+        "tags": [
+          "screening"
         ]
       }
     },

@@ -2477,6 +2477,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the recordings still available from an identity-checked export. */
+        get: operations["listScreeningHandoverAudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a recording for staff handover within seven days of completion. */
+        get: operations["downloadScreeningHandoverAudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}": {
         parameters: {
             query?: never;
@@ -3170,6 +3204,23 @@ export interface paths {
         };
         /** Play a candidate's recording from a completed portal export. */
         get: operations["downloadExportInterviewRecording"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/export-files/screening-audio/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Redeem the candidate's export link, rechecking its original proof at byte admission. */
+        get: operations["downloadExportScreeningAudio"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7514,6 +7565,11 @@ export interface components {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
         };
+        ExportAudioLink: {
+            /** Format: date-time */
+            expires_at: string;
+            url: string;
+        };
         ExportCandidate: {
             /** Format: uuid */
             business_unit_id: string;
@@ -7829,7 +7885,7 @@ export interface components {
         ExportScreeningAudio: {
             /** Format: int32 */
             bytes: number;
-            link: string | null;
+            link: null | components["schemas"]["ExportAudioLink"];
             /** Format: int64 */
             seconds: number;
             sha256: string;
@@ -8133,6 +8189,20 @@ export interface components {
             provider: string;
             /** Format: uuid */
             usage_record_id: string;
+        };
+        HandoverItem: {
+            /** Format: int32 */
+            bytes: number;
+            /** Format: uuid */
+            message_id: string;
+            /** Format: int64 */
+            seconds: number;
+            /** Format: uuid */
+            session_id: string;
+            sha256: string;
+        };
+        HandoverList: {
+            items: components["schemas"]["HandoverItem"][];
         };
         /** @description How many openings the job has, by status. */
         HeadcountBody: {
@@ -24827,6 +24897,146 @@ export interface operations {
             };
         };
     };
+    listScreeningHandoverAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available recordings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoverList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Request unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    downloadScreeningHandoverAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                request_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The verified Ogg attachment. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Content-Disposition"?: string;
+                    "Referrer-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Audio unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Download capacity is in use. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getRecordedInterview: {
         parameters: {
             query?: never;
@@ -27636,6 +27846,67 @@ export interface operations {
                 };
             };
             /** @description Playback unavailable. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    downloadExportScreeningAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The audio link from a candidate export. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verified Ogg bytes. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                };
+            };
+            /** @description Audio unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Download capacity is in use. */
             503: {
                 headers: {
                     [name: string]: unknown;
