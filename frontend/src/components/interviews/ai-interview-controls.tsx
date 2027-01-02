@@ -423,23 +423,25 @@ function AttemptList({
         <TableRow>
           <TableHead>{t("interviews.ai.attempt")}</TableHead>
           <TableHead>{t("interviews.ai.status")}</TableHead>
-          <TableHead>{t("interviews.ai.started")}</TableHead>
-          <TableHead>
-            {t("interviews.ai.ended")} / {t("interviews.ai.deadline")}
-          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {history.data.items.map((item) => (
           <TableRow key={item.id} data-testid={`ai-attempt-${item.id}`} className="tabular-nums">
-            <TableCell>
+            <TableCell className="align-top whitespace-normal">
               {t(`interviews.ai.${item.mode}`)} {item.number}
+              <div className="text-muted-foreground">{t("interviews.ai.started")}</div>
+              <time dateTime={item.started_at}>{date(item.started_at)}</time>
             </TableCell>
-            <TableCell>
-              <Badge variant="outline">{t(`interviews.ai.states.${item.status}`)}</Badge>
+            <TableCell className="align-top whitespace-normal">
+              <Badge variant="outline" className="whitespace-normal">
+                {t(`interviews.ai.states.${item.status}`)}
+              </Badge>
+              <div className="text-muted-foreground">
+                {item.ended_at ? t("interviews.ai.ended") : t("interviews.ai.deadline")}
+              </div>
+              <time dateTime={item.ended_at ?? item.deadline_at}>{date(item.ended_at ?? item.deadline_at)}</time>
             </TableCell>
-            <TableCell>{date(item.started_at)}</TableCell>
-            <TableCell>{date(item.ended_at ?? item.deadline_at)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
