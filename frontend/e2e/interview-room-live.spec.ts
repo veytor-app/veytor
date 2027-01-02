@@ -1,8 +1,10 @@
 import type { Page } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
+import type { RouterContext } from "../src/router";
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
+import { translate } from "./support/locale-bundles";
 
 // The fake microphone stays local to this file.
 test.use({
@@ -189,3 +191,137 @@ test("choosing a human interview during a recording releases the microphone", as
   expect(await liveTracks(page)).toBe(0);
   expect(sent).toEqual([]);
 });
+
+/** Reads the room again the way nothing in the page does yet, and lets the page show the outcome. */
+const refetch = (page: Page) =>
+  page.evaluate(async () => {
+    const router = (window as unknown as { __TSR_ROUTER__: { options: { context: RouterContext } } }).__TSR_ROUTER__;
+    await router.options.context.queryClient.refetchQueries({ queryKey: ["interview-room"] });
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
+
+/** Serves the room, or the failure a test asks for in its place. */
+async function openRefetchable(page: Page, locale: string) {
+  const server = { room: room(locale), failure: undefined as number | "network" | undefined };
+  await watchMicrophone(page);
+  await page.route("**/v1/interview-room", (route) => {
+    if (server.failure === "network") return route.abort();
+    return server.failure ? route.fulfill({ status: server.failure }) : route.fulfill({ json: server.room });
+  });
+  await page.goto("/interview-room/open#token=synthetic");
+  return server;
+}
+
+test("a room refetch keeps a recording attempt", async ({ page, appLocale, monitor }) => {
+  const url = /\/v1\/interview-room$/;
+  await page.route("**/v1/interview-room/attempts", (route) => route.fulfill({ status: 201, json: attempt }));
+  const server = await openRefetchable(page, appLocale);
+  await startOfficial(page);
+  await page.getByTestId("room-answer").click();
+  await expect(page.getByTestId("room-answer-status")).not.toBeEmpty();
+  const recording = (await page.getByTestId("room-answer-status").textContent()) ?? "";
+  const kept = async () => {
+    await expect(page.getByTestId("room-answer-status")).toHaveText(recording);
+    expect(await liveTracks(page)).toBe(1);
+    // The official recorder and the answer's: no new ones.
+    expect(await page.evaluate(() => (window as unknown as { recorded: boolean[] }).recorded.length)).toBe(2);
+  };
+  server.room = { ...server.room, job_title: "Senior engineer" };
+  await refetch(page);
+  await expect(page.getByRole("heading", { name: "Senior engineer" })).toBeVisible();
+  await kept();
+  for (const failure of ["network", 429, 503] as const) {
+    if (failure !== "network") monitor.expectErrorResponse({ url, status: failure });
+    server.failure = failure;
+    await refetch(page);
+    await kept();
+    await expect(page.getByTestId("interview-room-error")).toHaveCount(0);
+  }
+});
+
+test("a room refetch keeps a recording upload", async ({ page, appLocale, monitor }) => {
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  let uploads = 0;
+  await page.route("**/v1/interview-room/attempts", (route) => route.fulfill({ status: 201, json: attempt }));
+  await page.route("**/answers", (route) =>
+    route.fulfill({
+      json: { heard: "I led it.", next: null, attempt: { ...attempt, answered: 1, status: "completed" } },
+    }),
+  );
+  await page.route("**/recording", async (route) => {
+    uploads++;
+    await held;
+    await route.fulfill({ status: 204 });
+  });
+  const server = await openRefetchable(page, appLocale);
+  await startOfficial(page);
+  await record(page);
+  await page.getByTestId("room-answer").click();
+  await expect.poll(() => uploads).toBe(1);
+  const upload = page.getByTestId("room-upload");
+  await expect(upload).toHaveText(translate(appLocale, "roomAttempt.upload.uploading"));
+  // The server already counts the interview as over.
+  server.room = { ...server.room, status: "completed", job_title: "Senior engineer" };
+  await refetch(page);
+  await expect(page.getByRole("heading", { name: "Senior engineer" })).toBeVisible();
+  await expect(upload).toHaveText(translate(appLocale, "roomAttempt.upload.uploading"));
+  monitor.expectErrorResponse({ url: /\/v1\/interview-room$/, status: 503 });
+  server.failure = 503;
+  await refetch(page);
+  await expect(upload).toHaveText(translate(appLocale, "roomAttempt.upload.uploading"));
+  release();
+  await expect(upload).toHaveText(translate(appLocale, "roomAttempt.upload.uploaded"));
+  expect(uploads).toBe(1);
+});
+
+for (const [status, state] of [
+  [401, "invalid"],
+  [403, "unavailable"],
+] as const) {
+  test(`a ${status} room refetch closes a recording attempt`, async ({ page, appLocale, monitor }) => {
+    await page.route("**/v1/interview-room/attempts", (route) => route.fulfill({ status: 201, json: attempt }));
+    const server = await openRefetchable(page, appLocale);
+    await startOfficial(page);
+    await page.getByTestId("room-answer").click();
+    await expect(page.getByTestId("room-answer-status")).not.toBeEmpty();
+    monitor.expectErrorResponse({ url: /\/v1\/interview-room$/, status });
+    server.failure = status;
+    await refetch(page);
+    await expect(page.getByTestId(`interview-room-${state}`)).toBeVisible();
+    await expect(page.getByTestId("room-answer")).toHaveCount(0);
+    expect(await liveTracks(page)).toBe(0);
+  });
+}
+
+for (const action of ["consent", "opt-out"] as const) {
+  test(`a 403 from ${action} says the room is unavailable`, async ({ page, appLocale, monitor }) => {
+    const url = new RegExp(`/v1/interview-room/${action}$`);
+    monitor.expectErrorResponse({ url, status: 403 });
+    await page.route(url, (route) => route.fulfill(problem(403, "enterprise-feature")));
+    await page.route("**/v1/interview-room/attempts", (route) => route.fulfill({ status: 201, json: attempt }));
+    await open(page, () => ({ ...room(appLocale), consent: action === "consent" ? "none" : "active" }));
+    if (action === "consent") {
+      await page.getByTestId("interview-room-consent").click();
+    } else {
+      await startOfficial(page);
+      await page.getByTestId("room-answer").click();
+      await expect(page.getByTestId("room-answer-status")).not.toBeEmpty();
+      expect(await liveTracks(page)).toBe(1);
+      await page.getByTestId("interview-room-human").click();
+      await page.getByTestId("interview-room-confirm").click();
+    }
+    await expect(page.getByTestId("interview-room-unavailable")).toHaveText(
+      translate(appLocale, "interviewRoom.unavailable"),
+    );
+    // No staff page or link, and nothing left to choose or attempt.
+    await expect(page.getByTestId("interview-room").getByRole("link")).toHaveCount(0);
+    await expect(page.getByTestId("interview-room").getByRole("button")).toHaveCount(0);
+    await expect(page.getByTestId("interview-room-attempt")).toHaveCount(0);
+    await animationsFinished(page);
+    expect(await findContrastFailures(page)).toEqual([]);
+    expect(await liveTracks(page)).toBe(0);
+  });
+}
