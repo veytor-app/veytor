@@ -1799,7 +1799,8 @@ fn requirement(
             "get",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews",
         ) => (
-            Unit(UnitPermission::InterviewsFeedbackWrite),
+            // The caller is on no panel; a panelist needs only `interviews.feedback.write`.
+            Unit(UnitPermission::InterviewsRead),
             "GET",
             "/v1/business-units/{u}/applications/{pa}/recorded-interviews",
             None,

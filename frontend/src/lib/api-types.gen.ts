@@ -524,7 +524,9 @@ export interface paths {
         };
         /**
          * The recorded interviews of an application, newest first.
-         * @description Requires `interviews.read`; a panelist sees their own.
+         * @description Requires `interviews.read`; a panelist of the application sees their own.
+         *
+         *     Also says the state of the candidate's recording consent.
          */
         get: operations["listRecordedInterviews"];
         put?: never;
@@ -8575,6 +8577,8 @@ export interface components {
          */
         InterviewKind: "ai_autonomous_voice" | "human_with_ai_copilot";
         InterviewList: {
+            /** @description The state of the candidate's `interview_recording` consent at the time of the request. */
+            consent: components["schemas"]["ConsentStatusBody"];
             /** @description Newest first. */
             items: components["schemas"]["InterviewSummary"][];
         };
