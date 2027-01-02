@@ -96,7 +96,6 @@ test("the seven delivery values are translated, with actions only for managers",
   page,
   open,
   assessments,
-  appLocale,
 }) => {
   const states = ["pending", "sending", "sent", "shared", "no_email", "recipient_changed", "failed"] as const;
   const items = states.map((invitation_email) => ({ ...submission, id: invitation_email, invitation_email }));
@@ -105,7 +104,7 @@ test("the seven delivery values are translated, with actions only for managers",
   for (const state of states) {
     await expect(page.getByTestId(`delivery-${state}`)).toHaveText(assessments.staff.delivery[state]);
   }
-  const invited = appLocale === "pt-BR" ? "Aguardando início" : "Invited";
+  const { invited } = assessments.staff.status;
   await expect(page.getByTestId("assessment-no_email")).toContainText(invited);
   await expect(page.getByTestId("assessment-failed")).toContainText(invited);
   await expect(page.getByTestId("assessment-send")).toHaveCount(0);

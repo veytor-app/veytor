@@ -273,6 +273,7 @@ const USER_CONTENT_FILES = [
   "src/components/overview/flow-panel.tsx",
   "src/components/overview/open-jobs.tsx",
   "src/components/overview/overview-page.tsx",
+  "src/components/pipeline/application-assessments.tsx",
   "src/components/pipeline/application-intake.tsx",
   "src/components/pipeline/application-scorecards.tsx",
   "src/components/pipeline/application-sheet.tsx",

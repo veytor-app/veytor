@@ -5393,7 +5393,7 @@
     },
     "staff": {
       "candidateProfile": "Candidato",
-      "idealProfile": "Ideal",
+      "idealProfile": "Perfil ideal",
       "distance": "Distância até o perfil ideal {{value}}",
       "selfReport": "O DISC é um autorrelato. Ele orienta as decisões de contratação, mas nunca decide por si só.",
       "discIncomplete": "Perfil DISC incompleto",

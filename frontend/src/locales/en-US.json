@@ -5393,7 +5393,7 @@
     },
     "staff": {
       "candidateProfile": "Candidate",
-      "idealProfile": "Ideal",
+      "idealProfile": "Ideal profile",
       "distance": "Distance to the ideal profile {{value}}",
       "selfReport": "DISC is a self-report. It informs hiring decisions and never decides them.",
       "discIncomplete": "Incomplete DISC profile",
