@@ -257,6 +257,11 @@ async fn practice_asks_one_question_shows_what_was_heard_and_keeps_no_turn() {
         "0"
     );
     assert!(room.fake.requests().is_empty(), "no next-step call");
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM ai_scoring_audit_logs WHERE organization_id=$org AND to_jsonb(ai_scoring_audit_logs)::text LIKE '%Northwind%'").await,
+        "0",
+        "a practice answer never enters an AI audit payload"
+    );
 }
 
 #[tokio::test]
@@ -353,4 +358,178 @@ async fn a_live_claim_is_not_transcribed_twice_and_commits_nothing_after_the_att
         room.scalar("SELECT count(*)::text FROM interview_turns WHERE organization_id=$org AND kind='answer' AND text<>''").await,
         "0"
     );
+}
+
+const REVOCATIONS: [&str; 5] = ["resend", "cancel", "opt_out", "expiry", "correction"];
+
+impl Room {
+    async fn link(&self) -> RoomLink {
+        authenticate(&self.app.pool, &RoomKey::new([7; 32]), &self.token)
+            .await
+            .unwrap()
+    }
+
+    async fn end(&self, attempt: Uuid) {
+        let id = InterviewAttemptId::from_uuid(attempt);
+        assert!(matches!(
+            self.call(RoomOperation::End(id)).await,
+            Ok(RoomResult::Attempt(_))
+        ));
+    }
+
+    async fn upload(&self, attempt: Uuid, upload: RecordingUpload) -> Result<(), Error> {
+        let id = InterviewAttemptId::from_uuid(attempt);
+        match self.call(RoomOperation::Recording(id, upload)).await? {
+            RoomResult::Recorded => Ok(()),
+            _ => panic!("not recorded"),
+        }
+    }
+
+    /// Moves the end of every attempt `minutes` into the past.
+    async fn ended_ago(&self, minutes: u32) {
+        let mut tx = testing::tenant_tx(&self.app.pool, self.app.organization).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE interview_attempts SET
+                   started_at=clock_timestamp()-interval '{minutes} minutes 2 seconds',
+                   deadline_at=clock_timestamp()-interval '{minutes} minutes 1 second',
+                   ended_at=clock_timestamp()-interval '{minutes} minutes'
+                 WHERE organization_id='{}'",
+                self.app.organization
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+    }
+}
+
+fn recording(last_byte: u8) -> RecordingUpload {
+    let mut bytes = AUDIO.to_vec();
+    *bytes.last_mut().unwrap() = last_byte;
+    RecordingUpload {
+        content_type: "audio/webm".to_owned(),
+        limit: 1024,
+        body: Box::pin(futures_util::stream::iter([Ok(bytes)])),
+    }
+}
+
+#[tokio::test]
+async fn a_revocation_between_the_claim_and_the_commit_of_a_turn_writes_nothing() {
+    for action in REVOCATIONS {
+        let room = Room::new().await;
+        let attempt = room.start(AttemptMode::Official).await;
+        let link = room.link().await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        room.fake.script_transcription(TranscribeStep::Gated {
+            started: started.clone(),
+            release: release.clone(),
+        });
+        let sent = clip(attempt.question.as_ref().unwrap(), 1);
+        let turn = room.answer(attempt.id, sent);
+        let change = async {
+            started.notified().await;
+            revoke(&room.app, &link, room.id, action).await;
+            release.notify_one();
+        };
+        let (turn, ()) = tokio::join!(turn, change);
+        // Expiry starts nothing new; an attempt in progress runs to its own deadline (§6.4).
+        let expiry = action == "expiry";
+        assert_eq!(turn.is_ok(), expiry, "{action}");
+        assert_eq!(
+            room.scalar("SELECT count(*)::text FROM interview_turns WHERE organization_id=$org AND kind='answer' AND text<>''").await,
+            if expiry { "1" } else { "0" },
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_revocation_during_a_recording_upload_attaches_nothing_and_queues_the_object() {
+    for action in REVOCATIONS {
+        let room = Room::new().await;
+        let attempt = room.start(AttemptMode::Official).await;
+        room.end(attempt.id).await;
+        let link = room.link().await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (sending, go) = (started.clone(), release.clone());
+        let upload = RecordingUpload {
+            content_type: "audio/webm".to_owned(),
+            limit: 1024,
+            body: Box::pin(futures_util::stream::once(async move {
+                sending.notify_one();
+                go.notified().await;
+                Ok(AUDIO.to_vec())
+            })),
+        };
+        let change = async {
+            started.notified().await;
+            revoke(&room.app, &link, room.id, action).await;
+            if action == "expiry" {
+                // With no attempt in progress, the sweep expires the interview.
+                let org = room.app.organization;
+                assert!(
+                    ats_ee::interviewer::expire(&room.app.pool, org, room.app.unit, room.id)
+                        .await
+                        .unwrap()
+                );
+            }
+            release.notify_one();
+        };
+        let (uploaded, ()) = tokio::join!(room.upload(attempt.id, upload), change);
+        assert!(uploaded.is_err(), "{action}");
+        assert_eq!(
+            room.scalar("SELECT count(*)::text FROM interview_attempts WHERE organization_id=$org AND num_nonnulls(recording_object_key, recording_sha256) > 0").await,
+            "0",
+            "{action}"
+        );
+        assert_eq!(
+            room.scalar("SELECT (count(*) > 0)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%'").await,
+            "true",
+            "{action}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_recording_is_taken_for_fifteen_minutes_and_only_without_video() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    room.end(attempt.id).await;
+    assert!(matches!(
+        room.upload(attempt.id, recording(1)).await,
+        Err(Error::InvalidMedia("media.video_not_allowed"))
+    ));
+    room.ended_ago(16).await;
+    assert!(matches!(
+        room.upload(attempt.id, recording(2)).await,
+        Err(Error::StateConflict)
+    ));
+    room.ended_ago(14).await;
+    room.upload(attempt.id, recording(2)).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_attempt_not_chosen_loses_its_recording_and_takes_no_other() {
+    let room = Room::new().await;
+    let first = room.start(AttemptMode::Official).await;
+    room.end(first.id).await;
+    room.upload(first.id, recording(2)).await.unwrap();
+
+    let second = room.start(AttemptMode::Official).await;
+    answer_all(&room, &second).await;
+    assert_eq!(
+        room.scalar("SELECT num_nulls(recording_object_key, recording_size_bytes, recording_sha256)::text FROM interview_attempts WHERE organization_id=$org AND number=1 AND mode='official'").await,
+        "3"
+    );
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%' AND reason<>'upload_reconcile'").await,
+        "1"
+    );
+    assert!(matches!(
+        room.upload(first.id, recording(2)).await,
+        Err(Error::StateConflict)
+    ));
 }

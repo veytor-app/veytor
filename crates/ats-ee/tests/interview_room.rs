@@ -68,7 +68,7 @@ use ats_core::{
     ids::{ApplicationId, InterviewId},
     testing::{self, pipeline},
 };
-use ats_ee::interviewer::{RoomKey, authenticate};
+use ats_ee::interviewer::{RoomKey, RoomLink, authenticate};
 use uuid::Uuid;
 
 async fn invitation(app: &common::EnterpriseApp) -> (InterviewId, ApplicationId) {
@@ -235,7 +235,7 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
         ));
     }
     assert_eq!(digest.read(&app.pool).await, before);
-    let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL,
+    let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL AND a.recording_sha256 IS NULL,
             NOT EXISTS (SELECT 1 FROM interview_turns WHERE organization_id = '{org}' AND attempt_id = a.id),
             EXISTS (SELECT 1 FROM object_deletions WHERE organization_id = '{org}' AND object_key = '{recording}'))
          FROM interviews i JOIN interview_attempts a ON a.organization_id = i.organization_id AND a.interview_id = i.id
@@ -847,7 +847,7 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
     let state = testing::system_scalar(
         &app.pool,
         &format!(
-            "SELECT concat_ws('|',status,plan IS NULL, recording_object_key IS NULL,
+            "SELECT concat_ws('|',status,plan IS NULL, num_nulls(recording_object_key, recording_sha256) = 2,
             (SELECT count(*) FROM interview_turns WHERE organization_id = '{org}'),
             (SELECT count(*) FROM object_deletions WHERE organization_id = '{org}'))
          FROM interview_attempts WHERE organization_id = '{org}' AND id = '{active}'"
@@ -1366,6 +1366,76 @@ async fn official_attempts_use_the_fallback_and_stop_after_two_early_ends() {
     );
 }
 
+/// Ends or changes the invitation the way `action` names, as staff, the candidate, or time do.
+async fn revoke(app: &common::EnterpriseApp, link: &RoomLink, id: InterviewId, action: &str) {
+    use ats_core::{country_packs::Purpose, privacy::consents::ConsentAction};
+    match action {
+        "resend" | "cancel" => {
+            ats_core::interviews::room::manage(
+                &app.pool,
+                app.organization,
+                app.unit,
+                app.owner,
+                id,
+                action == "resend",
+            )
+            .await
+            .unwrap();
+        }
+        "opt_out" => link.opt_out(&app.pool).await.unwrap(),
+        "expiry" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
+            tx.commit().await.unwrap();
+        }
+        "deadline" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            testing::execute_plain(&mut tx,&format!("UPDATE interview_attempts SET started_at=clock_timestamp()-interval '30 minutes', deadline_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND interview_id='{id}'",app.organization)).await;
+            tx.commit().await.unwrap();
+        }
+        "correction" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            let candidate = ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut fields = candidate.fields().unwrap();
+            fields.email = Some("other@example.test".to_owned());
+            ats_core::repo::candidates::update_dated(
+                &mut tx,
+                &testing::digest_keys(),
+                app.unit,
+                candidate.id,
+                &fields,
+                None,
+                common::now(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        _ => {
+            let purpose = if action == "scoring" {
+                Purpose::AiScoring
+            } else {
+                Purpose::InterviewRecording
+            };
+            testing::ai_feature::append_consent(
+                &app.pool,
+                app.organization,
+                app.unit,
+                link.candidate_id(),
+                purpose,
+                ConsentAction::Withdrawn,
+                1,
+                None,
+                common::now(),
+            )
+            .await;
+        }
+    }
+}
+
 async fn with_planner(
     app: &mut common::EnterpriseApp,
     id: InterviewId,
@@ -1519,7 +1589,7 @@ async fn official_planning_projects_only_permitted_anchors() {
 
 #[tokio::test]
 async fn official_planning_discards_late_results_after_revocation() {
-    use ats_core::{ai::FakeStep, country_packs::Purpose, privacy::consents::ConsentAction};
+    use ats_core::ai::FakeStep;
     use std::sync::Arc;
     for action in [
         "resend",
@@ -1554,72 +1624,7 @@ async fn official_planning_discards_late_results_after_revocation() {
         .unwrap();
         let change = async {
             started.notified().await;
-            match action {
-                "resend" | "cancel" => {
-                    ats_core::interviews::room::manage(
-                        &app.pool,
-                        app.organization,
-                        app.unit,
-                        app.owner,
-                        id,
-                        action == "resend",
-                    )
-                    .await
-                    .unwrap();
-                }
-                "opt_out" => link.opt_out(&app.pool).await.unwrap(),
-                "expiry" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
-                    tx.commit().await.unwrap();
-                }
-                "deadline" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    testing::execute_plain(&mut tx,&format!("UPDATE interview_attempts SET started_at=clock_timestamp()-interval '30 minutes', deadline_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND interview_id='{id}'",app.organization)).await;
-                    tx.commit().await.unwrap();
-                }
-                "correction" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    let candidate =
-                        ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
-                            .await
-                            .unwrap()
-                            .unwrap();
-                    let mut fields = candidate.fields().unwrap();
-                    fields.email = Some("other@example.test".to_owned());
-                    ats_core::repo::candidates::update_dated(
-                        &mut tx,
-                        &testing::digest_keys(),
-                        app.unit,
-                        candidate.id,
-                        &fields,
-                        None,
-                        common::now(),
-                    )
-                    .await
-                    .unwrap();
-                    tx.commit().await.unwrap();
-                }
-                _ => {
-                    let purpose = if action == "scoring" {
-                        Purpose::AiScoring
-                    } else {
-                        Purpose::InterviewRecording
-                    };
-                    testing::ai_feature::append_consent(
-                        &app.pool,
-                        app.organization,
-                        app.unit,
-                        link.candidate_id(),
-                        purpose,
-                        ConsentAction::Withdrawn,
-                        1,
-                        None,
-                        common::now(),
-                    )
-                    .await;
-                }
-            }
+            revoke(&app, &link, id, action).await;
             release.notify_one();
         };
         let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {

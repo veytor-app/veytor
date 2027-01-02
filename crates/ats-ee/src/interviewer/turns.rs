@@ -212,3 +212,27 @@ async fn check_clip(clip: &AnswerClip) -> Result<u32, Error> {
     .await?;
     Ok(length.div_ceil(1000))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_organization_holds_four_turns_and_a_process_sixteen() {
+        let capacity = Capacity::default();
+        let organizations: Vec<_> = (0..5).map(|_| OrganizationId::new()).collect();
+        let mut held = Vec::new();
+        for org in &organizations[..4] {
+            for _ in 0..ORGANIZATION_TURNS {
+                held.push(capacity.admit(*org).unwrap());
+            }
+            assert!(matches!(
+                capacity.admit(*org),
+                Err(Error::RetryableUnavailable(RETRY_AFTER))
+            ));
+        }
+        assert!(capacity.admit(organizations[4]).is_err());
+        held.pop();
+        assert!(capacity.admit(organizations[4]).is_ok());
+    }
+}
