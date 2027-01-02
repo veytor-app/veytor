@@ -24,11 +24,7 @@ impl LockedRoom {
         }
         let locale = crate::country_packs::NoticeLocale::parse(&self.state.locale)
             .ok_or(Error::Unavailable)?;
-        let unit_record = repo::business_units::get(&mut self.tx, self.link.unit)
-            .await?
-            .ok_or(Error::NotFound)?;
-        let country = crate::country_packs::CountryCode::parse(&unit_record.country_code)
-            .ok_or(Error::Unavailable)?;
+        let country = staff::unit_country(&mut self.tx, self.link.unit).await?;
         let pack = crate::country_packs::CountryPackRegistry::for_country(country);
         let question = Question {
             question_id: Uuid::new_v4(),
@@ -44,10 +40,7 @@ impl LockedRoom {
         if let Some(country) = self.candidate.country {
             return Ok(country);
         }
-        let unit = repo::business_units::get(&mut self.tx, self.link.unit)
-            .await?
-            .ok_or(Error::NotFound)?;
-        crate::country_packs::CountryCode::parse(&unit.country_code).ok_or(Error::Unavailable)
+        staff::unit_country(&mut self.tx, self.link.unit).await
     }
 
     pub fn locale(&self) -> &str {

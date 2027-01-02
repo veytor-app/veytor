@@ -77,11 +77,7 @@ impl LockedRoom {
         keys: &DigestKeys,
     ) -> Result<PlanInput, Error> {
         self.require_active(id)?;
-        let job_id = self.job_id();
-        let job = repo::jobs::get(&mut self.tx, self.link.unit, job_id)
-            .await?
-            .ok_or(Error::NotFound)?
-            .content;
+        let job = self.job_content().await?;
         let mut inputs = Vec::new();
         let mut scoring = None;
         let mut anchors = None;

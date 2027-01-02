@@ -27,26 +27,35 @@ async fn template(
     locale: NoticeLocale,
     opt_out: bool,
 ) -> Result<&'static str, Error> {
-    let unit = repo::business_units::get(tx, unit)
-        .await?
-        .ok_or(Error::NotFound)?;
-    let country =
-        crate::country_packs::CountryCode::parse(&unit.country_code).ok_or(Error::Unavailable)?;
+    let country = unit_country(tx, unit).await?;
     Ok(
         crate::country_packs::CountryPackRegistry::for_country(country)
             .interview_mail(locale, opt_out),
     )
 }
 
+pub(super) async fn unit_country(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+) -> Result<crate::country_packs::CountryCode, Error> {
+    let unit = repo::business_units::get(tx, unit)
+        .await?
+        .ok_or(Error::NotFound)?;
+    crate::country_packs::CountryCode::parse(&unit.country_code).ok_or(Error::Unavailable)
+}
+
 impl LockedRoom {
-    async fn invitation_mail(&mut self) -> Result<Mail, Error> {
-        let recipient = self.candidate.email.clone().ok_or(Error::NoEmail)?;
+    pub(super) async fn job_content(&mut self) -> Result<crate::jobs::JobContent, Error> {
         let job = self.job_id();
-        let title = repo::jobs::get(&mut self.tx, self.link.unit, job)
+        Ok(repo::jobs::get(&mut self.tx, self.link.unit, job)
             .await?
             .ok_or(Error::NotFound)?
-            .content
-            .title;
+            .content)
+    }
+
+    async fn invitation_mail(&mut self) -> Result<Mail, Error> {
+        let recipient = self.candidate.email.clone().ok_or(Error::NoEmail)?;
+        let title = self.job_content().await?.title;
         let organization = repo::organizations::current(&mut self.tx)
             .await?
             .ok_or(Error::Unavailable)?
