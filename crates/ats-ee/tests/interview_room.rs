@@ -663,7 +663,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
 async fn concurrent_practice_starts_consume_only_one_attempt() {
     let mut app = common::EnterpriseApp::new().await;
     let (id, auth) = consented_room(&mut app).await;
-    let open = || room_request(&app, &auth, "GET", "", serde_json::Value::Null);
+    let open = || planner_request(&app, &auth, "GET", "", serde_json::Value::Null);
     let start = || start_mode(&app, &auth, "practice");
     let (first, second) = tokio::join!(start(), start());
     let (created, refused) = if first.status == 201 {
@@ -1046,9 +1046,9 @@ async fn consented_room(app: &mut common::EnterpriseApp) -> (InterviewId, String
     install(app, key);
     let start = || start_mode(app, &auth, "practice");
     common::assert_problem(&start().await, 409, "consent-required");
-    let room = room_request(app, &auth, "GET", "", serde_json::Value::Null).await;
+    let room = planner_request(app, &auth, "GET", "", serde_json::Value::Null).await;
     let notice = &room.json["notices"]["interview_recording"];
-    let grant = room_request(
+    let grant = planner_request(
         app,
         &auth,
         "POST",
@@ -1062,7 +1062,7 @@ async fn consented_room(app: &mut common::EnterpriseApp) -> (InterviewId, String
     (id, auth)
 }
 
-async fn room_request(
+async fn planner_request(
     app: &common::EnterpriseApp,
     auth: &str,
     method: &str,
@@ -1080,7 +1080,7 @@ async fn room_request(
 }
 
 async fn start_mode(app: &common::EnterpriseApp, auth: &str, mode: &str) -> common::Response {
-    room_request(
+    planner_request(
         app,
         auth,
         "POST",
@@ -1095,7 +1095,7 @@ async fn end_attempt(
     auth: &str,
     id: &serde_json::Value,
 ) -> common::Response {
-    room_request(
+    planner_request(
         app,
         auth,
         "POST",
@@ -1122,7 +1122,7 @@ async fn practice_end_erases_turns_and_preserves_the_official_budget() {
     common::assert_problem(&refused, 409, "attempts-exhausted");
     assert_eq!(refused.json["mode"], "practice");
     assert_eq!(refused.json["limit"], 3);
-    let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    let room = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
     assert_eq!(room.json["attempts"]["official_used"], 0);
     assert!(room.json["current_attempt"].is_null());
     let count = testing::system_scalar(
@@ -1246,7 +1246,7 @@ async fn sweep_recovers_a_lost_deadline_but_keeps_an_active_expired_invitation()
     .await;
     tx.commit().await.unwrap();
     assert_eq!(expire_sweep(&app.pool).await.unwrap(), 0);
-    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    let open = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
     assert_eq!(
         open.json["current_attempt"]["id"],
         job.attempt_id.to_string()
@@ -1281,7 +1281,7 @@ async fn answer_receipt_uses_the_inclusive_grace_boundary() {
     )
     .await
     .unwrap();
-    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    let open = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
     let deadline: jiff::Timestamp = open.json["current_attempt"]["deadline_at"]
         .as_str()
         .unwrap()
@@ -1307,7 +1307,7 @@ async fn answer_receipt_uses_the_inclusive_grace_boundary() {
         room.admit_answer(id, late).await,
         Err(Error::TimeOver)
     ));
-    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    let open = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
     assert!(open.json["current_attempt"].is_null());
 }
 
@@ -1334,7 +1334,7 @@ async fn official_attempts_use_the_fallback_and_stop_after_two_early_ends() {
             .parse()
             .unwrap();
         assert_eq!(end.duration_since(start).as_secs(), 1320);
-        let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        let open = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
         assert_eq!(
             open.json["current_attempt"]["question"],
             attempt.json["question"]
@@ -1642,7 +1642,7 @@ async fn official_planning_discards_late_results_after_revocation() {
                  WHERE a.organization_id='{}' AND a.interview_id='{id}'",app.organization
             )).await.unwrap();
             assert_eq!(stored, "true:1", "{action}");
-            let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+            let room = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
             assert_eq!(room.json["current_attempt"]["id"], response.json["id"]);
         } else {
             assert!(
@@ -1852,7 +1852,7 @@ async fn completion_counts_planned_questions_and_waits_for_open_follow_ups() {
         tx.commit().await.unwrap();
     };
     let refused = async |answered: u16| {
-        let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        let room = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
         assert_eq!(room.json["current_attempt"]["answered"], answered);
         let room = link.lock(&app.pool, Some(id)).await.unwrap();
         assert!(matches!(
@@ -2274,9 +2274,9 @@ async fn planning_checks_questions_in_both_languages() {
         let key = RoomKey::new([7; 32]);
         let auth = format!("Interview {}", key.token(app.organization, id, 1));
         install(&mut app, key);
-        let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        let room = planner_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
         let notice = &room.json["notices"]["interview_recording"];
-        let grant = room_request(
+        let grant = planner_request(
             &app,
             &auth,
             "POST",
