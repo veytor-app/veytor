@@ -262,6 +262,14 @@ it.each([0, 408, 500])("keeps the recording retry after an unknown outcome (%i)"
   expect(interviewError(t, error, "recording")).toBe(t("interviews.recorded.errors.unknownRecording"));
 });
 
+it.each([0, 408, 500, 502, 504])("does not report a failed read as an upload (%i)", (status) => {
+  const error = new ApiError({ status, title: "Unknown", type: "about:blank" });
+  for (const locale of ["en-US", "pt-BR"] as const) {
+    const { t } = createI18n(locale);
+    expect(interviewError(t, error)).toBe(t("interviews.recorded.errors.failed"));
+  }
+});
+
 it("sends the user to the interview when a retried recording is refused", () => {
   const error = new ApiError({ status: 409, title: "Conflict", type: "urn:talvoro:problem:interview-state-conflict" });
   const { t } = createI18n("en-US");

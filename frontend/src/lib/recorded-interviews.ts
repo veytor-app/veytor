@@ -204,7 +204,7 @@ export function deniesTranscript(error: unknown) {
 }
 
 export function interviewError(t: TFunction, error: unknown, upload?: "transcript" | "recording") {
-  if (isWriteOutcomeUnknown(error))
+  if (upload && isWriteOutcomeUnknown(error))
     return t(
       upload === "recording" ? "interviews.recorded.errors.unknownRecording" : "interviews.recorded.errors.unknown",
     );
