@@ -2599,10 +2599,7 @@ async fn the_sweep_alone_ends_an_attempt_whose_deadline_job_was_lost() {
         app.organization
     );
     wait_for(&app, &unused_status, "expired").await;
-    assert_eq!(
-        statuses(&app, job.attempt_id).await,
-        "invited:in_progress"
-    );
+    assert_eq!(statuses(&app, job.attempt_id).await, "invited:in_progress");
 
     move_deadline(&app, &job, 31).await;
     sweep.enqueue(&Default::default()).await.expect("enqueue");
