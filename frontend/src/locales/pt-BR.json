@@ -1986,6 +1986,99 @@
     }
   },
   "interviews": {
+    "recorded": {
+      "page": "Entrevista",
+      "title": "Entrevistas gravadas",
+      "upload": "Enviar entrevista",
+      "consent": "Consentimento para gravação",
+      "unverified": "Indisponível",
+      "empty": "Ainda não há entrevistas gravadas.",
+      "help": "Envie uma transcrição WebVTT com os nomes de quem falou. Você também pode incluir uma gravação MP4 ou WebM.",
+      "stage": "Etapa",
+      "interviewer": "Entrevistador",
+      "membersFailed": "Não foi possível carregar os outros entrevistadores. Reabra o formulário para tentar novamente.",
+      "transcript": "Transcrição (.vtt)",
+      "recording": "Gravação (opcional)",
+      "saved": "A transcrição foi salva.",
+      "continue": "Continuar para os papéis",
+      "retryRecording": "Reenviar gravação",
+      "cancel": "Cancelar",
+      "roles": "Papéis dos participantes",
+      "roleHelp": "Escolha um papel para cada pessoa. Marque pelo menos uma como candidata.",
+      "choose": "Escolha um papel",
+      "save": "Salvar papéis",
+      "noTranscript": "Transcrição indisponível",
+      "waiting": "O entrevistador precisa definir os papéis dos participantes.",
+      "captions": "Legendas",
+      "player": "Gravação da entrevista",
+      "mediaError": "Não foi possível reproduzir a gravação. Recarregue a página para tentar novamente.",
+      "search": "Buscar na transcrição",
+      "find": "Buscar",
+      "matches": "{{current}} de {{total}} resultados",
+      "previous": "Anterior",
+      "next": "Próximo",
+      "kind": {
+        "human_with_ai_copilot": "Entrevista com uma pessoa",
+        "ai_autonomous_voice": "Entrevista com IA"
+      },
+      "status": {
+        "awaiting_speakers": "Definir papéis",
+        "ready": "Pronta",
+        "invited": "Convite enviado",
+        "in_progress": "Em andamento",
+        "completed": "Concluída",
+        "incomplete": "Incompleta",
+        "opted_out": "Recusada",
+        "expired": "Expirada",
+        "cancelled": "Cancelada",
+        "purged": "Conteúdo removido"
+      },
+      "speaker": {
+        "candidate": "Candidato",
+        "interviewer": "Entrevistador",
+        "interviewer_ai": "Entrevistador de IA",
+        "other": "Outro"
+      },
+      "errors": {
+        "unknown": "Confira a lista de entrevistas antes de tentar novamente. Não foi possível confirmar o envio.",
+        "unknownRecording": "Não foi possível confirmar o envio da gravação. Reenvie a gravação.",
+        "checkInterview": "A entrevista pode já ter esta gravação. Abra a entrevista para conferir.",
+        "consent": "É necessário o consentimento para gravação. A pessoa candidata pode concedê-lo no portal de privacidade.",
+        "invalid": "Confira os campos e tente novamente.",
+        "size": "O arquivo é muito grande. Escolha um arquivo menor.",
+        "transcriptFormat": "Escolha uma transcrição WebVTT (.vtt).",
+        "format": "Escolha uma gravação MP4 ou WebM.",
+        "denied": "Você não tem permissão para esta ação. Confira a banca da entrevista.",
+        "unavailable": "Esta entrevista ou candidatura está indisponível.",
+        "changed": "A entrevista mudou. Recarregue a página para ver o estado atual.",
+        "failed": "Não foi possível concluir esta ação. Tente novamente.",
+        "multipart": {
+          "parts": "Escolha uma etapa, um entrevistador e uma transcrição."
+        },
+        "invalid_uuid": "Escolha novamente a etapa e o entrevistador.",
+        "transcript": {
+          "not_webvtt": "Escolha um arquivo WebVTT em UTF-8.",
+          "too_large": "Escolha uma transcrição de até 5 MiB.",
+          "too_many_cues": "Use no máximo 5.000 trechos.",
+          "cue_too_long": "Limite cada trecho a 4.000 caracteres.",
+          "bad_timing": "Confira os horários dos trechos e limite a transcrição a quatro horas.",
+          "no_speakers": "Adicione os nomes de quem falou à transcrição e tente novamente.",
+          "too_many_speakers": "Use no máximo 10 nomes de participantes."
+        },
+        "speakers": {
+          "incomplete": "Escolha um papel para cada participante.",
+          "no_candidate": "Marque pelo menos uma pessoa como candidata."
+        },
+        "media": {
+          "unreadable": "Não foi possível ler as faixas WebM. Escolha outro arquivo."
+        },
+        "search": {
+          "empty": "Busque uma palavra ou um número.",
+          "too_long": "Use até 200 caracteres e 64 por palavra.",
+          "too_many_words": "Busque até 10 palavras."
+        }
+      }
+    },
     "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
       "title": "Nenhuma ficha para mostrar",
