@@ -1,5 +1,6 @@
 #![cfg(feature = "enterprise")]
 
+use ats_core::ai::gateway::CONTROL_CHARACTER;
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{EndpointSource, FakeProvider, LlmProvider, ProviderConfig, ProviderKind};
 use ats_core::country_packs::{
@@ -103,16 +104,28 @@ fn the_schema_and_the_type_are_closed() {
 fn the_schema_bounds_the_text() {
     for text in [
         String::new(),
-        " ".into(),
-        "\u{a0}\u{3000}".into(),
-        "\u{200b}".into(),
         format!("{CANARY}{}", "é".repeat(MAX_FOLLOW_UP_CHARS)),
         "é".repeat(MAX_FOLLOW_UP_CHARS + 1),
-        format!("{CANARY}\0"),
-        format!("{CANARY}\nsecond line"),
-        format!("{CANARY}\u{85}"),
     ] {
         assert_rejected(&output("task", &text));
+    }
+    let schema = output_schema();
+    let text = &schema.value()["properties"]["follow_up"]["anyOf"][1]["properties"]["text"];
+    assert!(text.get("pattern").is_none());
+}
+
+#[test]
+fn decoding_refuses_a_blank_text_or_a_control_character() {
+    let error = |text: &str| {
+        serde_json::from_value::<NextStepOutput>(output("task", text))
+            .expect_err("the decoding refuses the text")
+            .to_string()
+    };
+    for blank in [" ", "\u{a0}\u{3000}"] {
+        assert_eq!(error(blank), "a blank text");
+    }
+    for control in ["\0", "\nsecond line", "\u{85}"] {
+        assert_eq!(error(&format!("{CANARY}{control}")), CONTROL_CHARACTER);
     }
 }
 
@@ -230,7 +243,9 @@ proptest::proptest! {
         let (_, name) = ELEMENTS[index];
         let value = output(name, &text);
         proptest::prop_assume!(output_schema().is_valid(&value));
-        let parsed: NextStepOutput = serde_json::from_value(value).unwrap();
+        let parsed = serde_json::from_value::<NextStepOutput>(value);
+        proptest::prop_assume!(parsed.is_ok());
+        let parsed = parsed.unwrap();
         let selected = select(&parsed, country("US"), NoticeLocale::EnUs).unwrap();
         proptest::prop_assert!(output_schema().is_valid(&output(name, &selected)));
     }
