@@ -396,9 +396,12 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/tests/tenancy.rs",
     "crates/ats-core/tests/llm_pg_usage.rs",
     "crates/ats-api/tests/interview_recordings.rs",
+    "crates/ats-api/tests/interview_room.rs",
+    "crates/ats-ee/tests/interview_room.rs",
     "crates/ats-api/tests/isolation/switches.rs",
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
+    "migrations/20270102002500_interview_room.sql",
 ];
 
 fn interview_table(sql: &str) -> bool {
@@ -441,7 +444,11 @@ struct InterviewCalls<'a> {
 impl InterviewCalls<'_> {
     fn reviewed_lookup(&self, receiver: &Expr) -> bool {
         match (self.path, receiver) {
-            ("crates/ats-api/src/routes/interviews/media.rs", Expr::MethodCall(call)) => {
+            (
+                "crates/ats-api/src/routes/interviews/media.rs"
+                | "crates/ats-api/src/routes/interviews/room.rs",
+                Expr::MethodCall(call),
+            ) => {
                 call.method == "headers"
                     && call.args.is_empty()
                     && matches!(&*call.receiver, Expr::Path(path) if path.path.is_ident("request"))
@@ -962,6 +969,7 @@ fn interview_source_guard_rejects_gateway_and_recording_bypasses() {
     for file in [
         "crates/ats-core/src/interviews/search.rs",
         "crates/ats-api/src/routes/interviews.rs",
+        "crates/ats-api/src/routes/interviews/room.rs",
         "crates/ats-core/src/interviews/webvtt.rs",
         "crates/ats-core/src/interviews/export_link.rs",
     ] {

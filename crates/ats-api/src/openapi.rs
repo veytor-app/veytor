@@ -85,6 +85,44 @@ use crate::routes::{
 )]
 struct ApiDoc;
 
+/// The recorded interview and interview room routes. A function of their own, never inlined:
+/// a debug build holds one stack slot per registered route, and one function with every
+/// route overflows the 2 MiB stack of a test thread.
+#[inline(never)]
+fn interview_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(
+            routes!(interviews::create_copilot_interview)
+                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(interviews::room::invite))
+        .routes(routes!(interviews::room::resend))
+        .routes(routes!(interviews::room::cancel))
+        .routes(routes!(interviews::room::attempts))
+        .routes(routes!(interviews::room::open))
+        .routes(routes!(interviews::room::consent))
+        .routes(routes!(interviews::room::opt_out))
+        .routes(routes!(interviews::room::start))
+        .routes(
+            routes!(interviews::room::answer)
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024 + 64 * 1024)),
+        )
+        .routes(routes!(interviews::room::end))
+        .routes(routes!(interviews::room::recording))
+        .routes(routes!(interviews::list_recorded_interviews))
+        .routes(routes!(
+            interviews::get_recorded_interview,
+            interviews::delete_recorded_interview
+        ))
+        .routes(routes!(interviews::set_interview_speakers))
+        .routes(routes!(interviews::get_interview_transcript))
+        .routes(routes!(
+            interviews::get_interview_recording,
+            interviews::put_interview_recording,
+            interviews::delete_interview_recording
+        ))
+}
+
 /// Every route the API serves, each with its operation in the document.
 fn documented_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
@@ -198,36 +236,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             assessments::put_ideal_disc_profile,
             assessments::delete_ideal_disc_profile
         ))
-        .routes(
-            routes!(interviews::create_copilot_interview)
-                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
-        )
-        .routes(routes!(interviews::room::invite))
-        .routes(routes!(interviews::room::resend))
-        .routes(routes!(interviews::room::cancel))
-        .routes(routes!(interviews::room::attempts))
-        .routes(routes!(interviews::room::open))
-        .routes(routes!(interviews::room::consent))
-        .routes(routes!(interviews::room::opt_out))
-        .routes(routes!(interviews::room::start))
-        .routes(
-            routes!(interviews::room::answer)
-                .layer(DefaultBodyLimit::max(8 * 1024 * 1024 + 64 * 1024)),
-        )
-        .routes(routes!(interviews::room::end))
-        .routes(routes!(interviews::room::recording))
-        .routes(routes!(interviews::list_recorded_interviews))
-        .routes(routes!(
-            interviews::get_recorded_interview,
-            interviews::delete_recorded_interview
-        ))
-        .routes(routes!(interviews::set_interview_speakers))
-        .routes(routes!(interviews::get_interview_transcript))
-        .routes(routes!(
-            interviews::get_interview_recording,
-            interviews::put_interview_recording,
-            interviews::delete_interview_recording
-        ))
+        .merge(interview_routes())
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
