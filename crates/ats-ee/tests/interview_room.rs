@@ -241,6 +241,24 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
          FROM interviews i JOIN interview_attempts a ON a.organization_id = i.organization_id AND a.interview_id = i.id
          WHERE i.organization_id = '{org}' AND i.id = '{id}'")).await.unwrap();
     assert_eq!(state, "invited|3|timed_out|t|t|t");
+    assert_eq!(
+        ended_entries(&app).await,
+        format!("{attempt}:system:official:1:timed_out")
+    );
+}
+
+async fn ended_entries(app: &common::EnterpriseApp) -> String {
+    testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT COALESCE(string_agg(concat_ws(':', details->>'attempt_id', actor->>'kind',
+               details->>'mode', details->>'number', details->>'status'), ','), '')
+             FROM audit_logs WHERE organization_id='{}' AND action='interview.attempt_ended'",
+            app.organization
+        ),
+    )
+    .await
+    .unwrap()
 }
 
 use ats_core::extensions::interviewer::{
@@ -819,6 +837,11 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
     .await
     .unwrap();
     assert_eq!(state, "ended_by_candidate|t|t|0|2");
+    // The attempt that had already ended gets no second entry.
+    assert_eq!(
+        ended_entries(&app).await,
+        format!("{active}:candidate:official:2:ended_by_candidate")
+    );
     assert_eq!(digest.read(&app.pool).await, before);
 }
 
@@ -2096,6 +2119,41 @@ async fn candidate_can_end_an_attempt_after_consent_lapses() {
         events,
         "interview.attempt_started:candidate:official:1:-,interview.attempt_ended:candidate:official:1:ended_by_candidate"
     );
+}
+
+#[tokio::test]
+async fn staff_cancel_and_resend_record_the_end_of_the_active_attempt() {
+    for resend in [false, true] {
+        let mut app = common::EnterpriseApp::new().await;
+        let (id, auth) = consented_room(&mut app).await;
+        let attempt = start_mode(&app, &auth, "official").await;
+        let staff = ats_core::auth::sessions::resolve(
+            &app.pool,
+            &ats_core::auth::sessions::SessionToken::from_cookie_value(&app.owner_session).unwrap(),
+            common::now(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+        let operation = if resend {
+            StaffOperation::Resend(id)
+        } else {
+            StaffOperation::Cancel(id)
+        };
+        service(&app, Some(RoomKey::new([7; 32])))
+            .staff(&staff, app.unit, operation)
+            .await
+            .unwrap();
+        assert_eq!(
+            ended_entries(&app).await,
+            format!(
+                "{}:user:official:1:timed_out",
+                attempt.json["id"].as_str().unwrap()
+            )
+        );
+    }
 }
 
 #[tokio::test]

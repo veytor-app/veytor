@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    extensions::interviewer::AttemptMode,
     privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject},
     repo::object_deletions::{self, DeletionReason, Due, NewDeletion},
     storage::ObjectKey,
@@ -37,25 +38,35 @@ pub(crate) async fn contact_corrected(
         .bind(id)
         .execute(tx.conn())
         .await?;
-        discard(tx, unit, id, now, false).await?;
+        // A contact write has no actor of its own.
+        let interview = InterviewId::from_uuid(id);
+        discard(tx, unit, candidate, interview, Actor::System, now, false).await?;
     }
     Ok(())
 }
 
+/// Removes what the attempts hold and ends the active one. An opt-out clears every attempt.
 async fn discard(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    id: Uuid,
+    candidate: CandidateId,
+    interview: InterviewId,
+    actor: Actor,
     now: Timestamp,
     opt_out: bool,
 ) -> Result<(), DbError> {
     let org = tx.organization_id().as_uuid();
-    let attempts: Vec<(Uuid,Option<String>)> = sqlx::query_as(&tenant_sql(
-        "SELECT id,recording_object_key FROM interview_attempts WHERE /*tenant*/organization_id = $1
+    let attempts: Vec<(Uuid,Option<String>,String,i16,String)> = sqlx::query_as(&tenant_sql(
+        "SELECT id,recording_object_key,mode,number,status FROM interview_attempts WHERE /*tenant*/organization_id = $1
            AND business_unit_id = $2 AND interview_id = $3 AND ($4 OR status = 'in_progress')
            ORDER BY id FOR UPDATE"))
-        .bind(org).bind(unit.as_uuid()).bind(id).bind(opt_out).fetch_all(tx.conn()).await?;
-    for (attempt, key) in attempts {
+        .bind(org).bind(unit.as_uuid()).bind(interview.as_uuid()).bind(opt_out).fetch_all(tx.conn()).await?;
+    let end = if opt_out {
+        "ended_by_candidate"
+    } else {
+        "timed_out"
+    };
+    for (attempt, key, mode, number, status) in attempts {
         sqlx::query(&tenant_sql(
             "DELETE FROM interview_turns WHERE /*tenant*/organization_id = $1
             AND business_unit_id = $2 AND attempt_id = $3",
@@ -75,14 +86,35 @@ async fn discard(
         .bind(org)
         .bind(unit.as_uuid())
         .bind(attempt)
-        .bind(if opt_out {
-            "ended_by_candidate"
-        } else {
-            "timed_out"
-        })
+        .bind(end)
         .bind(now.to_string())
         .execute(tx.conn())
         .await?;
+        if status == "in_progress" {
+            let mode = if mode == "official" {
+                AttemptMode::Official
+            } else {
+                AttemptMode::Practice
+            };
+            repo::audit_logs::append(
+                tx,
+                &NewAuditEntry {
+                    business_unit_id: Some(unit),
+                    actor,
+                    subject: Subject::Candidate(candidate),
+                    event: AuditEvent::InterviewAttemptEnded {
+                        interview_id: interview,
+                        attempt_id: InterviewAttemptId::from_uuid(attempt),
+                        mode: mode.as_str(),
+                        number: number as u16,
+                        status: end,
+                    },
+                    trace_id: None,
+                    occurred_at: now,
+                },
+            )
+            .await?;
+        }
         if let Some(key) = key {
             let key = ObjectKey::parse_stored(&key).map_err(|e| DbError::Query(Box::new(e)))?;
             object_deletions::schedule(
@@ -128,7 +160,9 @@ impl LockedRoom {
         discard(
             &mut self.tx,
             self.link.unit,
-            interview_id.as_uuid(),
+            self.link.candidate,
+            interview_id,
+            actor,
             self.now,
             opt_out,
         )
