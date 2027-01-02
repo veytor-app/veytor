@@ -13,7 +13,7 @@ use crate::db::DbError;
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
 use crate::privacy::{
     ai_audit::{self, Committed, NewAiAuditEntry, Weights},
-    audit::Actor,
+    audit::{Actor, DispatchedCall},
     guard::{ConsentError, ConsentProof, ConsentTicket, require_active_consent_at},
 };
 use crate::repo::tenant_sql;
@@ -326,6 +326,22 @@ pub async fn run(
         Err(ConsentError::NotFound) => return tx.commit().await,
         Err(error) => return Err(DbError::Query(Box::new(error))),
     };
+    let sent = match &result {
+        Ok(completion) => completion.sent.clone(),
+        Err(
+            CandidateCallError::AfterDispatch { sent, .. }
+            | CandidateCallError::AccountingUnavailable { sent }
+            | CandidateCallError::AuthorizationUnavailable { sent }
+            | CandidateCallError::AttemptRefused { sent, .. },
+        ) => sent.clone(),
+        Err(_) => Vec::new(),
+    };
+    let call = (!sent.is_empty()).then(|| DispatchedCall {
+        parse_id: input.synthesis_id,
+        attempt_key: input.synthesis_id.to_string(),
+        usage_record_ids: sent,
+        evaluation: None,
+    });
     if !valid {
         let latest = crate::repo::privacy_consents::latest(
             &mut tx,
@@ -345,7 +361,7 @@ pub async fn run(
                     feature: PURPOSE,
                     consent_id: ticket.consent_id(),
                     latest_consent_id: latest.map(|row| row.id),
-                    call: None,
+                    call,
                 },
                 trace_id: None,
                 occurred_at: now,
@@ -386,14 +402,7 @@ pub async fn run(
         }
     } else {
         // A billed call with no stored result still shows in the candidate's audit log.
-        if let Err(
-            CandidateCallError::AfterDispatch { sent, .. }
-            | CandidateCallError::AccountingUnavailable { sent }
-            | CandidateCallError::AuthorizationUnavailable { sent }
-            | CandidateCallError::AttemptRefused { sent, .. },
-        ) = result
-            && !sent.is_empty()
-        {
+        if let Some(call) = call {
             crate::repo::audit_logs::append(
                 &mut tx,
                 &crate::privacy::audit::NewAuditEntry {
@@ -405,12 +414,7 @@ pub async fn run(
                         failure_code: "synthesis_failed",
                         provider: None,
                         model: None,
-                        call: crate::privacy::audit::DispatchedCall {
-                            parse_id: input.synthesis_id,
-                            attempt_key: input.synthesis_id.to_string(),
-                            usage_record_ids: sent,
-                            evaluation: None,
-                        },
+                        call,
                     },
                     trace_id: None,
                     occurred_at: now,

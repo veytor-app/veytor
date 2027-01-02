@@ -1206,6 +1206,14 @@ async fn synthesis_worker_discards_stale_results_and_never_revives_withdrawn_con
     assert_eq!(before, decisions.read(&pool).await);
     let status = testing::system_scalar(&pool, "SELECT status FROM interview_syntheses").await;
     assert_eq!(status.as_deref(), Some("discarded_consent_changed"));
+    // The discarded call was billed, so its record names the usage.
+    let billed = testing::system_scalar(
+        &pool,
+        "SELECT jsonb_array_length(details->'usage_record_ids')::text FROM audit_logs
+         WHERE action = 'ai.discarded_consent_changed'",
+    )
+    .await;
+    assert_eq!(billed.as_deref(), Some("1"));
     assert_eq!(
         testing::system_scalar(&pool, "SELECT count(*)::text FROM ai_scoring_audit_logs")
             .await
