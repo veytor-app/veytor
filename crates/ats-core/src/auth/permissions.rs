@@ -184,7 +184,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -412,7 +412,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 43] = [
+pub const MATRIX: [MatrixRow; 45] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
