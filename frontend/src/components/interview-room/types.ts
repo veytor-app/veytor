@@ -21,7 +21,12 @@ export type InterviewAttempts = {
 };
 
 export type AttemptViewState =
-  | { screen: "setup"; check: "idle" | "pending" | "failed" | "passed"; starting?: Attempt["mode"] }
+  | {
+      screen: "setup";
+      check: "idle" | "pending" | "failed" | "passed";
+      starting?: Attempt["mode"];
+      startFailed?: boolean;
+    }
   | {
       screen: "attempt";
       attempt: Attempt;
@@ -37,7 +42,7 @@ export type AttemptViewState =
       heard?: string;
       /** No further attempt can follow: the interview is over. */
       final: boolean;
-      /** Only an official attempt has a recording to upload. `closed`: the server no longer accepts it. */
+      /** Only an official attempt has a recording to upload. `closed`: the server refused it for good. */
       upload?: { status: "uploading" | "uploaded" | "failed" | "closed"; indexed: boolean };
     };
 

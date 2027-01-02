@@ -5607,6 +5607,7 @@
     "checking": "Checking microphone…",
     "retryCheck": "Check again",
     "checkPassed": "Your microphone works.",
+    "startFailed": "The attempt didn’t start. Try again.",
     "checkFailed": "We couldn’t hear your microphone. Allow access to it in your browser, then check again.",
     "left": "of {{max}} left",
     "starting": "Starting…",

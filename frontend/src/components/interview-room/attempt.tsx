@@ -99,7 +99,13 @@ function Setup({ attempts, state, act, heading, onCheck, onStart }: ScreenProps<
           </Button>
         )}
         <p ref={checkStatus} tabIndex={-1} role="status" className="outline-hidden" data-testid="room-check-status">
-          {passed ? t("roomAttempt.checkPassed") : state.check === "failed" ? t("roomAttempt.checkFailed") : null}
+          {state.startFailed
+            ? t("roomAttempt.startFailed")
+            : passed
+              ? t("roomAttempt.checkPassed")
+              : state.check === "failed"
+                ? t("roomAttempt.checkFailed")
+                : null}
         </p>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
