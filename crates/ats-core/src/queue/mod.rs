@@ -139,6 +139,13 @@ pub struct AssessmentFinalization {
 }
 
 pub trait AssessmentQueue: Send + Sync {
+    /// Check the exact issuance using the same queue layout as the producer.
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+
     fn invite<'a>(
         &'a self,
         connection: &'a mut PgConnection,

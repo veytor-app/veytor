@@ -22,6 +22,7 @@ import { ForbiddenContent } from "@/components/shell/forbidden-page";
 import { NotFoundContent } from "@/components/shell/not-found-page";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
+import { SpamBanner } from "@/components/spam/spam-banner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -453,6 +454,7 @@ function UnitBoard({
         />
       </div>
       <IntakeDrops unit={unit} job={job} />
+      {canMove && <SpamBanner unit={unit} job={job} />}
       {/* Always in the DOM, so screen readers announce the message when it appears. */}
       <div role="status">
         {searchBlocked ? (

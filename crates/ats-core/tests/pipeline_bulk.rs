@@ -85,7 +85,7 @@ impl World {
         let moved_by = CreatedBy::User(self.user);
         BulkMove {
             items,
-            moved_by,
+            moved_by: moved_by.into(),
             audit_actor: Actor::User(self.user),
             trace_id: None,
             at: later(),

@@ -4,6 +4,8 @@
 //! `recipient_unverified` shows no message text (§6.2), and a viewer who does not see every PII
 //! field gets no candidate text (§8), because free text can hold any of them. Audio and transcripts follow the same redaction rule.
 
+use std::collections::HashMap;
+
 use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
@@ -11,11 +13,13 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
 use crate::repo::messaging_sessions as sessions;
+use crate::repo::screening_answer_scores::{self, QuestionScore};
 use crate::tenancy::TenantTx;
 
 /// A session without its questions and messages: one row of an application's list.
 #[derive(Clone)]
 pub struct Summary {
+    pub overall_score: Option<i32>,
     pub id: Uuid,
     pub application_id: Uuid,
     pub candidate_id: Uuid,
@@ -54,6 +58,7 @@ pub struct Entry {
 }
 
 pub struct Session {
+    pub scores: HashMap<Uuid, QuestionScore>,
     pub header: Summary,
     /// The question set as it was at the start.
     pub questions: Vec<Value>,
@@ -89,6 +94,15 @@ pub async fn session(
         return Ok(None);
     };
     let (header, questions) = summary(row)?;
+    let scores = if header.recipient_unverified {
+        HashMap::new()
+    } else {
+        screening_answer_scores::for_session(tx, unit, session)
+            .await?
+            .into_iter()
+            .map(|score| (score.question_id, score))
+            .collect()
+    };
     let timeline = sessions::timeline(tx, unit, session)
         .await?
         .into_iter()
@@ -121,6 +135,7 @@ pub async fn session(
         })
         .collect::<Result<_, DbError>>()?;
     Ok(Some(Session {
+        scores,
         header,
         questions,
         timeline,
@@ -133,6 +148,7 @@ fn summary(row: sessions::ViewRow) -> Result<(Summary, Vec<Value>), DbError> {
         _ => Vec::new(),
     };
     let summary = Summary {
+        overall_score: row.overall_score,
         id: row.id,
         application_id: row.application_id,
         candidate_id: row.candidate_id,

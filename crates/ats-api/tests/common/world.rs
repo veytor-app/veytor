@@ -189,6 +189,7 @@ pub struct Tenant {
     pub scheduling_link: uuid::Uuid,
     /// A cancelled interview of that link, with the first user as its interviewer.
     pub scheduled_event: uuid::Uuid,
+    pub recorded_interview: uuid::Uuid,
     /// An SMS channel account, whose provider account ID is `AC` and the organization's ID.
     pub account: ats_core::ids::ChannelAccountId,
     pub question_sets: Vec<ats_core::ids::ScreeningQuestionSetId>,
@@ -211,6 +212,7 @@ impl Tenant {
             self.interviewer_pool.to_string(),
             self.scheduling_link.to_string(),
             self.scheduled_event.to_string(),
+            self.recorded_interview.to_string(),
             self.account.to_string(),
         ]);
         ids.extend(self.question_sets.iter().map(|set| set.to_string()));
@@ -585,6 +587,7 @@ pub async fn create(pool: &PgPool, spec: &TenantSpec) -> Tenant {
         interviewer_pool,
         scheduling_link,
         scheduled_event,
+        recorded_interview: uuid::Uuid::new_v4(),
         account,
         question_sets,
         screening_session,

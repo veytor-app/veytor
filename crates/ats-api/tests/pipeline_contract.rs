@@ -113,6 +113,21 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         schemas["PipelineApplication"]["allOf"][0]["$ref"],
         "#/components/schemas/PipelineApplicationCard"
     );
+    let principal = &schemas["PipelinePrincipal"];
+    assert!(
+        principal["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("id"))
+    );
+    assert_eq!(
+        principal["properties"]["id"]["type"],
+        json!(["string", "null"])
+    );
+    let kinds = schemas["PipelinePrincipalKind"]["enum"].as_array().unwrap();
+    for kind in ["user", "candidate", "api_key", "assessment", "automated"] {
+        assert!(kinds.contains(&json!(kind)));
+    }
     let candidate = &schemas["PipelineCandidate"];
     assert!(
         candidate["required"]
@@ -128,4 +143,43 @@ fn application_history_and_masked_candidate_round_trip_in_both_editions() {
         schemas["PipelineTransition"]["properties"]["from_stage_id"]["type"],
         json!(["string", "null"])
     );
+}
+
+#[test]
+fn automated_history_is_identical_without_unit_assessment_access() {
+    use ats_api::pipeline_contract::PipelinePrincipal;
+    use ats_core::auth::{
+        OrgRole,
+        permissions::{BusinessUnitRole, Permissions},
+    };
+    use ats_core::ids::BusinessUnitId;
+
+    let unit = BusinessUnitId::new();
+    let other = BusinessUnitId::new();
+    let submission = Uuid::new_v4();
+    let key = Uuid::new_v4();
+    let principals = [
+        json!({"kind":"assessment","id":submission}),
+        json!({"kind":"api_key","id":key}),
+    ];
+    for (role, grant) in [
+        (BusinessUnitRole::Interviewer, unit),
+        (BusinessUnitRole::ClientReviewer, unit),
+        (BusinessUnitRole::Recruiter, other),
+        (BusinessUnitRole::Recruiter, unit),
+    ] {
+        let permissions = Permissions::for_user(OrgRole::Member, &[(grant, role)].into());
+        let projected = principals.clone().map(|raw| {
+            let principal: PipelinePrincipal = serde_json::from_value(raw).unwrap();
+            serde_json::to_vec(&principal.for_reader(&permissions, unit)).unwrap()
+        });
+        if role == BusinessUnitRole::Recruiter && grant == unit {
+            for (bytes, expected) in projected.iter().zip(&principals) {
+                assert_eq!(&serde_json::from_slice::<Value>(bytes).unwrap(), expected);
+            }
+        } else {
+            assert_eq!(projected[0], projected[1]);
+            assert_eq!(projected[0], br#"{"kind":"automated","id":null}"#);
+        }
+    }
 }

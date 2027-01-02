@@ -26,6 +26,7 @@ impl CandidateDataProvider for Screenings {
         &[
             "messaging_sessions",
             "messaging_messages",
+            "screening_answer_scores",
             "screening_audio_exports",
         ]
     }
@@ -112,6 +113,12 @@ impl CandidateDataProvider for Screenings {
                 reference.business_unit_id,
                 reference.candidate_id,
                 reference.at,
+            )
+            .await?;
+            repo::screening_answer_scores::erase(
+                tx,
+                reference.business_unit_id,
+                reference.candidate_id,
             )
             .await?;
             for (session_id, from) in erased.ended {

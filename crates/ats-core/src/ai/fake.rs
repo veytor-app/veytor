@@ -1,6 +1,7 @@
 //! The deterministic fake provider used by every test in the repository. It needs no network
 //! and no key.
 
+mod interview;
 pub mod talent_search;
 
 use std::collections::{HashMap, VecDeque};
@@ -16,7 +17,7 @@ use crate::ai::provider::{
     ProviderRequest, ProviderResponse, ProviderTranscribeRequest, ProviderTranscription,
     estimate_tokens,
 };
-use crate::ai::{BoxFuture, LlmError, TokenUsage, ogg};
+use crate::ai::{AudioSubject, BoxFuture, LlmError, TokenUsage, ogg};
 
 /// The embedding dimension of the fake when none is configured. For tests only: it is not a
 /// production choice.
@@ -321,8 +322,10 @@ impl LlmProvider for FakeProvider {
         true
     }
 
-    /// The text of the audio's [`FAKE_TRANSCRIPT_COMMENT`], so tests never need a real voice.
-    /// An audio without one is refused with status 422.
+    /// A screening message: the text of its [`FAKE_TRANSCRIPT_COMMENT`], so tests never need a
+    /// real voice. An interview turn, whose browser clip holds no text: the line of the script
+    /// that the job title names with `[[interview-script:<name>]]`, at the turn's attempt and
+    /// answer. Without a line, the audio is refused with status 422.
     fn transcribe<'a>(
         &'a self,
         config: &'a ProviderConfig,
@@ -345,8 +348,17 @@ impl LlmProvider for FakeProvider {
                 }
                 None => {}
             }
-            let text = ogg::opus_comment(&request.audio.bytes, FAKE_TRANSCRIPT_COMMENT)
-                .ok_or(LlmError::ProviderRejected { status: 422 })?;
+            let text = match &request.audio.subject {
+                AudioSubject::ScreeningMessage => {
+                    ogg::opus_comment(&request.audio.bytes, FAKE_TRANSCRIPT_COMMENT)
+                }
+                AudioSubject::InterviewTurn {
+                    job_title,
+                    attempt,
+                    answer,
+                } => interview::answer(job_title, *attempt, *answer).map(str::to_owned),
+            }
+            .ok_or(LlmError::ProviderRejected { status: 422 })?;
             Ok(ProviderTranscription {
                 text,
                 language: request.audio.language(),

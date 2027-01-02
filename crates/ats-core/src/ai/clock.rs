@@ -12,6 +12,12 @@ pub trait Clock: Send + Sync {
     /// The current instant (UTC).
     fn now(&self) -> Timestamp;
 
+    /// A controlled clock can supply the instant for a database-time check.
+    /// Production clocks defer to PostgreSQL after the relevant locks are held.
+    fn database_time_override(&self) -> Option<Timestamp> {
+        None
+    }
+
     /// Completes once `duration` has passed on this clock.
     fn sleep(&self, duration: Duration) -> BoxFuture<'_, ()>;
 }
@@ -88,6 +94,10 @@ impl ManualClock {
 }
 
 impl Clock for ManualClock {
+    fn database_time_override(&self) -> Option<Timestamp> {
+        Some(self.now())
+    }
+
     fn now(&self) -> Timestamp {
         *self.now.lock().expect("clock lock")
     }

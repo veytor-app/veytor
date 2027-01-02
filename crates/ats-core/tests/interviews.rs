@@ -1,0 +1,724 @@
+//! Recorded interviews, using the production consent guard and transcript index.
+
+#[path = "interviews/interview_scorecard_fixture.rs"]
+mod interview_scorecard_fixture;
+
+use ats_core::auth::OrgRole;
+use ats_core::country_packs::{NoticeLocale, Purpose};
+use ats_core::ids::OrganizationId;
+use ats_core::ids::{ApplicationId, ConsentId, PipelineStageId};
+use ats_core::interviews::transcripts::{self, Access, Error, Upload};
+use ats_core::interviews::{Speaker, SpeakerRole, search, webvtt};
+use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
+use ats_core::privacy::guard::ConsentError;
+use ats_core::{db, repo, testing};
+use jiff::Timestamp;
+use proptest::prelude::*;
+use proptest::test_runner::{Config, TestRunner};
+use sqlx::PgPool;
+
+async fn fixture() -> (
+    testing::TestDatabase,
+    PgPool,
+    OrganizationId,
+    ats_core::ids::CandidateId,
+    Access,
+    Upload,
+    Timestamp,
+    ats_core::ids::JobId,
+) {
+    let database = testing::TestDatabase::create().await;
+    let pool = db::connect(&database.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let (org, unit) = testing::create_organization(&pool, "recorded-interviews").await;
+    let owner = testing::insert_user(&pool, org, "owner@example.test", OrgRole::Owner, None).await;
+    let now: Timestamp = "2026-12-01T10:00:00Z".parse().unwrap();
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        unit,
+        owner,
+        "Candidate",
+        "person@example.test",
+        now,
+    )
+    .await;
+    let fixture =
+        testing::pipeline::insert_application(&pool, org, unit, candidate, owner, now).await;
+    let access = Access {
+        unit,
+        user: owner,
+        read: true,
+        manage: true,
+    };
+    let upload = Upload {
+        application: ApplicationId::from_uuid(fixture.application_id),
+        stage: PipelineStageId::from_uuid(fixture.interview_stage_id),
+        interviewer: owner,
+        cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: First point\n\n00:01.000 --> 00:02.000\nLee: Second point\n").unwrap(),
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    repo::privacy_consents::append(
+        &mut tx,
+        &ConsentRecord {
+            id: ConsentId::new(),
+            business_unit_id: unit,
+            candidate_id: candidate,
+            purpose: Purpose::InterviewRecording,
+            action: ConsentAction::Granted,
+            notice: NoticeIdentity {
+                pack: "us".into(),
+                version: 1,
+                locale: NoticeLocale::EnUs,
+                sha256: "0".repeat(64),
+            },
+            source: ConsentSource::Portal,
+            evidence_message_id: Some("person@example.test".into()),
+            expires_at: None,
+            occurred_at: now,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (
+        database,
+        pool,
+        org,
+        candidate,
+        access,
+        upload,
+        now,
+        ats_core::ids::JobId::from_uuid(fixture.job_id),
+    )
+}
+
+#[tokio::test]
+async fn interview_tables_require_tenant_isolation_and_preserve_parent_rows() {
+    let (_database, pool, ..) = fixture().await;
+    let tables = [
+        "interviews",
+        "interview_transcript_segments",
+        "interview_attempts",
+        "interview_turns",
+        "interview_pending_uploads",
+    ];
+    let protected: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid
+          WHERE c.relname::text = ANY($1) AND c.relrowsecurity AND c.relforcerowsecurity
+          AND p.polname = 'tenant_isolation' AND p.polqual IS NOT NULL AND p.polwithcheck IS NOT NULL"
+    ).bind(&tables[..]).fetch_one(&pool).await.unwrap();
+    assert_eq!(protected, tables.len() as i64);
+    let bad_foreign_keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+          WHERE c.relname::text = ANY($1) AND k.contype = 'f'
+          AND (k.confdeltype = 'c' OR cardinality(k.conkey) < 2)",
+    )
+    .bind(&tables[..])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bad_foreign_keys, 0);
+    let index: String = sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes WHERE indexname = 'interview_attempts_one_in_progress_idx'"
+    ).fetch_one(&pool).await.unwrap();
+    assert!(index.contains("UNIQUE") && index.contains("in_progress"));
+}
+
+#[tokio::test]
+async fn pending_uploads_keep_two_exact_cleanup_deadlines_and_attach_only_once() {
+    use ats_core::interviews::recording::{self, Recording};
+    let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
+    let watched = interview_scorecard_fixture::decision_digest();
+    let before = watched.read(&pool).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let first = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    let second = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    assert_ne!(first.key(), second.key());
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let file = Recording {
+        media_type: "video/mp4",
+        size_bytes: 64,
+        sha256: [1; 32],
+    };
+    recording::attach(&mut tx, access, &first, &file, &|| now)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &second, &file, &|| now).await,
+        Err(Error::State)
+    ));
+    tx.commit().await.unwrap();
+    let pending = testing::system_scalar(&pool, "SELECT object_key FROM interview_pending_uploads")
+        .await
+        .unwrap();
+    assert_eq!(pending, second.key().as_str());
+    let deadlines = testing::system_scalar(&pool, "SELECT string_agg(extract(epoch FROM due_at-created_at)::bigint::text, ',' ORDER BY due_at) FROM object_deletions").await.unwrap();
+    assert_eq!(deadlines, "86400,90000");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        recording::reserve(&mut tx, access, id, &|| now).await,
+        Err(Error::State)
+    ));
+    recording::delete(&mut tx, access, id, now).await.unwrap();
+    let replacement = recording::reserve(&mut tx, access, id, &|| now)
+        .await
+        .unwrap();
+    assert_ne!(replacement.key(), first.key());
+    let mut withdrawn = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    withdrawn.id = ConsentId::new();
+    withdrawn.action = ConsentAction::Withdrawn;
+    withdrawn.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(1)).unwrap();
+    repo::privacy_consents::append(&mut tx, &withdrawn)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &replacement, &file, &|| withdrawn
+            .occurred_at)
+        .await,
+        Err(Error::Consent(ConsentError::NoActiveConsent { .. }))
+    ));
+    let mut renewed = withdrawn.clone();
+    renewed.id = ConsentId::new();
+    renewed.action = ConsentAction::Granted;
+    renewed.occurred_at = withdrawn
+        .occurred_at
+        .checked_add(jiff::SignedDuration::from_secs(1))
+        .unwrap();
+    repo::privacy_consents::append(&mut tx, &renewed)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recording::attach(&mut tx, access, &replacement, &file, &|| renewed
+            .occurred_at)
+        .await,
+        Err(Error::Consent(ConsentError::NoActiveConsent { .. }))
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(watched.read(&pool).await, before);
+}
+
+#[tokio::test]
+async fn withdrawal_queues_an_id_only_purge_that_preserves_later_interviews() {
+    use ats_core::interviews::privacy::{PurgeConsent, purge_consent};
+    let (_database, pool, org, candidate, access, upload, now, _) = fixture().await;
+    let watched = interview_scorecard_fixture::decision_digest();
+    let before = watched.read(&pool).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let old = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        old,
+        &[
+            ("Alex", SpeakerRole::Candidate),
+            ("Lee", SpeakerRole::Interviewer),
+        ],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    let mut record = repo::privacy_consents::latest(
+        &mut tx,
+        access.unit,
+        candidate,
+        Purpose::InterviewRecording,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    record.id = ConsentId::new();
+    record.action = ConsentAction::Withdrawn;
+    record.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(1)).unwrap();
+    repo::privacy_consents::append(&mut tx, &record)
+        .await
+        .unwrap();
+    let withdrawal = record.id;
+    record.id = ConsentId::new();
+    record.action = ConsentAction::Granted;
+    record.occurred_at = now.checked_add(jiff::SignedDuration::from_secs(2)).unwrap();
+    repo::privacy_consents::append(&mut tx, &record)
+        .await
+        .unwrap();
+    let new = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    assert!(matches!(
+        transcripts::get(&mut tx, access, old).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        transcripts::read(&mut tx, access, old, None).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        ats_core::interviews::recording::reserve(&mut tx, access, old, &|| now).await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        transcripts::set_roles(
+            &mut tx,
+            access,
+            old,
+            &[
+                ("Alex", SpeakerRole::Candidate),
+                ("Lee", SpeakerRole::Interviewer)
+            ],
+            &|| now
+        )
+        .await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        transcripts::list(&mut tx, access, upload.application)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let _fresh = ats_core::interviews::recording::reserve(&mut tx, access, new, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let input: String = sqlx::query_scalar(
+        "SELECT (input->'step_input')::text FROM underway.task WHERE task_queue_name = 'interviews.purge_consent'"
+    ).fetch_one(&pool).await.unwrap();
+    let job: PurgeConsent = serde_json::from_str(&input).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&input).unwrap(),
+        serde_json::json!({
+            "organization_id": org.as_uuid(), "business_unit_id": access.unit.as_uuid(),
+            "candidate_id": candidate.as_uuid(), "withdrawal_id": withdrawal.as_uuid()
+        })
+    );
+    for _ in 0..2 {
+        purge_consent(&pool, job, now).await.unwrap();
+    }
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::get(&mut tx, access, old).await,
+        Err(Error::NotFound)
+    ));
+    assert!(transcripts::get(&mut tx, access, new).await.is_ok());
+    assert_eq!(
+        testing::count_rows(&mut tx, "interview_transcript_segments").await,
+        0
+    );
+    assert_eq!(testing::count_rows(&mut tx, "interviews").await, 2);
+    tx.commit().await.unwrap();
+    assert_eq!(watched.read(&pool).await, before);
+    let rows = testing::system_scalar(
+        &pool,
+        "SELECT string_agg(i::text, '') FROM interviews i WHERE status = 'purged'",
+    )
+    .await
+    .unwrap();
+    for canary in ["Alex", "Lee", "First point", "Second point"] {
+        assert!(!rows.contains(canary));
+    }
+}
+
+#[tokio::test]
+async fn search_counts_original_letters_across_combining_marks() {
+    let (_database, pool, org, _, access, mut upload, now, _) = fixture().await;
+    let tail = "a".repeat(63);
+    upload.cues[0].text = format!("é{tail}");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        id,
+        &[
+            ("Alex", SpeakerRole::Candidate),
+            ("Lee", SpeakerRole::Interviewer),
+        ],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    for prefix in ["é", "e\u{301}"] {
+        let word = format!("{prefix}{tail}");
+        assert_eq!(
+            transcripts::read(&mut tx, access, id, Some(&word))
+                .await
+                .unwrap()
+                .1,
+            [1]
+        );
+        assert!(matches!(
+            transcripts::read(&mut tx, access, id, Some(&format!("{word}a"))).await,
+            Err(Error::Search(search::Error::TooLong))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn inherited_voice_labels_have_bounded_storage_and_keep_their_roles() {
+    let (_database, pool, org, _, access, mut upload, now, _) = fixture().await;
+    let label = "a".repeat(300 * 1024);
+    let mut input = format!("WEBVTT\n\n00:00.000 --> 00:01.000\n<v {label}>First</v>\n");
+    input.push_str(&"\n00:01.000 --> 00:02.000\nNext\n".repeat(4999));
+    upload.cues = webvtt::parse(input.as_bytes()).unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let pending = transcripts::get(&mut tx, access, id).await.unwrap();
+    assert_eq!(pending.speaker_labels.0.len(), 1);
+    assert_eq!(pending.speaker_labels.0[0].label, label);
+    transcripts::set_roles(
+        &mut tx,
+        access,
+        id,
+        &[(&label, SpeakerRole::Candidate)],
+        &|| now,
+    )
+    .await
+    .unwrap();
+    let (segments, _) = transcripts::read(&mut tx, access, id, None).await.unwrap();
+    assert_eq!(segments.len(), 5000);
+    assert!(
+        segments
+            .iter()
+            .all(|s| s.speaker == ats_core::interviews::Speaker::Candidate)
+    );
+}
+
+#[tokio::test]
+async fn consent_and_role_changes_guard_the_transcript_and_its_search_index() {
+    let (_database, pool, org, recorded_candidate, access, upload, now, _) = fixture().await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let candidate = testing::insert_candidate(
+        &pool,
+        org,
+        access.unit,
+        access.user,
+        "Candidate",
+        "other@example.test",
+        now,
+    )
+    .await;
+    let other =
+        testing::pipeline::insert_application(&pool, org, access.unit, candidate, access.user, now)
+            .await;
+    let unconsented = Upload {
+        application: ApplicationId::from_uuid(other.application_id),
+        stage: PipelineStageId::from_uuid(other.interview_stage_id),
+        interviewer: access.user,
+        cues: upload.cues.clone(),
+    };
+    assert!(matches!(
+        transcripts::create(&mut tx, access, &unconsented, &|| now).await,
+        Err(Error::Consent(ConsentError::NoActiveConsent {
+            purpose: Purpose::InterviewRecording
+        }))
+    ));
+    tx.rollback().await.unwrap();
+    let unchanged = interview_scorecard_fixture::decision_digest();
+    let before = unchanged.read(&pool).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert_eq!(testing::count_rows(&mut tx, "interviews").await, 0);
+    let id = transcripts::create(&mut tx, access, &upload, &|| now)
+        .await
+        .unwrap();
+    let pending = transcripts::get(&mut tx, access, id).await.unwrap();
+    assert_eq!(
+        pending.status.0,
+        ats_core::interviews::InterviewStatus::AwaitingSpeakers
+    );
+    assert_eq!(pending.speaker_labels.0[0].label, "Alex");
+    assert_eq!(pending.speaker_labels.0[1].label, "Lee");
+    assert!(
+        pending
+            .speaker_labels
+            .0
+            .iter()
+            .all(|label| label.role.is_none())
+    );
+    assert_eq!(
+        transcripts::list(&mut tx, access, upload.application)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    tx.commit().await.unwrap();
+    for (first, second) in [
+        (SpeakerRole::Candidate, SpeakerRole::Interviewer),
+        (SpeakerRole::Interviewer, SpeakerRole::Candidate),
+    ] {
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        transcripts::set_roles(
+            &mut tx,
+            access,
+            id,
+            &[("Alex", first), ("Lee", second)],
+            &|| now,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let (segments, matches) = transcripts::read(&mut tx, access, id, Some("POINT first"))
+            .await
+            .unwrap();
+        let current = transcripts::get(&mut tx, access, id).await.unwrap();
+        assert_eq!(current.speaker_labels.0[0].role, Some(first));
+        assert_eq!(current.speaker_labels.0[1].role, Some(second));
+        assert_eq!(segments[0].speaker, Speaker::from(first));
+        assert_eq!(segments[1].speaker, Speaker::from(second));
+        assert_eq!(
+            matches,
+            search::linear_matches(&segments, "POINT first").unwrap()
+        );
+        assert_eq!(matches, [1]);
+        let indexed = testing::system_scalar(
+            &pool,
+            &format!(
+            "SELECT string_agg(speaker, ',' ORDER BY segment_id) FROM interview_transcript_segments
+             WHERE organization_id = '{org}' AND interview_id = '{id}'"
+        ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            indexed,
+            if first == SpeakerRole::Candidate {
+                "candidate,interviewer"
+            } else {
+                "interviewer,candidate"
+            }
+        );
+        assert_eq!(
+            testing::count_rows(&mut tx, "interview_transcript_segments").await,
+            2
+        );
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(unchanged.read(&pool).await, before);
+    let provider = ats_core::privacy::registry::PROVIDERS
+        .iter()
+        .find(|provider| provider.tables().contains(&"interviews"))
+        .unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let reference = ats_core::privacy::registry::CandidateRef {
+        business_unit_id: access.unit,
+        candidate_id: recorded_candidate,
+        at: now,
+    };
+    provider
+        .erase(&mut tx, &reference, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        testing::count_rows(&mut tx, "interview_transcript_segments").await,
+        0
+    );
+    assert_eq!(testing::count_rows(&mut tx, "interviews").await, 1);
+    assert!(matches!(
+        transcripts::get(&mut tx, access, id).await,
+        Err(Error::NotFound)
+    ));
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn removal_revokes_the_uploaders_access_but_not_unit_readers() {
+    let (_database, pool, org, _, access, upload, now, job) = fixture().await;
+    let panelist = Access {
+        read: false,
+        manage: false,
+        ..access
+    };
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::create(&mut tx, panelist, &upload, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    tx.rollback().await.unwrap();
+    let mut tx = interview_scorecard_fixture::request(&pool, org, job, access, &upload, now).await;
+    let other =
+        testing::insert_user(&pool, org, "another@example.test", OrgRole::Owner, None).await;
+    let wrong_name = Upload {
+        interviewer: other,
+        cues: upload.cues.clone(),
+        ..upload
+    };
+    assert!(matches!(
+        transcripts::create(&mut tx, panelist, &wrong_name, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    let other_stage = testing::system_scalar(&pool, &format!(
+        "SELECT id::text FROM pipeline_stages WHERE organization_id = '{org}' AND job_id = '{job}' AND default_key = 'applied'"
+    )).await.unwrap();
+    let wrong_stage = Upload {
+        stage: PipelineStageId::from_uuid(other_stage.parse().unwrap()),
+        cues: upload.cues.clone(),
+        ..upload
+    };
+    assert!(matches!(
+        transcripts::create(&mut tx, panelist, &wrong_stage, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    let id = transcripts::create(&mut tx, panelist, &upload, &|| now)
+        .await
+        .unwrap();
+    let roles = [
+        ("Alex", SpeakerRole::Candidate),
+        ("Lee", SpeakerRole::Interviewer),
+    ];
+    transcripts::set_roles(&mut tx, panelist, id, &roles, &|| now)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    interview_scorecard_fixture::remove(&mut tx, access, &upload, now).await;
+    tx.commit().await.unwrap();
+    let before = testing::tenant_digest(&pool).await;
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::create(&mut tx, panelist, &upload, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        ats_core::interviews::recording::reserve(&mut tx, panelist, id, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    tx.commit().await.unwrap();
+    assert_eq!(testing::tenant_digest(&pool).await, before);
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    assert!(matches!(
+        transcripts::read(&mut tx, panelist, id, None).await,
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        transcripts::set_roles(&mut tx, panelist, id, &roles, &|| now).await,
+        Err(Error::Forbidden)
+    ));
+    let reader = Access {
+        read: true,
+        ..panelist
+    };
+    assert_eq!(
+        transcripts::read(&mut tx, reader, id, None)
+            .await
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+    let stranger = Access {
+        user: ats_core::ids::UserId::new(),
+        ..panelist
+    };
+    assert!(matches!(
+        transcripts::get(&mut tx, stranger, id).await,
+        Err(Error::NotFound)
+    ));
+    let (foreign, unit) = testing::create_organization(&pool, "foreign-interviews").await;
+    let mut other = testing::tenant_tx(&pool, foreign).await;
+    assert!(matches!(
+        transcripts::get(&mut other, Access { unit, ..access }, id).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn postgres_search_matches_the_linear_reference() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_database, pool, org, _, access, upload, now, _) = runtime.block_on(fixture());
+    let word = prop::sample::select(vec![
+        "resume",
+        "RÉSUMÉ",
+        "re\u{301}sume\u{301}",
+        "code",
+        "C++",
+        "42",
+        "42nd",
+        "full-stack",
+        "stack",
+        "SQL",
+    ]);
+    let text = prop::collection::vec(
+        (
+            word.clone(),
+            prop::sample::select(vec![" ", ",", "-", "!", "."]),
+        ),
+        1..9,
+    )
+    .prop_map(|parts| {
+        parts
+            .into_iter()
+            .map(|(word, separator)| format!("{word}{separator}"))
+            .collect::<String>()
+    });
+    let query = prop::collection::vec(prop_oneof![word, Just("absent")], 1..5)
+        .prop_map(|words| words.join(" "));
+    let mut runner = TestRunner::new(Config {
+        cases: 64,
+        ..Config::default()
+    });
+    runner
+        .run(
+            &(prop::collection::vec(text, 1..20), query),
+            |(texts, query)| {
+                runtime.block_on(async {
+                    let mut tx = testing::tenant_tx(&pool, org).await;
+                    let generated = Upload {
+                        cues: texts
+                            .iter()
+                            .enumerate()
+                            .map(|(index, text)| webvtt::Cue {
+                                start_ms: index as u32,
+                                end_ms: index as u32 + 1,
+                                label: Some("Alex".into()),
+                                text: text.clone(),
+                            })
+                            .collect(),
+                        ..upload
+                    };
+                    let id = transcripts::create(&mut tx, access, &generated, &|| now)
+                        .await
+                        .unwrap();
+                    transcripts::set_roles(
+                        &mut tx,
+                        access,
+                        id,
+                        &[("Alex", SpeakerRole::Candidate)],
+                        &|| now,
+                    )
+                    .await
+                    .unwrap();
+                    let (segments, matches) = transcripts::read(&mut tx, access, id, Some(&query))
+                        .await
+                        .unwrap();
+                    tx.rollback().await.unwrap();
+                    prop_assert_eq!(matches, search::linear_matches(&segments, &query).unwrap());
+                    Ok(())
+                })
+            },
+        )
+        .unwrap();
+    runtime.block_on(pool.close());
+}

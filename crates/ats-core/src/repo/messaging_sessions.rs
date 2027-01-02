@@ -45,9 +45,9 @@ pub(crate) struct ExportedMessageRow {
 }
 
 /// Resolve just this page's audit references under the candidate lock.
-/// Only a transcription with a payload naming a verified session of this candidate
+/// Only a screening entry with a payload naming a verified session of this candidate
 /// may expose its details. Missing, malformed and foreign session IDs stay hidden.
-pub(crate) async fn verified_transcriptions(
+pub(crate) async fn verified_screening_entries(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
@@ -152,9 +152,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
     media_object_key = CASE WHEN media_upload_state = 'pending' THEN media_object_key END,
     media_upload_state = CASE WHEN media_upload_state = 'pending' THEN media_upload_state END,
     media_upload_until = CASE WHEN media_upload_state = 'pending' THEN media_upload_until END,
-    media_bytes = CASE WHEN media_upload_state = 'pending' THEN media_bytes END,
-    media_seconds = CASE WHEN media_upload_state = 'pending' THEN media_seconds END,
-    media_sha256 = CASE WHEN media_upload_state = 'pending' THEN media_sha256 END,
+    media_bytes = NULL, media_seconds = NULL, media_sha256 = NULL,
     body = NULL, template = NULL, provider_message_hash = NULL, held = false,
     held_button = false, reply_context_hash = NULL,
     delivery_status = CASE WHEN delivery_status IN ('pending', 'sending') THEN 'skipped'
@@ -1609,6 +1607,7 @@ WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candida
 /// A session as staff read it. It names a candidate's session: no `Debug`.
 #[derive(sqlx::FromRow)]
 pub(crate) struct ViewRow {
+    pub overall_score: Option<i32>,
     pub id: Uuid,
     pub application_id: Uuid,
     pub candidate_id: Uuid,
@@ -1634,6 +1633,13 @@ pub(crate) async fn view(
     session: Option<Uuid>,
 ) -> Result<Vec<ViewRow>, DbError> {
     const VIEW: &str = "SELECT id, application_id, candidate_id, channel, status, end_reason,
+    CASE WHEN recipient_unverified_at IS NULL THEN (
+        SELECT round(avg(a.score))::integer FROM screening_answer_scores a
+        JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+            (a.organization_id, a.business_unit_id, a.candidate_id)
+        WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2
+          AND a.session_id = messaging_sessions.id AND c.anonymized_at IS NULL
+    ) END AS overall_score,
     recipient_unverified_at IS NOT NULL AS recipient_unverified, recipient_confirmed, ai_review,
     ai_review_refusal, locale, started_by,
     (extract(epoch FROM started_at) * 1000000)::bigint AS started_at_micros,
