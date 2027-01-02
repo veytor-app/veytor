@@ -52,7 +52,8 @@ export type UnitPermission =
   | "offers.read"
   | "offers.manage"
   | "offers.approve"
-  | "analytics.read";
+  | "analytics.read"
+  | "spam.review";
 
 /**
  * What a page needs: an organization permission, any one of several, or a permission in the active

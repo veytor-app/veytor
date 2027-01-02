@@ -321,6 +321,8 @@ const USER_CONTENT_FILES = [
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/command-palette.tsx",
   "src/components/shell/user-menu.tsx",
+  "src/components/spam/cluster-page.tsx",
+  "src/components/spam/clusters-page.tsx",
   "src/components/sso/sso-settings-page.tsx",
   "src/components/talent-pool/contact.tsx",
   "src/components/talent-pool/justification.tsx",

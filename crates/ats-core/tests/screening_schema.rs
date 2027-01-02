@@ -184,6 +184,7 @@ async fn sessions_and_messages_keep_their_invariants_and_their_tenant() {
         "messaging_sessions",
         "messaging_messages",
         "messaging_suppressions",
+        "screening_answer_scores",
     ] {
         let forced: bool = sqlx::query_scalar(
             "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = $1::regclass",
@@ -194,6 +195,146 @@ async fn sessions_and_messages_keep_their_invariants_and_their_tenant() {
         .unwrap();
         assert!(forced, "{table}");
     }
+}
+
+const INSERT_SCORE: &str = "INSERT INTO screening_answer_scores
+        (id, organization_id, business_unit_id, session_id, candidate_id, question_id,
+         status, reason, score, criteria_results, vague, scored_at)
+        VALUES (gen_random_uuid(), $1, $2, $6, $5, $7, 'scored', NULL, 100, '[]', true, now())";
+#[test]
+fn foreign_scope_combinations_cannot_read_or_change_another_tenants_score() {
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestRunner};
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_database, pool) = runtime.block_on(database());
+    let owner = runtime.block_on(tenant(&pool, "score-owner"));
+    let foreign = runtime.block_on(tenant(&pool, "score-foreign"));
+    let session = Uuid::new_v4();
+    let question = Uuid::new_v4();
+    runtime.block_on(async {
+        run(&pool, &owner, SESSION, session, Uuid::nil())
+            .await
+            .unwrap();
+        run(&pool, &owner, INSERT_SCORE, session, question)
+            .await
+            .unwrap();
+    });
+    let mut runner = TestRunner::new(Config {
+        cases: 32,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    runner
+        .run(
+            &(any::<bool>(), any::<bool>(), any::<bool>(), 0i16..100),
+            |(own_unit, own_candidate, own_session, score)| {
+                let unit = if own_unit { owner.unit } else { foreign.unit };
+                let candidate = if own_candidate {
+                    owner.candidate
+                } else {
+                    foreign.candidate
+                };
+                let target = if own_session { session } else { Uuid::new_v4() };
+                runtime.block_on(async {
+                    let mut tx = testing::tenant_tx(&pool, foreign.org).await;
+                    let rows =
+                        ats_core::repo::screening_answer_scores::for_session(&mut tx, unit, target)
+                            .await
+                            .unwrap();
+                    prop_assert!(rows.is_empty());
+                    prop_assert_eq!(
+                        testing::count_rows(&mut tx, "screening_answer_scores").await,
+                        0
+                    );
+                    let update = format!(
+                        "UPDATE screening_answer_scores SET score = {score}
+                WHERE business_unit_id = $1 AND candidate_id = $2 AND session_id = '{target}'"
+                    );
+                    prop_assert_eq!(
+                        testing::try_execute(&mut tx, &update, unit.as_uuid(), candidate)
+                            .await
+                            .unwrap(),
+                        0
+                    );
+                    tx.commit().await.unwrap();
+
+                    let scope = Tenant {
+                        unit,
+                        candidate,
+                        ..foreign
+                    };
+                    let insert = run(&pool, &scope, INSERT_SCORE, target, question).await;
+                    prop_assert_eq!(insert, Err("23503".into()));
+                    let mut tx = testing::tenant_tx(&pool, owner.org).await;
+                    let rows = ats_core::repo::screening_answer_scores::for_session(
+                        &mut tx, owner.unit, session,
+                    )
+                    .await
+                    .unwrap();
+                    prop_assert_eq!(rows.len(), 1);
+                    prop_assert_eq!(rows[0].question_id, question);
+                    prop_assert_eq!(rows[0].score, Some(100));
+                    Ok(())
+                })
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn scores_require_the_same_tenant_unit_candidate_and_session_and_one_result_per_question() {
+    let (_database, pool) = database().await;
+    let t = tenant(&pool, "score-a").await;
+    let other = tenant(&pool, "score-b").await;
+    let session = Uuid::new_v4();
+    let question = Uuid::new_v4();
+    run(&pool, &t, SESSION, session, Uuid::nil()).await.unwrap();
+    run(&pool, &t, INSERT_SCORE, session, question)
+        .await
+        .unwrap();
+    assert_eq!(
+        run(&pool, &t, INSERT_SCORE, session, question).await,
+        Err("23505".into())
+    );
+    assert_eq!(
+        run(&pool, &other, INSERT_SCORE, session, question).await,
+        Err("23503".into())
+    );
+    for field in ["business_unit_id", "candidate_id", "ai_audit_log_id"] {
+        let sql = format!("UPDATE screening_answer_scores SET {field} = $7 WHERE session_id = $6");
+        assert_eq!(
+            run(&pool, &t, &sql, session, Uuid::new_v4()).await,
+            Err("23503".into())
+        );
+    }
+    for change in [
+        "score = NULL",
+        "score = -1",
+        "score = 101",
+        "reason = 'no_answer'",
+        "criteria_results = '{}'",
+        "status = 'not_scored', score = NULL, criteria_results = NULL",
+        "status = 'not_scored', reason = 'other', score = NULL, criteria_results = NULL",
+        "status = 'not_scored', reason = 'no_answer'",
+    ] {
+        let sql = format!("UPDATE screening_answer_scores SET {change} WHERE session_id = $6");
+        assert_eq!(
+            run(&pool, &t, &sql, session, question).await,
+            Err("23514".into()),
+            "{change}"
+        );
+    }
+    run(&pool, &t, "UPDATE screening_answer_scores SET status = 'not_scored',
+        reason = 'transcript_withdrawn', score = NULL, criteria_results = NULL WHERE session_id = $6",
+        session, question).await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, other.org).await;
+    assert!(
+        ats_core::repo::screening_answer_scores::for_session(&mut tx, t.unit, session)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
