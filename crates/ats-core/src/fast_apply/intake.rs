@@ -2,6 +2,7 @@
 //! ADR 0014 A1). It writes the submission and takes over its upload. It reads and writes no
 //! candidate, application, document, consent, or automation row.
 
+use crate::spam::network::NetworkKey;
 use std::net::IpAddr;
 
 use jiff::Timestamp;
@@ -119,6 +120,20 @@ pub(crate) async fn lock_cutoff(
     Ok(())
 }
 
+/// Where a submission came from: its address, and the key of the network mark it gets. A test
+/// that needs no mark passes the address alone.
+#[derive(Clone, Copy)]
+pub struct Sender<'a> {
+    pub ip: IpAddr,
+    pub network: Option<&'a NetworkKey>,
+}
+
+impl From<IpAddr> for Sender<'_> {
+    fn from(ip: IpAddr) -> Self {
+        Self { ip, network: None }
+    }
+}
+
 /// Stores `new`, or drops it over a limit, in one transaction that ends the orphan's ownership
 /// of the upload. A refusal that stores nothing also queues the object's deletion there.
 pub async fn store(
@@ -126,10 +141,11 @@ pub async fn store(
     keys: &DigestKeys,
     organization: OrganizationId,
     new: &NewSubmission,
-    ip: IpAddr,
+    sender: impl Into<Sender<'_>>,
     public_origin: &str,
     now: Timestamp,
 ) -> Result<Outcome, IntakeError> {
+    let sender = sender.into();
     let mut tx = PublicIntakeTx::begin(pool, organization).await?;
     tx.lock_cutoff(new.contact_key_kind, &new.contact_key_digest)
         .await?;
@@ -137,7 +153,7 @@ pub async fn store(
     if object_key.as_deref() != Some(new.upload.object_key.as_str()) {
         return Err(IntakeError::UploadLost);
     }
-    let result = record(&mut tx, keys, new, ip, public_origin, now).await;
+    let result = record(&mut tx, keys, new, sender, public_origin, now).await;
     match result {
         Ok(Outcome::Stored { .. }) => {}
         Ok(Outcome::Dropped)
@@ -155,7 +171,7 @@ async fn record(
     tx: &mut PublicIntakeTx,
     keys: &DigestKeys,
     new: &NewSubmission,
-    ip: IpAddr,
+    Sender { ip, network }: Sender<'_>,
     public_origin: &str,
     now: Timestamp,
 ) -> Result<Outcome, IntakeError> {
@@ -217,6 +233,10 @@ async fn record(
         now,
     })
     .await?;
+    if let Some(network) = network {
+        tx.mark_network(network, new.business_unit_id, new.id.as_uuid(), ip, now)
+            .await?;
+    }
     if new.contact_key_kind == ContactKeyKind::Email {
         let recipient =
             new.submitted_contact.email.as_deref().ok_or_else(|| {

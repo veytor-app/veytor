@@ -120,6 +120,14 @@ pub enum AuditAction {
     AssessmentTemplateCreated,
     AssessmentTemplateUpdated,
     AssessmentTemplateArchived,
+    AssessmentSent,
+    AssessmentResent,
+    AssessmentCancelled,
+    AssessmentVoided,
+    AssessmentLinkShared,
+    AssessmentStarted,
+    AssessmentFinalized,
+    AssessmentInvitationEmailSent,
     JobIdealDiscProfileChanged,
     /// A job's match settings were saved (resume matching spec §7.5).
     JobMatchSettingsUpdated,
@@ -133,6 +141,8 @@ pub enum AuditAction {
     ScreeningCancelled,
     /// Staff confirmed the historical recipient of a session was the candidate (spec §6.2).
     ScreeningRecipientConfirmed,
+    /// Staff played a screening answer (spec §7.5).
+    ScreeningAudioAccessed,
     /// A job was submitted for approval (job requisitions spec §7.4).
     JobSubmitted,
     /// A submission was withdrawn before it was decided.
@@ -246,12 +256,14 @@ pub enum AuditAction {
     WebhookDeliveryRedelivered,
     ImportFinished,
     ImportConfirmed,
+    SpamClusterDetected,
 }
 
 impl AuditAction {
     pub const ALL: &'static [Self] = &[
         Self::ScreeningCancelled,
         Self::ScreeningRecipientConfirmed,
+        Self::ScreeningAudioAccessed,
         Self::CandidateCreated,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
@@ -316,6 +328,14 @@ impl AuditAction {
         Self::AssessmentTemplateCreated,
         Self::AssessmentTemplateUpdated,
         Self::AssessmentTemplateArchived,
+        Self::AssessmentSent,
+        Self::AssessmentResent,
+        Self::AssessmentCancelled,
+        Self::AssessmentVoided,
+        Self::AssessmentLinkShared,
+        Self::AssessmentStarted,
+        Self::AssessmentFinalized,
+        Self::AssessmentInvitationEmailSent,
         Self::JobIdealDiscProfileChanged,
         Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
@@ -395,6 +415,7 @@ impl AuditAction {
         Self::WebhookDeliveryRedelivered,
         Self::ImportFinished,
         Self::ImportConfirmed,
+        Self::SpamClusterDetected,
     ];
 
     /// The stable name, such as `consent.granted`.
@@ -464,6 +485,14 @@ impl AuditAction {
             Self::AssessmentTemplateCreated => "assessment.template_created",
             Self::AssessmentTemplateUpdated => "assessment.template_updated",
             Self::AssessmentTemplateArchived => "assessment.template_archived",
+            Self::AssessmentSent => "assessment.sent",
+            Self::AssessmentResent => "assessment.resent",
+            Self::AssessmentCancelled => "assessment.cancelled",
+            Self::AssessmentVoided => "assessment.voided",
+            Self::AssessmentLinkShared => "assessment.link_shared",
+            Self::AssessmentStarted => "assessment.started",
+            Self::AssessmentFinalized => "assessment.finalized",
+            Self::AssessmentInvitationEmailSent => "assessment.invitation_email_sent",
             Self::JobIdealDiscProfileChanged => "job.ideal_disc_profile_changed",
             Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
@@ -471,6 +500,7 @@ impl AuditAction {
             Self::MessagingMessageSent => "messaging.message_sent",
             Self::ScreeningCancelled => "screening.cancelled",
             Self::ScreeningRecipientConfirmed => "screening.recipient_confirmed",
+            Self::ScreeningAudioAccessed => "screening.audio_accessed",
             Self::JobSubmitted => "job.submitted",
             Self::JobWithdrawn => "job.withdrawn",
             Self::JobApproved => "job.approved",
@@ -545,6 +575,7 @@ impl AuditAction {
             Self::WebhookDeliveryRedelivered => "webhook_delivery.redelivered",
             Self::ImportFinished => "import.finished",
             Self::ImportConfirmed => "import.confirmed",
+            Self::SpamClusterDetected => "spam_cluster.detected",
         }
     }
 
@@ -654,6 +685,8 @@ pub enum Subject {
     User(UserId),
     /// A batch of the migration importer.
     Import(crate::ids::ImportBatchId),
+    /// A suspected spam cluster.
+    SpamCluster(crate::ids::SpamClusterId),
     /// An assessment template (assessments spec §7.2).
     AssessmentTemplate(crate::ids::AssessmentTemplateId),
 }
@@ -669,6 +702,7 @@ impl Subject {
             Self::MessagingAccount(_) => "messaging_account",
             Self::User(_) => "user",
             Self::Import(_) => "import",
+            Self::SpamCluster(_) => "spam_cluster",
             Self::AssessmentTemplate(_) => "assessment_template",
         }
     }
@@ -683,6 +717,7 @@ impl Subject {
             Self::MessagingAccount(id) => id.as_uuid(),
             Self::User(id) => id.as_uuid(),
             Self::Import(id) => id.as_uuid(),
+            Self::SpamCluster(id) => id.as_uuid(),
             Self::AssessmentTemplate(id) => id.as_uuid(),
         }
     }
@@ -925,6 +960,20 @@ pub enum CalendarDisconnectedBy {
     Reconnect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssessmentAction {
+    Sent,
+    Resent,
+    Cancelled,
+    RecipientChanged,
+    Voided,
+    LinkShared,
+    Started,
+    Submitted,
+    TimedOut,
+    InvitationEmailSent,
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -945,6 +994,10 @@ pub enum AuditEvent {
         fields: Vec<&'static str>,
     },
     AssessmentTemplateArchived,
+    Assessment {
+        action: AssessmentAction,
+        submission: crate::ids::AssessmentSubmissionId,
+    },
     /// The subject names the job; the profile itself is not recorded.
     JobIdealDiscProfileChanged,
     /// A job's screening questions were saved: the job and how many questions it has now,
@@ -991,6 +1044,9 @@ pub enum AuditEvent {
         session_id: Uuid,
         candidate_id: CandidateId,
         confirmed_by: Uuid,
+    },
+    ScreeningAudioAccessed {
+        message_id: Uuid,
     },
     /// A contact correction withdrew a grant made in a session (spec §6.2).
     ScreeningConsentWithdrawn {
@@ -1585,6 +1641,9 @@ pub enum AuditEvent {
         link_id: crate::ids::SchedulingLinkId,
         interviewer_user_id: UserId,
         pool_id: Option<InterviewerPoolId>,
+        reminder_channel: &'static str,
+        /// The pack text shown for a messaging channel, by name. Nothing of the number.
+        consent_text: Option<&'static str>,
     },
     SchedulingRescheduled {
         event_id: crate::ids::ScheduledEventId,
@@ -1633,6 +1692,8 @@ pub enum AuditEvent {
         event_id: crate::ids::ScheduledEventId,
         reminder_id: Uuid,
         channel: &'static str,
+        /// `sent`, or why it went by email instead.
+        outcome: &'static str,
     },
     SchedulingConfirmationSent {
         event_id: crate::ids::ScheduledEventId,
@@ -1661,6 +1722,14 @@ pub enum AuditEvent {
     /// A person confirmed an import: the version of the text they checked (importer spec §7.6).
     ImportConfirmed {
         version: i32,
+    },
+    /// The detector made or grew a suspected spam cluster: its totals and reasons only, no
+    /// member.
+    SpamClusterDetected {
+        members: i32,
+        candidates: i32,
+        jobs: i32,
+        reasons: Vec<String>,
     },
 }
 
@@ -1707,6 +1776,7 @@ impl AuditEvent {
             Self::WebhookDeliveryRedelivered { .. } => AuditAction::WebhookDeliveryRedelivered,
             Self::ImportFinished { .. } => AuditAction::ImportFinished,
             Self::ImportConfirmed { .. } => AuditAction::ImportConfirmed,
+            Self::SpamClusterDetected { .. } => AuditAction::SpamClusterDetected,
             Self::CandidateCreated => AuditAction::CandidateCreated,
             Self::JobCreated => AuditAction::JobCreated,
             Self::JobValidThroughChanged { .. } => AuditAction::JobValidThroughChanged,
@@ -1717,6 +1787,20 @@ impl AuditEvent {
             Self::AssessmentTemplateCreated => AuditAction::AssessmentTemplateCreated,
             Self::AssessmentTemplateUpdated { .. } => AuditAction::AssessmentTemplateUpdated,
             Self::AssessmentTemplateArchived => AuditAction::AssessmentTemplateArchived,
+            Self::Assessment { action, .. } => match action {
+                AssessmentAction::Sent => AuditAction::AssessmentSent,
+                AssessmentAction::Resent => AuditAction::AssessmentResent,
+                AssessmentAction::Cancelled | AssessmentAction::RecipientChanged => {
+                    AuditAction::AssessmentCancelled
+                }
+                AssessmentAction::Voided => AuditAction::AssessmentVoided,
+                AssessmentAction::LinkShared => AuditAction::AssessmentLinkShared,
+                AssessmentAction::Started => AuditAction::AssessmentStarted,
+                AssessmentAction::Submitted | AssessmentAction::TimedOut => {
+                    AuditAction::AssessmentFinalized
+                }
+                AssessmentAction::InvitationEmailSent => AuditAction::AssessmentInvitationEmailSent,
+            },
             Self::JobIdealDiscProfileChanged => AuditAction::JobIdealDiscProfileChanged,
             Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
@@ -1787,6 +1871,7 @@ impl AuditEvent {
             Self::ScreeningStatusChanged { .. } => AuditAction::ScreeningStatusChanged,
             Self::ScreeningCancelled { .. } => AuditAction::ScreeningCancelled,
             Self::ScreeningRecipientConfirmed { .. } => AuditAction::ScreeningRecipientConfirmed,
+            Self::ScreeningAudioAccessed { .. } => AuditAction::ScreeningAudioAccessed,
             Self::ScreeningConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
             Self::MessagingMessageSent { .. } => AuditAction::MessagingMessageSent,
             Self::ConsentWithdrawn { .. } => AuditAction::ConsentWithdrawn,
@@ -1908,6 +1993,17 @@ impl AuditEvent {
             Self::WebhookEndpointTestSent { delivery_id } => json!({ "delivery_id": delivery_id }),
             Self::ImportFinished { status } => json!({ "status": status }),
             Self::ImportConfirmed { version } => json!({ "confirmation_version": version }),
+            Self::SpamClusterDetected {
+                members,
+                candidates,
+                jobs,
+                reasons,
+            } => json!({
+                "members": members,
+                "candidates": candidates,
+                "jobs": jobs,
+                "reasons": reasons,
+            }),
             Self::WebhookDeliveryRedelivered {
                 delivery_id,
                 redelivery_of,
@@ -1919,6 +2015,18 @@ impl AuditEvent {
             | Self::AssessmentTemplateArchived
             | Self::JobIdealDiscProfileChanged => json!({}),
             Self::AssessmentTemplateUpdated { fields } => json!({ "fields": fields }),
+            Self::Assessment { action, submission } => {
+                let mut details = json!({ "submission_id": submission });
+                match action {
+                    AssessmentAction::Submitted => details["status"] = json!("submitted"),
+                    AssessmentAction::TimedOut => details["status"] = json!("timed_out"),
+                    AssessmentAction::RecipientChanged => {
+                        details["reason"] = json!("recipient_changed")
+                    }
+                    _ => {}
+                }
+                details
+            }
             Self::MessagingAccountCreated { kind } => json!({ "kind": kind }),
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
@@ -1950,6 +2058,7 @@ impl AuditEvent {
                 "end_reason": end_reason,
             }),
             Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
+            Self::ScreeningAudioAccessed { message_id } => json!({ "message_id": message_id }),
             Self::ScreeningRecipientConfirmed {
                 session_id,
                 candidate_id,
@@ -2216,11 +2325,15 @@ impl AuditEvent {
                 link_id,
                 interviewer_user_id,
                 pool_id,
+                reminder_channel,
+                consent_text,
             } => json!({
                 "event_id": event_id,
                 "link_id": link_id,
                 "interviewer_user_id": interviewer_user_id,
                 "pool_id": pool_id,
+                "reminder_channel": reminder_channel,
+                "consent_text": consent_text,
             }),
             Self::SchedulingCalendarSynced { event_id }
             | Self::SchedulingCalendarConflict { event_id }
@@ -2236,11 +2349,12 @@ impl AuditEvent {
                 event_id,
                 reminder_id,
                 channel,
+                outcome,
             } => json!({
                 "event_id": event_id,
                 "reminder_id": reminder_id,
                 "channel": channel,
-                "outcome": "sent",
+                "outcome": outcome,
             }),
             Self::SchedulingConfirmationSent {
                 event_id,

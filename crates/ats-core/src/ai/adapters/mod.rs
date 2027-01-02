@@ -212,12 +212,25 @@ impl ProviderHttp {
         &self,
         url: &str,
         stored: bool,
-        mut headers: HeaderMap,
+        headers: HeaderMap,
         body: &Value,
     ) -> Result<Reply, LlmError> {
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let body =
             serde_json::to_vec(body).map_err(|_| LlmError::ProviderRejected { status: 0 })?;
+        let json = HeaderValue::from_static("application/json");
+        self.post(url, stored, headers, json, body).await
+    }
+
+    /// Posts `body` and reads the reply, at most [`MAX_RESPONSE_BYTES`].
+    pub(crate) async fn post(
+        &self,
+        url: &str,
+        stored: bool,
+        mut headers: HeaderMap,
+        content_type: HeaderValue,
+        body: Vec<u8>,
+    ) -> Result<Reply, LlmError> {
+        headers.insert(CONTENT_TYPE, content_type);
         let mut response = self
             .client_for(url, stored)?
             .post(url)

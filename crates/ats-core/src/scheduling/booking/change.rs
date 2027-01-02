@@ -9,15 +9,18 @@ use sqlx::PgPool;
 
 use super::access::SchedulingContext;
 use super::end::end_confirmed_event;
+use super::messaging::{self, Messaging, Notice};
 use super::{ScheduledEventCancelReason, ScheduledEventStatus, SchedulingLinkStatus};
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, ScheduledEventId, SchedulingLinkId};
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, JobId, ScheduledEventId, SchedulingLinkId,
+};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::queue::{
     CalendarSyncQueue, SchedulingMessage, SchedulingMessageInput, SchedulingMessageQueue,
 };
-use crate::repo;
 use crate::repo::booking::EventRow;
+use crate::repo::{self, tenant_sql};
 use crate::scheduling::pools::Writer;
 use crate::tenancy::{TenantScope, TenantTx};
 
@@ -33,7 +36,13 @@ const REOPENED_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub struct Queues<'a> {
     pub sync: &'a dyn CalendarSyncQueue,
     pub messages: &'a dyn SchedulingMessageQueue,
+    /// `None` where no messaging is configured: then only email reaches a candidate.
+    pub messaging: Option<&'a Messaging>,
 }
+
+const JOB_OF_EVENT: &str = "\
+SELECT job_id FROM scheduled_events
+WHERE /*tenant*/organization_id = $1 AND id = $2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -207,7 +216,25 @@ pub(super) async fn end_by_team(
 ) -> Result<(), DbError> {
     let reason = ScheduledEventCancelReason::Staff;
     end_confirmed_event(tx, queues.sync, unit, event, reason, writer.now).await?;
-    if candidate.email.is_some() && !candidate.is_anonymized() {
+    let told = !candidate.is_anonymized()
+        && (candidate.email.is_some() || {
+            let job_id: uuid::Uuid = sqlx::query_scalar(&tenant_sql(JOB_OF_EVENT))
+                .bind(tx.organization_id().as_uuid())
+                .bind(event.as_uuid())
+                .fetch_one(tx.conn())
+                .await?;
+            let country = repo::jobs::get(tx, unit, JobId::from_uuid(job_id))
+                .await?
+                .ok_or_else(|| DbError::Query("an interview with no job".into()))?
+                .content
+                .location
+                .country;
+            let phone = candidate.phone.as_deref();
+            messaging::first_route(tx, queues.messaging, country, phone, Notice::Cancelled)
+                .await?
+                .is_some()
+        });
+    if told {
         send(
             tx,
             queues.messages,
@@ -216,7 +243,7 @@ pub(super) async fn end_by_team(
         )
         .await?;
     } else {
-        repo::booking::not_notified(tx, unit, event).await?;
+        repo::booking::set_notified(tx, unit, event, false).await?;
     }
     let audit = AuditEvent::SchedulingCancelled {
         event_id: event,

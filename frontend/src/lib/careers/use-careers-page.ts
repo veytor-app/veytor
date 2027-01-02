@@ -16,7 +16,7 @@ export function useServerPageTakeover(ready: boolean): void {
 export function useServerPageLeave(): void {
   const pathname = useLocation({ select: (location) => location.pathname });
   useLayoutEffect(() => {
-    if (servedPath !== undefined && pagePath(pathname) !== servedPath) takeOverServerPage();
+    if (servedPath !== undefined && pagePath(pathname) !== servedPath) takeOverServerPage(true);
   }, [pathname]);
 }
 

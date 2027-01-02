@@ -37,7 +37,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(14);
 /// The media metadata and download together.
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MEDIA_BYTES: usize = super::super::audio::MAX_BYTES;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 /// Pages of a Graph list the account check follows.
 const MAX_PAGES: usize = 20;
@@ -360,28 +360,7 @@ impl WhatsappCloud {
         if !status.is_success() {
             return Err(refused("media_refused"));
         }
-        let media_type = about["mime_type"]
-            .as_str()
-            .and_then(|value| value.split(';').next())
-            .map(|value| value.trim().to_ascii_lowercase());
-        if media_type.as_deref() != Some("audio/ogg") {
-            return Err(refused("media_type"));
-        }
-        let bytes = read(response, MAX_MEDIA_BYTES).await?;
-        if !bytes.starts_with(b"OggS") {
-            return Err(refused("media_type"));
-        }
-        if let Some(expected) = about["sha256"].as_str() {
-            let actual = hex::encode(digest::digest(&digest::SHA256, &bytes));
-            if !expected.eq_ignore_ascii_case(&actual) {
-                return Err(refused("media_digest"));
-            }
-        }
-        Ok(AudioMedia {
-            size: bytes.len() as u64,
-            bytes,
-            media_type: "audio/ogg".to_owned(),
-        })
+        validate_media(&about, read(response, MAX_MEDIA_BYTES).await?)
     }
 
     /// Every item of a Graph list, following its cursors.
@@ -538,6 +517,35 @@ fn is_the_opening(template: &Value, locale: NoticeLocale) -> bool {
     template["status"].as_str() == Some("APPROVED")
         && same_body
         && buttons.is_some_and(|b| b == [("QUICK_REPLY", "1"), ("QUICK_REPLY", "2")])
+}
+
+fn validate_media(about: &Value, bytes: Vec<u8>) -> Result<AudioMedia, MediaError> {
+    let refused = |code| MediaError::Permanent { code };
+    let media_type = about["mime_type"]
+        .as_str()
+        .and_then(|value| value.split(';').next())
+        .map(|value| value.trim().to_ascii_lowercase());
+    if media_type.as_deref() != Some("audio/ogg") {
+        return Err(refused("media_type"));
+    }
+    if bytes.len() > MAX_MEDIA_BYTES {
+        return Err(refused("media_size"));
+    }
+    if !bytes.starts_with(b"OggS") {
+        return Err(refused("media_type"));
+    }
+    if let Some(expected) = about.get("sha256") {
+        let expected = expected.as_str().ok_or_else(|| refused("media_digest"))?;
+        let actual = hex::encode(digest::digest(&digest::SHA256, &bytes));
+        if !expected.eq_ignore_ascii_case(&actual) {
+            return Err(refused("media_digest"));
+        }
+    }
+    Ok(AudioMedia {
+        size: bytes.len() as u64,
+        bytes,
+        media_type: "audio/ogg".to_owned(),
+    })
 }
 
 /// The body of a response, up to `limit` bytes.

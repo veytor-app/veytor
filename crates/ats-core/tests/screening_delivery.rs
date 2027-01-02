@@ -88,6 +88,7 @@ impl World {
     fn services(&self) -> Services<'_> {
         Services {
             hash_key: &self.fixture.hash_key,
+            secret_keys: Some(&self.fixture.secret_keys),
             delivery: &self.queue,
             turns: &self.turns,
             page_key: &self.fixture.page_key,
@@ -1300,9 +1301,14 @@ async fn a_session_that_ends_before_the_acknowledgement_result_releases_no_quest
                         .fixture
                         .run("UPDATE messaging_sessions SET reply_due_at = now() - interval '1 second'")
                         .await;
-                    sweep_all(&world.fixture.pool, &world.services(), LOCK)
-                        .await
-                        .unwrap();
+                    sweep_all(
+                        &world.fixture.pool,
+                        &world.services(),
+                        LOCK,
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
                 }
                 answer.notify_one();
             }

@@ -786,7 +786,16 @@ pub async fn for_send(
     if template.archived_at.is_some() {
         return Err(TemplateError::Archived);
     }
-    let report = check(&template.content, countries);
+    check_snapshot(&template.content, countries)?;
+    Ok(template)
+}
+
+/// Resend uses the immutable issuance snapshot, even after a library edit.
+pub(crate) fn check_snapshot(
+    content: &Content,
+    countries: &[CountryCode; 2],
+) -> Result<(), TemplateError> {
+    let report = check(content, countries);
     if report.blocking {
         return Err(TemplateError::Blocked(
             report
@@ -796,7 +805,7 @@ pub async fn for_send(
                 .collect(),
         ));
     }
-    Ok(template)
+    Ok(())
 }
 
 /// The unit's templates, newest first, archived ones only when asked for.

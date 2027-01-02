@@ -261,7 +261,9 @@ function ReviewRequestForm({ organizationSlug, me }: { organizationSlug: string;
                             value={evaluation.id}
                             data-testid={`review-evaluation-option-${evaluation.id}`}
                           >
-                            {t(`privacy.purposes.${evaluation.purpose}.title`)}{" "}
+                            {"recipient_unverified" in evaluation
+                              ? t("privacy.review.unverifiedRecipient")
+                              : t(`privacy.purposes.${evaluation.purpose}.title`)}{" "}
                             <span className={MONO_CLASSES} {...USER_CONTENT}>
                               {formatDateTime(evaluation.occurred_at)}
                             </span>

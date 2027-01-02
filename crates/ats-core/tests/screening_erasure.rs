@@ -131,6 +131,7 @@ async fn allowed_ai_review() -> (Fixture, CandidateId) {
     let turns = RecordingTurns::default();
     let services = Services {
         hash_key: &fixture.hash_key,
+        secret_keys: Some(&fixture.secret_keys),
         delivery: &delivery,
         turns: &turns,
         page_key: &fixture.page_key,

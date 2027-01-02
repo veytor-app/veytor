@@ -914,6 +914,9 @@ pub async fn update_dated(
     // Screening sessions that ran on the old contact, and the grants they made (screening
     // spec §6.2). Here, so that no caller can change a contact and miss it.
     crate::messaging::operations::contact_corrected(tx, unit, id, change, candidate, at).await?;
+    if change.email && before.email.is_some() {
+        crate::assessments::privacy::email_corrected(tx, unit, id).await?;
+    }
     let updated = get(tx, unit, id).await?;
     // Offer links and queued emails of the old contact end with this write (offers spec §7.6,
     // **A correction ends every link**). Here, for the same reason.
