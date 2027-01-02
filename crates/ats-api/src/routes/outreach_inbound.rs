@@ -50,25 +50,15 @@ pub async fn receive(
         return Ok(StatusCode::OK);
     };
     if let (Some(keys), Some(hash)) = (&state.outreach_keys, &state.screening_hash_key) {
-        for event in events {
-            if let InboundEmailEvent::Bounce {
-                original_message_id,
-                recipient,
-                permanent: true,
-            } = event
-            {
-                ats_core::repo::outreach::notice::bounce_at(
-                    &state.pool,
-                    keys,
-                    hash,
-                    &original_message_id,
-                    &recipient,
-                    state.clock.now(),
-                )
-                .await
-                .map_err(ApiError::service_unavailable)?;
-            }
-        }
+        ats_core::repo::outreach::notice::receive(
+            &state.pool,
+            keys,
+            hash,
+            events,
+            state.clock.now(),
+        )
+        .await
+        .map_err(ApiError::service_unavailable)?;
     }
     Ok(StatusCode::OK)
 }

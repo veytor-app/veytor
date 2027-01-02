@@ -79,6 +79,7 @@ impl World {
             channel,
             clock: self.clock.clone(),
             origin: ORIGIN.to_owned(),
+            stages: Arc::new(ats_core::queue::NoStageEntry),
         }
     }
 
@@ -781,6 +782,7 @@ async fn imported_worker(
         hash: lane.outreach_hash.clone(),
         domain: None,
         phone: Some(lane),
+        stages: Arc::new(ats_core::queue::NoStageEntry),
     };
     let input = backstop::Input {
         organization_id: w.org.as_uuid(),
@@ -814,7 +816,7 @@ async fn imported_worker(
 
 #[tokio::test]
 async fn imported_notice_signed_bounce_before_or_after_acceptance_uses_one_phone_delivery() {
-    use ats_core::outreach::inbound_email::{GenericJson, InboundEmailEvent, InboundEmailSource};
+    use ats_core::outreach::inbound_email::{InboundEmailEvent, InboundEmailSource};
     use ats_core::repo::outreach::notice as backstop;
     for first in [true, false] {
         let w = world().await;
@@ -822,28 +824,19 @@ async fn imported_notice_signed_bounce_before_or_after_acceptance_uses_one_phone
         let bounce = async || {
             let sent = sender.sent();
             assert_eq!(sent.len(), 1);
-            let raw=serde_json::json!({"type":"bounce","permanent":true,"original_message_id":sent[0].message_id,"recipient":"ana@example.com"}).to_string();
-            let secret = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-            let relay = GenericJson::from_lookup(&|_| Some(secret.into())).unwrap();
-            let signature = testing::relay_signature(secret, raw.as_bytes());
-            assert!(relay.verify(Some(signature.as_bytes()), raw.as_bytes()));
-            let events = relay.parse(raw.as_bytes()).unwrap();
-            let [
-                InboundEmailEvent::Bounce {
-                    original_message_id,
-                    recipient,
+            let relay = testing::FakeInboundEmail {
+                events: vec![InboundEmailEvent::Bounce {
+                    original_message_id: sent[0].message_id.clone(),
+                    recipient: "ana@example.com".into(),
                     permanent: true,
-                },
-            ] = events.as_slice()
-            else {
-                panic!("expected permanent bounce")
+                }],
             };
-            backstop::bounce_at(
+            assert!(relay.verify(Some(b"fixture"), b""));
+            backstop::receive(
                 &w.pool,
                 worker.links.as_ref().unwrap(),
                 worker.hash.as_ref().unwrap(),
-                original_message_id,
-                recipient,
+                relay.parse(b"").unwrap(),
                 w.now(),
             )
             .await
@@ -889,6 +882,84 @@ async fn imported_notice_signed_bounce_before_or_after_acceptance_uses_one_phone
         );
         tx.commit().await.unwrap();
     }
+}
+
+/// ATS-009 §6.7 steps 1, 2 and 10: a bounce of one address never blocks another one.
+#[tokio::test]
+async fn imported_notice_sends_to_a_new_email_after_the_old_one_bounced_and_the_phone_was_removed()
+{
+    use ats_core::candidates::{
+        Activity,
+        write::{self, Change, Controller, Writer},
+    };
+    use ats_core::repo::outreach::notice as backstop;
+    let w = world().await;
+    let (id, _, input, worker, sender) = imported_worker(&w).await;
+    worker.deliver(input).await.unwrap();
+    backstop::bounce_at(
+        &w.pool,
+        worker.links.as_ref().unwrap(),
+        worker.hash.as_ref().unwrap(),
+        &sender.sent()[0].message_id,
+        "ana@example.com",
+        w.now(),
+    )
+    .await
+    .unwrap();
+    worker.deliver(input).await.unwrap();
+    assert_eq!(w.channel.sent().len(), 1);
+
+    for (email, phone) in [
+        (Some("b@example.com"), Some(PHONE)),
+        (Some("b@example.com"), None),
+    ] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let current = repo::candidates::get_for_update(&mut tx, w.unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let stored = current.fields().unwrap();
+        let changed = ValidCandidate {
+            email: email.map(str::to_owned),
+            phone: phone.map(str::to_owned),
+            ..stored.clone()
+        };
+        write::update(
+            &mut tx,
+            &Writer {
+                keys: &w.keys,
+                unit: w.unit,
+                actor: ats_core::privacy::audit::Actor::User(w.user),
+                trace_id: None,
+                at: w.now(),
+                code_channel: true,
+                email: true,
+                public_origin: Some(ORIGIN),
+                deliver_notice: None,
+            },
+            Change {
+                current: &current,
+                stored: &stored,
+                fields: &changed,
+                preferences: None,
+                controller: Controller {
+                    country_code: "US",
+                    retention_days: None,
+                },
+                activity: Activity::Keep,
+                resumes: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    worker.deliver(input).await.unwrap();
+
+    assert_eq!(sender.sent().len(), 2, "{:?}", w.state(id).await.status);
+    assert_eq!(sender.sent()[1].email.to()[0].address(), "b@example.com");
+    assert_eq!(w.state(id).await.status, Some(NoticeStatus::Sent));
 }
 
 #[tokio::test]

@@ -1032,6 +1032,7 @@ async fn outreach_contact_changes_preserve_the_first_schedule_and_reopen_only_th
         hash: Some(testing::screening_hash_key()),
         domain: Some("example.org".into()),
         phone: None,
+        stages: std::sync::Arc::new(ats_core::queue::NoStageEntry),
     };
     Box::pin(worker.deliver(input)).await.unwrap();
     assert!(sender.sent().is_empty());
@@ -1667,4 +1668,142 @@ async fn outreach_preview_tracks_the_saved_revision_and_utf16_substitutions() {
         assert_eq!(read.json()["updated_at"], changed["updated_at"]);
         previous = changed;
     }
+}
+
+/// An imported candidate with an owed notice and one pending candidate email, and the delivery
+/// of its stage entry as the worker runs it.
+async fn waiting_stage_email(
+    app: &AuthApp,
+    slug: &str,
+) -> (
+    fast_apply::Opened,
+    ats_core::ids::CandidateId,
+    impl AsyncFn() -> usize,
+) {
+    use ats_core::{ids::CandidateId, pipeline::automations, testing};
+    let opened = open_job(app, slug).await;
+    let imported = call(
+        &app.router,
+        "POST",
+        &format!("/v1/business-units/{}/crm/import-profile", opened.unit),
+        &opened.owner,
+        Some(json!({"job_id":opened.job,"full_name":"Ada","email":"ada@example.org"})),
+    )
+    .await;
+    assert_eq!(imported.status, 201, "{}", imported.text);
+    let candidate = CandidateId::from_uuid(
+        imported.json()["candidate_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    let input = Box::pin(stage_for_candidate(app, &opened, candidate)).await;
+    let pool = app.pool.clone();
+    let run = async move || {
+        let clock = ats_core::ai::ManualClock::new(common::start_time());
+        let keys = testing::digest_keys();
+        let sender = ats_core::email::RecordingEmailSender::new();
+        let delivery = automations::Delivery {
+            keys: &keys,
+            sender: Some(&sender),
+            clock: &clock,
+            public_origin: Some(common::ORIGIN),
+            lock_timeout: std::time::Duration::from_secs(1),
+            send_deadline: std::time::Duration::from_secs(5),
+            monotonic: &std::time::Instant::now,
+        };
+        Box::pin(automations::run_transition(&pool, &delivery, input))
+            .await
+            .unwrap();
+        // The task ran, as its worker would record it.
+        testing::system_execute(
+            &pool,
+            "DELETE FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry'",
+        )
+        .await;
+        sender.sent().len()
+    };
+    (opened, candidate, run)
+}
+
+/// Pipeline §7.3: a run skipped for a missing notice reads back.
+#[tokio::test]
+async fn a_stage_email_skipped_for_a_missing_notice_reads_back() {
+    use ats_core::{
+        privacy::notice::{NoticeOutcome, NoticeState, NoticeStatus},
+        repo, testing,
+    };
+    let app = Box::pin(AuthApp::new()).await;
+    let (opened, candidate, run) = Box::pin(waiting_stage_email(&app, "notice-skip")).await;
+    let mut tx = testing::tenant_tx(&app.pool, opened.organization).await;
+    repo::privacy_notice::put(
+        &mut tx,
+        opened.unit,
+        candidate,
+        &NoticeState {
+            status: Some(NoticeStatus::Undelivered),
+            outcome: Some(NoticeOutcome::ChannelUnavailable),
+            due_at: Some(ats_core::outreach::notice_deadline(common::start_time())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(run().await, 0);
+
+    let root = format!("/v1/business-units/{}", opened.unit);
+    let application = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT id::text FROM applications WHERE candidate_id = '{}'",
+            candidate.as_uuid()
+        ),
+    )
+    .await
+    .unwrap();
+    let uri = format!("{root}/applications/{application}");
+    let read = call(&app.router, "GET", &uri, &opened.owner, None).await;
+    assert_eq!(read.status, 200, "{}", read.text);
+    let run = &read.json()["automation_runs"][0];
+    assert_eq!(run["status"], "skipped", "{run}");
+    assert_eq!(run["outcome_code"], "notice_not_given", "{run}");
+    // A page holds cards without runs, and stays readable after the skip.
+    let uri = format!("{root}/candidates/{}/applications", candidate.as_uuid());
+    let page = call(&app.router, "GET", &uri, &opened.owner, None).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+}
+
+/// ADR 0008 §2: the task that a recorded notice wakes has six attempts and the stage timeout.
+#[tokio::test]
+async fn a_recorded_notice_wakes_the_waiting_stage_email_with_the_stage_retry_policy() {
+    let app = Box::pin(AuthApp::new()).await;
+    let (opened, candidate, run) = Box::pin(waiting_stage_email(&app, "notice-wake")).await;
+    assert_eq!(run().await, 0);
+
+    let recorded = call(
+        &app.router,
+        "POST",
+        &format!(
+            "/v1/business-units/{}/candidates/{}/privacy-notice",
+            opened.unit,
+            candidate.as_uuid()
+        ),
+        &opened.owner,
+        Some(json!({"received_via":"in_person","given_on":"2026-11-30"})),
+    )
+    .await;
+    assert_eq!(recorded.status, 200, "{}", recorded.text);
+
+    // The lock timeout and send deadline of the application set the stage timeout.
+    let (attempts, timed): (i32, bool) = sqlx::query_as(
+        "SELECT (retry_policy).max_attempts, timeout <> interval '15 minutes'
+         FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((attempts, timed), (6, true));
+    assert_eq!(run().await, 1);
 }

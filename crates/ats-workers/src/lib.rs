@@ -35,6 +35,7 @@ use ats_core::imports::commit::CommitSettings;
 use ats_core::imports::jobs::DryRun;
 use ats_core::jobs::indexing::GOOGLE_INDEXING_QUEUE;
 use ats_core::jobs::indexing::google::IndexingClient;
+use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::portal::email_intents::{self, Confirmations};
 use ats_core::privacy::erasure::Erasure;
 use ats_core::privacy::jobs::{
@@ -629,6 +630,32 @@ impl Workers {
         }
         let workers_pool = pool.clone();
         let mut supervisor = Supervisor::new(settings.restart);
+        let stage_entry = match settings.stage_entry {
+            Some(settings) => {
+                let queue =
+                    stage_entry::StageEntryJob::build(workers_pool.clone(), settings.clone())
+                        .await?;
+                stage_entry::add_recovery(
+                    &mut supervisor,
+                    workers_pool.clone(),
+                    queue.clone(),
+                    settings,
+                )
+                .await?;
+                queue.supervise(&mut supervisor);
+                Some(queue)
+            }
+            None => None,
+        };
+        // The notice lanes wake the stage emails that wait, through the same queue.
+        let stages: Arc<dyn StageEntryDispatch> = match &stage_entry {
+            Some(queue) => Arc::new(queue.clone()),
+            None => Arc::new(ats_core::queue::NoStageEntry),
+        };
+        let phone_notices = settings.phone_notices.map(|mut lane| {
+            lane.stages = Arc::clone(&stages);
+            lane
+        });
         let noop = noop_job(pool.clone()).await?;
         let purge_rate_windows =
             purge_rate_windows_job(pool.clone(), settings.clock.clone()).await?;
@@ -683,10 +710,7 @@ impl Workers {
             .clone()
             .map(|store| (store, settings.clock.clone()));
         let resume_store = (settings.storage.clone(), settings.clock.clone());
-        let code_channel = settings
-            .phone_notices
-            .as_ref()
-            .map(|lane| Arc::clone(&lane.channel));
+        let code_channel = phone_notices.as_ref().map(|lane| Arc::clone(&lane.channel));
         let sweep_clock = settings.clock.clone();
         let purge_interviews =
             ats_core::interviews::privacy::purge_consent_job(pool.clone(), settings.clock.clone())
@@ -726,7 +750,8 @@ impl Workers {
                 links: settings.outreach_keys,
                 hash: settings.outreach_hash,
                 domain: settings.outreach_domain,
-                phone: settings.phone_notices.clone(),
+                phone: phone_notices.clone(),
+                stages: Arc::clone(&stages),
             },
         )
         .await?;
@@ -737,17 +762,12 @@ impl Workers {
             public_origin: dispatcher
                 .as_ref()
                 .map(|dispatcher| dispatcher.public_origin.clone())
-                .or_else(|| {
-                    settings
-                        .phone_notices
-                        .as_ref()
-                        .map(|lane| lane.origin.clone())
-                }),
+                .or_else(|| phone_notices.as_ref().map(|lane| lane.origin.clone())),
             email: dispatcher
                 .as_ref()
                 .map(|dispatcher| dispatcher.sender.clone()),
             deliver_notice: deliver_notice.clone(),
-            phone: settings.phone_notices.clone(),
+            phone: phone_notices.clone(),
             resumes: Arc::new(resume_jobs::ResumeQueues::build(pool.clone()).await?),
         };
         import_commit_job::add(&mut supervisor, pool.clone(), commit_settings).await?;
@@ -755,7 +775,7 @@ impl Workers {
             Erasure::new(pool.clone(), settings.digest_keys.clone()),
             settings.clock.clone(),
             dispatcher,
-            settings.phone_notices,
+            phone_notices,
         )
         .await?;
         let recover_key_notices =
@@ -770,23 +790,6 @@ impl Workers {
         retention_sweep
             .schedule(&settings.retention_sweep, &RetentionSweep {})
             .await?;
-        let stage_entry = match settings.stage_entry {
-            Some(settings) => {
-                let queue =
-                    stage_entry::StageEntryJob::build(workers_pool.clone(), settings.clone())
-                        .await?;
-                stage_entry::add_recovery(
-                    &mut supervisor,
-                    workers_pool.clone(),
-                    queue.clone(),
-                    settings,
-                )
-                .await?;
-                queue.supervise(&mut supervisor);
-                Some(queue)
-            }
-            None => None,
-        };
         let digest_keys = settings.digest_keys.clone();
         let screening = match settings.screening {
             Some(settings) => {

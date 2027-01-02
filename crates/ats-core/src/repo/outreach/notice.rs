@@ -4,16 +4,22 @@ use crate::{
     db::DbError,
     ids::{BusinessUnitId, CandidateId},
     messaging::{ChannelKind, hash_key::HashKey},
-    outreach::keys::{LinkKey, LinkKeys},
+    outreach::{
+        inbound_email::InboundEmailEvent,
+        keys::{LinkKey, LinkKeys},
+    },
+    pipeline::automations::StageEntryDispatch,
     privacy::{
         audit::{Actor, AuditEvent},
         notice::{AuditContext, NoticeOutcome, NoticeState, NoticeStatus},
     },
+    queue::{StageEntryInput, StageEntryPurpose},
     repo::{self, candidates::Candidate, tenant_sql},
     tenancy::TenantTx,
 };
 use jiff::Timestamp;
 use serde_json::json;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +164,8 @@ async fn claim_at(
         "UPDATE candidate_sourcing_profiles SET privacy_notice_backstop = $3, privacy_notice_claimed_at = to_timestamp($5::float8/1000000)
          WHERE /*tenant*/organization_id = $1 AND candidate_id = $2
            AND privacy_notice_due_at IS NOT NULL AND privacy_notice_given_at IS NULL
-           AND privacy_notice_backstop->>'send_id' IS NULL
+           AND (privacy_notice_backstop->>'send_id' IS NULL
+                OR (privacy_notice_backstop->>'undelivered_at' IS NOT NULL AND privacy_notice_backstop->>'email_hash' <> $4))
            AND NOT (privacy_notice_backstop->>'undelivered_at' IS NOT NULL AND privacy_notice_backstop->>'email_hash' = $4)"))
         .bind(org.as_uuid()).bind(candidate.as_uuid())
         .bind(json!({"send_id":send.id,"email_hash":digest,"link_key_id":send.key,"undelivered_at":null}))
@@ -212,6 +219,7 @@ pub async fn accept(
     hash: &HashKey,
     keys: &DigestKeys,
     version: i32,
+    stages: &dyn StageEntryDispatch,
 ) -> Result<bool, DbError> {
     let Some(row) = current(tx, send, hash, false).await? else {
         return Ok(false);
@@ -261,7 +269,7 @@ pub async fn accept(
         now,
     )
     .await?;
-    wake_stage(tx, send.candidate).await?;
+    wake_stage(tx, send.candidate, stages).await?;
     Ok(true)
 }
 
@@ -422,6 +430,27 @@ pub async fn bounce_at(
     tx.commit().await
 }
 
+/// Applies the events of one delivery, after its source verified the signature.
+pub async fn receive(
+    pool: &sqlx::PgPool,
+    keys: &LinkKeys,
+    hash: &HashKey,
+    events: Vec<InboundEmailEvent>,
+    now: Timestamp,
+) -> Result<(), DbError> {
+    for event in events {
+        if let InboundEmailEvent::Bounce {
+            original_message_id,
+            recipient,
+            permanent: true,
+        } = event
+        {
+            bounce_at(pool, keys, hash, &original_message_id, &recipient, now).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn reject_recipient(tx: &mut TenantTx, send: &Send) -> Result<bool, DbError> {
     let Some(row) = locked(tx, send.candidate, false).await? else {
         return Ok(false);
@@ -542,7 +571,14 @@ pub(super) async fn reschedule(
     schedule(tx, candidate, at.max(now)).await
 }
 
-pub(crate) async fn wake_stage(tx: &mut TenantTx, candidate: CandidateId) -> Result<(), DbError> {
+/// Enqueues the pending candidate emails of `candidate` again, as the stage-entry recovery
+/// does: the configured dispatcher keeps the task's retry policy and timeout, and the
+/// protected layout gets its permit.
+pub(crate) async fn wake_stage(
+    tx: &mut TenantTx,
+    candidate: CandidateId,
+    stages: &dyn StageEntryDispatch,
+) -> Result<(), DbError> {
     let org = tx.organization_id().as_uuid();
     let transitions = sqlx::query_scalar::<_, Uuid>(&tenant_sql(
         "SELECT DISTINCT r.transition_id FROM stage_automation_runs r
@@ -555,16 +591,18 @@ pub(crate) async fn wake_stage(tx: &mut TenantTx, candidate: CandidateId) -> Res
     .fetch_all(tx.conn())
     .await?;
     for transition_id in transitions {
-        crate::talent::queue::enqueue(
-            tx.conn(),
-            crate::queue::STAGE_ENTRY_QUEUE,
-            &crate::queue::StageEntryInput {
-                organization_id: org,
-                transition_id,
-            },
-            std::time::Duration::ZERO,
-        )
-        .await?;
+        let input = StageEntryInput {
+            organization_id: org,
+            transition_id,
+        };
+        // A live task reads the notice itself.
+        if !stages.recovery_eligible(tx.conn(), &input).await? {
+            continue;
+        }
+        stages
+            .authorize(tx.conn(), &input, StageEntryPurpose::Recovery)
+            .await?;
+        stages.enqueue(tx.conn(), &input).await?;
     }
     Ok(())
 }
@@ -572,12 +610,14 @@ pub(crate) async fn wake_stage(tx: &mut TenantTx, candidate: CandidateId) -> Res
 #[derive(Clone)]
 pub struct Backstop {
     pub pool: sqlx::PgPool,
-    pub clock: std::sync::Arc<dyn crate::ai::Clock>,
+    pub clock: Arc<dyn crate::ai::Clock>,
     pub email: Option<crate::privacy::notice::Dispatcher>,
     pub links: Option<LinkKeys>,
     pub hash: Option<HashKey>,
     pub domain: Option<String>,
     pub phone: Option<crate::identity::notice::NoticeLane>,
+    /// Wakes the stage emails that wait for the notice.
+    pub stages: Arc<dyn StageEntryDispatch>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -679,7 +719,15 @@ impl Backstop {
         hook(DeliveryBoundary::ProviderResult).await;
         let mut tx = begin().await?;
         if result.is_ok() {
-            accept(&mut tx, &send, hash, &email.keys, version).await?;
+            accept(
+                &mut tx,
+                &send,
+                hash,
+                &email.keys,
+                version,
+                self.stages.as_ref(),
+            )
+            .await?;
             return tx.commit().await;
         }
         if !key_lock(&mut tx, &send.key, false).await? {
@@ -707,7 +755,7 @@ impl Backstop {
             .ok_or(sqlx::Error::RowNotFound)?;
         let now = self.clock.now();
         if matches!(result, Err(crate::email::EmailError::Unavailable)) {
-            ambiguous(&mut tx, unit, candidate, now).await?;
+            ambiguous(&mut tx, unit, candidate, now, self.stages.as_ref()).await?;
             return tx.commit().await;
         }
         let retries:i32=sqlx::query_scalar(&tenant_sql(
@@ -854,7 +902,7 @@ impl Backstop {
             self.clock.now(),
         )
         .await?;
-        wake_stage(&mut tx, candidate).await?;
+        wake_stage(&mut tx, candidate, self.stages.as_ref()).await?;
         tx.commit().await
     }
 }
@@ -897,6 +945,7 @@ impl Backstop {
                         BusinessUnitId::from_uuid(unit),
                         candidate,
                         self.clock.now(),
+                        self.stages.as_ref(),
                     )
                     .await?;
                 } else {
@@ -1018,6 +1067,7 @@ pub(crate) async fn record_other(
     candidate: CandidateId,
     at: Timestamp,
     phone: Option<&HashKey>,
+    stages: &dyn StageEntryDispatch,
 ) -> Result<(), DbError> {
     if !super::profile(tx, unit, candidate)
         .await?
@@ -1055,7 +1105,7 @@ pub(crate) async fn record_other(
         .bind(if phone.is_some(){"notice_phone"}else{"recorded"}).bind(version)
         .bind(phone.map(|_|"phone")).bind(digest.as_ref().map(|d|d.as_slice()))
         .execute(tx.conn()).await?;
-    wake_stage(tx, candidate).await
+    wake_stage(tx, candidate, stages).await
 }
 
 pub async fn revoke_all(pool: &sqlx::PgPool, keys: &LinkKeys, key: &str) -> Result<(), DbError> {
@@ -1084,6 +1134,7 @@ async fn ambiguous(
     unit: BusinessUnitId,
     candidate: CandidateId,
     now: Timestamp,
+    stages: &dyn StageEntryDispatch,
 ) -> Result<(), DbError> {
     let state = repo::privacy_notice::get(tx, unit, candidate)
         .await?
@@ -1112,5 +1163,5 @@ async fn ambiguous(
         now,
     )
     .await?;
-    wake_stage(tx, candidate).await
+    wake_stage(tx, candidate, stages).await
 }

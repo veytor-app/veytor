@@ -14868,6 +14868,7 @@
           "candidate_erased",
           "no_email",
           "no_recipient",
+          "notice_not_given",
           "shared_record",
           "send_failed"
         ],

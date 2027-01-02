@@ -614,14 +614,24 @@ fn send_phone_notice(
     ) else {
         return;
     };
-    let lane = ats_core::identity::notice::NoticeLane {
-        outreach_hash: state.screening_hash_key.clone(),
-        channel: std::sync::Arc::clone(&state.extensions.code_channel),
-        clock: state.clock.clone(),
-        origin,
-    };
-    let pool = state.pool.clone();
+    let task = state.clone();
     state.background.spawn(async move {
+        let Ok(stages) = task.stage_entry_cell().await else {
+            tracing::warn!(
+                event = "candidate.privacy_notice_queue_unavailable",
+                organization_id = %organization,
+                candidate_id = %candidate,
+            );
+            return;
+        };
+        let lane = ats_core::identity::notice::NoticeLane {
+            outreach_hash: task.screening_hash_key.clone(),
+            channel: std::sync::Arc::clone(&task.extensions.code_channel),
+            clock: task.clock.clone(),
+            origin,
+            stages: std::sync::Arc::clone(stages),
+        };
+        let pool = task.pool.clone();
         let step =
             ats_core::identity::notice::process_candidate(&pool, &lane, organization, candidate)
                 .await;
@@ -1127,6 +1137,7 @@ pub async fn record_privacy_notice(
                 "Use a date from candidate creation through today.",
             )])
         })?;
+    let stages = state.stage_entry_queue().await?;
     let recorded = notice::record(
         &mut tx,
         unit,
@@ -1135,6 +1146,7 @@ pub async fn record_privacy_notice(
         given_on,
         &notice_audit(&scope, &request_id),
         now,
+        stages,
     )
     .await
     .map_err(|error| match error {

@@ -836,6 +836,12 @@ async fn revoking_recipient_access_leaves_other_runs_deliverable() {
             sender.sent()[0].email.to()[0].address(),
             "owner@example.com"
         );
+        // The task ran, as its worker would record it.
+        testing::system_execute(
+            &world.pool,
+            "DELETE FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry'",
+        )
+        .await;
         assert!(
             world
                 .runs(world.fixture.application_id)
@@ -2431,6 +2437,12 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
             sender.sent()[0].email.to()[0].address(),
             "owner@example.com"
         );
+        // The task ran, as its worker would record it.
+        testing::system_execute(
+            &world.pool,
+            "DELETE FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry'",
+        )
+        .await;
         let runs = world.runs(world.fixture.application_id).await;
         assert!(runs.iter().any(|r| r.status == "pending"));
         let attempts = testing::system_scalar(&world.pool, &format!(
@@ -2445,6 +2457,7 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
             links: None,
             domain: None,
             phone: None,
+            stages: std::sync::Arc::new(world.queue.clone()),
         };
         let notice_input = notice::Input {
             organization_id: world.org.as_uuid(),
@@ -2486,16 +2499,25 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
                 channel: channel.clone(),
                 clock: worker.clock.clone(),
                 origin: "https://ats.example.test".into(),
+                stages: std::sync::Arc::new(ats_core::queue::NoStageEntry),
             });
         }
         let reject = async || {
             let message_id = mail.ids.lock().unwrap()[0].clone();
-            notice::bounce_at(
+            use ats_core::outreach::inbound_email::{InboundEmailEvent, InboundEmailSource};
+            let relay = testing::FakeInboundEmail {
+                events: vec![InboundEmailEvent::Bounce {
+                    original_message_id: message_id,
+                    recipient: "first@example.com".into(),
+                    permanent: true,
+                }],
+            };
+            assert!(relay.verify(Some(b"fixture"), b""));
+            notice::receive(
                 &world.pool,
                 worker.links.as_ref().unwrap(),
                 worker.hash.as_ref().unwrap(),
-                &message_id,
-                "first@example.com",
+                relay.parse(b"").unwrap(),
                 later(),
             )
             .await
@@ -2526,7 +2548,8 @@ async fn imported_notice_holds_only_candidate_email_and_wakes_or_skips_the_run()
             );
         }
         if !before_result {
-            assert_eq!(world.queue_count().await, 2);
+            // A given or undeliverable notice wakes the waiting run.
+            assert_eq!(world.queue_count().await, 1);
         }
         if bounce {
             let scheduled = || async {
@@ -2794,6 +2817,7 @@ async fn imported_notice_stage_rechecks_corrections_and_failure_at_the_provider_
                     links: None,
                     domain: None,
                     phone: None,
+                    stages: std::sync::Arc::new(world.queue.clone()),
                 };
                 worker
                     .deliver(notice::Input {
@@ -2856,6 +2880,7 @@ async fn imported_notice_stage_rechecks_corrections_and_failure_at_the_provider_
                         _ => None,
                     })
                     .unwrap(),
+                    stages: std::sync::Arc::new(world.queue.clone()),
                 };
                 clock.set(
                     due.checked_sub(jiff::SignedDuration::from_hours(168))

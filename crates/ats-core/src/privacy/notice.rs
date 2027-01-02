@@ -696,6 +696,7 @@ pub enum RecordError {
 
 /// Records that staff gave the notice outside Veytor, on `given_on`. Under the candidate's lock.
 /// A notice that is `sent` or already `recorded` is [`RecordError::AlreadyGiven`].
+#[expect(clippy::too_many_arguments)]
 pub async fn record(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -704,6 +705,7 @@ pub async fn record(
     given_on: Timestamp,
     context: &AuditContext,
     now: Timestamp,
+    stages: &dyn crate::pipeline::automations::StageEntryDispatch,
 ) -> Result<NoticeState, RecordError> {
     let current = repo::privacy_notice::get(tx, unit, candidate)
         .await?
@@ -725,7 +727,7 @@ pub async fn record(
         ..current
     };
     repo::privacy_notice::put(tx, unit, candidate, &recorded).await?;
-    repo::outreach::notice::record_other(tx, unit, candidate, given_on, None).await?;
+    repo::outreach::notice::record_other(tx, unit, candidate, given_on, None, stages).await?;
     audit(
         tx,
         unit,

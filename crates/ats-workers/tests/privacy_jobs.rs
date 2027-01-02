@@ -770,6 +770,7 @@ impl SkipWorld {
                 channel: phone.clone(),
                 clock: clock.clone(),
                 origin: ORIGIN.to_owned(),
+                stages: std::sync::Arc::new(ats_core::queue::NoStageEntry),
             }),
         )
         .await

@@ -9834,7 +9834,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
+        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "notice_not_given" | "shared_record" | "send_failed";
         PipelineAutomationRun: {
             /** Format: uuid */
             automation_id: string;

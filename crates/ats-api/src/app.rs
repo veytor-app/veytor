@@ -912,6 +912,11 @@ impl AppState {
     /// Production initializes the queue from its running worker. A directly composed router
     /// registers its producer on first use, without starting background workers.
     pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryDispatch, ApiError> {
+        Ok(self.stage_entry_cell().await?.as_ref())
+    }
+
+    /// [`Self::stage_entry_queue`], for a task that outlives the request.
+    pub(crate) async fn stage_entry_cell(&self) -> Result<&Arc<dyn StageEntryDispatch>, ApiError> {
         let queue = self
             .stage_entry
             .get_or_try_init(|| async {
@@ -921,7 +926,7 @@ impl AppState {
                     .map_err(ApiError::internal)
             })
             .await?;
-        Ok(queue.as_ref())
+        Ok(queue)
     }
 
     /// The screening producers. Production takes them from its running workers; a directly
@@ -1138,6 +1143,8 @@ impl AppState {
             channel: std::sync::Arc::clone(&self.extensions.code_channel),
             clock: self.clock.clone(),
             origin: self.auth.public_origin.clone()?,
+            // The workers put their stage-entry queue here when they start.
+            stages: Arc::new(ats_core::queue::NoStageEntry),
         })
     }
 

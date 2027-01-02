@@ -529,3 +529,66 @@ async fn keys_beyond_one_chunk_are_all_looked_up() {
 
     assert_eq!(ids(&existing), sorted(vec![first, last]));
 }
+
+/// ATS-023 §7.4: a deferred notice keeps its deadline in the preview, before delivery and
+/// after the backstop found no address.
+#[tokio::test]
+async fn a_deferred_outreach_notice_keeps_its_deadline_before_and_after_the_backstop() {
+    use ats_core::{
+        privacy::notice::{NoticeOutcome, NoticeState},
+        repo::{
+            candidates::CreatedBy,
+            outreach::{self, Facts, ProfileWrite},
+            privacy_notice,
+        },
+    };
+    let world = World::new().await;
+    let ada = world
+        .candidate(world.unit, "Ada Example", "ada@example.test")
+        .await;
+    let due = ats_core::outreach::notice_deadline(world.now);
+    let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+    outreach::save_profile(
+        &mut tx,
+        world.unit,
+        ada,
+        ProfileWrite {
+            facts: &Facts::default(),
+            basis: None,
+            due_at: Some(due),
+            by: CreatedBy::User(world.user),
+            at: world.now,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for (status, outcome) in [
+        (NoticeStatus::Pending, None),
+        (NoticeStatus::Undelivered, Some(NoticeOutcome::NoAddress)),
+    ] {
+        let mut tx = testing::tenant_tx(&world.pool, world.org).await;
+        privacy_notice::put(
+            &mut tx,
+            world.unit,
+            ada,
+            &NoticeState {
+                status: Some(status),
+                outcome,
+                due_at: Some(due),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let existing = world
+            .load(ImportBatchId::new(), &[email(2, "ada@example.test")])
+            .await;
+
+        assert_eq!(existing.candidates[0].notice, Some(status));
+        assert_eq!(existing.candidates[0].deferred_notice_due_at, Some(due));
+    }
+}

@@ -653,6 +653,7 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
         start(),
         &audit_context(),
         start(),
+        &ats_core::queue::NoStageEntry,
     )
     .await
     .unwrap();
@@ -672,6 +673,7 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
         start(),
         &audit_context(),
         start(),
+        &ats_core::queue::NoStageEntry,
     )
     .await;
     assert!(matches!(again, Err(RecordError::AlreadyGiven)));
@@ -847,6 +849,7 @@ async fn staff_recording_or_erasure_prevents_an_in_flight_acceptance_from_bindin
                 start(),
                 &audit_context(),
                 start(),
+                &ats_core::queue::NoStageEntry,
             )
             .await
             .unwrap();

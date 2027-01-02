@@ -3,6 +3,7 @@ use ats_core::{
     ids::UserId,
     outreach::keys::LinkKeys,
     privacy::notice::{NoticeState, NoticeStatus},
+    queue::NoStageEntry,
     repo::{
         candidates::CreatedBy,
         outreach::{self, Facts, ProfileWrite, notice},
@@ -54,7 +55,7 @@ async fn revocation_waits_for_the_uncommitted_claim_and_wins_in_both_result_orde
             tx.commit().await.unwrap();
             let mut result = testing::tenant_tx(&pool, org).await;
             assert!(
-                notice::accept(&mut result, &send, &hash, &identity, 1)
+                notice::accept(&mut result, &send, &hash, &identity, 1, &NoStageEntry)
                     .await
                     .unwrap()
             );
@@ -76,7 +77,7 @@ async fn revocation_waits_for_the_uncommitted_claim_and_wins_in_both_result_orde
         task.await.unwrap();
         let mut tx = testing::tenant_tx(&pool, org).await;
         assert!(
-            !notice::accept(&mut tx, &send, &hash, &identity, 1)
+            !notice::accept(&mut tx, &send, &hash, &identity, 1, &NoStageEntry)
                 .await
                 .unwrap()
         );
@@ -115,7 +116,7 @@ async fn revocation_waits_for_the_uncommitted_claim_and_wins_in_both_result_orde
             tx = testing::tenant_tx(&pool, org).await;
         }
         assert_eq!(
-            notice::accept(&mut tx, &replacement, &hash, &identity, 2)
+            notice::accept(&mut tx, &replacement, &hash, &identity, 2, &NoStageEntry)
                 .await
                 .unwrap(),
             accepted_first
@@ -142,6 +143,26 @@ async fn revocation_waits_for_the_uncommitted_claim_and_wins_in_both_result_orde
                 .is_none()
         );
         tx.commit().await.unwrap();
+    }
+}
+
+/// ATS-009 S1 criterion 11: the relay compares no signature in variable time.
+#[test]
+fn the_relay_verification_uses_no_equality_operator() {
+    let relay = include_str!("../src/outreach/inbound_email.rs");
+    let start = relay
+        .find("impl InboundEmailSource for GenericJson")
+        .unwrap();
+    let end = relay.find("fn notice_mac").unwrap();
+    let verification = &relay[start..end];
+    assert!(verification.contains("verify_signature("));
+    for source in [
+        verification,
+        include_str!("../src/messaging/adapters/whatsapp_signature.rs"),
+    ] {
+        for operator in ["==", "!="] {
+            assert!(!source.contains(operator), "{operator}");
+        }
     }
 }
 
@@ -285,6 +306,7 @@ async fn imported_notice_is_scheduled_and_sent_once_with_its_signed_message_id()
         links: Some(keys("k1")),
         domain: Some("example.org".into()),
         phone: None,
+        stages: std::sync::Arc::new(NoStageEntry),
     };
     worker.deliver(input).await.unwrap();
     assert!(sender.sent().is_empty());
@@ -430,6 +452,7 @@ async fn imported_notice_recovers_lost_tasks_and_distinguishes_recipient_rejecti
         links: Some(keys("k1")),
         domain: Some("example.org".into()),
         phone: None,
+        stages: std::sync::Arc::new(NoStageEntry),
     };
     for (slug, cause, expected) in [
         ("retry", RejectionCause::Other, notice::Gate::Pending),
@@ -733,6 +756,7 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
             links: Some(keys("k1")),
             domain: Some("example.org".into()),
             phone: None,
+            stages: std::sync::Arc::new(NoStageEntry),
             email: Some(Dispatcher {
                 pool: pool.clone(),
                 clock: clock.clone(),
@@ -762,7 +786,7 @@ async fn committed_claim_and_result_barriers_fence_corrections_erasure_and_super
                     assert!(receipt.erased_at.is_some());
                 }
                 "supersede" => {
-                    ats_core::privacy::notice::record(&mut tx,unit,candidate,ats_core::privacy::audit::ReceivedVia::InPerson,now,&ats_core::privacy::notice::AuditContext{actor:ats_core::privacy::audit::Actor::User(user),trace_id:None},now).await.unwrap();
+                    ats_core::privacy::notice::record(&mut tx,unit,candidate,ats_core::privacy::audit::ReceivedVia::InPerson,now,&ats_core::privacy::notice::AuditContext{actor:ats_core::privacy::audit::Actor::User(user),trace_id:None},now,&NoStageEntry).await.unwrap();
                 }
                 "revoke" => {notice::revoke(&mut tx,&keys("k2"),"k1").await.unwrap();}
                 _ => {
@@ -866,4 +890,120 @@ impl ats_core::email::EmailSender for NoticeMail {
             Ok(sent)
         })
     }
+}
+
+/// Rejects the first send for a while, then delivers through SMTP.
+struct FlakyMail {
+    failed: std::sync::atomic::AtomicBool,
+    smtp: ats_core::email::SmtpSender,
+    delivered: std::sync::Mutex<Vec<String>>,
+}
+
+impl ats_core::email::EmailSender for FlakyMail {
+    fn send(
+        &self,
+        email: ats_core::email::OutboundEmail,
+    ) -> ats_core::email::BoxFuture<
+        '_,
+        Result<ats_core::email::SentEmail, ats_core::email::EmailError>,
+    > {
+        Box::pin(async move {
+            if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Err(ats_core::email::EmailError::Rejected {
+                    permanent: false,
+                    cause: ats_core::email::RejectionCause::Other,
+                });
+            }
+            let sent = self.smtp.send(email.clone()).await?;
+            self.delivered.lock().unwrap().push(sent.message_id.clone());
+            Ok(sent)
+        })
+    }
+}
+
+/// ATS-009 S1 criterion 4: a transient failure is tried again before the deadline.
+#[tokio::test]
+async fn a_transiently_rejected_notice_is_delivered_once_before_its_deadline() {
+    use ats_core::{ai::clock::ManualClock, privacy::notice::Dispatcher};
+    use std::sync::Arc;
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let created = Timestamp::now();
+    let (org, candidate) = import_at(&pool, "transient", created).await;
+    let input = notice::Input {
+        organization_id: org.as_uuid(),
+        candidate_id: candidate.as_uuid(),
+    };
+    let mailpit = testing::mailpit::Mailpit::from_env();
+    let mail = Arc::new(FlakyMail {
+        failed: Default::default(),
+        smtp: ats_core::email::SmtpSender::new(
+            &mailpit.smtp_settings(),
+            ats_core::email::Mailbox::new("notices@example.org").unwrap(),
+        )
+        .unwrap(),
+        delivered: Default::default(),
+    });
+    let due = ats_core::outreach::notice_deadline(created);
+    let clock = Arc::new(ManualClock::new(
+        due.checked_sub(jiff::SignedDuration::from_hours(1))
+            .unwrap(),
+    ));
+    let worker = notice::Backstop {
+        pool: pool.clone(),
+        clock: clock.clone(),
+        email: Some(Dispatcher {
+            pool: pool.clone(),
+            clock: clock.clone(),
+            sender: mail.clone(),
+            keys: testing::digest_keys(),
+            public_origin: "https://ats.example.org".into(),
+            trusted_origins: vec![],
+            recovery_origin: None,
+        }),
+        hash: Some(testing::screening_hash_key()),
+        links: Some(keys("k1")),
+        domain: Some("example.org".into()),
+        phone: None,
+        stages: Arc::new(NoStageEntry),
+    };
+    worker.deliver(input).await.unwrap();
+    assert!(mail.delivered.lock().unwrap().is_empty());
+
+    clock.advance(std::time::Duration::from_secs(120));
+    worker.deliver(input).await.unwrap();
+    worker.deliver(input).await.unwrap();
+
+    let delivered = mail.delivered.lock().unwrap().clone();
+    assert_eq!(delivered.len(), 1);
+    let received = mailpit
+        .find_by_message_id(&delivered[0], std::time::Duration::from_secs(10))
+        .await;
+    assert_eq!(received.to[0].address, "ada@example.org");
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    let unit = privacy_unit(&pool, org).await;
+    let marker = outreach::profile(&mut tx, unit, candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(marker.via.as_deref(), Some("notice_email"));
+    assert!(marker.given_at.is_some_and(|at| at < due));
+    let trail = testing::snapshot(&pool, "audit_logs").await.join("\n");
+    assert_eq!(trail.matches("privacy_notice.sent").count(), 1, "{trail}");
+    assert!(trail.contains("\"email\""), "{trail}");
+}
+
+async fn privacy_unit(
+    pool: &sqlx::PgPool,
+    org: ats_core::ids::OrganizationId,
+) -> ats_core::ids::BusinessUnitId {
+    let id = testing::system_scalar(
+        pool,
+        &format!("SELECT business_unit_id::text FROM candidates WHERE organization_id='{org}'"),
+    )
+    .await
+    .unwrap();
+    ats_core::ids::BusinessUnitId::from_uuid(id.parse().unwrap())
 }
