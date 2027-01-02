@@ -475,7 +475,7 @@ Depends on: S1 (the contract it builds on). It ships the pages of the four dashb
 
 Depends on: S3, ATS-004 S4.
 
-1. **The spam cluster banner** on the job's board (§8.7): "N applications in M suspected spam clusters need review", with "Review" when `can_review`, otherwise a note to ask a recruiter; it refetches with the board (on focus and every 60 seconds) and disappears when no open cluster has a member in the job.
+1. **The spam cluster banner** on the job's board (§8.7): only users with `applications.manage` in the unit request the summary and see the banner. A `client_reviewer` never sees it. The banner says "N applications in M suspected spam clusters need review", with "Review" when `can_review`, otherwise a note to ask a recruiter. It refetches with the board (on focus and every 60 seconds) and disappears when no open cluster has a member in the job.
 2. `/spam-review`: the unit's clusters by status, newest first, with reasons, counts, and jobs.
 3. **Cluster page:** the members with candidate, job, stage, applied time, reasons, and similarity as a percent; **nothing preselected**, with "select all shown" and "select none" that act only on the members loaded on the page, and a count of the selected out of the cluster's total (members on pages not yet loaded cannot be selected); a link to each application drawer; "Reject selected as spam" opens a confirmation that states the count, that each moves to its job's rejected stage, and that the team's rejection emails are sent; "Not spam" dismisses. `409 spam-cluster-changed` reloads the members and keeps the page; `409 offer-live` and `409 stage-conflict` name the refused members.
 4. `data-testid`s and semantic tokens as in S4.

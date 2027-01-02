@@ -2819,6 +2819,13 @@
             },
             "type": "array"
           },
+          "recorded_interviews": {
+            "description": "Recorded interviews, with speaker roles and no original labels or storage paths.",
+            "items": {
+              "$ref": "#/components/schemas/ExportRecordedInterview"
+            },
+            "type": "array"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/ExportRequest"
@@ -2883,6 +2890,7 @@
           "application_submissions",
           "import_rows",
           "interviews",
+          "recorded_interviews",
           "spam_clusters",
           "status",
           "omitted"
@@ -4871,6 +4879,32 @@
         "required": [
           "id",
           "label"
+        ],
+        "type": "object"
+      },
+      "CopilotInterviewUpload": {
+        "description": "The multipart body of a transcript upload.",
+        "properties": {
+          "interviewer_user_id": {
+            "description": "Who conducted the interview. A panelist names themselves.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "transcript": {
+            "contentMediaType": "text/vtt",
+            "description": "A WebVTT file, at most 5 MiB.",
+            "format": "binary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id",
+          "interviewer_user_id",
+          "transcript"
         ],
         "type": "object"
       },
@@ -7355,6 +7389,40 @@
         ],
         "type": "object"
       },
+      "ExportInterviewAttempt": {
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "number",
+          "status",
+          "started_at",
+          "ended_at"
+        ],
+        "type": "object"
+      },
       "ExportInterviewLink": {
         "description": "One scheduling link and the interviews booked through it.",
         "properties": {
@@ -7409,6 +7477,43 @@
           "invitation_channel",
           "created_at",
           "events"
+        ],
+        "type": "object"
+      },
+      "ExportInterviewRecording": {
+        "properties": {
+          "content_type": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "Only in a portal export. Available for an hour after completion.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "content_type",
+          "size_bytes",
+          "duration_ms",
+          "sha256"
         ],
         "type": "object"
       },
@@ -7545,6 +7650,67 @@
           "from",
           "to",
           "business_unit_id"
+        ],
+        "type": "object"
+      },
+      "ExportRecordedInterview": {
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/ExportInterviewAttempt"
+            },
+            "type": "array"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InterviewKind"
+          },
+          "recording": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportInterviewRecording"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "created_at",
+          "completed_at",
+          "transcript",
+          "recording",
+          "attempts"
         ],
         "type": "object"
       },
@@ -10092,6 +10258,166 @@
         ],
         "type": "object"
       },
+      "Interview": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "attempts": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InterviewAttempts",
+                "description": "Null for an uploaded interview."
+              }
+            ]
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_transcript": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Interviewer"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InterviewKind"
+          },
+          "locale": {
+            "description": "`en-US` or `pt-BR`.",
+            "type": "string"
+          },
+          "opted_out_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recording": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Recording"
+              }
+            ]
+          },
+          "speaker_labels": {
+            "items": {
+              "$ref": "#/components/schemas/SpeakerLabel"
+            },
+            "type": "array"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          },
+          "synthesis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SynthesisRef"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "kind",
+          "status",
+          "locale",
+          "interviewer",
+          "speaker_labels",
+          "duration_ms",
+          "has_transcript",
+          "recording",
+          "attempts",
+          "expires_at",
+          "opted_out_at",
+          "created_at",
+          "completed_at",
+          "synthesis"
+        ],
+        "type": "object"
+      },
+      "InterviewAttempts": {
+        "properties": {
+          "max_official": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_practice": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "official_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "practice_used": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "practice_used",
+          "official_used",
+          "max_practice",
+          "max_official"
+        ],
+        "type": "object"
+      },
       "InterviewCandidate": {
         "properties": {
           "full_name": {
@@ -10128,6 +10454,29 @@
         ],
         "type": "object"
       },
+      "InterviewKind": {
+        "description": "How an interview was held.",
+        "enum": [
+          "ai_autonomous_voice",
+          "human_with_ai_copilot"
+        ],
+        "type": "string"
+      },
+      "InterviewList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/InterviewSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "InterviewReminder": {
         "properties": {
           "channel": {
@@ -10159,6 +10508,109 @@
           "channel",
           "status",
           "outcome_code"
+        ],
+        "type": "object"
+      },
+      "InterviewStatus": {
+        "description": "Where an interview stands (spec §6.1). `purged` means the content is gone.",
+        "enum": [
+          "awaiting_speakers",
+          "ready",
+          "invited",
+          "in_progress",
+          "completed",
+          "incomplete",
+          "opted_out",
+          "expired",
+          "cancelled",
+          "purged"
+        ],
+        "type": "string"
+      },
+      "InterviewSummary": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_recording": {
+            "type": "boolean"
+          },
+          "has_transcript": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "interviewer": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Interviewer"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InterviewKind"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          }
+        },
+        "required": [
+          "id",
+          "application_id",
+          "stage_id",
+          "kind",
+          "status",
+          "interviewer",
+          "duration_ms",
+          "has_transcript",
+          "has_recording",
+          "created_at",
+          "completed_at"
+        ],
+        "type": "object"
+      },
+      "Interviewer": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -14093,7 +14545,10 @@
         "properties": {
           "id": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/PipelinePrincipalKind"
@@ -14109,6 +14564,8 @@
         "enum": [
           "user",
           "api_key",
+          "assessment",
+          "automated",
           "candidate"
         ],
         "type": "string"
@@ -16274,6 +16731,29 @@
           "identity_checked"
         ],
         "type": "object"
+      },
+      "Recording": {
+        "properties": {
+          "content_type": {
+            "description": "`video/mp4`, `video/webm`, or `audio/webm`.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
+      "RecordingBytes": {
+        "description": "The bytes of a recording in MP4 or WebM format.",
+        "format": "binary",
+        "type": "string"
       },
       "RediscoveryAddConflict": {
         "allOf": [
@@ -19252,6 +19732,41 @@
         ],
         "type": "object"
       },
+      "Segment": {
+        "description": "One segment of a transcript, as stored in `transcript_segments_json`.",
+        "properties": {
+          "end_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "segment_id": {
+            "description": "Unique within one interview's transcript, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "speaker": {
+            "$ref": "#/components/schemas/Speaker"
+          },
+          "start_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "segment_id",
+          "speaker",
+          "start_ms",
+          "end_ms",
+          "text"
+        ],
+        "type": "object"
+      },
       "SelectResumeDocument": {
         "additionalProperties": false,
         "properties": {
@@ -19939,6 +20454,82 @@
         ],
         "type": "object"
       },
+      "Speaker": {
+        "description": "Who said a segment of a transcript.",
+        "enum": [
+          "candidate",
+          "interviewer",
+          "interviewer_ai",
+          "other"
+        ],
+        "type": "string"
+      },
+      "SpeakerAssignment": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/SpeakerRole"
+          }
+        },
+        "required": [
+          "label",
+          "role"
+        ],
+        "type": "object"
+      },
+      "SpeakerLabel": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpeakerRole",
+                "description": "Null until the roles are set."
+              }
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "role"
+        ],
+        "type": "object"
+      },
+      "SpeakerRole": {
+        "description": "The role staff give to one speaker label of an uploaded transcript.",
+        "enum": [
+          "candidate",
+          "interviewer",
+          "other"
+        ],
+        "type": "string"
+      },
+      "SpeakersInput": {
+        "additionalProperties": false,
+        "properties": {
+          "roles": {
+            "description": "One role for every label of the transcript, at least one of them `candidate`.",
+            "items": {
+              "$ref": "#/components/schemas/SpeakerAssignment"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles"
+        ],
+        "type": "object"
+      },
       "SsoAuthorization": {
         "properties": {
           "authorization_url": {
@@ -20479,6 +21070,32 @@
             "type": "object"
           }
         ]
+      },
+      "SynthesisRef": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SynthesisStatus": {
+        "enum": [
+          "pending",
+          "completed",
+          "failed",
+          "skipped_no_consent",
+          "discarded_consent_changed"
+        ],
+        "type": "string"
       },
       "TalentCompensationFilter": {
         "additionalProperties": false,
@@ -21167,6 +21784,31 @@
         "required": [
           "kind",
           "value"
+        ],
+        "type": "object"
+      },
+      "Transcript": {
+        "properties": {
+          "matches": {
+            "description": "The `segment_id`s that contain every word of `q`, in transcript order. Empty without `q`.",
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "segments": {
+            "description": "The whole transcript, in order.",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "segments",
+          "matches"
         ],
         "type": "object"
       },
@@ -25224,6 +25866,240 @@
         },
         "tags": [
           "offers"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews": {
+      "get": {
+        "description": "Requires `interviews.read`; a panelist sees their own.",
+        "operationId": "listRecordedInterviews",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewList"
+                }
+              }
+            },
+            "description": "Newest first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The recorded interviews of an application, newest first.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot": {
+      "post": {
+        "description": "Requires `interviews.manage`, or a panel row for this application and stage.",
+        "operationId": "createCopilotInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotInterviewUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "Waiting for the speaker roles."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Consent Required."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Upload the WebVTT transcript of a human interview.",
+        "tags": [
+          "recorded-interviews"
         ]
       }
     },
@@ -38960,6 +39836,782 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}": {
+      "delete": {
+        "description": "Requires `interviews.manage`.",
+        "operationId": "deleteRecordedInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Delete an interview with its transcript and recording.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      },
+      "get": {
+        "description": "Requires `interviews.read`, or being the interviewer and still on the panel.",
+        "operationId": "getRecordedInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "The interview."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "One recorded interview.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording": {
+      "delete": {
+        "description": "Requires `interviews.manage`.",
+        "operationId": "deleteInterviewRecording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Delete the recording.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      },
+      "get": {
+        "description": "Requires `interviews.read`, or being the interviewer and still on the panel.",
+        "operationId": "getInterviewRecording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "One byte range.",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "The whole file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "The requested range."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Range Not Satisfiable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Play the recording. A single `Range` is answered with at most 8 MiB.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      },
+      "put": {
+        "description": "Requires `interviews.manage`, or a panel row for this application and stage.",
+        "operationId": "putInterviewRecording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "audio/webm": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBytes"
+              }
+            },
+            "video/mp4": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBytes"
+              }
+            },
+            "video/webm": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordingBytes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "The interview."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview State Conflict, or Consent Required."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload Too Large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported Media Type."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Attach the recording: an MP4 or WebM file, sent as the body.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers": {
+      "put": {
+        "description": "Requires `interviews.manage`, or a panel row for this application and stage.",
+        "operationId": "setInterviewSpeakers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeakersInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "Ready."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview State Conflict, or Consent Required."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
+        "summary": "Set the role of every speaker label.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/transcript": {
+      "get": {
+        "description": "Requires `interviews.read`, or being the interviewer and still on the panel.",
+        "operationId": "getInterviewTranscript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 10 words; a segment matches when it has all of them.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Transcript"
+                }
+              }
+            },
+            "description": "The transcript."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview State Conflict: no transcript yet."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Failed."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The transcript, and the segments that match a keyword search.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/rediscovery-suggestions/{suggestion_id}/add": {
       "post": {
         "description": "Creates the application in the first active stage with source `talent_rediscovery`, only as\nthe confirmed plan said. Needs a user session, `applications.manage`, and\n`candidates.pii.read` in the unit.",
@@ -41627,6 +43279,100 @@
         "summary": "Report the edition of the install without requiring credentials: `enterprise` when the build\nis Enterprise and at least one license is valid. It names no organization and no license.",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/v1/export-files/interview-recording/{token}": {
+      "get": {
+        "operationId": "downloadExportInterviewRecording",
+        "parameters": [
+          {
+            "description": "The recording link from the portal export.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One byte range.",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "The whole recording."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBytes"
+                }
+              }
+            },
+            "description": "Up to 8 MiB of the recording."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "The link is invalid, expired or no longer available."
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Range Not Satisfiable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Playback unavailable. Retry the request."
+          }
+        },
+        "summary": "Play a candidate's recording from a completed portal export.",
+        "tags": [
+          "files"
         ]
       }
     },
@@ -50962,6 +52708,10 @@
     {
       "description": "Interview scheduling: the candidate's booking page.",
       "name": "scheduling"
+    },
+    {
+      "description": "Interview transcripts, recordings and keyword search.",
+      "name": "recorded-interviews"
     },
     {
       "description": "The built-in roles and the role matrix.",

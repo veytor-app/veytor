@@ -178,7 +178,7 @@ async fn deliver_transition(maximum: bool) {
                 from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
                 expected_revision: 0,
             }],
-            moved_by: CreatedBy::User(owner),
+            moved_by: CreatedBy::User(owner).into(),
             trace_id: None,
             at: now,
             candidate_message_provenance: None,

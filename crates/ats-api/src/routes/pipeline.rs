@@ -40,9 +40,9 @@ use crate::pipeline_contract::{
     ListPipelineStages, LiveOfferApplication, MovePipelineApplication, MovePipelineApplications,
     PipelineApplication, PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun,
     PipelineBoard, PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
-    PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
-    PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
-    StalePipelineApplication, UpdatePipelineStage,
+    PipelineIntakeConflict, PipelineMoveConflict, PipelinePrincipal, PipelineScorecardCounts,
+    PipelineStage, PipelineStages, PipelineTransition, StageEntryAutomation,
+    StageEntryAutomationInput, StalePipelineApplication, UpdatePipelineStage,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -667,7 +667,7 @@ async fn application_bodies(
                 .remove(id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(history_body)
+                .map(|transition| history_body(transition, scope))
                 .collect::<Result<_, ApiError>>()?;
             let automation_runs = automation_runs
                 .remove(id)
@@ -690,12 +690,14 @@ async fn application_bodies(
 
 fn history_body(
     transition: repo::applications::Transition,
+    scope: &BusinessUnitScope,
 ) -> Result<PipelineTransition, ApiError> {
     Ok(PipelineTransition {
         id: transition.id.as_uuid(),
         from_stage_id: transition.from_stage_id,
         to_stage_id: transition.to_stage_id,
-        moved_by: decode(transition.moved_by)?,
+        moved_by: decode::<PipelinePrincipal>(transition.moved_by)?
+            .for_reader(scope.ctx.permissions(), scope.business_unit.id),
         moved_at: timestamp(transition.moved_at)?,
         bulk_move_id: transition.bulk_move_id,
     })
@@ -1378,7 +1380,7 @@ pub(crate) async fn move_one(
             from_stage,
             expected_revision: request.expected_revision,
         }],
-        moved_by: created_by(&scope.ctx),
+        moved_by: created_by(&scope.ctx).into(),
         trace_id: TraceId::parse(trace_id),
         at: state.clock.now(),
         candidate_message_provenance: None,
@@ -1453,7 +1455,7 @@ pub async fn move_pipeline_applications(
                 expected_revision: item.expected_revision,
             })
             .collect(),
-        moved_by: created_by(&scope.ctx),
+        moved_by: created_by(&scope.ctx).into(),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
         candidate_message_provenance: None,

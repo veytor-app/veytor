@@ -1,9 +1,11 @@
 ---
-version: 1
+version: 2
 ---
 # Consent to interview recording and AI analysis
 
 With your consent, {organization_name} records your interviews for roles at {business_unit_name}, and uses AI to transcribe and analyse them. Every AI analysis is recorded in a tamper-evident audit log.
+
+The interviewer can use the transcripts and recordings to prepare an AI draft that cites passages from the interview. The AI evaluates only your words, never your face, voice or accent. A person decides whether to hire you. Withdrawing your consent deletes the transcripts, recordings and drafts.
 
 You can ask a person to review any AI evaluation about you, and to explain how it was reached, in the privacy portal.
 

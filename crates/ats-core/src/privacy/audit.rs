@@ -120,6 +120,14 @@ pub enum AuditAction {
     AssessmentTemplateCreated,
     AssessmentTemplateUpdated,
     AssessmentTemplateArchived,
+    AssessmentSent,
+    AssessmentResent,
+    AssessmentCancelled,
+    AssessmentVoided,
+    AssessmentLinkShared,
+    AssessmentStarted,
+    AssessmentFinalized,
+    AssessmentInvitationEmailSent,
     JobIdealDiscProfileChanged,
     /// A job's match settings were saved (resume matching spec §7.5).
     JobMatchSettingsUpdated,
@@ -222,6 +230,12 @@ pub enum AuditAction {
     SchedulingCalendarNeedsReconnect,
     /// `scheduling.booked` (interview scheduling spec §7.6): IDs only.
     SchedulingBooked,
+    InterviewCreated,
+    InterviewSpeakersSet,
+    InterviewRecordingAdded,
+    InterviewRecordingDeleted,
+    InterviewPurged,
+    InterviewDeleted,
     SchedulingRescheduled,
     SchedulingLinkCreated,
     SchedulingLinkResent,
@@ -321,6 +335,14 @@ impl AuditAction {
         Self::AssessmentTemplateCreated,
         Self::AssessmentTemplateUpdated,
         Self::AssessmentTemplateArchived,
+        Self::AssessmentSent,
+        Self::AssessmentResent,
+        Self::AssessmentCancelled,
+        Self::AssessmentVoided,
+        Self::AssessmentLinkShared,
+        Self::AssessmentStarted,
+        Self::AssessmentFinalized,
+        Self::AssessmentInvitationEmailSent,
         Self::JobIdealDiscProfileChanged,
         Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
@@ -377,6 +399,12 @@ impl AuditAction {
         Self::SchedulingCalendarDisconnected,
         Self::SchedulingCalendarNeedsReconnect,
         Self::SchedulingBooked,
+        Self::InterviewCreated,
+        Self::InterviewSpeakersSet,
+        Self::InterviewRecordingAdded,
+        Self::InterviewRecordingDeleted,
+        Self::InterviewPurged,
+        Self::InterviewDeleted,
         Self::SchedulingRescheduled,
         Self::SchedulingLinkCreated,
         Self::SchedulingLinkResent,
@@ -471,6 +499,14 @@ impl AuditAction {
             Self::AssessmentTemplateCreated => "assessment.template_created",
             Self::AssessmentTemplateUpdated => "assessment.template_updated",
             Self::AssessmentTemplateArchived => "assessment.template_archived",
+            Self::AssessmentSent => "assessment.sent",
+            Self::AssessmentResent => "assessment.resent",
+            Self::AssessmentCancelled => "assessment.cancelled",
+            Self::AssessmentVoided => "assessment.voided",
+            Self::AssessmentLinkShared => "assessment.link_shared",
+            Self::AssessmentStarted => "assessment.started",
+            Self::AssessmentFinalized => "assessment.finalized",
+            Self::AssessmentInvitationEmailSent => "assessment.invitation_email_sent",
             Self::JobIdealDiscProfileChanged => "job.ideal_disc_profile_changed",
             Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
@@ -530,6 +566,12 @@ impl AuditAction {
             Self::SchedulingCalendarDisconnected => "scheduling.calendar_disconnected",
             Self::SchedulingCalendarNeedsReconnect => "scheduling.calendar_needs_reconnect",
             Self::SchedulingBooked => "scheduling.booked",
+            Self::InterviewCreated => "interview.created",
+            Self::InterviewSpeakersSet => "interview.speakers_set",
+            Self::InterviewRecordingAdded => "interview.recording_added",
+            Self::InterviewRecordingDeleted => "interview.recording_deleted",
+            Self::InterviewPurged => "interview.purged",
+            Self::InterviewDeleted => "interview.deleted",
             Self::SchedulingRescheduled => "scheduling.rescheduled",
             Self::SchedulingLinkCreated => "scheduling.link_created",
             Self::SchedulingLinkResent => "scheduling.link_resent",
@@ -939,6 +981,20 @@ pub enum CalendarDisconnectedBy {
     Reconnect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssessmentAction {
+    Sent,
+    Resent,
+    Cancelled,
+    RecipientChanged,
+    Voided,
+    LinkShared,
+    Started,
+    Submitted,
+    TimedOut,
+    InvitationEmailSent,
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -959,6 +1015,10 @@ pub enum AuditEvent {
         fields: Vec<&'static str>,
     },
     AssessmentTemplateArchived,
+    Assessment {
+        action: AssessmentAction,
+        submission: crate::ids::AssessmentSubmissionId,
+    },
     /// The subject names the job; the profile itself is not recorded.
     JobIdealDiscProfileChanged,
     /// A job's screening questions were saved: the job and how many questions it has now,
@@ -1597,6 +1657,24 @@ pub enum AuditEvent {
         connection_id: crate::ids::CalendarConnectionId,
         reason: ReconnectReason,
     },
+    InterviewCreated {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewSpeakersSet {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewRecordingAdded {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewRecordingDeleted {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewPurged {
+        interview_id: crate::ids::InterviewId,
+    },
+    InterviewDeleted {
+        interview_id: crate::ids::InterviewId,
+    },
     SchedulingBooked {
         event_id: crate::ids::ScheduledEventId,
         link_id: crate::ids::SchedulingLinkId,
@@ -1718,6 +1796,12 @@ impl AuditEvent {
                 AuditAction::SchedulingCalendarNeedsReconnect
             }
             Self::SchedulingBooked { .. } => AuditAction::SchedulingBooked,
+            Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
+            Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
+            Self::InterviewRecordingAdded { .. } => AuditAction::InterviewRecordingAdded,
+            Self::InterviewRecordingDeleted { .. } => AuditAction::InterviewRecordingDeleted,
+            Self::InterviewPurged { .. } => AuditAction::InterviewPurged,
+            Self::InterviewDeleted { .. } => AuditAction::InterviewDeleted,
             Self::SchedulingRescheduled { .. } => AuditAction::SchedulingRescheduled,
             Self::SchedulingLinkCreated { .. } => AuditAction::SchedulingLinkCreated,
             Self::SchedulingLinkResent { .. } => AuditAction::SchedulingLinkResent,
@@ -1758,6 +1842,20 @@ impl AuditEvent {
             Self::AssessmentTemplateCreated => AuditAction::AssessmentTemplateCreated,
             Self::AssessmentTemplateUpdated { .. } => AuditAction::AssessmentTemplateUpdated,
             Self::AssessmentTemplateArchived => AuditAction::AssessmentTemplateArchived,
+            Self::Assessment { action, .. } => match action {
+                AssessmentAction::Sent => AuditAction::AssessmentSent,
+                AssessmentAction::Resent => AuditAction::AssessmentResent,
+                AssessmentAction::Cancelled | AssessmentAction::RecipientChanged => {
+                    AuditAction::AssessmentCancelled
+                }
+                AssessmentAction::Voided => AuditAction::AssessmentVoided,
+                AssessmentAction::LinkShared => AuditAction::AssessmentLinkShared,
+                AssessmentAction::Started => AuditAction::AssessmentStarted,
+                AssessmentAction::Submitted | AssessmentAction::TimedOut => {
+                    AuditAction::AssessmentFinalized
+                }
+                AssessmentAction::InvitationEmailSent => AuditAction::AssessmentInvitationEmailSent,
+            },
             Self::JobIdealDiscProfileChanged => AuditAction::JobIdealDiscProfileChanged,
             Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
@@ -1985,6 +2083,18 @@ impl AuditEvent {
             | Self::AssessmentTemplateArchived
             | Self::JobIdealDiscProfileChanged => json!({}),
             Self::AssessmentTemplateUpdated { fields } => json!({ "fields": fields }),
+            Self::Assessment { action, submission } => {
+                let mut details = json!({ "submission_id": submission });
+                match action {
+                    AssessmentAction::Submitted => details["status"] = json!("submitted"),
+                    AssessmentAction::TimedOut => details["status"] = json!("timed_out"),
+                    AssessmentAction::RecipientChanged => {
+                        details["reason"] = json!("recipient_changed")
+                    }
+                    _ => {}
+                }
+                details
+            }
             Self::MessagingAccountCreated { kind } => json!({ "kind": kind }),
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
@@ -2277,6 +2387,14 @@ impl AuditEvent {
             }
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
+            }
+            Self::InterviewCreated { interview_id }
+            | Self::InterviewSpeakersSet { interview_id }
+            | Self::InterviewRecordingAdded { interview_id }
+            | Self::InterviewRecordingDeleted { interview_id }
+            | Self::InterviewPurged { interview_id }
+            | Self::InterviewDeleted { interview_id } => {
+                json!({ "interview_id": interview_id })
             }
             Self::SchedulingBooked {
                 event_id,

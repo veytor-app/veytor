@@ -1,0 +1,4 @@
+Assessment invitation
+Open this link to take your assessment.
+
+{link}

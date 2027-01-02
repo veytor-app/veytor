@@ -121,6 +121,7 @@ fn stored<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
 }
 
 fn summary(row: view::Summary) -> Result<ScreeningSessionSummary, ApiError> {
+    let sms = row.channel == "sms";
     Ok(ScreeningSessionSummary {
         id: row.id,
         application_id: row.application_id,
@@ -136,18 +137,38 @@ fn summary(row: view::Summary) -> Result<ScreeningSessionSummary, ApiError> {
         started_by: stored(row.started_by)?,
         started_at: timestamp(row.started_at),
         ended_at: row.ended_at.map(timestamp),
-        overall_score: None,
-        overall_score_sender_unverified: false,
+        overall_score: row.overall_score,
+        overall_score_sender_unverified: row.overall_score.is_some() && sms,
     })
 }
 
-fn question(mut value: Value) -> Result<ScreeningSessionQuestion, ApiError> {
+fn question(
+    mut value: Value,
+    scores: &mut std::collections::HashMap<
+        Uuid,
+        ats_core::repo::screening_answer_scores::QuestionScore,
+    >,
+    sms: bool,
+) -> Result<ScreeningSessionQuestion, ApiError> {
+    let id = stored(value["id"].take())?;
     Ok(ScreeningSessionQuestion {
-        id: stored(value["id"].take())?,
+        id,
         text: stored(value["text"].take())?,
         criteria: stored::<Vec<ScreeningSessionCriterion>>(value["criteria"].take())?,
         follow_up: stored(value["follow_up"].take())?,
-        score: None,
+        score: scores
+            .remove(&id)
+            .map(|row| crate::screening_contract::ScreeningScore {
+                status: row.status,
+                reason: row.reason,
+                score: row.score.map(i32::from),
+                criteria_results: row
+                    .criteria_results
+                    .map(|results| results.0)
+                    .unwrap_or_default(),
+                vague: row.vague.unwrap_or_default(),
+                sender_unverified: sms,
+            }),
     })
 }
 
@@ -157,15 +178,16 @@ async fn session_body(
     scope: &BusinessUnitScope,
     session: Uuid,
 ) -> Result<ScreeningSessionBody, ApiError> {
-    let found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
+    let mut found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
         .await?
         .ok_or(ApiError::NotFound)?;
+    let sms = found.header.channel == "sms";
     Ok(ScreeningSessionBody {
         summary: summary(found.header)?,
         questions: found
             .questions
             .into_iter()
-            .map(question)
+            .map(|value| question(value, &mut found.scores, sms))
             .collect::<Result<_, _>>()?,
         timeline: found
             .timeline

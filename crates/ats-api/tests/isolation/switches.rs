@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 128] = [
+pub const SWITCH_STEPS: [(&str, &str); 131] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -190,6 +190,9 @@ pub const SWITCH_STEPS: [(&str, &str); 128] = [
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links",
     ),
+    ("post", COPILOT),
+    ("put", SPEAKERS),
+    ("delete", RECORDED_INTERVIEW),
     ("post", REVIEW_SPAM),
     (
         "post",
@@ -409,6 +412,16 @@ pub const SWITCH_STEPS: [(&str, &str); 128] = [
 /// Documented write operations the pass leaves out, with a one-line reason each. Every write of
 /// the document is a step today.
 pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
+    (
+        "put",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+        "Requires streaming object storage. The operations pass covers foreign IDs and the recording tests cover both stores.",
+    ),
+    (
+        "delete",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+        "Requires an attached recording. The operations pass covers foreign IDs and the recording tests cover exact-key deletion.",
+    ),
     (
         "post",
         "/v1/me/calendar-connection/authorize",
@@ -690,6 +703,7 @@ struct Caller {
     reset_token: Option<String>,
     link_token: Option<String>,
     scheduling_link: Option<String>,
+    recorded_interview: Option<String>,
     spam_cluster: Option<String>,
     portal_token: Option<String>,
     notice: Option<(u64, String)>,
@@ -1086,6 +1100,11 @@ impl Caller {
             ("{endpoint_id}", &self.webhook, "webhook endpoint"),
             ("{pool_id}", &self.pool, "interviewer pool"),
             ("{link_id}", &self.scheduling_link, "scheduling link"),
+            (
+                "{interview_id}",
+                &self.recorded_interview,
+                "recorded interview",
+            ),
             ("{cluster_id}", &self.spam_cluster, "spam cluster"),
             ("{account_id}", &self.account, "messaging account"),
             ("{session_id}", &self.screening_session, "screening session"),
@@ -1231,6 +1250,7 @@ async fn run_switch_pass(
             reset_token: None,
             link_token: None,
             scheduling_link: None,
+            recorded_interview: None,
             spam_cluster: None,
             portal_token: None,
             notice: None,
@@ -1305,6 +1325,11 @@ async fn run_switch_pass(
 
 const SCHEDULING_LINKS: &str =
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links";
+const COPILOT: &str = "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot";
+const SPEAKERS: &str =
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers";
+const RECORDED_INTERVIEW: &str =
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}";
 const REVIEW_SPAM: &str = "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review";
 
 async fn connect_calendar(pool: &PgPool, tenant: &Tenant, user: UserId) {
@@ -1344,6 +1369,13 @@ async fn switch(
         connect_calendar(&app.pool, own, caller.owner).await;
     }
     let (auth, body, status): (Auth, Option<Value>, u16) = match (method, path) {
+        ("post", COPILOT) => (Auth::Staff, None, 201),
+        ("put", SPEAKERS) => (
+            Auth::Staff,
+            Some(json!({"roles":[{"label":"Alex","role":"candidate"}]})),
+            200,
+        ),
+        ("delete", RECORDED_INTERVIEW) => (Auth::Staff, None, 204),
         ("post", REVIEW_SPAM) => {
             let application = Caller::id(&caller.application, "application")
                 .parse()
@@ -2051,7 +2083,7 @@ async fn switch(
     };
     let peer = next_peer();
     let method_name = method.to_uppercase();
-    let request = match auth {
+    let mut request = match auth {
         Auth::Staff => {
             common::session_request(&method_name, &uri, Some(&caller.token), body.as_ref())
         }
@@ -2064,6 +2096,38 @@ async fn switch(
             &peer,
         ),
     };
+    if path == COPILOT {
+        let application = Caller::id(&caller.application, "application");
+        let stage = ats_core::testing::system_scalar(&app.pool, &format!(
+            "SELECT current_stage_id::text FROM applications WHERE organization_id = '{own_id}' AND id = '{application}'"
+        )).await.unwrap();
+        ats_core::testing::ai_feature::append_consent(
+            &app.pool,
+            own.id,
+            BusinessUnitId::from_uuid(caller.unit().parse().unwrap()),
+            ats_core::ids::CandidateId::from_uuid(
+                Caller::id(&caller.candidate, "candidate").parse().unwrap(),
+            ),
+            ats_core::country_packs::Purpose::InterviewRecording,
+            ats_core::privacy::consents::ConsentAction::Granted,
+            1,
+            None,
+            common::start_time(),
+        )
+        .await;
+        let body = format!(
+            "--b\r\nContent-Disposition: form-data; name=\"stage_id\"\r\n\r\n{stage}\r\n\
+             --b\r\nContent-Disposition: form-data; name=\"interviewer_user_id\"\r\n\r\n{}\r\n\
+             --b\r\nContent-Disposition: form-data; name=\"transcript\"; filename=\"meeting.vtt\"\r\n\
+             Content-Type: text/vtt\r\n\r\nWEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Hello\r\n--b--\r\n",
+            caller.owner
+        );
+        request.headers_mut().insert(
+            "content-type",
+            "multipart/form-data; boundary=b".parse().unwrap(),
+        );
+        *request.body_mut() = axum::body::Body::from(body);
+    }
     let response = common::send(&app.router, common::from_peer(request, &peer)).await;
     // Link, reset and invitation messages finish in the background.
     app.background.idle().await;
@@ -2115,6 +2179,24 @@ async fn switch(
     // A deletion may leave no row.
     let mut may_be_gone = false;
     match (method, path) {
+        ("post", COPILOT) => {
+            let id = json["id"].as_str().unwrap().to_owned();
+            assert_eq!(json["status"], "awaiting_speakers", "{what}");
+            caller.created.insert(id.clone());
+            caller.recorded_interview = Some(id.clone());
+            stored = Some(("interviews", "id", id));
+        }
+        ("put", SPEAKERS) => {
+            let id = Caller::id(&caller.recorded_interview, "recorded interview");
+            assert_eq!(json["id"], id, "{what}");
+            assert_eq!(json["status"], "ready", "{what}");
+            stored = Some(("interview_transcript_segments", "interview_id", id));
+        }
+        ("delete", RECORDED_INTERVIEW) => {
+            let id = Caller::id(&caller.recorded_interview, "recorded interview");
+            may_be_gone = true;
+            stored = Some(("interviews", "id", id));
+        }
         ("post", REVIEW_SPAM) => {
             let id = Caller::id(&caller.spam_cluster, "spam cluster");
             assert_eq!(json["cluster"]["id"], id, "{what}");
