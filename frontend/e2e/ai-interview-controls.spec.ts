@@ -5,7 +5,7 @@ import { build } from "vite";
 import en from "../src/locales/en-US.json" with { type: "json" };
 import pt from "../src/locales/pt-BR.json" with { type: "json" };
 import { expect, test } from "./support/app-test";
-import { findContrastFailures } from "./support/audits";
+import { animationsFinished, findContrastFailures } from "./support/audits";
 
 // Bundle the isolated fixture in memory. The production router never exposes a test page.
 let script: string;
@@ -87,8 +87,11 @@ test("keyboard invitation, counters, history and link revocation", async ({ page
   await expect(control("notice")).toHaveText(copy.resent);
   await control("cancel-first").click();
   await expect(page.getByRole("alertdialog")).toContainText(copy.cancelWarning);
+  await animationsFinished(page);
   await control("keep").click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await control("cancel-first").click();
+  await animationsFinished(page);
   await control("confirm").click();
   await expect(control("notice")).toHaveText(copy.revoked);
   await expect(control("interview-first")).toContainText(copy.states.cancelled);
@@ -130,11 +133,13 @@ test("invalid limits and server errors prevent a second invitation", async ({ pa
   expect(await page.evaluate(() => window.fixture.calls)).toContain("refresh:application:first");
   await page.evaluate(() => window.fixture.fail({ status: 409, type: "urn:talvoro:problem:interview-state-conflict" }));
   await page.getByTestId("ai-resend-first").click();
+  await animationsFinished(page);
   await page.getByTestId("ai-confirm").click();
   await expect(page.getByTestId("ai-notice")).toHaveText(copy.conflict);
   expect(await page.evaluate(() => window.fixture.calls)).toContain("refresh:application:undefined");
   await page.evaluate(() => window.fixture.fail({ status: 410 }));
   await page.getByTestId("ai-resend-first").click();
+  await animationsFinished(page);
   await page.getByTestId("ai-confirm").click();
   await expect(page.getByRole("alert")).toHaveText(copy.anonymous);
   await expect(page.getByTestId("ai-resend-first")).toHaveCount(0);
@@ -197,6 +202,7 @@ test("invitation and attempt layouts fit the drawer", async ({ page }) => {
       const visible = page.getByTestId(state === "form" ? "ai-send" : "ai-attempt-practice");
       await expect(visible).toBeVisible();
       await expect(visible).toBeInViewport();
+      expect(await visible.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       expect(await findContrastFailures(page)).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await page.screenshot({ path: test.info().outputPath(`${state}-${width}.png`) });
