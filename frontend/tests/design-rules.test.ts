@@ -282,6 +282,7 @@ const USER_CONTENT_FILES = [
   "src/components/pipeline/board.tsx",
   "src/components/pipeline/intake-drops.tsx",
   "src/components/pipeline/intake.tsx",
+  "src/components/pipeline/interview-synthesis.tsx",
   "src/components/pipeline/interviews-list.tsx",
   "src/components/pipeline/pipeline-index.tsx",
   "src/components/pipeline/recorded-interviews.tsx",
