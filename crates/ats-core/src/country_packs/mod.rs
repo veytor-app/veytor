@@ -345,6 +345,14 @@ pub trait CountryPack: Send + Sync {
     }
 }
 
+/// The fixed interview follow-ups, one per line in STAR order: situation, task, action, result.
+pub fn follow_up_questions(locale: NoticeLocale) -> &'static str {
+    match locale {
+        NoticeLocale::EnUs => include_str!("generic/interviews/follow_up.en-US.txt"),
+        NoticeLocale::PtBr => include_str!("generic/interviews/follow_up.pt-BR.txt"),
+    }
+}
+
 /// Every pack. The generic pack is last: it covers every country no other pack covers.
 static PACKS: [&dyn CountryPack; 4] =
     [&us::UsPack, &eu::EuPack, &br::BrPack, &generic::GenericPack];

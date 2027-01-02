@@ -68,6 +68,7 @@ The spec `docs/specs/interviews-ai-interviewer-and-copilot.md` (§11.2) leaves e
 - **Load.** A turn holds a request for up to 60 seconds. One API process admits 16 at once and 4 for one organization, without a queue; the next gets `503` with `Retry-After`. The room keeps the clip and sends it again. The time lost counts for the candidate, so the room shows it, and a second official attempt exists for this case.
 - **The deadline job** is enqueued in the start's transaction. `interviews.sweep` runs every 15 minutes and does what a lost job did not: deadlines, expiry and final states.
 - **Consent source.** `privacy_consents.source` gains `interview_room`. The migration repeats every value that the constraint has on `main`.
+- **The follow-up is fixed text.** After an official answer the model returns only the missing STAR element, or none. The candidate gets the pack's question for that element, in the room's language. The model never writes a follow-up, as in ATS-008 (P3), so an instruction hidden in an answer cannot reach the candidate as a question.
 
 ### A7. Speech
 
