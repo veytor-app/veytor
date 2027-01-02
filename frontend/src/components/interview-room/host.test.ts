@@ -266,6 +266,34 @@ describe("attempt host", () => {
     expect(view(harness)).toMatchObject({ upload: { status: "closed" } });
   });
 
+  it.each([
+    [403, "csrf-rejected"],
+    [409, "consent-required"],
+    [413, "payload-too-large"],
+    [415, "unsupported-media-type"],
+    [422, "validation-failed"],
+  ])("closes an upload refused for good with %i and offers the next attempt", async (status, name) => {
+    const harness = setup();
+    harness.port.upload.mockRejectedValueOnce(problem(status, name));
+    await begin(harness);
+    await harness.host.end();
+    await settle();
+    expect(view(harness)).toMatchObject({ upload: { status: "closed" } });
+    await harness.host.back();
+    expect(view(harness).screen).toBe("setup");
+  });
+
+  it.each([0, 429, 500, 503])("keeps an upload that failed with %i for a retry", async (status) => {
+    const harness = setup();
+    harness.port.upload.mockRejectedValueOnce(problem(status));
+    await begin(harness);
+    await harness.host.end();
+    await settle();
+    expect(view(harness)).toMatchObject({ upload: { status: "failed" } });
+    await harness.host.retryUpload();
+    expect(view(harness)).toMatchObject({ upload: { status: "uploaded" } });
+  });
+
   it("goes back to the answer when ending fails", async () => {
     const harness = setup();
     harness.port.end.mockRejectedValueOnce(problem(503));
