@@ -188,12 +188,12 @@ async fn pending(
         Some(access) => serde_json::json!({"kind":"user","user_id":access.user}),
         None => serde_json::json!({"kind":"system"}),
     };
-    sqlx::query(&tenant_sql(
+    sqlx::query(
         "
         INSERT INTO interview_syntheses (organization_id,business_unit_id,interview_id,id,status,
             template_snapshot,prompt_version,requested_by,created_at)
-        VALUES (/*tenant*/$1,$2,$3,$4,'pending',$5,$6,$7,$8::text::timestamptz)",
-    ))
+        VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8::text::timestamptz)",
+    )
     .bind(org)
     .bind(unit.as_uuid())
     .bind(id.as_uuid())
