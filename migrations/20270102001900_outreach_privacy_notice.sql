@@ -11,7 +11,9 @@ ALTER TABLE stage_automation_runs
     DROP CONSTRAINT stage_automation_runs_outcome,
     ADD CONSTRAINT stage_automation_runs_outcome CHECK (CASE status
         WHEN 'skipped' THEN (outcome_code IN
-            ('stage_left', 'candidate_erased', 'no_email', 'no_recipient', 'shared_record', 'notice_not_given')) IS TRUE
+            (
+            'stage_left', 'candidate_erased', 'no_email', 'no_recipient', 'shared_record', 'notice_not_given',
+            'already_sent', 'template_archived', 'compliance_blocked', 'result_voided')) IS TRUE
         WHEN 'failed' THEN (outcome_code = 'send_failed') IS TRUE
         ELSE outcome_code IS NULL END);
 
