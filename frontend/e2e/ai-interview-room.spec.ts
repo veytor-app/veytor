@@ -5,7 +5,7 @@ import { type APIRequestContext, type Page, request } from "@playwright/test";
 
 import type { AnswerResult } from "../src/components/interview-room/port";
 import type { components } from "../src/lib/api-types.gen";
-import { enterpriseAccountFor } from "./support/accounts";
+import { interviewAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { enterpriseAppOrigin } from "./support/editions";
 import { emailedInterviewLink, linkToken, waitForSubject } from "./support/mailpit";
@@ -64,7 +64,7 @@ async function expectAudioOnly(page: Page) {
 /** A job with a scorecard, a candidate who consented to nothing yet, and the people who read along. */
 async function arrange(app: AppDriver, project: string) {
   const { page } = app;
-  const account = enterpriseAccountFor(project);
+  const account = interviewAccountFor(project);
   const origin = app.monitor.appOrigin;
   const headers = { Origin: origin };
   const owner = await OwnerApi.signIn(origin, account);
@@ -162,13 +162,13 @@ async function checkMicrophone(app: AppDriver) {
   await expect(page.getByTestId("room-check-status")).toHaveText(app.t("roomAttempt.checkPassed"));
 }
 
-async function expectLeft(app: AppDriver, practice: number, official: number) {
-  for (const [mode, left, max] of [
+async function expectUsed(app: AppDriver, practice: number, official: number) {
+  for (const [mode, used, max] of [
     ["practice", practice, 3],
     ["official", official, 2],
   ] as const) {
     await expect(app.page.getByTestId(`room-${mode}-count`)).toHaveText(
-      `${left} ${app.t("roomAttempt.left", { max: String(max) })}`,
+      app.t(`roomAttempt.${mode}.used`, { used: String(used), max: String(max) }),
     );
   }
 }
@@ -241,7 +241,7 @@ test("the candidate practices, takes both official attempts, and staff jump to a
       await openRoom(app, link);
       await consent(app);
       await checkMicrophone(app);
-      await expectLeft(app, 3, 2);
+      await expectUsed(app, 0, 0);
       await human(page);
     });
 
@@ -251,7 +251,7 @@ test("the candidate practices, takes both official attempts, and staff jump to a
       await expect(page.getByTestId("room-done")).toBeVisible();
       await human(page);
       await page.getByTestId("room-back").click();
-      await expectLeft(app, 2, 2);
+      await expectUsed(app, 1, 0);
       expect(await attempts()).toMatchObject({ practice_used: 1, official_used: 0 });
     });
 
@@ -262,7 +262,7 @@ test("the candidate practices, takes both official attempts, and staff jump to a
       await endAttempt(page);
       await expectUploaded(app);
       await page.getByTestId("room-back").click();
-      await expectLeft(app, 2, 1);
+      await expectUsed(app, 1, 1);
       expect(await attempts()).toMatchObject({ practice_used: 1, official_used: 1 });
     });
 

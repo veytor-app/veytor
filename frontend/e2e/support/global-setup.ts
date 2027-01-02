@@ -11,6 +11,7 @@ import {
   analyticsAccountFor,
   enterpriseAccountFor,
   expiredLicenseAccountFor,
+  interviewAccountFor,
   llmCredentialsAccountFor,
   noWhiteLabelAccountFor,
   otherAccountFor,
@@ -72,6 +73,7 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
           ["ee", ssoAccountFor(name)],
           ["ee", expiredLicenseAccountFor(name)],
           ["ee", noWhiteLabelAccountFor(name)],
+          ["ee", interviewAccountFor(name)],
           ["ce", phoneApplyAccountFor(name)],
           ["ce", screeningAccountFor(name)],
         ] as const);
@@ -102,6 +104,10 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
       // A marker in the phone server's directory gives that organization a recording code channel.
       const channel = phone ?? (account.organizationSlug === phoneApplyAccountFor(name).organizationSlug ? "ce" : null);
       if (channel) writeFileSync(join(phoneDirectory(channel), id), "", { mode: 0o600, flag: "wx" });
+      // Another marker gives the journey's organization the fake AI provider on the Enterprise server.
+      if (account.organizationSlug === interviewAccountFor(name).organizationSlug) {
+        writeFileSync(join(phoneDirectory("ee"), `llm-${id}`), "", { mode: 0o600, flag: "wx" });
+      }
     }
   }
   if (process.env.VEYTOR_CHECK_PHONE_LIFECYCLE === "1") {

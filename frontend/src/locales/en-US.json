@@ -5804,14 +5804,14 @@
     "checkPassed": "Your microphone works.",
     "startFailed": "The attempt didn’t start. Try again.",
     "checkFailed": "We couldn’t hear your microphone. Allow access to it in your browser, then check again.",
-    "left": "of {{max}} left",
     "starting": "Starting…",
     "practice": {
       "title": "Practice attempts",
       "about": "2 minutes. It isn’t kept and the hiring team can’t read it.",
       "exhausted": "No practice attempts left.",
       "start": "Start practice",
-      "attempt": "Practice attempt {{number}}",
+      "used": "Practice attempts used: {{used}} of {{max}}",
+      "attempt": "Practice attempt {{number}} of {{max}}",
       "endWarning": "End this practice? It still counts."
     },
     "official": {
@@ -5819,7 +5819,8 @@
       "about": "This is your interview. An attempt counts as soon as it starts.",
       "exhausted": "No official attempts left.",
       "start": "Start official attempt",
-      "attempt": "Official attempt {{number}}",
+      "used": "Official attempts used: {{used}} of {{max}}",
+      "attempt": "Official attempt {{number}} of {{max}}",
       "endWarning": "End this official attempt? It still counts."
     },
     "timeLeft": "Time left",

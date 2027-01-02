@@ -9,6 +9,7 @@
 import {
   enterpriseAccountFor,
   expiredLicenseAccountFor,
+  interviewAccountFor,
   noWhiteLabelAccountFor,
   phoneAccountsFor,
   ssoAccountFor,
@@ -46,6 +47,10 @@ const organizations = PROJECTS.flatMap((project) => [
     modules: ALL_MODULES.filter((module) => module !== "white_label_rpo"),
   },
 ]);
+// After all the projects' organizations, so adding these leaves the IDs above unchanged.
+organizations.push(
+  ...PROJECTS.map((project) => ({ account: interviewAccountFor(project), term: CURRENT, modules: ALL_MODULES })),
+);
 
 function fixedId(group: string, index: number): string {
   return `${group}-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;

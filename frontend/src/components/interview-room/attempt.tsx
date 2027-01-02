@@ -111,6 +111,7 @@ function Setup({ attempts, state, act, heading, onCheck, onStart }: ScreenProps<
       <div className="grid gap-4 sm:grid-cols-2">
         {modes.map(({ mode, used, max }) => {
           const left = Math.max(0, max - used);
+          const count = { used: Math.min(used, max), max };
           return (
             <section key={mode} className="bg-card shadow-card flex flex-col gap-2 rounded-xl border p-5">
               <h2
@@ -120,9 +121,8 @@ function Setup({ attempts, state, act, heading, onCheck, onStart }: ScreenProps<
               >
                 {t(`roomAttempt.${mode}.title`)}
               </h2>
-              <p data-testid={`room-${mode}-count`}>
-                <span className="font-display text-4xl tabular-nums">{left}</span>{" "}
-                <span className="text-muted-foreground text-sm">{t("roomAttempt.left", { max })}</span>
+              <p className="font-medium tabular-nums" data-testid={`room-${mode}-count`}>
+                {t(`roomAttempt.${mode}.used`, count)}
               </p>
               <p className="text-sm">{t(left ? `roomAttempt.${mode}.about` : `roomAttempt.${mode}.exhausted`)}</p>
               {left > 0 && (
@@ -180,7 +180,17 @@ const ANSWER_ACTIONS = {
   ending: "record",
 } as const;
 
-function InProgress({ locale, state, act, heading, onRecord, onStop, onSend, onEnd }: ScreenProps<"attempt">) {
+function InProgress({
+  attempts,
+  locale,
+  state,
+  act,
+  heading,
+  onRecord,
+  onStop,
+  onSend,
+  onEnd,
+}: ScreenProps<"attempt">) {
   const { t } = useTranslation();
   const { attempt, answer, heard } = state;
   const { question } = attempt;
@@ -217,7 +227,10 @@ function InProgress({ locale, state, act, heading, onRecord, onStop, onSend, onE
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 ref={heading} tabIndex={-1} className="font-semibold outline-hidden">
-            {t(`roomAttempt.${attempt.mode}.attempt`, { number: attempt.number })}
+            {t(`roomAttempt.${attempt.mode}.attempt`, {
+              number: attempt.number,
+              max: attempt.mode === "practice" ? attempts.max_practice : attempts.max_official,
+            })}
           </h2>
           <p className="text-muted-foreground text-sm" data-testid="room-progress">
             {t("roomAttempt.progress", { current, total: attempt.total })}

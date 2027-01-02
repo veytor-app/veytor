@@ -80,7 +80,9 @@ test("practice, then an official attempt with a failed answer and a failed uploa
   await expect(page.getByTestId("room-upload")).toBeHidden();
   expect(await liveTracks(page)).toBe(0);
   await page.getByTestId("room-back").click();
-  await expect(page.getByTestId("room-practice-count")).toContainText("2");
+  await expect(page.getByTestId("room-practice-count")).toHaveText(
+    translate(appLocale, "roomAttempt.practice.used", { used: "1", max: "3" }),
+  );
 
   await page.getByTestId("room-official").click();
   await record(page);

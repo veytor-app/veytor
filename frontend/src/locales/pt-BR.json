@@ -5804,14 +5804,14 @@
     "checkPassed": "Seu microfone está funcionando.",
     "startFailed": "A tentativa não começou. Tente de novo.",
     "checkFailed": "Não conseguimos ouvir seu microfone. Permita o acesso no navegador e teste de novo.",
-    "left": "de {{max}} restantes",
     "starting": "Iniciando…",
     "practice": {
       "title": "Tentativas de treino",
       "about": "2 minutos. Não fica guardada e a equipe de recrutamento não pode ler.",
       "exhausted": "Não há mais tentativas de treino.",
       "start": "Iniciar treino",
-      "attempt": "Tentativa de treino {{number}}",
+      "used": "Tentativas de treino usadas: {{used}} de {{max}}",
+      "attempt": "Tentativa de treino {{number}} de {{max}}",
       "endWarning": "Encerrar este treino? Ele continua contando."
     },
     "official": {
@@ -5819,7 +5819,8 @@
       "about": "Esta é a sua entrevista. A tentativa conta assim que começa.",
       "exhausted": "Não há mais tentativas oficiais.",
       "start": "Iniciar tentativa oficial",
-      "attempt": "Tentativa oficial {{number}}",
+      "used": "Tentativas oficiais usadas: {{used}} de {{max}}",
+      "attempt": "Tentativa oficial {{number}} de {{max}}",
       "endWarning": "Encerrar esta tentativa oficial? Ela continua contando."
     },
     "timeLeft": "Tempo restante",
