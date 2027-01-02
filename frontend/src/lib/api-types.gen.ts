@@ -515,6 +515,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The recorded interviews of an application, newest first.
+         * @description Requires `interviews.read`; a panelist sees their own.
+         */
+        get: operations["listRecordedInterviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload the WebVTT transcript of a human interview.
+         * @description Requires `interviews.manage`, or a panel row for this application and stage.
+         */
+        post: operations["createCopilotInterview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/applications/{application_id}/resume-document": {
         parameters: {
             query?: never;
@@ -1110,6 +1150,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read sourcing facts and notice evidence. Requires candidates.read and candidates.pii.read. */
+        get: operations["getSourcingProfile"];
+        /** Update the supplied sourcing facts. Requires outreach.manage. */
+        put: operations["putSourcingProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/career-site": {
         parameters: {
             query?: never;
@@ -1212,6 +1270,23 @@ export interface paths {
          * @description Requires a user session with career_site.manage.
          */
         post: operations["publishCareerSiteRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/crm/import-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import a candidate into a job's Sourced list. Requires outreach.manage. */
+        post: operations["importProfile"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1827,6 +1902,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a job's outreach sequences. Requires outreach.read. */
+        get: operations["listOutreachSequences"];
+        put?: never;
+        /** Create a draft outreach sequence. Requires outreach.manage. */
+        post: operations["createOutreachSequence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/jobs/{job_id}/pipeline": {
         parameters: {
             query?: never;
@@ -1861,6 +1954,24 @@ export interface paths {
         get: operations["getPipelineEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a job's Sourced list, newest first. Requires outreach.read. */
+        get: operations["listProspects"];
+        put?: never;
+        /** Add an existing candidate to a job. Requires outreach.manage. */
+        post: operations["addProspect"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2364,6 +2475,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an outreach sequence. Requires outreach.read. */
+        get: operations["getOutreachSequence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a draft or active sequence. Requires outreach.manage. */
+        patch: operations["updateOutreachSequence"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate a draft for an open job. Requires outreach.manage. */
+        post: operations["activateOutreachSequence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive an active sequence. Requires outreach.manage. */
+        post: operations["archiveOutreachSequence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render a preview with example links. Requires outreach.read and candidates.pii.read. */
+        post: operations["previewOutreachSequence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/privacy-requests": {
         parameters: {
             query?: never;
@@ -2415,6 +2595,115 @@ export interface paths {
         put?: never;
         /** Resolve an open review request and make the response available in the privacy portal. */
         post: operations["resolvePrivacyRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a sourced prospect. Requires outreach.manage. */
+        post: operations["dismissProspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One recorded interview.
+         * @description Requires `interviews.read`, or being the interviewer and still on the panel.
+         */
+        get: operations["getRecordedInterview"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an interview with its transcript and recording.
+         * @description Requires `interviews.manage`.
+         */
+        delete: operations["deleteRecordedInterview"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Play the recording. A single `Range` is answered with at most 8 MiB.
+         * @description Requires `interviews.read`, or being the interviewer and still on the panel.
+         */
+        get: operations["getInterviewRecording"];
+        /**
+         * Attach the recording: an MP4 or WebM file, sent as the body.
+         * @description Requires `interviews.manage`, or a panel row for this application and stage.
+         */
+        put: operations["putInterviewRecording"];
+        post?: never;
+        /**
+         * Delete the recording.
+         * @description Requires `interviews.manage`.
+         */
+        delete: operations["deleteInterviewRecording"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the role of every speaker label.
+         * @description Requires `interviews.manage`, or a panel row for this application and stage.
+         */
+        put: operations["setInterviewSpeakers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The transcript, and the segments that match a keyword search.
+         * @description Requires `interviews.read`, or being the interviewer and still on the panel.
+         */
+        get: operations["getInterviewTranscript"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2957,6 +3246,23 @@ export interface paths {
          *     is Enterprise and at least one license is valid. It names no organization and no license.
          */
         get: operations["getEdition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/export-files/interview-recording/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Play a candidate's recording from a completed portal export. */
+        get: operations["downloadExportInterviewRecording"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4847,6 +5153,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/email/inbound/{adapter}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["receiveOutreachEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/messaging/whatsapp_cloud/{account_id}": {
         parameters: {
             query?: never;
@@ -4906,6 +5228,10 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        AddProspect: {
+            /** Format: uuid */
+            candidate_id: string;
         };
         AddRediscoverySuggestion: {
             /** @description The `plan_token` of the plan the user confirmed. */
@@ -5815,6 +6141,9 @@ export interface components {
             offers_note?: string;
             offers_status: components["schemas"]["ExportOffersStatus"];
             omitted: components["schemas"]["ExportOmission"][];
+            outreach: components["schemas"]["ExportOutreach"];
+            /** @description Recorded interviews, with speaker roles and no original labels or storage paths. */
+            recorded_interviews: components["schemas"]["ExportRecordedInterview"][];
             requests: components["schemas"]["ExportRequest"][];
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
@@ -6131,6 +6460,8 @@ export interface components {
             /** Format: uuid */
             booking_id: string;
         };
+        /** @enum {string} */
+        Channel: "email" | "sms" | "whatsapp";
         /** @description One readiness check result. It never carries the failure's cause. */
         Check: {
             /** @description The dependency checked: `database`, `migrations`, or `storage` (when configured). */
@@ -6401,6 +6732,21 @@ export interface components {
             id: string;
             /** @description The `en-US` label. Other locales come from the frontend's locale bundles, by pack and ID. */
             label: string;
+        };
+        /** @description The multipart body of a transcript upload. */
+        CopilotInterviewUpload: {
+            /**
+             * Format: uuid
+             * @description Who conducted the interview. A panelist names themselves.
+             */
+            interviewer_user_id: string;
+            /** Format: uuid */
+            stage_id: string;
+            /**
+             * Format: binary
+             * @description A WebVTT file, at most 5 MiB.
+             */
+            transcript: string;
         };
         /** @description One country's pack, regional defaults, and organization tax ID kind. */
         Country: {
@@ -6724,6 +7070,11 @@ export interface components {
             pool_id?: string | null;
             /** @description Shown to the candidate and used as the event's title. */
             title: string;
+        };
+        CreateSequence: {
+            locale: components["schemas"]["CandidateLocale"];
+            name: string;
+            steps: components["schemas"]["Step"][];
         };
         CreateWebhookEndpoint: {
             /** @description At most 200 characters. */
@@ -7253,6 +7604,16 @@ export interface components {
             /** @description The zone the candidate chose. */
             time_zone: string | null;
         };
+        ExportInterviewAttempt: {
+            /** Format: date-time */
+            ended_at: string | null;
+            mode: string;
+            /** Format: int32 */
+            number: number;
+            /** Format: date-time */
+            started_at: string;
+            status: string;
+        };
         /** @description One scheduling link and the interviews booked through it. */
         ExportInterviewLink: {
             cancelled_by: null | components["schemas"]["SchedulingLinkCancelReason"];
@@ -7266,6 +7627,16 @@ export interface components {
             status: components["schemas"]["SchedulingLinkStatus"];
             /** @description Null after erasure. */
             title: string | null;
+        };
+        ExportInterviewRecording: {
+            content_type: string;
+            /** Format: int32 */
+            duration_ms: number | null;
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description Only in a portal export. Available for an hour after completion. */
+            url?: string | null;
         };
         ExportMetadata: {
             /** Format: int32 */
@@ -7305,6 +7676,19 @@ export interface components {
              */
             section: string;
         };
+        /** @description Sourcing facts and the jobs for which the person was sourced. */
+        ExportOutreach: {
+            lawful_basis: null | components["schemas"]["LawfulBasis"];
+            /** Format: date-time */
+            privacy_notice_due_at: string | null;
+            /** Format: date-time */
+            privacy_notice_given_at: string | null;
+            /** Format: int32 */
+            privacy_notice_version: number | null;
+            privacy_notice_via: string | null;
+            prospects: components["schemas"]["ExportProspect"][];
+            sourcing_profile: null | components["schemas"]["SourcingFacts"];
+        };
         ExportPeriod: {
             /** Format: uuid */
             business_unit_id: string | null;
@@ -7312,6 +7696,27 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportProspect: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            job_id: string;
+            job_title: string;
+            status: components["schemas"]["ProspectStatus"];
+        };
+        ExportRecordedInterview: {
+            attempts: components["schemas"]["ExportInterviewAttempt"][];
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["InterviewKind"];
+            recording: null | components["schemas"]["ExportInterviewRecording"];
+            status: components["schemas"]["InterviewStatus"];
+            transcript: components["schemas"]["Segment"][] | null;
         };
         ExportRediscoverySuggestion: {
             /** Format: date-time */
@@ -7467,6 +7872,16 @@ export interface components {
             stage_id: string;
             /** Format: date-time */
             submitted_at: string;
+        };
+        /** @description A substitution in the rendered field, measured in UTF-16 code units. */
+        FactSpan: {
+            end: number;
+            fact: string;
+            start: number;
+        };
+        FactUse: {
+            fact: string;
+            placeholder: string;
         };
         /** @description One invalid field in a `validation-failed` response. */
         FieldError: {
@@ -7925,6 +8340,25 @@ export interface components {
             /** Format: int64 */
             with_warnings: number;
         };
+        ImportProfile: {
+            country_code?: string | null;
+            current_company?: string | null;
+            current_title?: string | null;
+            email?: string | null;
+            full_name: string;
+            headline?: string | null;
+            /** Format: uuid */
+            job_id: string;
+            linkedin_url?: string | null;
+            locale?: null | components["schemas"]["CandidateLocale"];
+            phone?: string | null;
+            phone_country_code?: string | null;
+            profile_url?: string | null;
+            skills?: string[] | null;
+            source_label?: string | null;
+            tax_id?: null | components["schemas"]["TaxIdRequest"];
+            timezone?: string | null;
+        };
         ImportRow: {
             action: components["schemas"]["ImportRowAction"];
             /** Format: uuid */
@@ -8021,6 +8455,30 @@ export interface components {
                 };
             };
         };
+        ImportedProfile: {
+            candidate_created: boolean;
+            /** Format: uuid */
+            candidate_id: string;
+            prospect: components["schemas"]["JobProspect"];
+        };
+        InboundEmailEvent: {
+            auto_submitted?: string | null;
+            from: string;
+            in_reply_to?: string | null;
+            message_id: string;
+            precedence?: string | null;
+            recipients: string[];
+            subject: string;
+            text: string;
+            /** @enum {string} */
+            type: "message";
+        } | {
+            original_message_id: string;
+            permanent: boolean;
+            recipient: string;
+            /** @enum {string} */
+            type: "bounce";
+        };
         InboundEmailResult: {
             /** Format: uuid */
             candidate_id: string;
@@ -8063,6 +8521,44 @@ export interface components {
             linkedin_url: string | null;
             phone: string | null;
         };
+        Interview: {
+            /** Format: uuid */
+            application_id: string;
+            attempts: null | components["schemas"]["InterviewAttempts"];
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            duration_ms: number | null;
+            /** Format: date-time */
+            expires_at: string | null;
+            has_transcript: boolean;
+            /** Format: uuid */
+            id: string;
+            interviewer: null | components["schemas"]["Interviewer"];
+            kind: components["schemas"]["InterviewKind"];
+            /** @description `en-US` or `pt-BR`. */
+            locale: string;
+            /** Format: date-time */
+            opted_out_at: string | null;
+            recording: null | components["schemas"]["Recording"];
+            speaker_labels: components["schemas"]["SpeakerLabel"][];
+            /** Format: uuid */
+            stage_id: string;
+            status: components["schemas"]["InterviewStatus"];
+            synthesis: null | components["schemas"]["SynthesisRef"];
+        };
+        InterviewAttempts: {
+            /** Format: int32 */
+            max_official: number;
+            /** Format: int32 */
+            max_practice: number;
+            /** Format: int32 */
+            official_used: number;
+            /** Format: int32 */
+            practice_used: number;
+        };
         InterviewCandidate: {
             /** @description Masked as the caller's permissions say. Null after erasure. */
             full_name: string | null;
@@ -8074,12 +8570,50 @@ export interface components {
             id: string;
             title: string;
         };
+        /**
+         * @description How an interview was held.
+         * @enum {string}
+         */
+        InterviewKind: "ai_autonomous_voice" | "human_with_ai_copilot";
+        InterviewList: {
+            /** @description Newest first. */
+            items: components["schemas"]["InterviewSummary"][];
+        };
         InterviewReminder: {
             channel: components["schemas"]["ReminderChannel"];
             offset_kind: components["schemas"]["ReminderOffset"];
             outcome_code: null | components["schemas"]["ReminderOutcome"];
             recipient: components["schemas"]["ReminderRecipient"];
             status: components["schemas"]["ReminderStatus"];
+        };
+        /**
+         * @description Where an interview stands (spec §6.1). `purged` means the content is gone.
+         * @enum {string}
+         */
+        InterviewStatus: "awaiting_speakers" | "ready" | "invited" | "in_progress" | "completed" | "incomplete" | "opted_out" | "expired" | "cancelled" | "purged";
+        InterviewSummary: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int32 */
+            duration_ms: number | null;
+            has_recording: boolean;
+            has_transcript: boolean;
+            /** Format: uuid */
+            id: string;
+            interviewer: null | components["schemas"]["Interviewer"];
+            kind: components["schemas"]["InterviewKind"];
+            /** Format: uuid */
+            stage_id: string;
+            status: components["schemas"]["InterviewStatus"];
+        };
+        Interviewer: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @enum {string} */
         InterviewerEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access";
@@ -8271,6 +8805,20 @@ export interface components {
             contract_types: string[];
             desired_pay: null | components["schemas"]["DesiredPay"];
         };
+        JobProspect: {
+            /** Format: uuid */
+            application_id: string | null;
+            candidate: components["schemas"]["ProspectCandidate"];
+            /** Format: date-time */
+            created_at: string;
+            enrollment: null | components["schemas"]["ProspectEnrollment"];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            sourcing_profile: null | components["schemas"]["SourcingFacts"];
+            status: components["schemas"]["ProspectStatus"];
+        };
         JobRanking: {
             items: components["schemas"]["RankedApplication"][];
             next_cursor: string | null;
@@ -8350,6 +8898,13 @@ export interface components {
             allowance: number;
             /** Format: int64 */
             sent: number;
+        };
+        LawfulBasis: {
+            basis: string;
+            citation: string;
+            pack: string;
+            /** Format: int32 */
+            version: number;
         };
         /** @description The verified fields of the organization's license. */
         License: {
@@ -9103,6 +9658,21 @@ export interface components {
         OrganizationRoleInfo: {
             id: components["schemas"]["OrgRoleName"];
         };
+        OutreachSequence: {
+            /** Format: date-time */
+            created_at: string;
+            findings: components["schemas"]["FindingBody"][];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            job_id: string;
+            locale: components["schemas"]["CandidateLocale"];
+            name: string;
+            status: components["schemas"]["SequenceStatus"];
+            steps: components["schemas"]["Step"][];
+            /** Format: date-time */
+            updated_at: string;
+        };
         PanelInput: {
             user_ids: string[];
         };
@@ -9679,6 +10249,24 @@ export interface components {
          * @enum {string}
          */
         PreviewEligibility: "eligible" | "not_connected" | "needs_reconnect" | "no_preferences" | "no_access" | "provider_unavailable";
+        PreviewSequence: {
+            /** Format: uuid */
+            prospect_id: string;
+        };
+        PreviewStep: {
+            body: string | null;
+            body_spans: components["schemas"]["FactSpan"][];
+            channel: components["schemas"]["Channel"];
+            facts_used: components["schemas"]["FactUse"][];
+            footer_included: boolean;
+            missing_facts: string[];
+            /** Format: uuid */
+            step_id: string;
+            subject: string | null;
+            subject_spans: components["schemas"]["FactSpan"][];
+            whatsapp_parameters: (string | null)[];
+            whatsapp_placeholders: string[];
+        };
         /**
          * @description Who created a job.
          * @enum {string}
@@ -9814,6 +10402,31 @@ export interface components {
             scorecard_template: components["schemas"]["ScorecardTemplateBody"];
             title: string;
         };
+        ProspectCandidate: {
+            anonymized: boolean;
+            country_code: string | null;
+            email: string | null;
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+            phone: string | null;
+            privacy_notice: null | components["schemas"]["PrivacyNoticeBody"];
+        };
+        ProspectEnrollment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            next_send_at: string | null;
+            reply_channel: string | null;
+            sequence_name: string;
+            status: string;
+        };
+        ProspectList: {
+            items: components["schemas"]["JobProspect"][];
+            next_cursor: string | null;
+        };
+        /** @enum {string} */
+        ProspectStatus: "sourced" | "added" | "dismissed";
         /** @description The business unit that opens a job, by its public display name only. */
         PublicBusinessUnitBody: {
             /** @description The unit's `branding_config.display_name`, else the organization's name. */
@@ -10100,6 +10713,17 @@ export interface components {
             /** @description `in_person`, `phone_call`, `letter`, or `other`. */
             received_via: string;
         };
+        Recording: {
+            /** @description `video/mp4`, `video/webm`, or `audio/webm`. */
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /**
+         * Format: binary
+         * @description The bytes of a recording in MP4 or WebM format.
+         */
+        RecordingBytes: string;
         /** @description An add can return a changed plan, a duplicate application, or another conflict. */
         RediscoveryAddConflict: components["schemas"]["ProblemDetails"] & {
             /** @description The current plan, present for add-plan-changed. */
@@ -11014,6 +11638,20 @@ export interface components {
             /** @description The parts of the query that no member holds. */
             unparsed: string[];
         };
+        /** @description One segment of a transcript, as stored in `transcript_segments_json`. */
+        Segment: {
+            /** Format: int32 */
+            end_ms: number;
+            /**
+             * Format: int32
+             * @description Unique within one interview's transcript, from 1.
+             */
+            segment_id: number;
+            speaker: components["schemas"]["Speaker"];
+            /** Format: int32 */
+            start_ms: number;
+            text: string;
+        };
         SelectResumeDocument: {
             /** Format: uuid */
             document_id: string;
@@ -11060,6 +11698,15 @@ export interface components {
             /** Format: int32 */
             min_years: number;
         };
+        SequenceList: {
+            items: components["schemas"]["OutreachSequence"][];
+        };
+        SequencePreview: {
+            sequence_updated_at: string;
+            steps: components["schemas"]["PreviewStep"][];
+        };
+        /** @enum {string} */
+        SequenceStatus: "draft" | "active" | "archived";
         /** @description One week of a series. */
         SeriesPoint: {
             /** @description The period holds only a part of the week. */
@@ -11128,6 +11775,29 @@ export interface components {
         SkillWindowBody: {
             end: string | null;
             start: string;
+        };
+        SourcingFacts: {
+            current_company: string | null;
+            current_title: string | null;
+            headline: string | null;
+            profile_url: string | null;
+            skills: string[];
+            source_label: string | null;
+            timezone: string | null;
+        };
+        SourcingProfile: components["schemas"]["SourcingFacts"] & {
+            lawful_basis?: null | components["schemas"]["LawfulBasis"];
+            privacy_notice_address_hash?: string | null;
+            privacy_notice_address_kind?: string | null;
+            /** Format: date-time */
+            privacy_notice_due_at?: string | null;
+            /** Format: date-time */
+            privacy_notice_given_at?: string | null;
+            /** Format: uuid */
+            privacy_notice_message_id?: string | null;
+            /** Format: int32 */
+            privacy_notice_version?: number | null;
+            privacy_notice_via?: string | null;
         };
         SpamCluster: {
             /** Format: int32 */
@@ -11245,6 +11915,28 @@ export interface components {
             /** Format: int64 */
             open_clusters: number;
         };
+        /**
+         * @description Who said a segment of a transcript.
+         * @enum {string}
+         */
+        Speaker: "candidate" | "interviewer" | "interviewer_ai" | "other";
+        SpeakerAssignment: {
+            label: string;
+            role: components["schemas"]["SpeakerRole"];
+        };
+        SpeakerLabel: {
+            label: string;
+            role: null | components["schemas"]["SpeakerRole"];
+        };
+        /**
+         * @description The role staff give to one speaker label of an uploaded transcript.
+         * @enum {string}
+         */
+        SpeakerRole: "candidate" | "interviewer" | "other";
+        SpeakersInput: {
+            /** @description One role for every label of the transcript, at least one of them `candidate`. */
+            roles: components["schemas"]["SpeakerAssignment"][];
+        };
         SsoAuthorization: {
             authorization_url: string;
         };
@@ -11355,6 +12047,16 @@ export interface components {
             /** @description A path on this API's public origin. Defaults to `/`. */
             redirect?: string | null;
         };
+        Step: {
+            body?: string | null;
+            channel: components["schemas"]["Channel"];
+            /** Format: uuid */
+            id?: string;
+            subject?: string | null;
+            /** Format: int32 */
+            wait_days: number;
+            whatsapp_template?: null | components["schemas"]["WhatsAppTemplate"];
+        };
         StructuredSearchFilter: {
             compensation?: null | components["schemas"]["TalentCompensationFilter"];
             contract_types?: string[];
@@ -11397,6 +12099,13 @@ export interface components {
             /** @enum {string} */
             kind: "api_key";
         };
+        SynthesisRef: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["SynthesisStatus"];
+        };
+        /** @enum {string} */
+        SynthesisStatus: "pending" | "completed" | "failed" | "skipped_no_consent" | "discarded_consent_changed";
         TalentCompensationFilter: {
             currency: string;
             /**
@@ -11625,6 +12334,12 @@ export interface components {
              */
             value: string;
         };
+        Transcript: {
+            /** @description The `segment_id`s that contain every word of `q`, in transcript order. Empty without `q`. */
+            matches: number[];
+            /** @description The whole transcript, in order. */
+            segments: components["schemas"]["Segment"][];
+        };
         UnconfirmedSubmission: {
             /** Format: date-time */
             created_at: string;
@@ -11825,6 +12540,20 @@ export interface components {
             /** @description Omit to keep the name. Null restores the translated name of a default stage. */
             name?: string | null;
         };
+        UpdateSequence: {
+            locale?: components["schemas"]["CandidateLocale"];
+            name?: string;
+            steps?: components["schemas"]["Step"][];
+        };
+        UpdateSourcingProfile: {
+            current_company?: string | null;
+            current_title?: string | null;
+            headline?: string | null;
+            profile_url?: string | null;
+            skills?: string[] | null;
+            source_label?: string | null;
+            timezone?: string | null;
+        };
         /** @description Changes to a user. A missing member keeps its value. */
         UpdateUser: {
             /** @description 1 to 120 characters after trimming. */
@@ -12020,6 +12749,11 @@ export interface components {
             criteria: components["schemas"]["WeightedCriterionBody"][];
             /** @description The ranking settings of a talent pool entry. */
             talent_search?: components["schemas"]["TalentSearchWeightsBody"];
+        };
+        WhatsAppTemplate: {
+            language: string;
+            name: string;
+            parameters: string[];
         };
         /** @description One widget of a dashboard, identified by a stable `key` the frontend translates. */
         Widget: {
@@ -14042,6 +14776,182 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listRecordedInterviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InterviewList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createCopilotInterview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["CopilotInterviewUpload"];
+            };
+        };
+        responses: {
+            /** @description Waiting for the speaker roles. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Consent Required. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate Anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -16978,6 +17888,173 @@ export interface operations {
             };
         };
     };
+    getSourcingProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read sourcing facts and notice evidence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcingProfile"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putSourcingProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                candidate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSourcingProfile"];
+            };
+        };
+        responses: {
+            /** @description Update the supplied sourcing facts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcingProfile"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getCareerSiteSettings: {
         parameters: {
             query?: never;
@@ -17532,6 +18609,113 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportProfile"];
+            };
+        };
+        responses: {
+            /** @description An existing candidate was matched. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedProfile"];
+                };
+            };
+            /** @description Import a candidate into a job's Sourced list. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportedProfile"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Import quota exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -20778,6 +21962,164 @@ export interface operations {
             };
         };
     };
+    listOutreachSequences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List a job's outreach sequences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SequenceList"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSequence"];
+            };
+        };
+        responses: {
+            /** @description Create a draft outreach sequence. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachSequence"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getPipelineBoard: {
         parameters: {
             query?: {
@@ -20952,6 +22294,194 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listProspects: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ProspectStatus"];
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read a job's Sourced list, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProspectList"];
+                };
+            };
+            /** @description Malformed query. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    addProspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddProspect"];
+            };
+        };
+        responses: {
+            /** @description Add an existing candidate to a job. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobProspect"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23578,6 +25108,417 @@ export interface operations {
             };
         };
     };
+    getOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                sequence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read an outreach sequence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachSequence"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                sequence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSequence"];
+            };
+        };
+        responses: {
+            /** @description Edit a draft or active sequence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachSequence"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    activateOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                sequence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Activate a draft for an open job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachSequence"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archiveOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                sequence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Archive an active sequence. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutreachSequence"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    previewOutreachSequence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                sequence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewSequence"];
+            };
+        };
+        responses: {
+            /** @description Render a preview with example links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SequencePreview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listUnitPrivacyRequests: {
         parameters: {
             query?: {
@@ -23844,6 +25785,670 @@ export interface operations {
             };
             /** @description Service Unavailable. For `service-unavailable` nothing was done; retry. For `outcome-unknown` the connection was lost while saving: the request may be resolved. Read it before resolving it again; a stored resolution still sends its email. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    dismissProspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                prospect_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismiss a sourced prospect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobProspect"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The resource is outside this unit or does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The requested change conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getRecordedInterview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The interview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteRecordedInterview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewRecording: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description One byte range. */
+                Range?: string | null;
+            };
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description The requested range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Range Not Satisfiable. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    putInterviewRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "audio/webm": components["schemas"]["RecordingBytes"];
+                "video/mp4": components["schemas"]["RecordingBytes"];
+                "video/webm": components["schemas"]["RecordingBytes"];
+            };
+        };
+        responses: {
+            /** @description The interview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview State Conflict, or Consent Required. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate Anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unsupported Media Type. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteInterviewRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    setInterviewSpeakers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakersInput"];
+            };
+        };
+        responses: {
+            /** @description Ready. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Interview"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview State Conflict, or Consent Required. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate Anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewTranscript: {
+        parameters: {
+            query?: {
+                /** @description 1 to 10 words; a segment matches when it has all of them. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The transcript. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Transcript"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview State Conflict: no transcript yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Validation Failed. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25792,6 +28397,77 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    downloadExportInterviewRecording: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description One byte range. */
+                Range?: string | null;
+            };
+            path: {
+                /** @description The recording link from the portal export. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole recording. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description Up to 8 MiB of the recording. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["RecordingBytes"];
+                };
+            };
+            /** @description The link is invalid, expired or no longer available. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Range Not Satisfiable. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Playback unavailable. Retry the request. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32933,6 +35609,70 @@ export interface operations {
                 };
             };
             /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    receiveOutreachEmail: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description sha256= followed by the hex HMAC-SHA256 of the raw body. */
+                "X-Veytor-Signature": string;
+            };
+            path: {
+                /** @description generic_json */
+                adapter: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboundEmailEvent"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description webhook-signature-invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Payload Too Large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Deliver again later. */
             503: {
                 headers: {
                     [name: string]: unknown;
