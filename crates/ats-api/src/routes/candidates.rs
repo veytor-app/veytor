@@ -1098,6 +1098,8 @@ pub async fn record_privacy_notice(
 ) -> Result<Json<CandidateBody>, ApiError> {
     let id = candidate_id(&raw_id)?;
     let unit = scope.business_unit.id;
+    // Built from the pool on first use, so before this request holds a connection.
+    let stages = state.stage_entry_queue().await?;
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let write_error = |error| database_error(error, state.lock_timeout);
     if let Err(denied) = scope.ctx.require_in(unit, UnitPermission::CandidatesManage) {
@@ -1137,7 +1139,6 @@ pub async fn record_privacy_notice(
                 "Use a date from candidate creation through today.",
             )])
         })?;
-    let stages = state.stage_entry_queue().await?;
     let recorded = notice::record(
         &mut tx,
         unit,

@@ -2148,6 +2148,38 @@ async fn staff_can_record_an_outstanding_notice_once() {
     assert_problem(&duplicate, 409, "conflict");
 }
 
+/// The first notice recorded on a router also builds the stage dispatcher. With one pooled
+/// connection, that must not wait for the connection the write already holds.
+#[tokio::test]
+async fn recording_a_notice_needs_only_one_pooled_connection() {
+    let org = Org::new().await;
+    let candidate = org
+        .created(
+            org.us_unit,
+            json!({ "full_name": "Ana Souza", "phone": "+5511987654321" }),
+        )
+        .await;
+    let path = format!("{}/privacy-notice", uri(org.us_unit, &candidate));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect_with(org.app.test_db.connect_options())
+        .await
+        .expect("connect on one connection");
+    let state = ats_api::app::AppState::new(pool, ats_core::testing::digest_keys())
+        .with_clock(org.app.clock.clone())
+        .with_auth(ats_api::app::AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            sessions: ats_core::auth::SessionSettings::default(),
+            trusted_proxies: Vec::new(),
+        });
+    let router = ats_api::app::router(state, ats_api::app::LayerConfig::default());
+
+    let record = json!({"received_via": "letter", "given_on": "2026-11-30"});
+    let response = call(&router, "POST", &path, &org.owner, Some(record)).await;
+    assert_eq!(response.status, 200, "{}", response.text);
+}
+
 #[tokio::test]
 async fn recording_a_notice_checks_permission_before_waiting_for_the_candidate() {
     let org = Org::new().await;
