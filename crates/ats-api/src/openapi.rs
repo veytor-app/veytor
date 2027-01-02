@@ -72,6 +72,7 @@ use crate::routes::{
         (name = "offers", description = "Offers of employment and their human approval gate."),
         (name = "scheduling", description = "Interview scheduling: the candidate's booking page."),
         (name = "recorded-interviews", description = "Interview transcripts, recordings and keyword search."),
+        (name = "interview-room", description = "The candidate's AI interview room, opened by an invitation link."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),

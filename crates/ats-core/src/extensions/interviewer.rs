@@ -1,10 +1,10 @@
 //! The shared interview room contract (ADR 0026 A5–A6).
 use crate::auth::sessions::StaffPrincipal;
 use crate::ids::{ApplicationId, BusinessUnitId, InterviewAttemptId, InterviewId};
-use crate::interviews::{InterviewStatus, transcripts::Metadata};
-use crate::storage::BoxFuture;
+use crate::interviews::{InterviewStatus, room::RoomLink, transcripts::Metadata};
+use crate::storage::{BoxFuture, ObjectStream};
 use serde::{Deserialize, Serialize};
-use std::{fmt, net::IpAddr, time::Duration};
+use std::{fmt, time::Duration};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -189,8 +189,7 @@ pub enum StaffResult {
     Attempts(AttemptHistory),
 }
 
-/// The provider checks the link before using any room data. The authorization
-/// value is never logged or stored.
+/// What one authenticated room request asks for.
 pub enum RoomOperation {
     Open,
     Consent(ConsentInput),
@@ -198,7 +197,15 @@ pub enum RoomOperation {
     Start(StartAttempt),
     Answer(InterviewAttemptId, AnswerClip),
     End(InterviewAttemptId),
-    Recording(InterviewAttemptId, Upload),
+    Recording(InterviewAttemptId, RecordingUpload),
+}
+
+/// A whole-attempt recording, still arriving from the client.
+pub struct RecordingUpload {
+    pub content_type: String,
+    /// The most bytes the provider may store; pass it to `ObjectStore::put_stream`.
+    pub limit: u64,
+    pub body: ObjectStream<'static>,
 }
 
 pub struct AnswerClip {
@@ -259,12 +266,10 @@ pub trait AiInterviewer: fmt::Debug + Send + Sync {
         unit: BusinessUnitId,
         operation: StaffOperation,
     ) -> BoxFuture<'a, Result<StaffResult, Error>>;
-    /// Apply the per-IP limit to the trusted client address and the separate
-    /// per-interview limit to the interview identified by the verified link.
+    /// The link is already verified and both rate limits are already counted.
     fn room<'a>(
         &'a self,
-        authorization: &'a str,
-        client_ip: IpAddr,
+        link: RoomLink,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>>;
 }
@@ -286,8 +291,7 @@ impl AiInterviewer for CommunityInterviewer {
     }
     fn room<'a>(
         &'a self,
-        _: &'a str,
-        _: IpAddr,
+        _: RoomLink,
         _: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
         Box::pin(async { Err(Error::Disabled) })
