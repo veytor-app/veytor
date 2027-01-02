@@ -27,6 +27,7 @@ import { ApplicationIntakeSection } from "./application-intake";
 import { ApplicationScorecardsSection } from "./application-scorecards";
 import { AutomationRuns } from "./automation-runs";
 import { cardName, pipelineError, stageName } from "./labels";
+import { RecordedInterviews } from "./recorded-interviews";
 import { DrawerDraft, useScorecardDraft } from "./scorecard-sheet";
 
 export function ApplicationSheet({
@@ -167,6 +168,16 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
   }, [application.data, current]);
   const gone = [application.error, stages.error].some((error) => error && !shouldRetryQuery(0, error));
   const kept = application.data ? current : recovering ? remembered : undefined;
+  // A panelist sees the recorded interviews through the scorecards, which a reload may reset too.
+  const panelRead = scorecards.isSuccess
+    ? scorecards.data
+    : scorecards.isError && !shouldRetryQuery(0, scorecards.error)
+      ? null
+      : undefined;
+  const [panels, setPanels] = useState(panelRead);
+  useEffect(() => {
+    if (panelRead !== undefined) setPanels(panelRead);
+  }, [panelRead]);
   const candidate = gone || !hasUnitPermission(me, unit, "candidates.read") ? undefined : kept;
   // A candidate merge gives the open application another candidate: the app's reads, not the
   // user's. A layout effect runs before the section subscribes, so its queries join these reads.
@@ -293,6 +304,19 @@ function ApplicationDetails({ unit, job, id }: { unit: string; job: string; id: 
       {/* Hidden, not unmounted, so a booking link that is shown once stays during a reload. */}
       <div hidden={Boolean(status)} className="empty:hidden">
         <InterviewsSection unit={unit} applicationId={id} />
+        {/* Mounted through a reload too: mounting it again would read without the background
+            marker and close its upload dialog. */}
+        {!gone && kept && (
+          <RecordedInterviews
+            key={id}
+            unit={unit}
+            applicationId={id}
+            jobId={job}
+            stageId={application.data?.stage_id ?? ""}
+            candidateId={kept}
+            scorecards={(panelRead === undefined ? panels : panelRead) ?? undefined}
+          />
+        )}
       </div>
       {/* Hidden, not unmounted, while the application is not shown: the candidate may have been
           erased since the last read. */}

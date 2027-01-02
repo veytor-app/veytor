@@ -45,6 +45,8 @@ export type UnitPermission =
   | "candidates.read"
   | "candidates.manage"
   | "candidates.pii.read"
+  | "interviews.read"
+  | "interviews.manage"
   | "interviews.feedback.write"
   | "screening.read"
   | "offers.read"
