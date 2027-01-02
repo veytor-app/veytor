@@ -4993,6 +4993,8 @@ mod progression {
             let stored = testing::snapshot(&f.pool, "assessment_submissions").await;
             let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
             assert_eq!(row["progression"], expected);
+            let transition = row["progression_transition_id"].clone();
+            assert_eq!(transition.is_string(), case == "advanced");
             let erasure =
                 ats_core::privacy::erasure::Erasure::new(f.pool.clone(), testing::digest_keys());
             erasure.prepare().await.unwrap();
@@ -5016,7 +5018,7 @@ mod progression {
                 .unwrap();
             for result in [&detail, &list[0]] {
                 assert_eq!(result.progression.as_deref(), Some("erased"));
-                assert_eq!(result.progression_transition_id, None);
+                assert_eq!(json!(result.progression_transition_id), transition);
                 assert_eq!(result.passed, None);
             }
             if case == "advanced" {
@@ -5034,7 +5036,7 @@ mod progression {
             let stored = testing::snapshot(&f.pool, "assessment_submissions").await;
             let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
             assert_eq!(row["progression"], "erased");
-            assert!(row["progression_transition_id"].is_null());
+            assert_eq!(row["progression_transition_id"], transition);
             let audit = testing::snapshot(&f.pool, "audit_logs").await;
             assert!(
                 audit
