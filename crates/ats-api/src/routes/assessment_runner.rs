@@ -5,7 +5,8 @@ use std::net::IpAddr;
 use ats_core::assessments::credential::AssessmentLinkKey;
 use ats_core::assessments::runner::{self, RunnerError, RunnerState, SubmitStatus};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
@@ -148,6 +149,30 @@ fn runner<'a>(
         origin: state.auth.public_origin.as_deref().unwrap_or_default(),
     })
 }
+/// A write whose link token was checked. As an extractor it runs before the path and
+/// the body are read, so a refused token answers the one `401` whatever they hold,
+/// and counts against the per-IP limit. It answers only `401`, `429` and `503`.
+pub struct RunnerLink;
+
+impl FromRequestParts<AppState> for RunnerLink {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Ok(ClientIp(ip)) = ClientIp::from_request_parts(parts, state).await;
+        let (key, token) =
+            credentials(state, &parts.headers).map_err(|error| no_store(error.into_response()))?;
+        match runner::verify(&state.pool, key, token, ip, state.lock_timeout).await {
+            Ok(()) => Ok(Self),
+            Err(error @ (RunnerError::Invalid | RunnerError::Limited(_))) => {
+                Err(response::<()>(state, Err(error)))
+            }
+            Err(error) => Err(no_store(
+                ApiError::service_unavailable(error).into_response(),
+            )),
+        }
+    }
+}
+
 #[utoipa::path(
     post, path = "/v1/assessments/current/start", tag = "assessments", operation_id = "startAssessment",
     params(("Authorization" = String, Header, description = "Assessment token from the link.")),
@@ -167,6 +192,7 @@ pub async fn start(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
+    _link: RunnerLink,
 
     input: Result<ApiJson<StartAssessment>, ApiError>,
 ) -> Response {
@@ -203,6 +229,7 @@ pub async fn save(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
+    _link: RunnerLink,
     Path(item): Path<String>,
     input: Result<ApiJson<Answer>, ApiError>,
 ) -> Response {
@@ -234,6 +261,7 @@ pub async fn submit(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
     headers: HeaderMap,
+    _link: RunnerLink,
 
     input: Result<ApiJson<SubmitAssessment>, ApiError>,
 ) -> Response {

@@ -434,6 +434,20 @@ async fn authenticate(
     result
 }
 
+/// Checks a link without taking a row lock, and counts a refused token against the
+/// per-IP limit. It authorizes nothing: every operation checks the link again.
+pub async fn verify(
+    pool: &PgPool,
+    key: &AssessmentLinkKey,
+    token: &str,
+    ip: IpAddr,
+    lock_timeout: Duration,
+) -> Result<(), RunnerError> {
+    let context = authenticate(pool, key, token, ip, lock_timeout, Access::Validate).await?;
+    context.tx.commit().await?;
+    Ok(())
+}
+
 pub async fn submit_status(
     pool: &PgPool,
     key: &AssessmentLinkKey,

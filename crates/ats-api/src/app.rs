@@ -88,7 +88,8 @@ use ats_core::messaging::adapters::whatsapp_cloud::WhatsappCloud;
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The independently provisioned producer capability for a protected installation.
+/// The producer capability of a protected installation. This version does not serve that
+/// layout: no variable, flag or command fills [`ApiConfig::protected_queue`], only tests do.
 #[derive(Debug, Clone)]
 pub struct ProtectedQueueSettings {
     pub installation: uuid::Uuid,
@@ -96,30 +97,16 @@ pub struct ProtectedQueueSettings {
     pub key: Secret<[u8; 32]>,
 }
 
-impl ProtectedQueueSettings {
-    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ConfigError> {
-        const INSTALLATION: &str = "VEYTOR_QUEUE_INSTALLATION_ID";
-        const GENERATION: &str = "VEYTOR_QUEUE_PRODUCER_GENERATION";
-        const KEY: &str = "VEYTOR_QUEUE_PRODUCER_KEY";
-        let (installation, generation, key) =
-            match (lookup(INSTALLATION), lookup(GENERATION), lookup(KEY)) {
-                (None, None, None) => return Ok(None),
-                (Some(installation), Some(generation), Some(key)) => {
-                    (installation, generation, key)
-                }
-                _ => return Err(ConfigError::Invalid { name: INSTALLATION }),
-            };
-        let key =
-            ats_core::queue::parse_producer_key(&key).ok_or(ConfigError::Invalid { name: KEY })?;
-        Ok(Some(Self {
-            installation: installation
-                .parse()
-                .map_err(|_| ConfigError::Invalid { name: INSTALLATION })?,
-            generation: generation
-                .parse()
-                .map_err(|_| ConfigError::Invalid { name: GENERATION })?,
-            key: Secret::new(key),
-        }))
+/// Refuses each setting of the protected queue layout, whatever its value.
+fn refuse_protected_queue(lookup: &impl Fn(&str) -> Option<String>) -> Result<(), ConfigError> {
+    const VARIABLES: [&str; 3] = [
+        "VEYTOR_QUEUE_INSTALLATION_ID",
+        "VEYTOR_QUEUE_PRODUCER_GENERATION",
+        "VEYTOR_QUEUE_PRODUCER_KEY",
+    ];
+    match VARIABLES.into_iter().find(|name| lookup(name).is_some()) {
+        Some(name) => Err(ConfigError::ProtectedLayoutSetting { name }),
+        None => Ok(()),
     }
 }
 
@@ -128,6 +115,8 @@ const DEFAULT_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
 /// API settings, parsed once at startup.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
+    /// For tests only: this version refuses to serve the protected queue layout, so
+    /// [`ApiConfig::from_lookup`] never fills it.
     pub protected_queue: Option<ProtectedQueueSettings>,
     /// Maximum bytes in a single streamed interview recording.
     pub interview_recording_max_bytes: u64,
@@ -376,6 +365,7 @@ impl ApiConfig {
     }
 
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        refuse_protected_queue(&lookup)?;
         let database = DatabaseSettings::from_lookup(&lookup)?;
         let listen_addr = parse_var(
             &lookup,
@@ -407,7 +397,7 @@ impl ApiConfig {
             });
         }
         Ok(Self {
-            protected_queue: ProtectedQueueSettings::from_lookup(&lookup)?,
+            protected_queue: None,
             interview_recording_max_bytes,
             database,
             listen_addr,
@@ -1676,10 +1666,7 @@ impl PreparedApi {
                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='queue_runtime')"
             ).fetch_one(&pool).await.map_err(DbError::from)?;
             if installed {
-                return Err(ConfigError::Invalid {
-                    name: "VEYTOR_QUEUE_INSTALLATION_ID",
-                }
-                .into());
+                return Err(ConfigError::ProtectedLayoutDatabase.into());
             }
             None
         };

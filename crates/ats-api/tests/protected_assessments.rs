@@ -81,7 +81,15 @@ async fn a_protected_installation_refuses_ordinary_startup_even_without_a_signin
             .await
             .is_err()
     );
-    assert!(PreparedApi::prepare(&config(&p)).await.is_err());
+    let Err(error) = PreparedApi::prepare(&config(&p)).await else {
+        panic!("the protected layout is refused");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("does not support serving the protected"),
+        "{message}"
+    );
+    assert!(!message.contains("has an invalid value"), "{message}");
 }
 
 #[tokio::test]

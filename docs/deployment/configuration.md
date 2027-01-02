@@ -145,39 +145,10 @@ Verification rejects the old link after the change commits.
 
 ### Protected assessment queues
 
-Version 1.1.0 does not support serving the protected layout. Only stage-entry
-and assessment jobs run there. Use one or two database roles and leave these
-three variables unset. The other jobs, retention and erasure included, do not
-run in that layout, and the server logs an error at startup that says so. Its
-workers share the API's pool (`VEYTOR_DB_MAX_CONNECTIONS`), not the workers'
-pool.
-
-For a protected installation, set all three variables on each serving process.
-Use the installation and the producer generation approved for its database login.
-
-| Variable | Value |
-| :--- | :--- |
-| `VEYTOR_QUEUE_INSTALLATION_ID` | Installation UUID |
-| `VEYTOR_QUEUE_PRODUCER_GENERATION` | Producer generation UUID |
-| `VEYTOR_QUEUE_PRODUCER_KEY` | 32 random bytes encoded as base64url without padding |
-
-Keep the producer key separate from `ASSESSMENT_LINK_KEY`. The queue settings
-remain required when staff disable candidate links. Leave all three unset on
-a tenant-schema-only deployment.
-
-For an upgrade, stop serving and apply the protected assessment queue upgrade
-as the migration owner. The existing approval still covers stage-entry work.
-Registration of the four assessment queues fails until the operator closes
-admission, withdraws the old approval, installs the new grants and bindings,
-publishes the new digest locally and to the independent authority, reconciles
-it there and reopens admission. Follow the [database grant procedure](database.md).
-Legacy assessment tasks remain quarantined until explicitly retired.
-
-Start with `VEYTOR_MIGRATE_ON_START=false` after the migrations. The API checks
-the installation and current approval on the serving login and registers all
-four queues in one transaction. The sweep runs every five minutes and the
-overdue check every minute. A missing link key parks invitation work until
-recovery can offer the exact issuance again.
+Version 1.1.0 does not support serving the protected layout, with or without
+assessments. The server refuses to start when `VEYTOR_QUEUE_INSTALLATION_ID`,
+`VEYTOR_QUEUE_PRODUCER_GENERATION` or `VEYTOR_QUEUE_PRODUCER_KEY` is set, or when
+the database has the `queue_runtime` schema. Use one or two database roles.
 
 ### Object storage
 

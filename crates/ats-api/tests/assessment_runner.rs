@@ -654,28 +654,79 @@ async fn malformed_and_unknown_credentials_have_one_response() {
         state.assessment_link_key = Some(key);
         state
     });
-    for path in [CURRENT, "/v1/assessments/current/submit-status"] {
+    let credentials = [
+        None,
+        Some("Bearer invalid"),
+        Some("Assessment invalid"),
+        Some(unknown.as_str()),
+    ];
+    // A body is never read for a refused token: not when it is malformed, and not
+    // when it is over the size limit.
+    let oversized = "a".repeat(LayerConfig::default().max_body_bytes + 1);
+    for (method, suffix) in [
+        ("GET", ""),
+        ("GET", "/submit-status"),
+        ("POST", "/start"),
+        ("PUT", "/answers/item"),
+        ("POST", "/submit"),
+    ] {
+        let bodies: &[&str] = if method == "GET" {
+            &[""]
+        } else {
+            &["{", "{}", &oversized]
+        };
         let mut expected = None;
-        for credential in [
-            None,
-            Some("Bearer invalid"),
-            Some("Assessment invalid"),
-            Some(unknown.as_str()),
-        ] {
-            let mut request = Request::get(path);
-            if let Some(value) = credential {
-                request = request.header(header::AUTHORIZATION, value);
+        for credential in credentials {
+            for body in bodies {
+                let request = refused(method, suffix, credential, body, "203.0.113.1");
+                let response = send(&app.router, request).await;
+                assert_eq!(response.status, 401, "{method} {suffix}");
+                assert_eq!(response.headers[header::CACHE_CONTROL], "private, no-store");
+                let mut body = response.json();
+                assert_eq!(body["type"], "urn:talvoro:problem:invalid-token");
+                body.as_object_mut().unwrap().remove("trace_id");
+                assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
             }
-            let request = from_peer(request.body(Body::empty()).unwrap(), "203.0.113.1");
-            let response = send(&app.router, request).await;
-            assert_eq!(response.status, 401);
-            assert_eq!(response.headers[header::CACHE_CONTROL], "private, no-store");
-            let mut body = response.json();
-            assert_eq!(body["type"], "urn:talvoro:problem:invalid-token");
-            body.as_object_mut().unwrap().remove("trace_id");
-            assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
         }
     }
+    // Refused writes count against the per-IP limit of 120 a minute. The window is
+    // fixed, so 241 requests reach the limit even when they cross into the next one.
+    for (method, suffix, peer) in [
+        ("POST", "/start", "203.0.113.2"),
+        ("PUT", "/answers/item", "203.0.113.3"),
+        ("POST", "/submit", "203.0.113.4"),
+    ] {
+        let mut limited = None;
+        for _ in 0..241 {
+            let request = refused(method, suffix, Some("Assessment invalid"), "{", peer);
+            let response = send(&app.router, request).await;
+            if response.status != 401 {
+                limited = Some(response);
+                break;
+            }
+        }
+        let limited = limited.expect("the per-IP limit");
+        assert_eq!(limited.status, 429, "{method} {suffix}");
+        assert_eq!(limited.headers[header::CACHE_CONTROL], "private, no-store");
+        assert!(limited.headers.contains_key(header::RETRY_AFTER));
+    }
+}
+
+fn refused(
+    method: &str,
+    suffix: &str,
+    credential: Option<&str>,
+    body: &str,
+    peer: &str,
+) -> Request<Body> {
+    let mut request = common::session_request(method, &format!("{CURRENT}{suffix}"), None, None);
+    let headers = request.headers_mut();
+    headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+    if let Some(value) = credential {
+        headers.insert(header::AUTHORIZATION, value.parse().unwrap());
+    }
+    *request.body_mut() = Body::from(body.to_owned());
+    from_peer(request, peer)
 }
 
 #[tokio::test]
