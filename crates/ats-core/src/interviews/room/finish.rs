@@ -25,7 +25,7 @@ impl LockedRoom {
     }
 
     /// Only `Completed` needs consent: an attempt must be able to end without it.
-    async fn finalize(
+    pub(super) async fn finalize(
         &mut self,
         id: InterviewAttemptId,
         reason: Finish,
@@ -93,7 +93,7 @@ impl LockedRoom {
 }
 
 impl LockedRoom {
-    async fn all_answered(
+    pub(super) async fn all_answered(
         &mut self,
         id: InterviewAttemptId,
         attempt: &Attempt,
@@ -251,7 +251,7 @@ impl LockedRoom {
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
               AND id IS DISTINCT FROM $4 AND mode='official'",
         )).bind(org).bind(unit).bind(interview).bind(chosen).execute(self.tx.conn()).await?;
-        Ok(())
+        self.attach_chosen_recording().await
     }
 }
 

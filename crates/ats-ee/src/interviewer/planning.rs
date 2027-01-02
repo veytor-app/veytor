@@ -11,7 +11,7 @@ use ats_core::{
 use question_plan::{PURPOSE, QuestionPlanOutput};
 
 pub(super) struct Planner {
-    gateway: LlmGateway,
+    pub(super) gateway: LlmGateway,
     keys: DigestKeys,
 }
 

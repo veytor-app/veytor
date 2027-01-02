@@ -198,13 +198,19 @@ impl LockedRoom {
     }
 
     pub(super) async fn current_attempt(&mut self) -> Result<Option<Attempt>, Error> {
-        let Some(id) = self.active else {
-            return Ok(None);
-        };
+        match self.active {
+            Some(id) => self.attempt_view(id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// An attempt as the candidate sees it. One that ended asks nothing.
+    pub(super) async fn attempt_view(&mut self, id: InterviewAttemptId) -> Result<Attempt, Error> {
         #[derive(sqlx::FromRow)]
         struct Snapshot {
             number: i16,
             mode: Json<AttemptMode>,
+            status: Json<AttemptStatus>,
             started: i64,
             deadline: i64,
             answered: i64,
@@ -213,7 +219,7 @@ impl LockedRoom {
             text: Option<String>,
         }
         let row: Snapshot = sqlx::query_as(&tenant_sql(
-            "SELECT a.number, to_jsonb(a.mode) AS mode, (extract(epoch FROM a.started_at)*1000000)::bigint AS started,
+            "SELECT a.number, to_jsonb(a.mode) AS mode, to_jsonb(a.status) AS status, (extract(epoch FROM a.started_at)*1000000)::bigint AS started,
              (extract(epoch FROM a.deadline_at)*1000000)::bigint AS deadline,
              t.question_id, to_jsonb(t.kind) AS kind,t.text,
              (SELECT count(DISTINCT ans.question_id) FROM interview_turns ans WHERE ans.organization_id=a.organization_id
@@ -229,6 +235,7 @@ impl LockedRoom {
         ))
         .bind(self.link.org.as_uuid()).bind(self.link.unit.as_uuid())
         .bind(self.link.interview.as_uuid()).bind(id.as_uuid()).fetch_one(self.tx.conn()).await?;
+        let open = matches!(row.status.0, AttemptStatus::InProgress);
         let question = match (row.question_id, row.kind, row.text) {
             (Some(id), Some(kind), Some(text)) => Some(Question {
                 question_id: id.parse().map_err(|_| Error::Unavailable)?,
@@ -237,21 +244,21 @@ impl LockedRoom {
             }),
             _ => None,
         };
-        Ok(Some(Attempt {
+        Ok(Attempt {
             id: id.as_uuid(),
             number: row.number as u16,
             mode: row.mode.0,
-            status: AttemptStatus::InProgress,
+            status: row.status.0,
             started_at: repo::from_micros(row.started).to_string(),
             deadline_at: repo::from_micros(row.deadline).to_string(),
             server_now: self.now.to_string(),
-            question,
+            question: question.filter(|_| open),
             answered: row.answered as u16,
             total: if matches!(row.mode.0, AttemptMode::Practice) {
                 1
             } else {
                 self.question_count()
             },
-        }))
+        })
     }
 }

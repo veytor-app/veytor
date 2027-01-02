@@ -5,6 +5,7 @@ pub mod attempt_recording;
 pub mod next_step;
 mod planning;
 pub mod question_plan;
+mod turns;
 
 pub use ats_core::interviews::room::{
     AttemptDeadline, EXPIRE_SWEEP_JOB, Finish, LockedRoom, RoomKey, RoomLink, attempt_deadline,
@@ -19,13 +20,16 @@ use ats_core::{
         interviewer::*,
         license::{EnterpriseFeature, LicenseGate},
     },
-    ids::{BusinessUnitId, OrganizationId},
+    ids::{BusinessUnitId, InterviewAttemptId, OrganizationId},
     interviews::room::{self, Mail},
-    storage::BoxFuture,
+    storage::{BoxFuture, ObjectStore},
 };
 use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::PgPool;
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Duration};
+
+/// The default of `INTERVIEW_TURN_TIMEOUT_SECONDS`.
+const TURN_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Decodes a model-written text a person reads: not blank, and with no control character
 /// (PostgreSQL refuses a NUL in `jsonb`). The schema does not say this with a `pattern`, which
@@ -49,6 +53,9 @@ pub struct Interviewer {
     origin: String,
     clock: Arc<dyn Clock>,
     planner: Option<planning::Planner>,
+    recordings: Option<Arc<dyn ObjectStore>>,
+    turn_timeout: Duration,
+    capacity: turns::Capacity,
 }
 
 impl fmt::Debug for Interviewer {
@@ -74,7 +81,44 @@ impl Interviewer {
             origin,
             clock,
             planner: None,
+            recordings: None,
+            turn_timeout: TURN_TIMEOUT,
+            capacity: turns::Capacity::default(),
         }
+    }
+
+    /// Where the recording of a whole attempt is stored.
+    pub fn with_recordings(mut self, store: Arc<dyn ObjectStore>) -> Self {
+        self.recordings = Some(store);
+        self
+    }
+
+    /// How long one answer may wait for its provider calls, and how long its claim holds.
+    pub fn with_turn_timeout(mut self, timeout: Duration) -> Self {
+        self.turn_timeout = timeout;
+        self
+    }
+
+    async fn record(
+        &self,
+        link: RoomLink,
+        attempt: InterviewAttemptId,
+        upload: RecordingUpload,
+    ) -> Result<(), Error> {
+        let store = self.recordings.as_ref().ok_or(Error::Unavailable)?;
+        let room = link.lock(&self.pool, Some(attempt)).await?;
+        let Some(pending) = room.reserve_attempt_recording(attempt).await? else {
+            return Ok(());
+        };
+        let file = attempt_recording::store(store.as_ref(), pending.key(), upload).await?;
+        let attached = match link.lock(&self.pool, Some(attempt)).await {
+            Ok(room) => room.attach_attempt_recording(&pending, &file).await,
+            Err(error) => Err(error),
+        };
+        if attached.is_err() {
+            room::discard_upload(&self.pool, link, &pending).await?;
+        }
+        attached
     }
 
     pub fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
@@ -226,7 +270,13 @@ impl AiInterviewer for Interviewer {
                         room.finish(id, room::Finish::Candidate).await?,
                     ))
                 }
-                _ => Err(Error::Disabled),
+                RoomOperation::Answer(id, clip) => {
+                    Ok(RoomResult::Answer(self.answer(link, id, clip).await?))
+                }
+                RoomOperation::Recording(id, upload) => {
+                    self.record(link, id, upload).await?;
+                    Ok(RoomResult::Recorded)
+                }
             }
         })
     }
