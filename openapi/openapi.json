@@ -11218,6 +11218,32 @@
         ],
         "type": "object"
       },
+      "InterviewAnswer": {
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/Attempt"
+          },
+          "heard": {
+            "type": "string"
+          },
+          "next": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Question"
+              }
+            ]
+          }
+        },
+        "required": [
+          "heard",
+          "next",
+          "attempt"
+        ],
+        "type": "object"
+      },
       "InterviewAttempts": {
         "properties": {
           "max_official": {
@@ -47495,7 +47521,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Answer"
+                  "$ref": "#/components/schemas/InterviewAnswer"
                 }
               }
             },

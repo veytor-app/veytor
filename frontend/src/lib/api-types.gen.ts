@@ -8863,6 +8863,11 @@ export interface components {
             status: components["schemas"]["InterviewStatus"];
             synthesis: null | components["schemas"]["SynthesisRef"];
         };
+        InterviewAnswer: {
+            attempt: components["schemas"]["Attempt"];
+            heard: string;
+            next: null | components["schemas"]["Question"];
+        };
         InterviewAttempts: {
             /** Format: int32 */
             max_official: number;
@@ -29413,7 +29418,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Answer"];
+                    "application/json": components["schemas"]["InterviewAnswer"];
                 };
             };
             /** @description malformed-request */

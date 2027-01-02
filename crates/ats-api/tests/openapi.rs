@@ -451,6 +451,35 @@ fn both_evaluation_schemas_allow_only_the_recipient_warning_for_hidden_transcrip
 }
 
 #[test]
+fn interview_and_assessment_answers_keep_their_own_schemas() {
+    let doc = document();
+    let operation = |id: &str| {
+        operations(&doc)
+            .into_iter()
+            .find(|(_, _, operation)| operation["operationId"] == id)
+            .expect("documented operation")
+            .2
+    };
+
+    let interview = operation("answerInterviewQuestion");
+    let response = resolve_schema(
+        &doc,
+        &interview["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    let mut members: Vec<&str> = response["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["attempt", "heard", "next"]);
+
+    let assessment = operation("saveAssessmentAnswer");
+    assert!(request_schema(&doc, &assessment)["oneOf"].is_array());
+}
+
+#[test]
 fn portal_confirmation_returns_an_export_or_an_erasure_receipt() {
     let doc = document();
     let operation = &doc["paths"]["/v1/portal/requests/{id}/confirm"]["post"];
