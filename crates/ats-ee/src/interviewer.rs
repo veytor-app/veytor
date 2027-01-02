@@ -2,6 +2,7 @@
 //! access service. The final room slice installs the service.
 
 pub mod attempt_recording;
+pub mod next_step;
 mod planning;
 pub mod question_plan;
 
