@@ -1071,6 +1071,31 @@ async fn an_incomplete_interview_queues_a_draft_only_with_an_answer_and_consent(
 }
 
 #[tokio::test]
+async fn a_repeated_deadline_job_queues_no_second_draft() {
+    let room = Room::new().await;
+    add_scorecard_template(&room).await;
+    let first = room.start(AttemptMode::Official).await;
+    room.end(first.id).await;
+    let last = room.start(AttemptMode::Official).await;
+    room.answer(last.id, clip(last.question.as_ref().unwrap(), 1))
+        .await
+        .unwrap();
+    let job = ats_ee::interviewer::AttemptDeadline {
+        organization_id: room.app.organization.as_uuid(),
+        business_unit_id: room.app.unit.as_uuid(),
+        interview_id: room.id.as_uuid(),
+        attempt_id: last.id,
+    };
+    move_deadline(&room.app, &job, 31).await;
+    for _ in 0..2 {
+        ats_ee::interviewer::attempt_deadline(&room.app.pool, job)
+            .await
+            .unwrap();
+        assert_eq!(synthesis_state(&room).await, "incomplete:1:1");
+    }
+}
+
+#[tokio::test]
 async fn a_stage_without_a_template_still_completes_the_interview() {
     let room = Room::new().await;
     let attempt = room.start(AttemptMode::Official).await;
