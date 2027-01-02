@@ -1043,20 +1043,25 @@ pub async fn list(
         .collect())
 }
 
-/// Resolve only transcription entries on this page. The chain and payloads stay intact.
-pub(super) async fn hidden_transcriptions<'a>(
+/// Resolve only screening entries on this page. The chain and payloads stay intact.
+pub(super) async fn hidden_screening_entries<'a>(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
     rows: impl Iterator<Item = &'a ChainRow>,
 ) -> Result<std::collections::HashSet<Uuid>, DbError> {
     let mut entries: std::collections::HashSet<_> = rows
-        .filter(|row| row.feature == "screening.transcription")
+        .filter(|row| {
+            matches!(
+                row.feature.as_str(),
+                "screening.transcription" | "screening.score"
+            )
+        })
         .map(|row| row.id)
         .collect();
     let ids: Vec<_> = entries.iter().copied().collect();
     let verified =
-        repo::messaging_sessions::verified_transcriptions(tx, unit, candidate, &ids).await?;
+        repo::messaging_sessions::verified_screening_entries(tx, unit, candidate, &ids).await?;
     entries.retain(|id| !verified.contains(id));
     Ok(entries)
 }
@@ -1145,7 +1150,7 @@ pub async fn for_candidate(
         occurred_at_micros: last.occurred_at_micros,
         id: last.id,
     });
-    let hidden = hidden_transcriptions(tx, unit, candidate, rows.iter()).await?;
+    let hidden = hidden_screening_entries(tx, unit, candidate, rows.iter()).await?;
     let items = rows
         .into_iter()
         .map(|row| AiEvaluationSummary {

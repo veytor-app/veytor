@@ -485,7 +485,7 @@ pub async fn page(
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
-    let hidden = super::ai_audit::hidden_transcriptions(
+    let hidden = super::ai_audit::hidden_screening_entries(
         tx,
         reference.business_unit_id,
         reference.candidate_id,

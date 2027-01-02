@@ -763,6 +763,12 @@ impl ObjectStore for GatedStore<'_> {
                 Interruption::Stop => self.world.reply("stop", "STOP", None).await,
                 Interruption::Erasure => {
                     erase(self.world).await;
+                    assert_eq!(self.world.fixture.count(
+                        "SELECT count(*) FROM messaging_messages WHERE media_upload_state = 'pending'
+                         AND media_object_key IS NOT NULL AND media_upload_start_by IS NOT NULL
+                         AND media_upload_until IS NOT NULL AND media_sha256 IS NULL
+                         AND media_bytes IS NULL AND media_seconds IS NULL"
+                    ).await, 1);
                 }
             }
             Ok(object)
@@ -1188,6 +1194,27 @@ async fn overlap_uploads(
                 erase(&world).await;
             } else {
                 world.reply("stop", "STOP", None).await;
+                let f = &world.fixture;
+                assert_eq!(f.count("SELECT count(*) FROM privacy_requests").await, 0);
+                let mut tx = f.begin().await;
+                let disposed: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM messaging_messages m
+                        JOIN object_deletions d ON d.organization_id = m.organization_id
+                        WHERE m.organization_id = $1 AND m.id = $2
+                          AND m.media_object_key IS NULL AND m.media_upload_state IS NULL
+                          AND d.object_key = $3 AND d.reason = 'disposed'
+                          AND d.erasure_request_id IS NULL AND d.due_at <= clock_timestamp()
+                    )",
+                )
+                .bind(f.org.as_uuid())
+                .bind(world.job(0).trigger_message_id)
+                .bind(key.as_str())
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+                assert!(disposed);
+                tx.commit().await.unwrap();
             }
         } else {
             world.reply("stop", "STOP", None).await;
