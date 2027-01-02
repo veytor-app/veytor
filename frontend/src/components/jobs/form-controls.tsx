@@ -32,7 +32,7 @@ export function EditorSection({
   title: string;
   description?: string | undefined;
   actions?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const headingId = `${testId}-heading`;
   return (
@@ -46,7 +46,7 @@ export function EditorSection({
         </div>
         {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
       </header>
-      <div className="flex flex-col gap-4 px-5 py-4">{children}</div>
+      {children ? <div className="flex flex-col gap-4 px-5 py-4">{children}</div> : null}
     </section>
   );
 }

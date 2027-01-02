@@ -1,9 +1,10 @@
 /**
- * The WhatsApp stand-in of the screening journeys (`ats-channel-inspector`): one synthetic provider
- * account per Playwright project, because a provider account belongs to one organization.
+ * The WhatsApp stand-in of the screening journeys (`ats-channel-inspector`): synthetic provider
+ * accounts, because a provider account belongs to one organization. Each Playwright project has one
+ * for the candidate's page (index 0 to 3) and one for the account settings (4 to 7).
  */
 
-export const INSPECTOR_ACCOUNTS = 4;
+export const INSPECTOR_ACCOUNTS = 8;
 
 export const inspectorEnvironment = {
   INSPECTOR_ACCOUNTS: String(INSPECTOR_ACCOUNTS),

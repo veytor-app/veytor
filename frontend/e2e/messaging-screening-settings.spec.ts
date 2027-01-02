@@ -8,13 +8,15 @@
 import type { Locator, Page, TestInfo } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
+import { screeningAccountFor } from "./support/accounts";
 import { type AppDriver, expect, test } from "./support/app-test";
 import { animationsFinished, expectLocalizedStrings, findContrastFailures } from "./support/audits";
+import { inspectorAccount } from "./support/screening";
 import { OwnerApi } from "./support/team-api";
-import { randomInt } from "node:crypto";
 
 type Schema = components["schemas"];
 
+const PROJECTS = ["en-US-light", "en-US-dark", "pt-BR-light", "pt-BR-dark"];
 const REDACTED_TOKEN = "redacted-by-the-e2e-test";
 
 /** Moves to `target` and activates it with the keyboard. */
@@ -63,15 +65,16 @@ test("adds a WhatsApp account, shows its one-time values once, and disables it",
   await disableAccounts(api);
   await redactVerifyToken(page);
   await app.open("/settings/messaging");
-  const digits = () => String(randomInt(1_000_000_000, 9_999_999_999));
+  // The server checks the credentials with the provider: the project's second inspector account.
+  const provider = inspectorAccount(4 + PROJECTS.indexOf(testInfo.project.name));
 
   await press(page.getByTestId("messaging-add"));
   const dialog = page.getByTestId("messaging-account-dialog");
   await type(dialog.getByTestId("field-display_name"), "Recruiting line");
-  await type(dialog.getByTestId("field-sender_id"), digits());
-  await type(dialog.getByTestId("field-provider_account_id"), digits());
-  await type(dialog.getByTestId("field-access_secret"), `e2e-token-${digits()}`);
-  await type(dialog.getByTestId("field-webhook_secret"), `e2e-secret-${digits()}`);
+  await type(dialog.getByTestId("field-sender_id"), provider.phoneNumberId);
+  await type(dialog.getByTestId("field-provider_account_id"), provider.businessAccountId);
+  await type(dialog.getByTestId("field-access_secret"), provider.accessToken);
+  await type(dialog.getByTestId("field-webhook_secret"), provider.appSecret);
   await screenshot(page, testInfo, "messaging-form");
   await dialog.getByTestId("field-webhook_secret").press("Enter");
 
@@ -104,57 +107,69 @@ test("adds a WhatsApp account, shows its one-time values once, and disables it",
   await api.dispose();
 });
 
-test("saves three screening questions after the guardrail refuses one", async ({ app, page }, testInfo) => {
-  const api = await owner(app);
-  const units = await api.read<Schema["BusinessUnitList"]>("/v1/business-units");
-  const unit = units.business_units[0]?.id;
-  expect(unit).toBeTruthy();
-  const job = await api.write<{ id: string }>("post", `/v1/business-units/${unit}/jobs`, {
-    title: "Screening editor role",
-    language: "en-US",
-    contract_type: "clt",
-    location_country_code: "BR",
-    location_subdivision_code: "BR-SP",
-    description: "Answer customers.",
-    requirements_json: { criteria: [{ name: "Service", weight: 100 }] },
-  } satisfies Schema["CreateJob"]);
-  await app.open(`/jobs/${job.id}`);
-  const section = page.getByTestId("job-screening");
-  await expect(section.getByTestId("job-screening-empty")).toBeVisible();
+test.describe("the screening editor", () => {
+  test.use({
+    account: async ({ browserName: _ }, use, testInfo) => {
+      await use(screeningAccountFor(testInfo.project.name));
+    },
+  });
 
-  const questions = ["Which shifts can you work?", "How old are you?", "Tell us about a hard customer."];
-  for (const [index, text] of questions.entries()) {
-    await press(section.getByTestId("job-screening-add"));
-    await type(section.getByTestId(`field-screening-question-${index}-text`), text);
-    await type(section.getByTestId(`field-screening-question-${index}-criterion-0`), "Gives an example");
-  }
-  await press(section.getByTestId("screening-question-2-follow-up-add"));
-  await type(section.getByTestId("field-screening-question-2-follow-up"), "What did you do next?");
+  test("saves three screening questions after the guardrail refuses one", async ({ app, page }, testInfo) => {
+    const api = await owner(app);
+    const units = await api.read<Schema["BusinessUnitList"]>("/v1/business-units");
+    const unit = units.business_units[0]?.id;
+    expect(unit).toBeTruthy();
+    const job = await api.write<{ id: string }>("post", `/v1/business-units/${unit}/jobs`, {
+      title: "Screening editor role",
+      language: "en-US",
+      contract_type: "clt",
+      location_country_code: "BR",
+      location_subdivision_code: "BR-SP",
+      description: "Answer customers.",
+      requirements_json: { criteria: [{ name: "Service", weight: 100 }] },
+    } satisfies Schema["CreateJob"]);
+    await app.open(`/jobs/${job.id}`);
+    const section = page.getByTestId("job-screening");
+    // A job without questions answers `404`.
+    app.monitor.expectErrorResponse({ url: /\/screening-questions$/, status: 404 });
+    await press(section.getByTestId("job-screening-open"));
+    await expect(section.getByTestId("job-screening-empty")).toBeVisible();
 
-  app.monitor.expectErrorResponse({ url: /\/screening-questions$/, status: 422 });
-  await press(section.getByTestId("job-screening-save"));
-  await expect(section.getByTestId("field-screening-question-1-text-error")).toHaveText(
-    app.t("jobs.workflow.rules.generic.knockout.age"),
-  );
-  await expect(section.getByTestId("field-screening-question-1-text")).toBeFocused();
-  await screenshot(page, testInfo, "screening-finding");
+    const questions = ["Which shifts can you work?", "How old are you?", "Tell us about a hard customer."];
+    for (const [index, text] of questions.entries()) {
+      await press(section.getByTestId("job-screening-add"));
+      await type(section.getByTestId(`field-screening-question-${index}-text`), text);
+      await type(section.getByTestId(`field-screening-question-${index}-criterion-0`), "Gives an example");
+    }
+    await press(section.getByTestId("screening-question-2-follow-up-add"));
+    await type(section.getByTestId("field-screening-question-2-follow-up"), "What did you do next?");
 
-  await type(section.getByTestId("field-screening-question-1-text"), "Why do you want this role?");
-  await press(section.getByTestId("job-screening-save"));
-  await expect(section.getByTestId("job-screening-saved")).toBeVisible();
+    app.monitor.expectErrorResponse({ url: /\/screening-questions$/, status: 422 });
+    await press(section.getByTestId("job-screening-save"));
+    await expect(section.getByTestId("field-screening-question-1-text-error")).toHaveText(
+      app.t("jobs.workflow.rules.generic.knockout.age"),
+    );
+    await expect(section.getByTestId("field-screening-question-1-text")).toBeFocused();
+    await screenshot(page, testInfo, "screening-finding");
 
-  // Reordering keeps the keyboard on the question that moved.
-  await press(section.getByTestId("screening-question-2-up"));
-  await expect(section.getByTestId("screening-question-1-up")).toBeFocused();
-  await press(section.getByTestId("job-screening-save"));
-  await expect(section.getByTestId("job-screening-saved")).toBeVisible();
+    await type(section.getByTestId("field-screening-question-1-text"), "Why do you want this role?");
+    await press(section.getByTestId("job-screening-save"));
+    await expect(section.getByTestId("job-screening-saved")).toBeVisible();
 
-  await page.reload();
-  await expect(section.getByTestId("field-screening-question-1-text")).toHaveValue("Tell us about a hard customer.");
-  await expect(section.getByTestId("field-screening-question-1-follow-up")).toHaveValue("What did you do next?");
-  await section.scrollIntoViewIfNeeded();
-  await screenshot(page, testInfo, "screening-questions");
-  await animationsFinished(page);
-  expect(await findContrastFailures(page), "contrast").toEqual([]);
-  await api.dispose();
+    // Reordering keeps the keyboard on the question that moved.
+    await press(section.getByTestId("screening-question-2-up"));
+    await expect(section.getByTestId("screening-question-1-up")).toBeFocused();
+    await press(section.getByTestId("job-screening-save"));
+    await expect(section.getByTestId("job-screening-saved")).toBeVisible();
+
+    await page.reload();
+    await press(section.getByTestId("job-screening-open"));
+    await expect(section.getByTestId("field-screening-question-1-text")).toHaveValue("Tell us about a hard customer.");
+    await expect(section.getByTestId("field-screening-question-1-follow-up")).toHaveValue("What did you do next?");
+    await section.scrollIntoViewIfNeeded();
+    await screenshot(page, testInfo, "screening-questions");
+    await animationsFinished(page);
+    expect(await findContrastFailures(page), "contrast").toEqual([]);
+    await api.dispose();
+  });
 });

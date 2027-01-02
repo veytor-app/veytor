@@ -1412,7 +1412,8 @@
         "text": {
           "control_characters": "Remove the special characters."
         }
-      }
+      },
+      "open": "Edit questions"
     }
   },
   "candidates": {
@@ -3445,7 +3446,12 @@
           "opening_mismatch": "The provider has no approved opening template with this name and language that matches the required text and buttons.",
           "not_allowed": "Only a WhatsApp account has templates."
         },
-        "session_open": "This cannot change while a screening session is open on the account."
+        "session_open": "This cannot change while a screening session is open on the account.",
+        "provider": {
+          "unreachable": "WhatsApp did not answer. Try again.",
+          "refused": "WhatsApp refused this account ID and access token.",
+          "number_unknown": "This phone number ID does not belong to the business account."
+        }
       }
     }
   },

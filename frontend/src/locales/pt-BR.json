@@ -1412,7 +1412,8 @@
         "text": {
           "control_characters": "Remova os caracteres especiais."
         }
-      }
+      },
+      "open": "Editar perguntas"
     }
   },
   "candidates": {
@@ -3445,7 +3446,12 @@
           "opening_mismatch": "O provedor não tem um modelo de abertura aprovado com este nome e idioma que tenha o texto e os botões exigidos.",
           "not_allowed": "Somente uma conta de WhatsApp tem modelos."
         },
-        "session_open": "Isto não pode mudar enquanto houver uma triagem aberta na conta."
+        "session_open": "Isto não pode mudar enquanto houver uma triagem aberta na conta.",
+        "provider": {
+          "unreachable": "O WhatsApp não respondeu. Tente novamente.",
+          "refused": "O WhatsApp recusou este ID de conta e token de acesso.",
+          "number_unknown": "Este ID de número de telefone não pertence à conta comercial."
+        }
       }
     }
   },

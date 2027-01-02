@@ -47,8 +47,30 @@ type Props = {
 /** The job's screening questions (spec §9 S5 AC 2). The caller renders it for `jobs.manage` only. */
 export function ScreeningSection(props: Props) {
   const { t } = useTranslation();
-  const query = useQuery(screeningQuestionsQueryOptions(props.unitId, props.job.id));
+  // The questions are read when asked for: most visits to a job are not about screening.
+  const [open, setOpen] = useState(false);
+  const query = useQuery({ ...screeningQuestionsQueryOptions(props.unitId, props.job.id), enabled: open });
 
+  if (!open) {
+    return (
+      <EditorSection
+        testId="job-screening"
+        title={t("jobs.screening.title")}
+        description={t("jobs.screening.hint")}
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(true)}
+            data-testid="job-screening-open"
+          >
+            {t("jobs.screening.open")}
+          </Button>
+        }
+      />
+    );
+  }
   if (query.data !== undefined) return <ScreeningEditor {...props} stored={query.data} />;
   return (
     <EditorSection testId="job-screening" title={t("jobs.screening.title")}>
@@ -119,7 +141,8 @@ export function ScreeningEditor({
           noValidate
           className="flex flex-col gap-4"
           onSubmit={form.handleSubmit((values) => {
-            if (!mutation.isPending) mutation.mutate(values);
+            // Nothing changed, nothing sent. The button stays enabled, so it keeps the keyboard.
+            if (isDirty && !mutation.isPending) mutation.mutate(values);
           })}
         >
           <div ref={ref} className="flex flex-col gap-4">
@@ -167,13 +190,7 @@ export function ScreeningEditor({
               <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
               {t("jobs.screening.addQuestion")}
             </Button>
-            <Button
-              type="submit"
-              variant="outline"
-              size="sm"
-              disabled={!isDirty || count === 0 || mutation.isPending}
-              data-testid="job-screening-save"
-            >
+            <Button type="submit" variant="outline" size="sm" data-testid="job-screening-save">
               {t("jobs.screening.save")}
             </Button>
           </div>
