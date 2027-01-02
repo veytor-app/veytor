@@ -181,6 +181,7 @@ struct Journey {
 }
 
 impl Journey {
+    // Keep startup futures off the test thread stack as serving dependencies grow.
     async fn new() -> Self {
         let p = installation().await;
         let mut config = protected_config(&p);
@@ -231,7 +232,7 @@ impl Journey {
             paths,
             template: Value::Null,
         };
-        let router = PreparedApi::prepare(&journey.config)
+        let router = Box::pin(PreparedApi::prepare(&journey.config))
             .await
             .unwrap()
             .router();
@@ -373,8 +374,11 @@ async fn protected_key_off_restart_preserves_pending_work_and_allows_staff_actio
     use ats_core::assessments::delivery::Route;
     use ats_core::email::{EmailBackend, EmailSettings, Mailbox};
     use ats_core::queue::{AssessmentHandler, AssessmentWork};
-    let j = Journey::new().await;
-    let router = PreparedApi::prepare(&j.config).await.unwrap().router();
+    let j = Box::pin(Journey::new()).await;
+    let router = Box::pin(PreparedApi::prepare(&j.config))
+        .await
+        .unwrap()
+        .router();
     let started = j.send(&router, 0).await;
     j.start(&router, started).await;
     let final_id = j.send(&router, 1).await;
@@ -386,7 +390,7 @@ async fn protected_key_off_restart_preserves_pending_work_and_allows_staff_actio
 
     let mut off = j.config.clone();
     off.assessment_link_key = None;
-    let router = PreparedApi::prepare(&off).await.unwrap().router();
+    let router = Box::pin(PreparedApi::prepare(&off)).await.unwrap().router();
     j.staff(
         &router,
         "GET",
@@ -468,8 +472,11 @@ async fn protected_key_off_restart_preserves_pending_work_and_allows_staff_actio
 
 #[tokio::test]
 async fn protected_finalization_replaces_blocked_work_but_retains_a_failed_lease() {
-    let j = Journey::new().await;
-    let router = PreparedApi::prepare(&j.config).await.unwrap().router();
+    let j = Box::pin(Journey::new()).await;
+    let router = Box::pin(PreparedApi::prepare(&j.config))
+        .await
+        .unwrap()
+        .router();
     let handler = j.handler(None);
     for row_locked in [false, true] {
         let id = j.send(&router, usize::from(row_locked)).await;
@@ -553,8 +560,11 @@ async fn protected_finalization_replaces_blocked_work_but_retains_a_failed_lease
 
 #[tokio::test]
 async fn protected_early_wake_preserves_the_original_cutoff_and_a_submit_wins_once() {
-    let j = Journey::new().await;
-    let router = PreparedApi::prepare(&j.config).await.unwrap().router();
+    let j = Box::pin(Journey::new()).await;
+    let router = Box::pin(PreparedApi::prepare(&j.config))
+        .await
+        .unwrap()
+        .router();
     let id = j.send(&router, 0).await;
     let past = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - 3600).unwrap();
     at_test_time(past, j.start(&router, id)).await;
@@ -581,13 +591,13 @@ async fn protected_early_wake_preserves_the_original_cutoff_and_a_submit_wins_on
 #[tokio::test]
 async fn protected_stage_work_finishes_with_candidate_links_disabled() {
     use ats_core::email::{EmailBackend, EmailSettings, Mailbox};
-    let mut j = Journey::new().await;
+    let mut j = Box::pin(Journey::new()).await;
     j.config.assessment_link_key = None;
     j.config.email = Some(EmailSettings {
         from: Mailbox::new("sender@example.test").unwrap(),
         backend: EmailBackend::Smtp(testing::mailpit::Mailpit::from_env().smtp_settings()),
     });
-    let prepared = PreparedApi::prepare(&j.config).await.unwrap();
+    let prepared = Box::pin(PreparedApi::prepare(&j.config)).await.unwrap();
     let router = prepared.router();
     let mut tx = j.transaction().await;
     let (application, job, from, target): (Uuid, Uuid, Uuid, Uuid) = sqlx::query_as(
