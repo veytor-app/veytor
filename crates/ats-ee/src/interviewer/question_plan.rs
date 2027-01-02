@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::visible_text;
+
 pub const PURPOSE: &str = "interviews.question_plan";
 /// The longest question a candidate is asked, in characters.
 pub const MAX_QUESTION_CHARS: usize = ats_core::jobs::MAX_QUESTION_CHARS;
@@ -25,6 +27,7 @@ pub struct QuestionPlanOutput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionProposal {
+    #[serde(deserialize_with = "visible_text")]
     pub text: String,
     pub criterion_id: Uuid,
     pub anchor: Anchor,
@@ -33,8 +36,13 @@ pub struct QuestionProposal {
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Anchor {
-    Position { index: u32 },
-    Skill { name: String },
+    Position {
+        index: u32,
+    },
+    Skill {
+        #[serde(deserialize_with = "visible_text")]
+        name: String,
+    },
     Criterion {},
 }
 
@@ -65,9 +73,8 @@ impl PlannedQuestion {
 
 /// The provider may propose a short plan. The planner fills gaps after validation.
 pub fn output_schema() -> JsonSchema {
-    // At least one visible character and no control character: PostgreSQL refuses a NUL in
-    // `jsonb`.
-    let text = |max: usize| json!({"type": "string", "maxLength": max, "pattern": "^\\P{Cc}*[^\\p{Z}\\p{Cc}]\\P{Cc}*$"});
+    // The content rules are checked when the answer is decoded (`visible_text`).
+    let text = |max: usize| json!({"type": "string", "minLength": 1, "maxLength": max});
     JsonSchema::new(json!({
         "type": "object",
         "additionalProperties": false,

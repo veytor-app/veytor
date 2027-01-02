@@ -1,5 +1,6 @@
 #![cfg(feature = "enterprise")]
 
+use ats_core::ai::gateway::CONTROL_CHARACTER;
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{EndpointSource, FakeProvider, LlmProvider, ProviderConfig, ProviderKind};
 use ats_ee::interviewer::question_plan::{
@@ -187,20 +188,12 @@ fn assert_out_of_bounds(schema: &ats_core::ai::JsonSchema, value: &Value) {
     );
 }
 
-/// Refused for the question text and, separately, for the skill name.
-fn bad_strings(max: usize) -> [String; 7] {
-    [
-        String::new(),
-        " ".into(),
-        "\u{a0}\u{3000}".into(),
-        format!(
-            "private-canary{}",
-            "é".repeat(max - "private-canary".len() + 1)
-        ),
-        "private-canary\0".into(),
-        "private-canary\nsecond line".into(),
-        "private-canary\u{85}".into(),
-    ]
+fn decoding_error(text: &str, name: &str) -> String {
+    let answer = json!({"questions": [proposal(text, name)]});
+    serde_json::from_value::<QuestionPlanOutput>(answer)
+        .err()
+        .expect("the decoding refuses the answer")
+        .to_string()
 }
 
 #[test]
@@ -208,10 +201,16 @@ fn provider_text_and_skill_names_are_bounded() {
     assert_eq!(MAX_QUESTION_CHARS, 300);
     assert_eq!(MAX_SKILL_NAME_CHARS, 120);
     let schema = output_schema();
-    for text in bad_strings(MAX_QUESTION_CHARS) {
+    let too_long = |max: usize| {
+        format!(
+            "private-canary{}",
+            "é".repeat(max - "private-canary".len() + 1)
+        )
+    };
+    for text in [String::new(), too_long(MAX_QUESTION_CHARS)] {
         assert_out_of_bounds(&schema, &json!({"questions": [proposal(&text, "Rust")]}));
     }
-    for name in bad_strings(MAX_SKILL_NAME_CHARS) {
+    for name in [String::new(), too_long(MAX_SKILL_NAME_CHARS)] {
         assert_out_of_bounds(&schema, &json!({"questions": [proposal("Why?", &name)]}));
     }
     for (text, name) in [
@@ -222,8 +221,41 @@ fn provider_text_and_skill_names_are_bounded() {
         ("é".into(), "C".into()),
         (" Why Rust? ".into(), "Machine learning".into()),
     ] {
-        assert!(schema.is_valid(&json!({"questions": [proposal(&text, &name)]})));
+        let answer = json!({"questions": [proposal(&text, &name)]});
+        assert!(schema.is_valid(&answer));
+        assert!(serde_json::from_value::<QuestionPlanOutput>(answer).is_ok());
     }
+}
+
+#[test]
+fn decoding_refuses_blank_texts_and_skill_names() {
+    for blank in [" ", "\u{a0}\u{3000}"] {
+        for error in [decoding_error(blank, "Rust"), decoding_error("Why?", blank)] {
+            assert_eq!(error, "a blank text");
+        }
+    }
+}
+
+#[test]
+fn decoding_names_the_control_character_rule_without_the_text() {
+    for control in ["\0", "\nsecond line", "\u{85}"] {
+        let bad = format!("private-canary{control}");
+        for error in [decoding_error(&bad, "Rust"), decoding_error("Why?", &bad)] {
+            assert_eq!(error, CONTROL_CHARACTER);
+        }
+    }
+}
+
+#[test]
+fn no_provider_text_carries_a_pattern() {
+    let schema = output_schema();
+    let question = &schema.value()["properties"]["questions"]["items"]["properties"];
+    assert!(question["text"].get("pattern").is_none());
+    assert!(
+        question["anchor"]["anyOf"][1]["properties"]["name"]
+            .get("pattern")
+            .is_none()
+    );
 }
 
 #[test]
