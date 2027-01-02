@@ -1,5 +1,6 @@
 //! The bodies of the recorded interview operations (interviews spec §7.2 and §7.3).
 
+use crate::routes::portal::ConsentStatusBody;
 use ats_core::interviews::{InterviewKind, InterviewStatus, Segment, SpeakerRole};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -125,6 +126,8 @@ pub struct InterviewSummary {
 pub struct InterviewList {
     /// Newest first.
     pub items: Vec<InterviewSummary>,
+    /// The state of the candidate's `interview_recording` consent at the time of the request.
+    pub consent: ConsentStatusBody,
 }
 
 #[derive(Serialize, ToSchema)]

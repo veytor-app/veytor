@@ -49,8 +49,11 @@ pub fn extensions_with_keys(
             license.clone(),
         ))),
         code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
-        // The Enterprise launch comes with the onboarding checklists (offers spec S3).
+        #[cfg(feature = "enterprise")]
+        interviewer: Arc::new(interviewer::Installer::new(license.clone())),
+        #[cfg(not(feature = "enterprise"))]
         interviewer: Arc::new(ats_core::extensions::interviewer::CommunityInterviewer),
+        // The Enterprise launch comes with the onboarding checklists (offers spec S3).
         onboarding: Arc::new(ats_core::extensions::onboarding::CommunityOnboarding),
         license,
     })

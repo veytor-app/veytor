@@ -329,13 +329,19 @@ pub async fn require_application(
     access: Access,
     application: ApplicationId,
 ) -> Result<(), Error> {
-    if repo::applications::candidate_of(tx, access.unit, application.as_uuid())
-        .await?
-        .is_none()
-    {
-        return Err(Error::NotFound);
-    }
+    application_candidate(tx, access, application).await?;
     Ok(())
+}
+
+/// The candidate of an application of the access's unit.
+pub async fn application_candidate(
+    tx: &mut TenantTx,
+    access: Access,
+    application: ApplicationId,
+) -> Result<CandidateId, Error> {
+    repo::applications::candidate_of(tx, access.unit, application.as_uuid())
+        .await?
+        .ok_or(Error::NotFound)
 }
 
 pub async fn list(
@@ -345,6 +351,10 @@ pub async fn list(
 ) -> Result<Vec<Metadata>, Error> {
     require_application(tx, access, application).await?;
     let panel = own_panel(tx, access, application.as_uuid()).await?;
+    // The list also says the candidate's consent state, so an empty one is not for everyone.
+    if !access.read && !access.manage && panel.is_empty() {
+        return Err(Error::Forbidden);
+    }
     let mut rows = metadata(tx, access, None, Some(application)).await?;
     rows.retain(|row| {
         let status = panel

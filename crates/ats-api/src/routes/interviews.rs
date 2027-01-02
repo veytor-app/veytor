@@ -16,6 +16,7 @@ use ats_core::interviews::{
     webvtt,
 };
 use ats_core::privacy::guard::ConsentError;
+use ats_core::repo;
 use axum::Json;
 use axum::extract::{Path, Query, Request, State, rejection::QueryRejection};
 use axum::http::HeaderMap;
@@ -28,6 +29,7 @@ use crate::interview_contract::{
     CopilotInterviewUpload, Interview, InterviewAttempts, InterviewList, InterviewSummary,
     Interviewer, Recording, RecordingBytes, SpeakerLabel, SpeakersInput, Transcript,
 };
+use crate::routes::candidates::{consent_summaries, summary_of};
 use crate::routes::team::path_id;
 
 pub(crate) const MAX_UPLOAD_BODY_BYTES: usize = webvtt::MAX_BYTES + 64 * 1024;
@@ -295,7 +297,9 @@ fn detail(row: transcripts::Metadata) -> Interview {
 
 /// The recorded interviews of an application, newest first.
 ///
-/// Requires `interviews.read`; a panelist sees their own.
+/// Requires `interviews.read`; a panelist of the application sees their own.
+///
+/// Also says the state of the candidate's recording consent.
 #[utoipa::path(
     get, path = "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews", tag = "recorded-interviews",
     operation_id = "listRecordedInterviews",
@@ -318,7 +322,16 @@ pub async fn list_recorded_interviews(
     let rows = transcripts::list(&mut tx, access, application)
         .await
         .map_err(|error| interview_error(error, &state))?;
+    let candidate = transcripts::application_candidate(&mut tx, access, application)
+        .await
+        .map_err(|error| interview_error(error, &state))?;
+    let found = repo::candidates::get_many(&mut tx, access.unit, &[candidate.as_uuid()]).await?;
+    if found.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let consents = consent_summaries(&mut tx, &scope, &found, state.clock.now()).await?;
     tx.commit().await?;
+    let consent = summary_of(&consents, candidate).interview_recording.status;
     let items = rows
         .into_iter()
         .map(|row| InterviewSummary {
@@ -335,7 +348,7 @@ pub async fn list_recorded_interviews(
             completed_at: row.completed_at,
         })
         .collect();
-    Ok(Json(InterviewList { items }))
+    Ok(Json(InterviewList { items, consent }))
 }
 
 /// One recorded interview.

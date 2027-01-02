@@ -25,6 +25,10 @@
 //!
 //! The fallback runs ([`Editions::Keep`], enterprise license spec §10) leave the edition and the
 //! modules as the server answered them.
+//!
+//! The one step a licensed server answers differently is not normalized here: the licensed run
+//! cuts its section from the normalized transcript (see the crate docs), so the IDs that follow
+//! keep their numbers.
 
 use std::collections::HashMap;
 

@@ -40,12 +40,14 @@ pub(crate) async fn contact_corrected(
         .await?;
         // A contact write has no actor of its own.
         let interview = InterviewId::from_uuid(id);
-        discard(tx, unit, candidate, interview, Actor::System, now, false).await?;
+        discard(tx, unit, candidate, interview, Actor::System, now, None).await?;
     }
     Ok(())
 }
 
-/// Removes what the attempts hold and ends the active one. An opt-out clears every attempt.
+/// Ends the active attempt and removes what it holds. A change to a final state without a
+/// transcript removes what every attempt holds (§6.1). A resend and a contact correction
+/// (`None`) leave the interview open, so its ended attempts stay.
 async fn discard(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -53,19 +55,22 @@ async fn discard(
     interview: InterviewId,
     actor: Actor,
     now: Timestamp,
-    opt_out: bool,
+    change: Option<&Change>,
 ) -> Result<(), DbError> {
+    let every_attempt = matches!(
+        change,
+        Some(Change::Cancel | Change::OptOut | Change::Expire)
+    );
+    let end = match change {
+        Some(Change::OptOut) => "ended_by_candidate",
+        _ => "timed_out",
+    };
     let org = tx.organization_id().as_uuid();
     let attempts: Vec<(Uuid,Option<String>,String,i16,String)> = sqlx::query_as(&tenant_sql(
         "SELECT id,recording_object_key,mode,number,status FROM interview_attempts WHERE /*tenant*/organization_id = $1
            AND business_unit_id = $2 AND interview_id = $3 AND ($4 OR status = 'in_progress')
            ORDER BY id FOR UPDATE"))
-        .bind(org).bind(unit.as_uuid()).bind(interview.as_uuid()).bind(opt_out).fetch_all(tx.conn()).await?;
-    let end = if opt_out {
-        "ended_by_candidate"
-    } else {
-        "timed_out"
-    };
+        .bind(org).bind(unit.as_uuid()).bind(interview.as_uuid()).bind(every_attempt).fetch_all(tx.conn()).await?;
     for (attempt, key, mode, number, status) in attempts {
         sqlx::query(&tenant_sql(
             "DELETE FROM interview_turns WHERE /*tenant*/organization_id = $1
@@ -80,7 +85,8 @@ async fn discard(
             "UPDATE interview_attempts SET
             status = CASE WHEN status = 'in_progress' THEN $4 ELSE status END,
             ended_at = COALESCE(ended_at, $5::text::timestamptz),
-            recording_object_key = NULL, recording_size_bytes = NULL, plan = NULL
+            recording_object_key = NULL, recording_size_bytes = NULL,
+            recording_sha256 = NULL, plan = NULL
             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
         ))
         .bind(org)
@@ -170,7 +176,6 @@ impl LockedRoom {
             ),
             Change::Expire => return Err(Error::StateConflict),
         };
-        let opt_out = matches!(change, Change::OptOut);
         discard(
             &mut self.tx,
             self.link.unit,
@@ -178,7 +183,7 @@ impl LockedRoom {
             interview_id,
             actor,
             self.now,
-            opt_out,
+            Some(&change),
         )
         .await?;
         self.link.version = sqlx::query_scalar(&tenant_sql(

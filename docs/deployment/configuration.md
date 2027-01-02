@@ -64,10 +64,21 @@ setting: after a rotation, staff send or share each open offer again.
 ## Interview link key
 
 `INTERVIEW_LINK_KEY` derives the links that candidates open to enter an AI interview room. It is
-optional: without it, no link opens the room. It holds 32 random bytes encoded as base64url
+optional: without it, no link opens the room, and the Enterprise server logs a warning at
+startup and answers `503` to a new or resent invitation. An invitation also needs `EMAIL_BACKEND`
+and `PUBLIC_ORIGIN`. It holds 32 random bytes encoded as base64url
 **without padding** (43 characters). Set the same value on every API instance, generate it as
 the pipeline cursor key above, and do not reuse another key's value. A value in any other form
-stops the API at startup. Rotating this key ends every open interview link.
+stops the API at startup. Rotating this key ends every open interview link: staff resend each
+invitation.
+
+`INTERVIEW_TURN_TIMEOUT_SECONDS` (optional, default `60`, from `1` to `300`) is how long one
+answer may wait for the AI provider. A reverse proxy in front of the API must wait longer than
+that, because the API answers `503` only after the timeout and one more database transaction: for
+the default of 60 seconds, set the proxy to 75 seconds. One API process takes 16 answers at once,
+and 4 of them for one organization. The next one
+gets `503` with `Retry-After`, and the room sends it again. The recording of an attempt needs
+[object storage](#required-by-a-feature).
 
 ## Scheduling link key
 

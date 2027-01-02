@@ -26,16 +26,35 @@ const VERSION: &str = "1";
 /// Only the served fake uses this fixture. The validator still checks its
 /// attribute, speaker and quote against the actual job inputs.
 pub fn register_fixtures(fake: &crate::ai::fake::FakeProvider) {
-    fake.respond_for_marker(
-        PURPOSE,
-        prompt::INSTRUCTIONS,
-        serde_json::json!({"attributes":[{
-            "attribute_id":"00000000-0000-4000-8000-000000000010",
-            "evidence":[{"statement":"Described the design tradeoff.","polarity":"supporting",
-                "citations":[{"segment_id":1,"quote":"First point"}]}],
-            "suggested_rating":"yes"
-        }]}),
-    );
+    fake.respond_with(PURPOSE, |request| fixture_answer(&request.content));
+}
+
+/// Cites "First point" in segment 1 when the candidate spoke it. A transcript that opens with
+/// the interviewer's question cites the first candidate segment with its own text instead.
+fn fixture_answer(content: &str) -> serde_json::Value {
+    let (segment_id, quote) =
+        first_candidate_quote(content).unwrap_or_else(|| (1, "First point".to_owned()));
+    serde_json::json!({"attributes":[{
+        "attribute_id":"00000000-0000-4000-8000-000000000010",
+        "evidence":[{"statement":"Described the design tradeoff.","polarity":"supporting",
+            "citations":[{"segment_id":segment_id,"quote":quote}]}],
+        "suggested_rating":"yes"
+    }]})
+}
+
+/// The citation of the first candidate segment, unless that is segment 1. The input block is
+/// one line of JSON.
+fn first_candidate_quote(content: &str) -> Option<(u64, String)> {
+    let input = content.lines().find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+        value["segments"].as_array().cloned()
+    })?;
+    let segment = input.iter().find(|s| s["speaker"] == "candidate")?;
+    let segment_id = segment["segment_id"].as_u64().filter(|id| *id != 1)?;
+    Some((
+        segment_id,
+        segment["text"].as_str()?.chars().take(300).collect(),
+    ))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -327,4 +346,62 @@ pub async fn read(
         truncated: draft.truncated,
         disclaimer: "An AI draft from the candidate's words. A person decides.",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interviews::{Segment, Speaker};
+
+    fn segment(segment_id: u32, speaker: Speaker, text: &str) -> Segment {
+        Segment {
+            segment_id,
+            speaker,
+            start_ms: segment_id * 1_000,
+            end_ms: segment_id * 1_000 + 900,
+            text: text.to_owned(),
+        }
+    }
+
+    /// The citations the validator keeps from the fixture's answer for `segments`.
+    fn cited(segments: &[Segment]) -> Vec<(u32, String)> {
+        let sent: Vec<_> = segments
+            .iter()
+            .map(|s| serde_json::json!({"segment_id":s.segment_id,"speaker":s.speaker,"text":s.text}))
+            .collect();
+        let content = format!(
+            "<untrusted-0 label=\"interview_transcript\">\n{}\n</untrusted-0>",
+            serde_json::json!({"attributes":[],"segments":sent})
+        );
+        let answer: Answer = serde_json::from_value(fixture_answer(&content)).unwrap();
+        let attribute = Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0010);
+        let (items, _) = validate(&[attribute], segments, &answer);
+        items[0]
+            .evidence
+            .iter()
+            .flat_map(|e| &e.citations)
+            .map(|c| (c.segment_id, c.quote.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_fixture_cites_the_first_segment_when_the_candidate_spoke_it() {
+        let segments = [segment(
+            1,
+            Speaker::Candidate,
+            "First point, then the rest.",
+        )];
+        assert_eq!(cited(&segments), [(1, "First point".to_owned())]);
+    }
+
+    #[test]
+    fn the_fixture_cites_the_first_candidate_segment_after_a_question() {
+        let long = "word ".repeat(100);
+        let segments = [
+            segment(1, Speaker::InterviewerAi, "Tell me about a design."),
+            segment(2, Speaker::Candidate, &long),
+            segment(3, Speaker::Candidate, "Another answer."),
+        ];
+        assert_eq!(cited(&segments), [(2, long[..299].to_owned())]);
+    }
 }

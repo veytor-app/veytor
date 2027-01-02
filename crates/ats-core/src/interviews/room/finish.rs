@@ -25,7 +25,7 @@ impl LockedRoom {
     }
 
     /// Only `Completed` needs consent: an attempt must be able to end without it.
-    async fn finalize(
+    pub(super) async fn finalize(
         &mut self,
         id: InterviewAttemptId,
         reason: Finish,
@@ -93,7 +93,7 @@ impl LockedRoom {
 }
 
 impl LockedRoom {
-    async fn all_answered(
+    pub(super) async fn all_answered(
         &mut self,
         id: InterviewAttemptId,
         attempt: &Attempt,
@@ -126,7 +126,7 @@ impl LockedRoom {
         completed: bool,
         actor: Actor,
     ) -> Result<(), Error> {
-        use crate::interviews::{Segment, Speaker, transcripts};
+        use crate::interviews::{Segment, Speaker, synthesis, transcripts};
         use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
         let org = self.link.org.as_uuid();
         let unit = self.link.unit.as_uuid();
@@ -209,6 +209,18 @@ impl LockedRoom {
         .execute(self.tx.conn())
         .await?;
         self.state.status = Json(status);
+        // The draft reads the transcript written above, and commits with it.
+        if chosen.is_some() {
+            let now = self.now;
+            synthesis::enqueue(
+                &mut self.tx,
+                self.link.unit,
+                self.link.interview,
+                &move || now,
+            )
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        }
         if completed {
             let interview_id = self.link.interview;
             self.audit(actor, AuditEvent::InterviewCompleted { interview_id })
@@ -247,11 +259,12 @@ impl LockedRoom {
             }
         }
         sqlx::query(&tenant_sql(
-            "UPDATE interview_attempts SET plan=NULL, recording_object_key=NULL, recording_size_bytes=NULL
+            "UPDATE interview_attempts SET plan=NULL, recording_object_key=NULL, recording_size_bytes=NULL,
+              recording_sha256=NULL
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
               AND id IS DISTINCT FROM $4 AND mode='official'",
         )).bind(org).bind(unit).bind(interview).bind(chosen).execute(self.tx.conn()).await?;
-        Ok(())
+        self.attach_chosen_recording().await
     }
 }
 

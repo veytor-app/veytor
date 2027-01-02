@@ -28,7 +28,9 @@ mod streaming;
 mod webm;
 
 pub use streaming::{MAX_RANGE_BYTES, ObjectStream, RangeError};
-pub use webm::{UnreadableWebm, WebmTracks, webm_tracks};
+pub use webm::{
+    CheckedWebm, UnreadableWebm, WebmTracks, WebmUploadError, check_webm_upload, webm_tracks,
+};
 
 use std::fmt;
 use std::future::Future;

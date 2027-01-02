@@ -9,6 +9,9 @@
 //!
 //! **Match score** (resume matching spec §6.7): [`fit`] holds the in-memory reference scorer.
 //!
+//! A licensed Enterprise run differs in one step ([`assert_licensed_parity`]): the AI interview
+//! invitation. It leaves that section out of both sides and never writes the transcript.
+//!
 //! `UPDATE_TRANSCRIPT=1` writes the transcript instead of comparing; it refuses to run under CI
 //! (`CI` set), so CI only ever compares.
 
@@ -21,6 +24,8 @@ pub mod talent_search;
 use std::path::{Path, PathBuf};
 
 use normalize::Editions;
+
+use scenario::Invitation;
 
 pub use scenario::ORGANIZATION_ID;
 pub use server::Binary;
@@ -38,13 +43,79 @@ pub async fn assert_edition_parity(
     database_url: &str,
     license_key: Option<String>,
 ) {
-    let transcript = run(binary, database_url, license_key, Editions::Normalize).await;
+    let transcript = run(
+        binary,
+        database_url,
+        license_key,
+        Editions::Normalize,
+        Invitation::Refused,
+    )
+    .await;
     check_transcript(
         &transcript,
         &transcript_path(),
         std::env::var("UPDATE_TRANSCRIPT").ok().as_deref() == Some("1"),
         std::env::var_os("CI").is_some(),
     );
+}
+
+/// [`assert_edition_parity`] for a binary with a valid license. The license opens the AI
+/// interview invitation, which answers `503` here because the server has no interview link key
+/// (ADR 0026 A6). That one section is left out of both sides; every other line must match. This
+/// run only compares: `UPDATE_TRANSCRIPT=1` has no effect on it.
+pub async fn assert_licensed_parity(
+    binary: impl AsRef<Path>,
+    database_url: &str,
+    license_key: String,
+) {
+    let transcript = run(
+        binary,
+        database_url,
+        Some(license_key),
+        Editions::Normalize,
+        Invitation::Unavailable,
+    )
+    .await;
+    check_licensed_transcript(&transcript, &transcript_path());
+}
+
+fn check_licensed_transcript(actual: &str, path: &Path) {
+    let expected = std::fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    if let Some(difference) = first_difference(
+        &without_section(&expected, scenario::AI_INVITATION),
+        &without_section(actual, scenario::AI_INVITATION),
+    ) {
+        panic!(
+            "the licensed run does not reproduce {}:\n{difference}",
+            path.display()
+        );
+    }
+}
+
+/// `transcript` without the one section titled `title`, whatever its step number. Panics unless
+/// exactly one section has that title.
+fn without_section(transcript: &str, title: &str) -> String {
+    let mut kept = String::with_capacity(transcript.len());
+    let mut found = 0;
+    let mut skipping = false;
+    for line in transcript.split_inclusive('\n') {
+        if let Some(heading) = line.strip_prefix("## ") {
+            skipping = heading
+                .trim_end()
+                .split_once(". ")
+                .is_some_and(|(_, name)| name == title);
+            found += usize::from(skipping);
+        }
+        if !skipping {
+            kept.push_str(line);
+        }
+    }
+    assert_eq!(
+        found, 1,
+        "the section {title:?} must appear exactly once, found {found}"
+    );
+    kept
 }
 
 /// The differential proof of graceful fallback (enterprise license spec §10, D2): the same
@@ -60,7 +131,14 @@ pub async fn assert_fallback_parity(
     let editions = Editions::Keep {
         public_as_community,
     };
-    let transcript = run(binary, database_url, license_key, editions).await;
+    let transcript = run(
+        binary,
+        database_url,
+        license_key,
+        editions,
+        Invitation::Refused,
+    )
+    .await;
     let committed = std::fs::read_to_string(transcript_path()).expect("the committed transcript");
     let community = committed.replace(r#""edition": "<edition>""#, r#""edition": "community""#);
     if let Some(difference) = first_difference(&community, &transcript) {
@@ -73,6 +151,7 @@ async fn run(
     database_url: &str,
     license_key: Option<String>,
     editions: Editions,
+    invitation: Invitation,
 ) -> String {
     scenario::run(
         &Binary {
@@ -81,6 +160,7 @@ async fn run(
             license_key,
         },
         editions,
+        invitation,
     )
     .await
 }
@@ -172,5 +252,47 @@ mod tests {
         let refused = std::panic::catch_unwind(|| check_transcript("new\n", &path, true, true));
         assert!(refused.is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "committed\n");
+    }
+
+    const INVITE: &str = "invite a candidate to an AI interview";
+
+    fn transcript(invitation: &str, last: &str) -> String {
+        format!(
+            "# head\n\n## 1. first\n\n< 200\n\n## 2. {INVITE}\n\n< {invitation}\n\n## 3. last\n\n< {last}\n"
+        )
+    }
+
+    #[test]
+    fn the_cut_section_is_left_out_of_both_sides_and_nothing_else() {
+        assert_eq!(
+            without_section(&transcript("403", "200"), INVITE),
+            "# head\n\n## 1. first\n\n< 200\n\n## 3. last\n\n< 200\n"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly once, found 0")]
+    fn a_missing_section_fails() {
+        without_section("## 1. first\n", INVITE);
+    }
+
+    #[test]
+    #[should_panic(expected = "exactly once, found 2")]
+    fn a_section_that_appears_twice_fails() {
+        without_section(&format!("## 1. {INVITE}\n## 2. {INVITE}\n"), INVITE);
+    }
+
+    #[test]
+    fn a_licensed_run_reports_other_differences_and_never_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.txt");
+        let committed = transcript("403", "200");
+        std::fs::write(&path, &committed).unwrap();
+        check_licensed_transcript(&transcript("503", "200"), &path);
+        let different = std::panic::catch_unwind(|| {
+            check_licensed_transcript(&transcript("503", "500"), &path)
+        });
+        assert!(different.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), committed);
     }
 }

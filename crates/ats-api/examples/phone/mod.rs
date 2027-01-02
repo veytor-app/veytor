@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ats_api::app::{ApiConfig, PreparedApi};
+use ats_api::app::{ApiConfig, PreparedApi, StartupError};
 use ats_api::background::BackgroundTasks;
 use ats_core::country_packs::NoticeLocale;
 use ats_core::email::BoxFuture;
@@ -66,7 +66,11 @@ async fn inspect(
     }
 }
 
-pub async fn serve(mut extensions: Extensions) -> Result<(), Box<dyn std::error::Error>> {
+/// `finish` adds what only one edition's server has, given the phone directory.
+pub async fn serve(
+    mut extensions: Extensions,
+    finish: impl FnOnce(PreparedApi, &ApiConfig, &std::path::Path) -> Result<PreparedApi, StartupError>,
+) -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter("info")
         .with_writer(std::io::stderr)
@@ -98,6 +102,7 @@ pub async fn serve(mut extensions: Extensions) -> Result<(), Box<dyn std::error:
     let api = PreparedApi::prepare(&config)
         .await?
         .with_extensions(extensions);
+    let api = finish(api, &config, dir.path())?;
     let tasks = api.background();
     let listener = TcpListener::bind(config.listen_addr).await?;
     let shutdown = async move {

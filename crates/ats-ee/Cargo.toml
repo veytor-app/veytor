@@ -36,7 +36,7 @@ sqlx = { workspace = true }
 # The anonymous compliance export spool. Already in the tree through proptest.
 tempfile = "3"
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

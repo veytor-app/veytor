@@ -1,3 +1,5 @@
+#![cfg(feature = "enterprise")]
+
 mod common;
 
 #[tokio::test]
@@ -68,7 +70,7 @@ use ats_core::{
     ids::{ApplicationId, InterviewId},
     testing::{self, pipeline},
 };
-use ats_ee::interviewer::{RoomKey, authenticate};
+use ats_ee::interviewer::{RoomKey, RoomLink, authenticate};
 use uuid::Uuid;
 
 async fn invitation(app: &common::EnterpriseApp) -> (InterviewId, ApplicationId) {
@@ -195,9 +197,9 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
         &format!(
             "INSERT INTO interview_attempts
         (id, organization_id, business_unit_id, interview_id, mode, number, status, started_at,
-         deadline_at, recording_object_key, recording_size_bytes, plan)
+         deadline_at, recording_object_key, recording_size_bytes, recording_sha256, plan)
         VALUES ('{attempt}','{org}','{unit}','{id}','official',1,'in_progress',clock_timestamp(),
-                clock_timestamp() + interval '1 minute','{recording}',1,'[]')"
+                clock_timestamp() + interval '1 minute','{recording}',1,decode(repeat('00',32),'hex'),'[]')"
         ),
     )
     .await;
@@ -235,7 +237,7 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
         ));
     }
     assert_eq!(digest.read(&app.pool).await, before);
-    let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL,
+    let state = testing::system_scalar(&app.pool, &format!("SELECT concat_ws('|', i.status, i.link_version, a.status, a.plan IS NULL AND a.recording_object_key IS NULL AND a.recording_sha256 IS NULL,
             NOT EXISTS (SELECT 1 FROM interview_turns WHERE organization_id = '{org}' AND attempt_id = a.id),
             EXISTS (SELECT 1 FROM object_deletions WHERE organization_id = '{org}' AND object_key = '{recording}'))
          FROM interviews i JOIN interview_attempts a ON a.organization_id = i.organization_id AND a.interview_id = i.id
@@ -895,9 +897,9 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
         );
         testing::execute_plain(&mut tx,&format!(
             "INSERT INTO interview_attempts (id, organization_id,business_unit_id,interview_id,
-                mode,number,status,started_at,deadline_at,ended_at,recording_object_key,recording_size_bytes,plan)
+                mode,number,status,started_at,deadline_at,ended_at,recording_object_key,recording_size_bytes,recording_sha256,plan)
              VALUES ('{attempt}','{org}','{unit}','{id}','official',{number},'{status}',clock_timestamp(),
-                clock_timestamp() + interval '1 minute',{end},'{key}',1,'[]')")).await;
+                clock_timestamp() + interval '1 minute',{end},'{key}',1,decode(repeat('00',32),'hex'),'[]')")).await;
         testing::execute_plain(&mut tx,&format!(
             "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id,seq,
                 kind, question_id, text, start_ms,end_ms,created_at)
@@ -976,7 +978,7 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
     let state = testing::system_scalar(
         &app.pool,
         &format!(
-            "SELECT concat_ws('|',status,plan IS NULL, recording_object_key IS NULL,
+            "SELECT concat_ws('|',status,plan IS NULL, num_nulls(recording_object_key, recording_sha256) = 2,
             (SELECT count(*) FROM interview_turns WHERE organization_id = '{org}'),
             (SELECT count(*) FROM object_deletions WHERE organization_id = '{org}'))
          FROM interview_attempts WHERE organization_id = '{org}' AND id = '{active}'"
@@ -1495,6 +1497,76 @@ async fn official_attempts_use_the_fallback_and_stop_after_two_early_ends() {
     );
 }
 
+/// Ends or changes the invitation the way `action` names, as staff, the candidate, or time do.
+async fn revoke(app: &common::EnterpriseApp, link: &RoomLink, id: InterviewId, action: &str) {
+    use ats_core::{country_packs::Purpose, privacy::consents::ConsentAction};
+    match action {
+        "resend" | "cancel" => {
+            ats_core::interviews::room::manage(
+                &app.pool,
+                app.organization,
+                app.unit,
+                app.owner,
+                id,
+                action == "resend",
+            )
+            .await
+            .unwrap();
+        }
+        "opt_out" => link.opt_out(&app.pool).await.unwrap(),
+        "expiry" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
+            tx.commit().await.unwrap();
+        }
+        "deadline" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            testing::execute_plain(&mut tx,&format!("UPDATE interview_attempts SET started_at=clock_timestamp()-interval '30 minutes', deadline_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND interview_id='{id}'",app.organization)).await;
+            tx.commit().await.unwrap();
+        }
+        "correction" => {
+            let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+            let candidate = ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut fields = candidate.fields().unwrap();
+            fields.email = Some("other@example.test".to_owned());
+            ats_core::repo::candidates::update_dated(
+                &mut tx,
+                &testing::digest_keys(),
+                app.unit,
+                candidate.id,
+                &fields,
+                None,
+                common::now(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        _ => {
+            let purpose = if action == "scoring" {
+                Purpose::AiScoring
+            } else {
+                Purpose::InterviewRecording
+            };
+            testing::ai_feature::append_consent(
+                &app.pool,
+                app.organization,
+                app.unit,
+                link.candidate_id(),
+                purpose,
+                ConsentAction::Withdrawn,
+                1,
+                None,
+                common::now(),
+            )
+            .await;
+        }
+    }
+}
+
 async fn with_planner(
     app: &mut common::EnterpriseApp,
     id: InterviewId,
@@ -1648,7 +1720,7 @@ async fn official_planning_projects_only_permitted_anchors() {
 
 #[tokio::test]
 async fn official_planning_discards_late_results_after_revocation() {
-    use ats_core::{ai::FakeStep, country_packs::Purpose, privacy::consents::ConsentAction};
+    use ats_core::ai::FakeStep;
     use std::sync::Arc;
     for action in [
         "resend",
@@ -1683,72 +1755,7 @@ async fn official_planning_discards_late_results_after_revocation() {
         .unwrap();
         let change = async {
             started.notified().await;
-            match action {
-                "resend" | "cancel" => {
-                    ats_core::interviews::room::manage(
-                        &app.pool,
-                        app.organization,
-                        app.unit,
-                        app.owner,
-                        id,
-                        action == "resend",
-                    )
-                    .await
-                    .unwrap();
-                }
-                "opt_out" => link.opt_out(&app.pool).await.unwrap(),
-                "expiry" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
-                    tx.commit().await.unwrap();
-                }
-                "deadline" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    testing::execute_plain(&mut tx,&format!("UPDATE interview_attempts SET started_at=clock_timestamp()-interval '30 minutes', deadline_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND interview_id='{id}'",app.organization)).await;
-                    tx.commit().await.unwrap();
-                }
-                "correction" => {
-                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-                    let candidate =
-                        ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
-                            .await
-                            .unwrap()
-                            .unwrap();
-                    let mut fields = candidate.fields().unwrap();
-                    fields.email = Some("other@example.test".to_owned());
-                    ats_core::repo::candidates::update_dated(
-                        &mut tx,
-                        &testing::digest_keys(),
-                        app.unit,
-                        candidate.id,
-                        &fields,
-                        None,
-                        common::now(),
-                    )
-                    .await
-                    .unwrap();
-                    tx.commit().await.unwrap();
-                }
-                _ => {
-                    let purpose = if action == "scoring" {
-                        Purpose::AiScoring
-                    } else {
-                        Purpose::InterviewRecording
-                    };
-                    testing::ai_feature::append_consent(
-                        &app.pool,
-                        app.organization,
-                        app.unit,
-                        link.candidate_id(),
-                        purpose,
-                        ConsentAction::Withdrawn,
-                        1,
-                        None,
-                        common::now(),
-                    )
-                    .await;
-                }
-            }
+            revoke(&app, &link, id, action).await;
             release.notify_one();
         };
         let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -2205,11 +2212,17 @@ async fn sweep_ends_attempts_without_consent_and_continues_past_a_failure() {
 
     // The first interview fails on a stored key it cannot read; the other still ends.
     let set_key = async |key: &str, size: &str| {
+        let sha256 = if size == "NULL" {
+            "NULL"
+        } else {
+            "decode(repeat('00',32),'hex')"
+        };
         let mut tx = testing::tenant_tx(&app.pool, org).await;
         testing::execute_plain(
             &mut tx,
             &format!(
-                "UPDATE interview_attempts SET recording_object_key={key}, recording_size_bytes={size}
+                "UPDATE interview_attempts SET recording_object_key={key}, recording_size_bytes={size},
+                 recording_sha256={sha256}
                  WHERE organization_id='{org}' AND number=1"
             ),
         )
@@ -2488,6 +2501,32 @@ fn the_longest_criterion_question_fits_the_question_limit() {
 #[derive(Clone, Default)]
 struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
+impl Logs {
+    /// One global capture for the whole binary, so that callsites first reached by other
+    /// tests are still captured.
+    fn capture() -> &'static Logs {
+        static LOGS: std::sync::OnceLock<Logs> = std::sync::OnceLock::new();
+        LOGS.get_or_init(|| {
+            let logs = Logs::default();
+            let writer = logs.clone();
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .try_init()
+                .unwrap();
+            logs
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    fn since(&self, start: usize) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()[start..]).into_owned()
+    }
+}
+
 impl std::io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -2500,14 +2539,7 @@ impl std::io::Write for Logs {
 
 #[tokio::test]
 async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_plans() {
-    // Global, so that callsites first reached by other tests are still captured.
-    let logs = Logs::default();
-    let writer = logs.clone();
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .try_init()
-        .unwrap();
+    let logs = Logs::capture();
     let mut app = common::EnterpriseApp::new().await;
     let (id, auth) = consented_room(&mut app).await;
     let candidate = authenticate(
@@ -2547,12 +2579,12 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
         {"text":"Describe QuestionTextCanary.","criterion_id":criterion,"anchor":{"kind":"skill","name":"SkillAnchorCanary"}}
     ]}));
     // The setup above writes the canaries itself, in SQL that sqlx logs.
-    logs.0.lock().unwrap().clear();
+    let start = logs.len();
     let response = start_mode(&app, &auth, "official").await;
     assert_eq!(response.status, 201, "{}", response.text);
     let plan = stored_plan(&app, id).await;
     // Only what the application logged so far: the assertions below read the canaries.
-    let captured = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+    let captured = logs.since(start);
     assert!(plan.contains("QuestionTextCanary") && plan.contains("SkillAnchorCanary"));
     let prompt = &fake.requests()[0].content;
     assert!(!prompt.contains("Foreign") && !plan.contains("Foreign"));
@@ -2580,3 +2612,6 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
         }
     }
 }
+
+#[path = "interview_room/turns.rs"]
+mod turns;

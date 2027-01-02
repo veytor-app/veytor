@@ -10826,6 +10826,10 @@
       },
       "InterviewList": {
         "properties": {
+          "consent": {
+            "$ref": "#/components/schemas/ConsentStatusBody",
+            "description": "The state of the candidate's `interview_recording` consent at the time of the request."
+          },
           "items": {
             "description": "Newest first.",
             "items": {
@@ -10835,7 +10839,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "consent"
         ],
         "type": "object"
       },
@@ -26684,7 +26689,7 @@
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews": {
       "get": {
-        "description": "Requires `interviews.read`; a panelist sees their own.",
+        "description": "Requires `interviews.read`; a panelist of the application sees their own.\n\nAlso says the state of the candidate's recording consent.",
         "operationId": "listRecordedInterviews",
         "parameters": [
           {

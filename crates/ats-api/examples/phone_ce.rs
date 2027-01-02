@@ -12,7 +12,7 @@ fn main() -> std::process::ExitCode {
 
 #[tokio::main]
 async fn run(extensions: ats_core::extensions::Extensions) -> std::process::ExitCode {
-    if phone::serve(extensions).await.is_ok() {
+    if phone::serve(extensions, |api, _, _| Ok(api)).await.is_ok() {
         return std::process::ExitCode::SUCCESS;
     }
     eprintln!("Community phone test server failed");

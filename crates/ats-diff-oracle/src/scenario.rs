@@ -81,6 +81,18 @@ struct Answer {
 /// The ID of the scenario's first organization, which a license names.
 pub const ORGANIZATION_ID: &str = "0199c0de-0000-7000-8000-000000000001";
 
+/// The title of the one step that a licensed Enterprise server answers differently.
+pub(crate) const AI_INVITATION: &str = "invite a candidate to an AI interview";
+
+/// How the server must answer the AI interview invitation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Invitation {
+    /// The Community Edition, also an Enterprise binary without a valid license: `403`.
+    Refused,
+    /// A licensed Enterprise server without an interview link key: `503`.
+    Unavailable,
+}
+
 /// Runs the scenario and writes the transcript.
 struct Run {
     client: reqwest::Client,
@@ -774,7 +786,7 @@ async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
 
 /// Runs the scenario against `binary` on a fresh database and returns the normalized
 /// transcript.
-pub async fn run(binary: &Binary, editions: Editions) -> String {
+pub(crate) async fn run(binary: &Binary, editions: Editions, expected: Invitation) -> String {
     let email = EmailApi::start().await;
     let mut run = Run {
         client: reqwest::Client::builder()
@@ -1908,18 +1920,19 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
     }
     let invitation = run
         .call(
-            "invite a candidate to an AI interview",
+            AI_INVITATION,
             owner,
             Method::POST,
             &format!("{screening_application}/recorded-interviews/ai"),
             Request::json(json!({"stage_id":screening})),
         )
         .await;
-    assert_eq!(invitation.status, 403);
-    assert_eq!(
-        invitation.body["type"],
-        "urn:talvoro:problem:enterprise-feature"
-    );
+    let (status, problem) = match expected {
+        Invitation::Refused => (403, "urn:talvoro:problem:enterprise-feature"),
+        Invitation::Unavailable => (503, "urn:talvoro:problem:service-unavailable"),
+    };
+    assert_eq!(invitation.status, status, "{}", invitation.body);
+    assert_eq!(invitation.body["type"], problem);
     let upload = format!(
         "--parity\r\nContent-Disposition: form-data; name=\"stage_id\"\r\n\r\n{screening}\r\n\
          --parity\r\nContent-Disposition: form-data; name=\"interviewer_user_id\"\r\n\r\n{owner_id}\r\n\

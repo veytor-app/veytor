@@ -1,7 +1,8 @@
 //! ATS-001 S10 AC 5, spec §9.3, and enterprise license spec §10 (D2): the Enterprise binary
 //! reproduces the edition parity transcript of the Community binary `ats-api`. Without a valid
 //! `white_label_rpo` license for the scenario's organization it does so with nothing normalized
-//! but the license status; with one, with the edition and the modules normalized.
+//! but the license status; with one, with the edition and the modules normalized and the AI
+//! interview invitation, which the license opens, left out (ADR 0026 A6).
 #![cfg(feature = "enterprise")]
 
 use ats_core::testing::TestDatabase;
@@ -79,5 +80,5 @@ async fn with_another_organizations_license_it_is_the_community_edition() {
 async fn with_a_valid_license_it_reproduces_the_transcript() {
     let test_db = TestDatabase::create().await;
     let valid = key(ats_diff_oracle::ORGANIZATION_ID, "2099-01-01T00:00:00Z");
-    ats_diff_oracle::assert_edition_parity(BINARY, &test_db.url(), Some(valid)).await;
+    ats_diff_oracle::assert_licensed_parity(BINARY, &test_db.url(), valid).await;
 }
