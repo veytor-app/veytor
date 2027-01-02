@@ -46,6 +46,8 @@ enum As<'a> {
 #[derive(Debug, Clone, Default)]
 struct Request {
     body: Option<Value>,
+    /// A multipart body with the deterministic boundary used by the interview fixture.
+    interview_upload: Option<String>,
     /// The body as the transcript shows it, when it carries a secret the scenario read at run
     /// time (an invitation or portal link token).
     shown_body: Option<Value>,
@@ -174,6 +176,11 @@ impl Run {
             builder = builder
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.to_string());
+        }
+        if let Some(body) = request.interview_upload {
+            builder = builder
+                .header(CONTENT_TYPE, "multipart/form-data; boundary=parity")
+                .body(body);
         }
         let response = builder.send().await.unwrap_or_else(|err| {
             panic!(
@@ -1903,6 +1910,72 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         "/v1/business-units/{engineering}/applications/{}",
         id(&application.body["id"])
     );
+    // The fixture grants recording consent for the application candidate. This candidate
+    // has no portal session, and the scenario's separate portal candidate is erased.
+    {
+        use sqlx::Connection as _;
+        let mut connection = sqlx::PgConnection::connect(&binary.database_url)
+            .await
+            .unwrap();
+        let mut tx = connection.begin().await.unwrap();
+        sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+            .bind(ORGANIZATION_ID)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO privacy_consents
+            (id, organization_id, business_unit_id, candidate_id, purpose, action,
+             notice_pack_id, notice_version, notice_sha256, locale, source, evidence_message_id, occurred_at)
+            VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'interview_recording', 'granted',
+                    'us', 1, repeat('a', 64), 'en-US', 'portal', 'fixture@example.test', '2026-01-01T00:00:00Z')")
+            .bind(ORGANIZATION_ID).bind(&engineering).bind(&candidate)
+            .execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let upload = format!(
+        "--parity\r\nContent-Disposition: form-data; name=\"stage_id\"\r\n\r\n{screening}\r\n\
+         --parity\r\nContent-Disposition: form-data; name=\"interviewer_user_id\"\r\n\r\n{owner_id}\r\n\
+         --parity\r\nContent-Disposition: form-data; name=\"transcript\"; filename=\"meeting.vtt\"\r\n\
+         Content-Type: text/vtt\r\n\r\nWEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Built a pipeline\r\n--parity--\r\n"
+    );
+    let interview = run
+        .call(
+            "upload a recorded interview",
+            owner,
+            Method::POST,
+            &format!("{screening_application}/recorded-interviews/copilot"),
+            Request {
+                interview_upload: Some(upload),
+                ..Request::default()
+            },
+        )
+        .await;
+    assert_eq!(interview.status, 201, "{}", interview.body);
+    let path = format!(
+        "/v1/business-units/{engineering}/recorded-interviews/{}",
+        id(&interview.body["id"])
+    );
+    let roles = run
+        .call(
+            "assign the candidate speaker",
+            owner,
+            Method::PUT,
+            &format!("{path}/speakers"),
+            Request::json(json!({"roles":[{"label":"Alex","role":"candidate"}]})),
+        )
+        .await;
+    assert_eq!(roles.status, 200, "{}", roles.body);
+    let transcript = run
+        .call(
+            "search the interview transcript",
+            owner,
+            Method::GET,
+            &format!("{path}/transcript?q=PIPELINE"),
+            Request::default(),
+        )
+        .await;
+    assert_eq!(transcript.status, 200, "{}", transcript.body);
+    assert_eq!(transcript.body["matches"], json!([1]));
     let saved = run
         .call(
             "the owner saves screening questions on the open job",

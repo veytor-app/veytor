@@ -220,6 +220,7 @@ describe("email-link confirmation", () => {
     application_submissions: [{ reference: "A1B2C3" }],
     import_rows: [{ line: 2 }],
     interviews: [{ job_title: "Engineer", events: [] }],
+    recorded_interviews: [],
     spam_clusters: [{ job_title: "Engineer" }],
     resume_parses: [{ status: "awaiting_consent" }],
     inbound_email_receipts: [],

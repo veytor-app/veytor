@@ -2454,11 +2454,11 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 218;
+- the job workers', of 219;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 108 connections while idle, one notification listener for each of
-up to 60 workers and an advisory lock and a listener for each of up to 24 schedulers.
+The workers' pool keeps up to 109 connections while idle, one notification listener for each of
+up to 61 workers and an advisory lock and a listener for each of up to 24 schedulers.
 The other 110 connections serve running jobs. The pool allocates 10 for general work, 18 for
 match scores and explanations, 4 for talent profile refreshes, 2 for Google Indexing, 4 for
 spam detection, 8 for assessment invitations, finalization, recovery and overdue monitoring,
@@ -2470,13 +2470,13 @@ API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-The three pools use up to `VEYTOR_DB_MAX_CONNECTIONS` + 219 connections per API process, or 229
+The three pools use up to `VEYTOR_DB_MAX_CONNECTIONS` + 220 connections per API process, or 230
 with the default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 229 = 687 connections during
+API processes with the default pool, deployed one at a time, need 3 × 230 = 690 connections during
 the rollout. Add connections for other clients, server reserves and any in-process index work.
 Even one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A

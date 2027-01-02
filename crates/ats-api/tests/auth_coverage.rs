@@ -12,7 +12,7 @@ use axum::http::{Method, Request};
 /// listed too: AC 7 requires `204` without a session. Routes of later slices join their
 /// entries here: the privacy portal's link request, link redemption, and sign-out (consent and
 /// privacy spec §7.3), the last also `204` without a session.
-const PUBLIC: [(&str, &str); 52] = [
+const PUBLIC: [(&str, &str); 53] = [
     ("post", "/v1/assessments/current/start"),
     ("put", "/v1/assessments/current/answers/{item_id}"),
     ("post", "/v1/assessments/current/submit"),
@@ -41,6 +41,7 @@ const PUBLIC: [(&str, &str); 52] = [
     ("get", "/readyz"),
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
+    ("get", "/v1/export-files/interview-recording/{token}"),
     ("post", "/v1/auth/sessions"),
     ("post", "/v1/auth/sso/start"),
     ("get", "/v1/auth/sso/callback"),

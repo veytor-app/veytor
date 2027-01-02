@@ -194,6 +194,7 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
             ats_core::queue::RESCORE_ORGANIZATION_QUEUE.to_owned(),
             ats_core::imports::commit::COMMIT_QUEUE.to_owned(),
             ats_core::imports::jobs::SWEEP_JOB.to_owned(),
+            ats_core::interviews::privacy::PURGE_CONSENT_JOB.to_owned(),
             ats_core::jobs::indexing::GOOGLE_INDEXING_QUEUE.to_owned(),
             ats_workers::PURGE_RATE_WINDOWS_JOB.to_owned(),
             ats_workers::RECORD_ADDRESSES_JOB.to_owned(),
@@ -487,6 +488,16 @@ fn storage_settings_are_part_of_the_typed_configuration() {
     };
     let config = ApiConfig::from_lookup(base).expect("no storage backend is fine");
     assert_eq!(config.storage, None);
+    assert_eq!(config.interview_recording_max_bytes, 500 * 1024 * 1024);
+    for raw in ["0", "-1", "invalid", "9223372036854775808"] {
+        assert!(
+            ApiConfig::from_lookup(|name| match name {
+                "INTERVIEW_RECORDING_MAX_BYTES" => Some(raw.to_owned()),
+                other => base(other),
+            })
+            .is_err()
+        );
+    }
     let config = ApiConfig::from_lookup(|name| match name {
         "STORAGE_BACKEND" => Some("local".to_owned()),
         "STORAGE_LOCAL_ROOT" => Some("/var/lib/veytor/files".to_owned()),

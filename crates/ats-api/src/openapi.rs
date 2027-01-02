@@ -32,9 +32,9 @@ use crate::routes::{
     ai_audit_logs, analytics, api_keys, application_submissions, assessment_runner, assessments,
     audit_logs, auth, booking_page, business_units, calendar_connection, candidate_exports,
     candidates, career_site, code_channel, compliance_exports, countries, erasure, fast_apply,
-    files, fit, gate_proposals, imports, inbound_email, invitations, job_workflow, jobs, license,
-    llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page, offers,
-    organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
+    files, fit, gate_proposals, imports, inbound_email, interviews, invitations, job_workflow,
+    jobs, license, llm_credentials, match_settings, mcp_keys, messaging_accounts, offer_page,
+    offers, organization, password_reset, phone_enrollment, pipeline, portal, portal_applications,
     portal_codes, privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery,
     referral_links, resumes, roles, scheduling, scheduling_links, scorecards, screening_page,
     screening_questions, screening_sessions, screening_webhooks, spam_clusters, sso, staff_intake,
@@ -71,6 +71,7 @@ use crate::routes::{
         (name = "license", description = "The license status of the organization."),
         (name = "offers", description = "Offers of employment and their human approval gate."),
         (name = "scheduling", description = "Interview scheduling: the candidate's booking page."),
+        (name = "recorded-interviews", description = "Interview transcripts, recordings and keyword search."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
@@ -91,6 +92,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::readyz))
         .routes(routes!(openapi_json))
         .routes(routes!(files::download_file))
+        .routes(routes!(interviews::download_export_interview_recording))
         .routes(routes!(talent_pool::search_talent_pool))
         .routes(routes!(talent_pool::lookup_talent_by_key))
         .routes(routes!(talent_pool::search_talent_pool_in_plain_words))
@@ -195,6 +197,22 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(
             assessments::put_ideal_disc_profile,
             assessments::delete_ideal_disc_profile
+        ))
+        .routes(
+            routes!(interviews::create_copilot_interview)
+                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(interviews::list_recorded_interviews))
+        .routes(routes!(
+            interviews::get_recorded_interview,
+            interviews::delete_recorded_interview
+        ))
+        .routes(routes!(interviews::set_interview_speakers))
+        .routes(routes!(interviews::get_interview_transcript))
+        .routes(routes!(
+            interviews::get_interview_recording,
+            interviews::put_interview_recording,
+            interviews::delete_interview_recording
         ))
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::set_job_valid_through))

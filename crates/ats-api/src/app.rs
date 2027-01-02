@@ -122,10 +122,14 @@ impl ProtectedQueueSettings {
     }
 }
 
+const DEFAULT_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
+
 /// API settings, parsed once at startup.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
     pub protected_queue: Option<ProtectedQueueSettings>,
+    /// Maximum bytes in a single streamed interview recording.
+    pub interview_recording_max_bytes: u64,
     pub database: DatabaseSettings,
     /// `VEYTOR_LISTEN_ADDR`, default `0.0.0.0:8080`.
     pub listen_addr: SocketAddr,
@@ -388,8 +392,19 @@ impl ApiConfig {
             "VEYTOR_MAX_BODY_BYTES",
             LayerConfig::default().max_body_bytes,
         )?;
+        let interview_recording_max_bytes = parse_var(
+            &lookup,
+            "INTERVIEW_RECORDING_MAX_BYTES",
+            DEFAULT_RECORDING_BYTES,
+        )?;
+        if !(1..=i64::MAX as u64).contains(&interview_recording_max_bytes) {
+            return Err(ConfigError::Invalid {
+                name: "INTERVIEW_RECORDING_MAX_BYTES",
+            });
+        }
         Ok(Self {
             protected_queue: ProtectedQueueSettings::from_lookup(&lookup)?,
+            interview_recording_max_bytes,
             database,
             listen_addr,
             migrate_on_start,
@@ -668,6 +683,8 @@ impl SchedulingReminderQueue for NoSchedulingJobs {
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) playback: Arc<crate::routes::interviews::media::Limits>,
+    pub interview_recording_max_bytes: u64,
     pub pool: PgPool,
     pub(crate) portal_admission: Arc<Semaphore>,
     /// The places of the requests that wait for `portal_admission`.
@@ -813,6 +830,8 @@ impl AppState {
         );
         let (portal, link_work) = portal_capacity(pool.options().get_max_connections());
         Self {
+            playback: Arc::default(),
+            interview_recording_max_bytes: DEFAULT_RECORDING_BYTES,
             erasure: Erasure::new(pool.clone(), digest_keys.clone()),
             digest_keys,
             spam_network_key: None,
@@ -1724,6 +1743,7 @@ impl PreparedApi {
         state.spam_network_key = Some(config.spam_network_key.clone());
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
         state.privacy_notice_recovery_origin = config.privacy_notice_recovery_origin.clone();
+        state.interview_recording_max_bytes = config.interview_recording_max_bytes;
         state.storage = storage;
         state.email = email;
         state.secrets = config.secrets.clone();
