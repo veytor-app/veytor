@@ -247,7 +247,8 @@ impl LockedRoom {
             }
         }
         sqlx::query(&tenant_sql(
-            "UPDATE interview_attempts SET plan=NULL, recording_object_key=NULL, recording_size_bytes=NULL
+            "UPDATE interview_attempts SET plan=NULL, recording_object_key=NULL, recording_size_bytes=NULL,
+              recording_sha256=NULL
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
               AND id IS DISTINCT FROM $4 AND mode='official'",
         )).bind(org).bind(unit).bind(interview).bind(chosen).execute(self.tx.conn()).await?;

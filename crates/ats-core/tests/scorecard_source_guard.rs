@@ -399,6 +399,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/room/link.rs",
     "crates/ats-core/src/interviews/room/revoke.rs",
     "crates/ats-core/src/interviews/room/staff.rs",
+    "crates/ats-core/src/interviews/room/turns.rs",
     "crates/ats-core/src/repo/object_deletions.rs",
     "crates/ats-core/tests/interviews.rs",
     "crates/ats-core/tests/tenancy.rs",
@@ -406,11 +407,13 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-api/tests/interview_recordings.rs",
     "crates/ats-api/tests/interview_room.rs",
     "crates/ats-ee/tests/interview_room.rs",
+    "crates/ats-ee/tests/interview_room/turns.rs",
     "crates/ats-api/tests/isolation/switches.rs",
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
     "migrations/20270102002500_interview_room.sql",
     "migrations/20270102002600_interview_opt_out_notice.sql",
+    "migrations/20270102003200_interview_attempt_recording_digest.sql",
 ];
 
 fn interview_table(sql: &str) -> bool {

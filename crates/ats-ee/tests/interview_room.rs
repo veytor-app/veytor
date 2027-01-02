@@ -195,9 +195,9 @@ async fn room_contact_correction_invalidates_the_link_even_after_restoration() {
         &format!(
             "INSERT INTO interview_attempts
         (id, organization_id, business_unit_id, interview_id, mode, number, status, started_at,
-         deadline_at, recording_object_key, recording_size_bytes, plan)
+         deadline_at, recording_object_key, recording_size_bytes, recording_sha256, plan)
         VALUES ('{attempt}','{org}','{unit}','{id}','official',1,'in_progress',clock_timestamp(),
-                clock_timestamp() + interval '1 minute','{recording}',1,'[]')"
+                clock_timestamp() + interval '1 minute','{recording}',1,decode(repeat('00',32),'hex'),'[]')"
         ),
     )
     .await;
@@ -766,9 +766,9 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
         );
         testing::execute_plain(&mut tx,&format!(
             "INSERT INTO interview_attempts (id, organization_id,business_unit_id,interview_id,
-                mode,number,status,started_at,deadline_at,ended_at,recording_object_key,recording_size_bytes,plan)
+                mode,number,status,started_at,deadline_at,ended_at,recording_object_key,recording_size_bytes,recording_sha256,plan)
              VALUES ('{attempt}','{org}','{unit}','{id}','official',{number},'{status}',clock_timestamp(),
-                clock_timestamp() + interval '1 minute',{end},'{key}',1,'[]')")).await;
+                clock_timestamp() + interval '1 minute',{end},'{key}',1,decode(repeat('00',32),'hex'),'[]')")).await;
         testing::execute_plain(&mut tx,&format!(
             "INSERT INTO interview_turns (id, organization_id, business_unit_id, attempt_id,seq,
                 kind, question_id, text, start_ms,end_ms,created_at)
@@ -2076,11 +2076,17 @@ async fn sweep_ends_attempts_without_consent_and_continues_past_a_failure() {
 
     // The first interview fails on a stored key it cannot read; the other still ends.
     let set_key = async |key: &str, size: &str| {
+        let sha256 = if size == "NULL" {
+            "NULL"
+        } else {
+            "decode(repeat('00',32),'hex')"
+        };
         let mut tx = testing::tenant_tx(&app.pool, org).await;
         testing::execute_plain(
             &mut tx,
             &format!(
-                "UPDATE interview_attempts SET recording_object_key={key}, recording_size_bytes={size}
+                "UPDATE interview_attempts SET recording_object_key={key}, recording_size_bytes={size},
+                 recording_sha256={sha256}
                  WHERE organization_id='{org}' AND number=1"
             ),
         )

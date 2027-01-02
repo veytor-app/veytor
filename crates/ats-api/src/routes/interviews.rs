@@ -323,20 +323,13 @@ pub async fn list_recorded_interviews(
     let candidate = transcripts::application_candidate(&mut tx, access, application)
         .await
         .map_err(|error| interview_error(error, &state))?;
-    let candidate = repo::candidates::get(&mut tx, access.unit, candidate)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let consents = consent_summaries(
-        &mut tx,
-        &scope,
-        std::slice::from_ref(&candidate),
-        state.clock.now(),
-    )
-    .await?;
+    let found = repo::candidates::get_many(&mut tx, access.unit, &[candidate.as_uuid()]).await?;
+    if found.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let consents = consent_summaries(&mut tx, &scope, &found, state.clock.now()).await?;
     tx.commit().await?;
-    let consent = summary_of(&consents, candidate.id)
-        .interview_recording
-        .status;
+    let consent = summary_of(&consents, candidate).interview_recording.status;
     let items = rows
         .into_iter()
         .map(|row| InterviewSummary {

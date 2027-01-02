@@ -131,7 +131,7 @@ The search index of a transcript, written in the transaction that sets `transcri
 | `status` | text | `in_progress`, `completed`, `ended_by_candidate`, or `timed_out`. At most one `in_progress` per interview (a partial unique index). |
 | `plan` | jsonb, nullable | Official: `[ { question_id, text, criterion_id, anchor } ]` (§6.6). Practice: null. |
 | `started_at`, `deadline_at`, `ended_at` | timestamptz | `deadline_at` is set by the database clock at start (§6.4). |
-| `recording_object_key`, `recording_size_bytes` | | Official only: the room recording (§6.5), under a key unique to its upload (§6.2). |
+| `recording_object_key`, `recording_size_bytes`, `recording_sha256` | | Official only: the room recording (§6.5), under a key unique to its upload (§6.2), with its SHA-256. All three are null without one. |
 
 ### 5.4 `interview_turns` (CE schema, written by the EE room, S3)
 

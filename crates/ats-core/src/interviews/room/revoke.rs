@@ -80,7 +80,8 @@ async fn discard(
             "UPDATE interview_attempts SET
             status = CASE WHEN status = 'in_progress' THEN $4 ELSE status END,
             ended_at = COALESCE(ended_at, $5::text::timestamptz),
-            recording_object_key = NULL, recording_size_bytes = NULL, plan = NULL
+            recording_object_key = NULL, recording_size_bytes = NULL,
+            recording_sha256 = NULL, plan = NULL
             WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
         ))
         .bind(org)
