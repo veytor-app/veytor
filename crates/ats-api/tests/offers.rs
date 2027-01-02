@@ -1503,6 +1503,7 @@ impl Race {
         let queue = StageEntryJob::build(
             world.app.pool.clone(),
             StageEntrySettings {
+                keys: ats_core::testing::digest_keys(),
                 sender: None,
                 clock: world.app.clock.clone(),
                 public_origin: None,
@@ -2492,8 +2493,10 @@ async fn a_delivery_skips_what_must_not_go_and_retries_what_could() {
     mail.sender.fail_next(EmailError::Unavailable);
     assert_eq!(mail.deliver(&second).await, Outcome::Retry);
     assert_eq!(world.email_state(&second).await, "pending");
-    mail.sender
-        .fail_next(EmailError::Rejected { permanent: true });
+    mail.sender.fail_next(EmailError::Rejected {
+        permanent: true,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     assert_eq!(mail.deliver(&second).await, Outcome::Failed);
     assert_eq!(world.email_state(&second).await, "failed");
     assert!(world.audit("offer.email_sent").await.is_empty());

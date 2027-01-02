@@ -239,6 +239,15 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             })),
         ),
         (
+            ats_core::repo::outreach::notice::QUEUE,
+            value(serde_json::to_value(
+                ats_core::repo::outreach::notice::Input {
+                    organization_id: org,
+                    candidate_id: id,
+                },
+            )),
+        ),
+        (
             ats_core::interviews::privacy::PURGE_CONSENT_JOB,
             value(serde_json::to_value(
                 ats_core::interviews::privacy::PurgeConsent {
@@ -341,6 +350,7 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     ]);
     // Scheduled ticks: their inputs have no fields.
     for queue in [
+        ats_workers::outreach::SWEEP,
         ats_workers::NOOP_JOB,
         QUEUE_UPKEEP_JOB,
         ats_workers::PURGE_RATE_WINDOWS_JOB,

@@ -1230,6 +1230,62 @@ fn import_batch_id(unit: ats_core::ids::BusinessUnitId) -> ImportBatchId {
 
 /// One previewed batch with a row in every unit. The row of the first unit merges into the
 /// pipeline candidate, so the batch also holds its `import_batch_candidates` entry.
+// Use the pipeline fixture's stable IDs in these separate tables so the request
+// builder can address real rows even when the generated candidate list is empty.
+async fn seed_outreach(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    let unit = tenant.open_job.unit;
+    let candidate = tenant.pipeline.candidate_id;
+    let job = tenant.open_job.id;
+    let actor = ats_core::repo::candidates::CreatedBy::User(tenant.users[0].id);
+    let now = jiff::Timestamp::now();
+    ats_core::repo::outreach::save_profile(
+        &mut tx,
+        unit,
+        candidate,
+        ats_core::repo::outreach::ProfileWrite {
+            facts: &ats_core::repo::outreach::Facts::default(),
+            basis: None,
+            due_at: None,
+            by: actor,
+            at: now,
+        },
+    )
+    .await
+    .unwrap();
+    ats_core::testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO job_prospects (organization_id, business_unit_id, id, job_id, candidate_id, status, created_by, created_at, updated_at)
+         VALUES ('{}','{unit}','{}','{job}','{candidate}','sourced','{}',now(),now())",
+        tenant.id, tenant.pipeline.application_id, json!({"kind":"user","id":tenant.users[0].id})
+    )).await;
+    ats_core::repo::outreach::create_sequence(
+        &mut tx,
+        unit,
+        &ats_core::repo::outreach::Sequence {
+            id: ats_core::ids::OutreachSequenceId::from_uuid(tenant.pipeline.transition_id),
+            job,
+            name: "Introduction".into(),
+            locale: "en-US".into(),
+            status: ats_core::outreach::SequenceStatus::Draft,
+            steps: vec![ats_core::outreach::Step {
+                id: ats_core::ids::OutreachStepId::new(),
+                channel: ats_core::outreach::Channel::Email,
+                wait_days: 0,
+                subject: Some("Hello".into()),
+                body: Some("Hello".into()),
+                whatsapp_template: None,
+            }],
+            findings: vec![],
+            created_at: now,
+            updated_at: now,
+        },
+        actor,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn seed_imports(pool: &sqlx::PgPool, tenant: &Tenant) {
     let now = jiff::Timestamp::now();
     for (index, unit) in tenant.units.iter().enumerate() {
@@ -1550,6 +1606,17 @@ fn plans(
     let per_foreign = |method: &'static str, suffix: &str, body: Option<Value>| {
         under("/v1/business-units", method, suffix, body)
     };
+    let outreach_foreign = |method: &'static str, suffix: &str, body: Option<Value>| {
+        let mut plans = per_foreign(method, suffix, body.clone());
+        if let Some(unit) = readable_unit(own, caller) {
+            plans.push(Plan::foreign(
+                method,
+                format!("/v1/business-units/{unit}{suffix}"),
+                body,
+            ));
+        }
+        plans
+    };
     // Every foreign ID as the unit of a membership in a body.
     let foreign_memberships = || {
         foreign_ids(target)
@@ -1680,6 +1747,11 @@ fn plans(
         ("get", "/healthz") => vec![Plan::own("GET", "/healthz", None)],
         // A session is not a webhook credential: `401`, also for the other organization's
         // account, and nothing is written.
+        ("post", "/v1/webhooks/email/inbound/{adapter}") => vec![Plan::own(
+            "POST",
+            "/v1/webhooks/email/inbound/generic_json".to_owned(),
+            Some(json!({})),
+        )],
         ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => {
             let uri = format!("/v1/webhooks/messaging/whatsapp_cloud/{}", target.account);
             let (method, body) = if method == "get" {
@@ -1833,6 +1905,141 @@ fn plans(
             "/rediscovery-suggestions/00000000-0000-0000-0000-000000000000/dismiss",
             None,
         ),
+        ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => outreach_foreign(
+            "POST",
+            "/crm/import-profile",
+            Some(
+                json!({"job_id":target.open_job.id.to_string(),"full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => {
+            let body = Some(json!({"candidate_id":target.pipeline.candidate_id}));
+            let mut probes = per_job("POST", "/prospects", body.clone());
+            if readable_unit(own, caller) == Some(own.open_job.unit) {
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/prospects",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    body,
+                ));
+            }
+            probes
+        }
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => {
+            per_job("GET", "/prospects", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss") => {
+            outreach_foreign(
+                "POST",
+                &format!("/prospects/{}/dismiss", target.pipeline.application_id),
+                None,
+            )
+        }
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => outreach_foreign(
+            "GET",
+            &format!(
+                "/candidates/{}/sourcing-profile",
+                target.pipeline.candidate_id
+            ),
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => outreach_foreign(
+            "PUT",
+            &format!(
+                "/candidates/{}/sourcing-profile",
+                target.pipeline.candidate_id
+            ),
+            Some(json!({"headline":"Engineer"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => {
+            per_job("GET", "/outreach-sequences", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => {
+            per_job(
+                "POST",
+                "/outreach-sequences",
+                Some(
+                    json!({"name":"Hello","locale":"en-US","steps":[{"channel":"email","wait_days":0,"subject":"Hello","body":"Hello"}]}),
+                ),
+            )
+        }
+        ("get", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
+            outreach_foreign(
+                "GET",
+                &format!("/outreach-sequences/{}", target.pipeline.transition_id),
+                None,
+            )
+        }
+        ("patch", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => {
+            outreach_foreign(
+                "PATCH",
+                &format!("/outreach-sequences/{}", target.pipeline.transition_id),
+                Some(json!({"name":"Updated"})),
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate",
+        ) => outreach_foreign(
+            "POST",
+            &format!(
+                "/outreach-sequences/{}/activate",
+                target.pipeline.transition_id
+            ),
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive",
+        ) => outreach_foreign(
+            "POST",
+            &format!(
+                "/outreach-sequences/{}/archive",
+                target.pipeline.transition_id
+            ),
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview",
+        ) => {
+            let body = Some(json!({"prospect_id":target.pipeline.application_id}));
+            let mut probes = outreach_foreign(
+                "POST",
+                &format!(
+                    "/outreach-sequences/{}/preview",
+                    target.pipeline.transition_id
+                ),
+                body.clone(),
+            );
+            if readable_unit(own, caller) == Some(own.open_job.unit) {
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/outreach-sequences/{}/preview",
+                        own.open_job.unit, own.pipeline.transition_id
+                    ),
+                    body,
+                ));
+                probes.push(Plan::foreign(
+                    "POST",
+                    format!(
+                        "/v1/business-units/{}/outreach-sequences/{}/preview",
+                        own.open_job.unit, target.pipeline.transition_id
+                    ),
+                    Some(json!({"prospect_id":own.pipeline.application_id})),
+                ));
+            }
+            probes
+        }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             per_foreign("POST", "/talent-pool/lookup", Some(json!({ "key": email })))
         }
@@ -3421,6 +3628,7 @@ async fn run_case(
         .await;
         store_webhooks(&app.pool, tenant).await;
         seed_imports(&app.pool, tenant).await;
+        seed_outreach(&app.pool, tenant).await;
         seed_assessment_template(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
@@ -3528,6 +3736,32 @@ async fn run_case(
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, UnitPermission::CandidatesPiiRead)
                     });
+            let outreach = path.contains("/outreach-sequences")
+                || path.ends_with("/sourcing-profile")
+                || path.contains("/prospects")
+                || path.ends_with("/crm/import-profile");
+            let unmanaged = unmanaged
+                || outreach
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        let permissions = Permissions::for_user(caller.role, &caller.memberships);
+                        let permission = if path.ends_with("/sourcing-profile") && method == "get" {
+                            UnitPermission::CandidatesRead
+                        } else if method == "get" || path.ends_with("/preview") {
+                            UnitPermission::OutreachRead
+                        } else {
+                            UnitPermission::OutreachManage
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && (!permissions.has_in(unit, permission)
+                                || (path.ends_with("/preview")
+                                    || path.ends_with("/sourcing-profile") && method == "get")
+                                    && !permissions.has_in(unit, UnitPermission::CandidatesPiiRead))
+                    });
             // Within a readable unit, template permissions precede the template lookup.
             let unmanaged = unmanaged
                 || path.contains("/assessment-templates/{template_id}")
@@ -3607,6 +3841,7 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/v1/export-files/interview-recording/{token}")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
+            | ("post", "/v1/webhooks/email/inbound/{adapter}")
             | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
             // MCP keys are managed by signed-in users only, and `/mcp` takes an MCP key or
             // a session, never an organization key.
@@ -4415,6 +4650,10 @@ fn check(seed: u64, cases: u32) {
     });
     let tables = digest.tables();
     for table in [
+        "candidate_sourcing_profiles",
+        "job_prospects",
+        "outreach_sequences",
+        "outreach_link_key_revocations",
         "ai_audit_chain_heads",
         "ai_audit_payloads",
         "ai_scoring_audit_logs",

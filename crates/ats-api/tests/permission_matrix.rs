@@ -51,6 +51,7 @@ enum Requirement {
     /// caller who holds it gets depends on the job's state (`200`, `409`, or `422`), which the
     /// workflow tests cover. Each request gets a fresh draft job.
     UnitTransition(UnitPermission),
+    OutreachPii(UnitPermission),
     /// Approving or rejecting an offer: `403 not-an-approver` exactly when the matrix denies
     /// `offers.approve` (offers spec §7.3).
     OfferDecision,
@@ -82,6 +83,103 @@ fn requirement(
 ) -> Option<(Requirement, &'static str, &'static str, Option<Value>)> {
     use Requirement::*;
     Some(match (method, path) {
+        ("post", "/v1/business-units/{business_unit_id}/crm/import-profile") => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/crm/import-profile",
+            Some(
+                json!({"job_id":"{pj}","full_name":"Matrix Prospect","email":"matrix-prospect@example.test"}),
+            ),
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{j}/prospects",
+            Some(json!({"candidate_id":"{c}"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects") => (
+            UnitTransition(UnitPermission::OutreachRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/prospects",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss") => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/prospects/{c}/dismiss",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => (
+            OutreachPii(UnitPermission::CandidatesRead),
+            "GET",
+            "/v1/business-units/{u}/candidates/{c}/sourcing-profile",
+            None,
+        ),
+        (
+            "put",
+            "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+        ) => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "PUT",
+            "/v1/business-units/{u}/candidates/{c}/sourcing-profile",
+            Some(json!({"headline":"Engineer"})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => (
+            UnitTransition(UnitPermission::OutreachRead),
+            "GET",
+            "/v1/business-units/{u}/jobs/{j}/outreach-sequences",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences") => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/jobs/{j}/outreach-sequences",
+            Some(
+                json!({"name":"Hello","locale":"en-US","steps":[{"channel":"email","wait_days":0,"subject":"Hello","body":"Hello"}]}),
+            ),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => (
+            UnitTransition(UnitPermission::OutreachRead),
+            "GET",
+            "/v1/business-units/{u}/outreach-sequences/{c}",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}") => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "PATCH",
+            "/v1/business-units/{u}/outreach-sequences/{c}",
+            Some(json!({"name":"Updated"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate",
+        ) => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/outreach-sequences/{c}/activate",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive",
+        ) => (
+            UnitTransition(UnitPermission::OutreachManage),
+            "POST",
+            "/v1/business-units/{u}/outreach-sequences/{c}/archive",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview",
+        ) => (
+            OutreachPii(UnitPermission::OutreachRead),
+            "POST",
+            "/v1/business-units/{u}/outreach-sequences/{c}/preview",
+            Some(json!({"prospect_id":"{c}"})),
+        ),
         ("get", "/healthz") => (Nothing, "GET", "/healthz", None),
         // Messaging webhooks: public, authenticated by the account's secrets.
         ("get", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
@@ -89,6 +187,12 @@ fn requirement(
             "GET",
             "/v1/webhooks/messaging/whatsapp_cloud/00000000-0000-0000-0000-000000000000",
             None,
+        ),
+        ("post", "/v1/webhooks/email/inbound/{adapter}") => (
+            Nothing,
+            "POST",
+            "/v1/webhooks/email/inbound/generic_json",
+            Some(json!({})),
         ),
         ("post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}") => (
             Nothing,
@@ -2557,6 +2661,19 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     assert_eq!(response.status, 404, "{what}");
                 } else {
                     let allowed = spec_matrix::user_holds_in(user.role, membership, permission);
+                    assert_eq!(response.status == 403, !allowed, "{what}");
+                }
+            }
+            Requirement::OutreachPii(permission) => {
+                if archived && !holds(OrgPermission::BusinessUnitsManage) {
+                    assert_eq!(response.status, 404, "{what}");
+                } else {
+                    let allowed = spec_matrix::user_holds_in(user.role, membership, permission)
+                        && spec_matrix::user_holds_in(
+                            user.role,
+                            membership,
+                            UnitPermission::CandidatesPiiRead,
+                        );
                     assert_eq!(response.status == 403, !allowed, "{what}");
                 }
             }

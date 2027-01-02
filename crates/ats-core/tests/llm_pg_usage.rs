@@ -633,6 +633,20 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
     ];
     // An integration key's public ID is separate from the secret and cannot authenticate.
     let public_key_id = "api_keys.key_id";
+    // ADR 0017 B7 records only the public ID of a revoked outreach link key.
+    let revoked_outreach_key_id = "outreach_link_key_revocations.key_id";
+    let revocation_columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'outreach_link_key_revocations'
+         ORDER BY ordinal_position",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        revocation_columns,
+        ["organization_id", "key_id", "revoked_at"]
+    );
     // The pipeline migration restricts this localization key to the six default stages.
     let default_stage_key = "pipeline_stages.default_key";
     // The notice outbox's key kind is restricted to a contact channel.
@@ -664,6 +678,7 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
                 && !encrypted.contains(&column.as_str())
                 && !object_keys.contains(&column.as_str())
                 && column.as_str() != public_key_id
+                && column.as_str() != revoked_outreach_key_id
                 && column.as_str() != default_stage_key
                 && column.as_str() != notice_key_kind
                 && column.as_str() != call_attempt_key

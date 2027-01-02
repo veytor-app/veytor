@@ -116,6 +116,25 @@ pub async fn create(
     writer: &Writer<'_>,
     input: NewCandidate<'_>,
 ) -> Result<Written, CandidateWriteError> {
+    create_with_notice(tx, writer, input, None).await
+}
+
+/// The outreach backstop owns delivery for an imported candidate.
+pub async fn create_sourced(
+    tx: &mut TenantTx,
+    writer: &Writer<'_>,
+    input: NewCandidate<'_>,
+    due_at: Timestamp,
+) -> Result<Written, CandidateWriteError> {
+    create_with_notice(tx, writer, input, Some(due_at)).await
+}
+
+async fn create_with_notice(
+    tx: &mut TenantTx,
+    writer: &Writer<'_>,
+    input: NewCandidate<'_>,
+    deferred: Option<Timestamp>,
+) -> Result<Written, CandidateWriteError> {
     let unit = writer.unit;
     let fields = input.fields;
     let last_activity_at = match input.activity {
@@ -142,22 +161,33 @@ pub async fn create(
     }
     audit(tx, writer, id, AuditEvent::CandidateCreated).await?;
     audit_contact_keys(tx, writer, id, None, fields).await?;
-    // The privacy notice is owed to the candidate because their data was not collected from them
-    // (GDPR art. 14): an attempt for the email, or the undelivered outcome, in this transaction.
-    // The email is sent after the commit.
-    let attempt = notice::on_created(
-        tx,
-        writer.keys,
-        unit,
-        id,
-        fields.email.as_deref(),
-        phone_channel(writer, fields.phone.is_some()),
-        writer.public_origin,
-        &notice_audit(writer),
-        writer.at,
-    )
-    .await?;
-    enqueue_notice(tx, writer, id, attempt).await?;
+    let attempt = if let Some(due_at) = deferred {
+        let state = notice::NoticeState {
+            status: Some(notice::NoticeStatus::Pending),
+            due_at: Some(due_at),
+            ..Default::default()
+        };
+        repo::privacy_notice::put(tx, unit, id, &state).await?;
+        None
+    } else {
+        // The privacy notice is owed to the candidate because their data was not collected from them
+        // (GDPR art. 14): an attempt for the email, or the undelivered outcome, in this transaction.
+        // The email is sent after the commit.
+        let attempt = notice::on_created(
+            tx,
+            writer.keys,
+            unit,
+            id,
+            fields.email.as_deref(),
+            phone_channel(writer, fields.phone.is_some()),
+            writer.public_origin,
+            &notice_audit(writer),
+            writer.at,
+        )
+        .await?;
+        enqueue_notice(tx, writer, id, attempt).await?;
+        attempt
+    };
     let candidate = repo::candidates::get(tx, unit, id)
         .await?
         .ok_or(CandidateWriteError::NotFound)?;
@@ -480,6 +510,19 @@ async fn notice_after_change(
     stored: &ValidCandidate,
     fields: &ValidCandidate,
 ) -> Result<Option<Uuid>, DbError> {
+    if crate::repo::outreach::notice::contact_changed(
+        tx,
+        writer.unit,
+        candidate,
+        stored,
+        fields,
+        &notice_audit(writer),
+        writer.at,
+    )
+    .await?
+    {
+        return Ok(None);
+    }
     let channel = phone_channel(writer, fields.phone.is_some());
     let email_attempt = notice::after_change(
         tx,

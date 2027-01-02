@@ -32,7 +32,7 @@ use crate::app::{self, ApiConfig, IndexExecutorConfig};
 const EXIT_STARTUP: u8 = 1;
 const EXIT_CONFIG: u8 = 2;
 
-const USAGE: &str = "[serve | migrate | talent-index-executor | openapi | mcp-tools | bootstrap --org-slug <slug> \
+const USAGE: &str = "[serve | migrate | talent-index-executor | revoke-outreach-key <key-id> | openapi | mcp-tools | bootstrap --org-slug <slug> \
 --org-name <name> --country <ISO 3166-1 code> --owner-email <email> --owner-name <name> \
 [--org-id <uuid>] [--if-absent]]; bootstrap reads the owner's password from standard input";
 
@@ -70,6 +70,7 @@ pub fn main(extensions: Extensions) -> ExitCode {
         None | Some("serve") if args.len() <= 1 => serve(&runtime, extensions),
         Some("migrate") if args.len() == 1 => migrate(&runtime),
         Some("talent-index-executor") if args.len() == 1 => index_executor(&runtime),
+        Some("revoke-outreach-key") if args.len() == 2 => revoke_outreach_key(&runtime, &args[1]),
         Some("bootstrap") => match BootstrapArgs::parse(&args[1..]) {
             Ok(parsed) => run_bootstrap(&runtime, parsed),
             Err(message) => usage_error(&message),
@@ -132,6 +133,40 @@ fn migrate(runtime: &tokio::runtime::Runtime) -> ExitCode {
     match runtime.block_on(app::migrate_only(&config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => startup_error(&err),
+    }
+}
+
+fn revoke_outreach_key(runtime: &tokio::runtime::Runtime, key: &str) -> ExitCode {
+    let keys = match ats_core::outreach::keys::LinkKeys::from_lookup(&env_lookup) {
+        Ok(Some(keys)) if keys.previous.iter().any(|k| k.id == key) => keys,
+        Ok(_) => return usage_error("rotate first and name a retained previous key"),
+        Err(error) => return config_error(&error),
+    };
+    let config = match DatabaseSettings::from_env() {
+        Ok(config) => config,
+        Err(error) => return config_error(&error),
+    };
+    let result = runtime.block_on(async {
+        let pool = db::connect(&config).await?;
+        if let Some(version) = db::first_unknown_applied_version(&pool).await? {
+            return Err(db::DbError::NewerDatabase { version });
+        }
+        if let Some(version) = db::first_unapplied_version(&pool).await? {
+            return Err(db::DbError::Migration {
+                version,
+                source: None,
+            });
+        }
+        ats_core::repo::outreach::notice::revoke_all(&pool, &keys, key).await
+    });
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "{}: outreach key revocation incomplete. Retry before removing the key.",
+            program()
+        );
+        ExitCode::from(EXIT_STARTUP)
     }
 }
 

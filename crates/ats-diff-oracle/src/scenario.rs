@@ -678,6 +678,38 @@ async fn started_screening(run: &mut Run, owner: As<'_>, engineering: &str) {
         )
         .await;
     assert_eq!(approved.status, 200, "{}", approved.body);
+    let imported = run
+        .call(
+            "the owner imports a prospect for the open job",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/crm/import-profile"),
+            Request::json(json!({
+                "job_id": created.body["id"],
+                "full_name": "Morgan Prospect",
+                "email": "prospect@example.com",
+                "headline": "Support analyst"
+            })),
+        )
+        .await;
+    assert_eq!(imported.status, 201, "{}", imported.body);
+    let sequence = run
+        .call(
+            "the owner drafts an outreach sequence",
+            owner,
+            Method::POST,
+            &format!("{job}/outreach-sequences"),
+            Request::json(json!({
+                "name": "Introduction",
+                "locale": "en-US",
+                "steps": [{
+                    "channel": "email", "wait_days": 0,
+                    "subject": "Hello {first_name}", "body": "An opening for {job_title}"
+                }]
+            })),
+        )
+        .await;
+    assert_eq!(sequence.status, 201, "{}", sequence.body);
     let saved = run
         .call(
             "the owner saves screening questions on the Brazilian job",

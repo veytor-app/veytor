@@ -33,10 +33,10 @@ use crate::routes::{
     booking_page, business_units, calendar_connection, candidate_exports, candidates, career_site,
     code_channel, compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals,
     imports, inbound_email, interviews, invitations, job_workflow, jobs, license, llm_credentials,
-    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
-    phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
-    public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
-    scheduling, scheduling_links, scorecards, screening_page, screening_questions,
+    match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, outreach,
+    password_reset, phone_enrollment, pipeline, portal, portal_applications, portal_codes,
+    privacy_requests, public_jobs, recorded_requests, recovery_code, rediscovery, referral_links,
+    resumes, roles, scheduling, scheduling_links, scorecards, screening_page, screening_questions,
     screening_sessions, screening_webhooks, spam_clusters, sso, staff_intake, submission_erasure,
     talent_pool, users, webhooks,
 };
@@ -87,6 +87,12 @@ struct ApiDoc;
 
 /// Every route the API serves, each with its operation in the document.
 fn documented_routes() -> OpenApiRouter<AppState> {
+    public_and_service_routes(workspace_routes())
+}
+
+// Keep each registration chain on a separate stack frame. CSRF initializes the
+// served document on the first unsafe request, inside the request future.
+fn workspace_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health::healthz))
         .routes(routes!(health::readyz))
@@ -152,6 +158,19 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(candidates::record_privacy_notice))
         .routes(routes!(phone_enrollment::enroll_candidate_phone))
         .routes(routes!(recovery_code::send_candidate_recovery_code))
+        .routes(routes!(outreach::import_profile))
+        .routes(routes!(outreach::add_prospect))
+        .routes(routes!(outreach::list_prospects))
+        .routes(routes!(outreach::dismiss_prospect))
+        .routes(routes!(outreach::get_sourcing_profile))
+        .routes(routes!(outreach::put_sourcing_profile))
+        .routes(routes!(outreach::list_sequences))
+        .routes(routes!(outreach::create_sequence))
+        .routes(routes!(outreach::get_sequence))
+        .routes(routes!(outreach::update_sequence))
+        .routes(routes!(outreach::activate_sequence))
+        .routes(routes!(outreach::archive_sequence))
+        .routes(routes!(outreach::preview_sequence))
         .routes(routes!(analytics::get_analytics_dashboard))
         .routes(routes!(analytics::get_analytics_drilldown))
         .routes(routes!(jobs::list_jobs, jobs::create_job))
@@ -268,6 +287,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offer_page::accept_current_offer))
         .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
+}
+
+fn public_and_service_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(spam_clusters::list_spam_clusters))
         .routes(routes!(spam_clusters::get_spam_cluster))
@@ -447,6 +470,11 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(messaging_accounts::update_messaging_account))
         .routes(routes!(messaging_accounts::disable_messaging_account))
+        .routes(
+            routes!(crate::routes::outreach_inbound::receive).layer(DefaultBodyLimit::max(
+                ats_core::outreach::inbound_email::MAX_BYTES,
+            )),
+        )
         .routes(routes!(screening_webhooks::verify_whatsapp_webhook))
         .routes(
             routes!(screening_webhooks::receive_whatsapp_webhook).layer(DefaultBodyLimit::max(

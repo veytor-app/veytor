@@ -21,7 +21,7 @@ const GATED: [&str; 7] = [
 /// rediscovery, whose lease admits one run of an organization at a time, through [`SHARE`].
 const UNGATED: [&str; 1] = ["repo/jobs.rs get_for_share"];
 const SHARE: &str = "jobs::get_for_share(";
-const SHARE_USERS: [&str; 15] = [
+const SHARE_USERS: [&str; 18] = [
     "assessments/staff.rs",
     "fast_apply/confirmation.rs",
     "fast_apply/confirmation/phone.rs",
@@ -34,6 +34,11 @@ const SHARE_USERS: [&str; 15] = [
     "pipeline/applications.rs",
     "referrals/mod.rs",
     "resumes/inbound/mod.rs",
+    // Staff intake checks the open job after the candidate lock. Sequence writes
+    // hold the job's country and language stable while checking the guardrail.
+    "routes/outreach.rs",
+    "routes/outreach.rs",
+    "routes/outreach.rs",
     "talent/rediscovery/run.rs",
     "talent/rediscovery/run.rs",
     "talent/rediscovery/staff.rs",

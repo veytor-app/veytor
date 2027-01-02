@@ -225,6 +225,15 @@ describe("email-link confirmation", () => {
     inbound_email_receipts: [],
     application_fit_evaluations: [{ score_100: 70 }],
     fit_explanations: [{ downgraded_count: 0 }],
+    outreach: {
+      sourcing_profile: { headline: "Engineer", skills: ["Rust"] },
+      lawful_basis: null,
+      privacy_notice_due_at: date,
+      privacy_notice_given_at: null,
+      privacy_notice_via: null,
+      privacy_notice_version: null,
+      prospects: [{ job_id: id, job_title: "Engineer", status: "sourced", created_at: date }],
+    },
     talent_pool: {
       in_talent_pool: false,
       desired_pay: null,

@@ -403,6 +403,8 @@ pub enum PipelineAutomationOutcome {
     CandidateErased,
     NoEmail,
     NoRecipient,
+    /// The privacy notice did not reach the candidate.
+    NoticeNotGiven,
     /// The offer was signed through a shared link.
     SharedRecord,
     SendFailed,

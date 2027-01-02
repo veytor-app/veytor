@@ -26,6 +26,7 @@ use crate::db::DbError;
 use crate::identity::channel::{CodeChannel, CodeMessage, CodeSendError};
 use crate::identity::delivery::{MAX_ATTEMPTS, QuotaLane, STALE_CLAIM, day_of, take_quota};
 use crate::ids::{BusinessUnitId, CandidateId, OrganizationId};
+use crate::pipeline::automations::StageEntryDispatch;
 use crate::portal::portal_path;
 use crate::privacy::audit::{Actor, AuditEvent, Undelivered};
 use crate::privacy::notice::{AuditContext, NoticeOutcome, NoticeStatus, audit as write_audit};
@@ -85,7 +86,13 @@ ON CONFLICT (organization_id, candidate_id) WHERE outcome = 'pending' DO NOTHING
         .bind(micros(now))
         .execute(tx.conn())
         .await?;
-    let due = now.checked_add(CLAIM_WINDOW).unwrap_or(Timestamp::MAX);
+    let mut due = now.checked_add(CLAIM_WINDOW).unwrap_or(Timestamp::MAX);
+    if let Some(deadline) = repo::outreach::profile(tx, unit, candidate)
+        .await?
+        .and_then(|p| p.due_at.filter(|deadline| *deadline > now))
+    {
+        due = deadline;
+    }
     sqlx::query(&tenant_sql(INSERT))
         .bind(organization)
         .bind(unit.as_uuid())
@@ -123,10 +130,13 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
 /// What the lane needs to send: the channel, the clock and the public origin of the link.
 #[derive(Clone)]
 pub struct NoticeLane {
+    pub outreach_hash: Option<crate::messaging::hash_key::HashKey>,
     pub channel: Arc<dyn CodeChannel>,
     pub clock: Arc<dyn Clock>,
     /// The deployment's public origin; the message carries the unit's public privacy page.
     pub origin: String,
+    /// Wakes the stage emails that wait for the notice.
+    pub stages: Arc<dyn StageEntryDispatch>,
 }
 
 impl std::fmt::Debug for NoticeLane {
@@ -181,11 +191,19 @@ async fn lock_candidate(
     skip: bool,
 ) -> Result<Option<Holder>, DbError> {
     const WAIT: &str =
-        "SELECT business_unit_id, phone, phone_digest, locale, email IS NOT NULL AS has_email
+        "SELECT business_unit_id, phone, phone_digest, locale, email IS NOT NULL AND NOT (
+    privacy_notice_outcome IS NOT DISTINCT FROM 'phone' AND EXISTS (
+      SELECT 1 FROM candidate_sourcing_profiles p WHERE p.organization_id=candidates.organization_id
+      AND p.candidate_id=candidates.id AND p.privacy_notice_due_at IS NOT NULL
+      AND p.privacy_notice_given_at IS NULL)) AS has_email
 FROM candidates WHERE /*tenant*/organization_id = $1 AND id = $2 AND anonymized_at IS NULL
 FOR UPDATE";
     const SKIP: &str =
-        "SELECT business_unit_id, phone, phone_digest, locale, email IS NOT NULL AS has_email
+        "SELECT business_unit_id, phone, phone_digest, locale, email IS NOT NULL AND NOT (
+    privacy_notice_outcome IS NOT DISTINCT FROM 'phone' AND EXISTS (
+      SELECT 1 FROM candidate_sourcing_profiles p WHERE p.organization_id=candidates.organization_id
+      AND p.candidate_id=candidates.id AND p.privacy_notice_due_at IS NOT NULL
+      AND p.privacy_notice_given_at IS NULL)) AS has_email
 FROM candidates WHERE /*tenant*/organization_id = $1 AND id = $2 AND anonymized_at IS NULL
 FOR UPDATE SKIP LOCKED";
     let query = if skip { SKIP } else { WAIT };
@@ -395,7 +413,8 @@ WHERE /*tenant*/organization_id = $1 AND id = $2",
         });
     if stale {
         close(&mut tx, &row, "ambiguous", "ambiguous", now).await?;
-        let state_changed = ambiguous_state(&mut tx, &holder, &row, now).await?;
+        let state_changed =
+            ambiguous_state(&mut tx, &holder, &row, now, lane.stages.as_ref()).await?;
         tx.commit().await?;
         return Ok(Claim::Step(if state_changed {
             Step::Ambiguous
@@ -424,7 +443,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND outcome = 'pending'",
     }
     if due_passed {
         close(&mut tx, &row, "channel_unavailable", "failed", now).await?;
-        expire_state(&mut tx, &row, now).await?;
+        expire_state(&mut tx, &row, now, lane.stages.as_ref()).await?;
         tx.commit().await?;
         return Ok(Claim::Step(Step::Expired));
     }
@@ -622,6 +641,17 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND delivery = 'claimed' AND ou
                     && let Some(digest) = digest
                 {
                     sent_state(&mut tx, &holder, candidate, digest, now).await?;
+                    if let Some(hash) = &lane.outreach_hash {
+                        repo::outreach::notice::record_other(
+                            &mut tx,
+                            holder.unit,
+                            candidate,
+                            now,
+                            Some(hash),
+                            lane.stages.as_ref(),
+                        )
+                        .await?;
+                    }
                 }
                 Step::Sent
             }
@@ -633,7 +663,7 @@ WHERE /*tenant*/organization_id = $1 AND id = $2 AND delivery = 'claimed' AND ou
                     delivery: "ambiguous".to_owned(),
                     claimed_at: None,
                 };
-                ambiguous_state(&mut tx, &holder, &row, now).await?;
+                ambiguous_state(&mut tx, &holder, &row, now, lane.stages.as_ref()).await?;
                 Step::Ambiguous
             }
             (Sent::No, _) => Step::Deferred,
@@ -707,6 +737,7 @@ async fn ambiguous_state(
     holder: &Holder,
     row: &NoticeRow,
     now: Timestamp,
+    stages: &dyn StageEntryDispatch,
 ) -> Result<bool, DbError> {
     let candidate = candidate_of(tx, row).await?;
     let Some(mut state) = repo::privacy_notice::get(tx, holder.unit, candidate).await? else {
@@ -717,6 +748,7 @@ async fn ambiguous_state(
         return Ok(false);
     }
     state.status = Some(NoticeStatus::Ambiguous);
+    repo::outreach::notice::wake_stage(tx, candidate, stages).await?;
     state.outcome = Some(NoticeOutcome::Phone);
     repo::privacy_notice::put(tx, holder.unit, candidate, &state).await?;
     write_audit(
@@ -732,7 +764,12 @@ async fn ambiguous_state(
 }
 
 /// The candidate's notice when the row's claim limit passed unsent: `channel_unavailable`.
-async fn expire_state(tx: &mut TenantTx, row: &NoticeRow, now: Timestamp) -> Result<(), DbError> {
+async fn expire_state(
+    tx: &mut TenantTx,
+    row: &NoticeRow,
+    now: Timestamp,
+    stages: &dyn StageEntryDispatch,
+) -> Result<(), DbError> {
     let candidate = candidate_of(tx, row).await?;
     let Some(mut state) = repo::privacy_notice::get(tx, row.unit, candidate).await? else {
         return Ok(());
@@ -745,6 +782,7 @@ async fn expire_state(tx: &mut TenantTx, row: &NoticeRow, now: Timestamp) -> Res
     state.outcome = Some(NoticeOutcome::ChannelUnavailable);
     state.at = None;
     repo::privacy_notice::put(tx, row.unit, candidate, &state).await?;
+    repo::outreach::notice::wake_stage(tx, candidate, stages).await?;
     write_audit(
         tx,
         row.unit,

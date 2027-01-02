@@ -511,6 +511,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
     let handler = ProtectedStageEntryHandler::new(
         serving.clone(),
         StageEntrySettings {
+            keys: ats_core::testing::digest_keys(),
             sender: Some(sender.clone()),
             clock: clock.clone(),
             public_origin: Some("https://ats.example.test".into()),
@@ -544,6 +545,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
     ats_core::jobs::testing::set_job_status(&owner, job, ats_core::jobs::JobStatus::Open, now)
         .await;
     let mut items = Vec::new();
+    let mut candidates = Vec::new();
     for email in ["second@example.test", "third@example.test"] {
         let candidate = testing::insert_candidate(
             &owner,
@@ -574,6 +576,7 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        candidates.push(candidate);
         items.push(applications::MoveItem {
             application,
             from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
@@ -627,6 +630,66 @@ async fn a_restricted_serving_login_enqueues_delivers_and_recovers_stage_entry_w
     tx.commit().await.unwrap();
     expected.sort();
     assert_eq!(task_transitions(owner.clone()).await, expected);
+
+    // A notice wakes the waiting run through the same permit and fixed operation.
+    sqlx::query("DELETE FROM underway.task WHERE task_queue_name = 'pipeline.stage_entry' AND state = 'pending'")
+        .execute(&owner)
+        .await
+        .unwrap();
+    // The protected layout gives the serving login no other queue, so the owner imports.
+    let mut tx = testing::tenant_tx(&owner, organization).await;
+    ats_core::repo::privacy_notice::put(
+        &mut tx,
+        unit,
+        candidates[0],
+        &ats_core::privacy::notice::NoticeState {
+            status: Some(ats_core::privacy::notice::NoticeStatus::Pending),
+            due_at: Some(ats_core::outreach::notice_deadline(now)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    ats_core::repo::outreach::save_profile(
+        &mut tx,
+        unit,
+        candidates[0],
+        ats_core::repo::outreach::ProfileWrite {
+            facts: &Default::default(),
+            basis: None,
+            due_at: Some(ats_core::outreach::notice_deadline(now)),
+            by: CreatedBy::User(user),
+            at: now,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = testing::tenant_tx(&serving, organization).await;
+    ats_core::privacy::notice::record(
+        &mut tx,
+        unit,
+        candidates[0],
+        ats_core::privacy::audit::ReceivedVia::InPerson,
+        now,
+        &ats_core::privacy::notice::AuditContext {
+            actor: ats_core::privacy::audit::Actor::User(user),
+            trace_id: None,
+        },
+        now,
+        &dispatch,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (attempts, timeout): (i32, String) = sqlx::query_as(
+        "SELECT (retry_policy).max_attempts, timeout::text FROM underway.task
+         WHERE task_queue_name = 'pipeline.stage_entry' AND state = 'pending'",
+    )
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    assert_eq!((attempts, timeout.as_str()), (6, "02:00:00"));
     serving.close().await;
     owner.close().await;
 }

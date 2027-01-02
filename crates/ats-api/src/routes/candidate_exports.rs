@@ -4,6 +4,7 @@ use ats_core::auth::permissions::OrgPermission;
 use ats_core::extensions::license::{EnterpriseFeature, EnterpriseModule};
 use ats_core::ids::{CandidateId, OrganizationId};
 use ats_core::offers;
+use ats_core::outreach::{LawfulBasis, ProspectStatus};
 use ats_core::portal::PortalAccess;
 use ats_core::privacy::ExportAudience;
 use ats_core::privacy::audit::{Actor, TraceId};
@@ -44,6 +45,7 @@ use crate::resume_matching_contract::{
 };
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
+use crate::routes::outreach::SourcingFacts;
 use crate::routes::portal::PortalController;
 use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
@@ -81,6 +83,7 @@ pub struct CandidateExport {
     /// The explanations of those match scores.
     pub fit_explanations: Vec<ExportFitExplanation>,
     pub talent_pool: ExportTalentPool,
+    pub outreach: ExportOutreach,
     pub application_submissions: Vec<ExportSubmission>,
     /// The rows of uploaded files, still kept, that name the candidate.
     pub import_rows: Vec<ExportImportRow>,
@@ -93,6 +96,34 @@ pub struct CandidateExport {
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
+}
+
+/// Sourcing facts and the jobs for which the person was sourced.
+#[derive(ToSchema)]
+pub struct ExportOutreach {
+    #[schema(required = true)]
+    pub sourcing_profile: Option<SourcingFacts>,
+    #[schema(required = true)]
+    pub lawful_basis: Option<LawfulBasis>,
+    #[schema(required = true, format = "date-time")]
+    pub privacy_notice_due_at: Option<String>,
+    #[schema(required = true, format = "date-time")]
+    pub privacy_notice_given_at: Option<String>,
+    #[schema(required = true)]
+    pub privacy_notice_via: Option<String>,
+    #[schema(required = true)]
+    pub privacy_notice_version: Option<i32>,
+    pub prospects: Vec<ExportProspect>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportProspect {
+    #[schema(value_type = String, format = "uuid")]
+    pub job_id: Uuid,
+    pub job_title: String,
+    pub status: ProspectStatus,
+    #[schema(format = "date-time")]
+    pub created_at: String,
 }
 
 #[derive(ToSchema)]

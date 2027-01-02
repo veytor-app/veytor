@@ -75,9 +75,11 @@ impl World {
 
     fn lane_with(&self, channel: Arc<dyn CodeChannel>) -> NoticeLane {
         NoticeLane {
+            outreach_hash: None,
             channel,
             clock: self.clock.clone(),
             origin: ORIGIN.to_owned(),
+            stages: Arc::new(ats_core::queue::NoStageEntry),
         }
     }
 
@@ -639,4 +641,343 @@ async fn an_erasure_deletes_the_rows_and_a_notice_for_an_erased_candidate_is_nev
     let report = sweep_organization(&w.pool, &w.lane(), w.org).await.unwrap();
     assert_eq!(report.sent, 0);
     assert!(w.channel.sent().is_empty());
+}
+
+#[tokio::test]
+async fn imported_notice_uses_the_phone_lane_when_email_cannot_be_routed() {
+    use ats_core::repo::outreach::{self, notice as backstop};
+    let w = world().await;
+    let (id, due, input, configured, sender) = imported_worker(&w).await;
+    let mut worker = configured.clone();
+    worker.email = None;
+    worker.links = None;
+    w.fill_number_cap(id, w.now()).await;
+    worker.deliver(input).await.unwrap();
+    assert!(w.channel.sent().is_empty());
+    configured.deliver(input).await.unwrap();
+    assert!(sender.sent().is_empty());
+    assert!(w.channel.sent().is_empty());
+    w.clock.advance(std::time::Duration::from_secs(86400));
+    worker.deliver(input).await.unwrap();
+    worker.deliver(input).await.unwrap();
+    assert_eq!(w.channel.sent().len(), 1);
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let marker = outreach::profile(&mut tx, w.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(marker.via.as_deref(), Some("notice_phone"));
+    assert_eq!(marker.address_kind.as_deref(), Some("phone"));
+    assert_eq!(
+        backstop::gate(&mut tx, id, &w.keys).await.unwrap(),
+        backstop::Gate::Given
+    );
+    tx.commit().await.unwrap();
+
+    w.clock.set(
+        due.checked_add(jiff::SignedDuration::from_hours(1))
+            .unwrap(),
+    );
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    let current = repo::candidates::get_for_update(&mut tx, w.unit, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = current.fields().unwrap();
+    let changed = ValidCandidate {
+        phone: Some(OTHER.into()),
+        email: None,
+        ..stored.clone()
+    };
+    use ats_core::candidates::{
+        Activity,
+        write::{self, Change, Controller, Writer},
+    };
+    write::update(
+        &mut tx,
+        &Writer {
+            keys: &w.keys,
+            unit: w.unit,
+            actor: ats_core::privacy::audit::Actor::User(w.user),
+            trace_id: None,
+            at: w.now(),
+            code_channel: true,
+            email: false,
+            public_origin: Some(ORIGIN),
+            deliver_notice: None,
+        },
+        Change {
+            current: &current,
+            stored: &stored,
+            fields: &changed,
+            preferences: None,
+            controller: Controller {
+                country_code: "US",
+                retention_days: None,
+            },
+            activity: Activity::Keep,
+            resumes: None,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let pending = w.state(id).await;
+    assert_eq!(pending.due_at, Some(due));
+    assert!(pending.is_overdue(w.now()));
+    worker.deliver(input).await.unwrap();
+    assert_eq!(w.channel.sent().len(), 2);
+    assert_eq!(w.channel.sent()[1].destination, OTHER);
+    assert_eq!(w.state(id).await.due_at, Some(due));
+    assert_eq!(w.state(id).await.status, Some(NoticeStatus::Sent));
+}
+
+async fn imported_worker(
+    w: &World,
+) -> (
+    CandidateId,
+    Timestamp,
+    repo::outreach::notice::Input,
+    repo::outreach::notice::Backstop,
+    Arc<ats_core::email::RecordingEmailSender>,
+) {
+    use ats_core::repo::outreach::{self, Facts, ProfileWrite, notice as backstop};
+    let id = w.create(Some("ana@example.com"), Some(PHONE)).await;
+    let due = ats_core::outreach::notice_deadline(w.now());
+    let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+    repo::privacy_notice::put(
+        &mut tx,
+        w.unit,
+        id,
+        &notice::NoticeState {
+            status: Some(NoticeStatus::Pending),
+            due_at: Some(due),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    outreach::save_profile(
+        &mut tx,
+        w.unit,
+        id,
+        ProfileWrite {
+            facts: &Facts::default(),
+            basis: None,
+            due_at: Some(due),
+            by: CreatedBy::User(w.user),
+            at: w.now(),
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut lane = w.lane();
+    lane.outreach_hash = Some(testing::screening_hash_key());
+    let worker = backstop::Backstop {
+        pool: w.pool.clone(),
+        clock: w.clock.clone(),
+        email: None,
+        links: None,
+        hash: lane.outreach_hash.clone(),
+        domain: None,
+        phone: Some(lane),
+        stages: Arc::new(ats_core::queue::NoStageEntry),
+    };
+    let input = backstop::Input {
+        organization_id: w.org.as_uuid(),
+        candidate_id: id.as_uuid(),
+    };
+    w.clock.set(
+        due.checked_sub(jiff::SignedDuration::from_hours(168))
+            .unwrap(),
+    );
+    let sender = Arc::new(ats_core::email::RecordingEmailSender::new());
+    let mut configured = worker.clone();
+    configured.email = Some(notice::Dispatcher {
+        pool: w.pool.clone(),
+        clock: w.clock.clone(),
+        sender: sender.clone(),
+        keys: w.keys.clone(),
+        public_origin: ORIGIN.into(),
+        trusted_origins: vec![],
+        recovery_origin: None,
+    });
+    configured.links = ats_core::outreach::keys::LinkKeys::from_lookup(&|name| match name {
+        "OUTREACH_LINK_KEY_ID" => Some("k1".into()),
+        "OUTREACH_LINK_KEY" => Some("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".into()),
+        _ => None,
+    })
+    .unwrap();
+    configured.domain = Some("example.org".into());
+
+    (id, due, input, configured, sender)
+}
+
+#[tokio::test]
+async fn imported_notice_signed_bounce_before_or_after_acceptance_uses_one_phone_delivery() {
+    use ats_core::outreach::inbound_email::{InboundEmailEvent, InboundEmailSource};
+    use ats_core::repo::outreach::notice as backstop;
+    for first in [true, false] {
+        let w = world().await;
+        let (id, due, input, worker, sender) = imported_worker(&w).await;
+        let bounce = async || {
+            let sent = sender.sent();
+            assert_eq!(sent.len(), 1);
+            let relay = testing::FakeInboundEmail {
+                events: vec![InboundEmailEvent::Bounce {
+                    original_message_id: sent[0].message_id.clone(),
+                    recipient: "ana@example.com".into(),
+                    permanent: true,
+                }],
+            };
+            assert!(relay.verify(Some(b"fixture"), b""));
+            backstop::receive(
+                &w.pool,
+                worker.links.as_ref().unwrap(),
+                worker.hash.as_ref().unwrap(),
+                relay.parse(b"").unwrap(),
+                w.now(),
+            )
+            .await
+            .unwrap();
+        };
+        worker
+            .deliver_with_hook(input, async |point| {
+                if first && point == backstop::DeliveryBoundary::ProviderResult {
+                    bounce().await;
+                }
+            })
+            .await
+            .unwrap();
+        if !first {
+            assert_eq!(w.state(id).await.status, Some(NoticeStatus::Sent));
+            w.clock.set(
+                due.checked_add(jiff::SignedDuration::from_hours(1))
+                    .unwrap(),
+            );
+            bounce().await;
+        }
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        assert_eq!(
+            backstop::gate(&mut tx, id, &w.keys).await.unwrap(),
+            backstop::Gate::Pending
+        );
+        tx.commit().await.unwrap();
+        worker.deliver(input).await.unwrap();
+        worker.deliver(input).await.unwrap();
+        assert_eq!(sender.sent().len(), 1);
+        assert_eq!(w.channel.sent().len(), 1, "before acceptance: {first}");
+        assert_eq!(w.channel.sent()[0].destination, PHONE);
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let marker = repo::outreach::profile(&mut tx, w.unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(marker.due_at, Some(due));
+        assert_eq!(marker.via.as_deref(), Some("notice_phone"));
+        assert_eq!(
+            backstop::gate(&mut tx, id, &w.keys).await.unwrap(),
+            backstop::Gate::Given
+        );
+        tx.commit().await.unwrap();
+    }
+}
+
+/// ATS-009 §6.7 steps 1, 2 and 10: a bounce of one address never blocks another one.
+#[tokio::test]
+async fn imported_notice_sends_to_a_new_email_after_the_old_one_bounced_and_the_phone_was_removed()
+{
+    use ats_core::candidates::{
+        Activity,
+        write::{self, Change, Controller, Writer},
+    };
+    use ats_core::repo::outreach::notice as backstop;
+    let w = world().await;
+    let (id, _, input, worker, sender) = imported_worker(&w).await;
+    worker.deliver(input).await.unwrap();
+    backstop::bounce_at(
+        &w.pool,
+        worker.links.as_ref().unwrap(),
+        worker.hash.as_ref().unwrap(),
+        &sender.sent()[0].message_id,
+        "ana@example.com",
+        w.now(),
+    )
+    .await
+    .unwrap();
+    worker.deliver(input).await.unwrap();
+    assert_eq!(w.channel.sent().len(), 1);
+
+    for (email, phone) in [
+        (Some("b@example.com"), Some(PHONE)),
+        (Some("b@example.com"), None),
+    ] {
+        let mut tx = testing::tenant_tx(&w.pool, w.org).await;
+        let current = repo::candidates::get_for_update(&mut tx, w.unit, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let stored = current.fields().unwrap();
+        let changed = ValidCandidate {
+            email: email.map(str::to_owned),
+            phone: phone.map(str::to_owned),
+            ..stored.clone()
+        };
+        write::update(
+            &mut tx,
+            &Writer {
+                keys: &w.keys,
+                unit: w.unit,
+                actor: ats_core::privacy::audit::Actor::User(w.user),
+                trace_id: None,
+                at: w.now(),
+                code_channel: true,
+                email: true,
+                public_origin: Some(ORIGIN),
+                deliver_notice: None,
+            },
+            Change {
+                current: &current,
+                stored: &stored,
+                fields: &changed,
+                preferences: None,
+                controller: Controller {
+                    country_code: "US",
+                    retention_days: None,
+                },
+                activity: Activity::Keep,
+                resumes: None,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    worker.deliver(input).await.unwrap();
+
+    assert_eq!(sender.sent().len(), 2, "{:?}", w.state(id).await.status);
+    assert_eq!(sender.sent()[1].email.to()[0].address(), "b@example.com");
+    assert_eq!(w.state(id).await.status, Some(NoticeStatus::Sent));
+}
+
+#[tokio::test]
+async fn imported_notice_expired_fallback_sets_no_phone_claim() {
+    let w = world().await;
+    let (id, due, input, mut worker, sender) = imported_worker(&w).await;
+    worker.email = None;
+    w.clock.set(due);
+    worker.deliver(input).await.unwrap();
+    assert!(sender.sent().is_empty());
+    assert!(w.channel.sent().is_empty());
+    assert_eq!(w.rows(id).await, "");
+    let state = w.state(id).await;
+    assert_eq!(state.status, Some(NoticeStatus::Undelivered));
+    assert_eq!(
+        state.outcome,
+        Some(notice::NoticeOutcome::ChannelUnavailable)
+    );
+    assert!(state.is_overdue(due));
+    assert!(!state.is_overdue(due.checked_sub(jiff::SignedDuration::from_secs(1)).unwrap()));
 }

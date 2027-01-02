@@ -168,6 +168,10 @@ async fn the_export_accepts_the_old_reference_header_and_refuses_two_different_o
     for headers in [vec![(OLD, current)], vec![(NEW, current), (OLD, current)]] {
         let response = export(Some(&cookie), &headers).await;
         assert_eq!(response.status, 200, "{}", response.text);
+        let document = response.json();
+        assert_eq!(document["spam_clusters"], json!([]));
+        assert_eq!(document["outreach"]["sourcing_profile"], Value::Null);
+        assert_eq!(document["outreach"]["prospects"], json!([]));
     }
     for session in [Some(cookie.as_str()), None] {
         let response = export(session, &[(NEW, current), (OLD, "other")]).await;

@@ -282,6 +282,8 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
     else {
         panic!("the evaluation was not stored");
     };
+    let job =
+        ats_core::ids::JobId::from_uuid(testing::pipeline::insert_job(&pool, org, unit).await);
     let mut tx = testing::tenant_tx(&pool, org).await;
     let request_id = Uuid::new_v4();
     repo::privacy_requests::insert(
@@ -312,6 +314,27 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         .await
         .unwrap()
         .unwrap();
+    let by = repo::candidates::CreatedBy::User(owner);
+    let (prospect, _) = repo::outreach::add(&mut tx, unit, job, id, by, at)
+        .await
+        .unwrap();
+    repo::outreach::save_profile(
+        &mut tx,
+        unit,
+        id,
+        repo::outreach::ProfileWrite {
+            facts: &repo::outreach::Facts {
+                headline: Some("Personal headline".to_owned()),
+                ..Default::default()
+            },
+            basis: None,
+            due_at: None,
+            by,
+            at,
+        },
+    )
+    .await
+    .unwrap();
     email_intents::expect_confirmation(&mut tx, request_id, unit, id, at)
         .await
         .unwrap();
@@ -337,6 +360,18 @@ async fn providers_clear_personal_data_and_keep_the_counted_records() {
         .unwrap()
         .unwrap();
     assert_eq!(candidate.anonymized_at, Some(at));
+    assert!(
+        repo::outreach::profile(&mut tx, unit, id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let retained = repo::outreach::prospect(&mut tx, unit, prospect.id)
+        .await
+        .unwrap()
+        .expect("erasure keeps the prospect for counts");
+    assert_eq!(retained.job, job);
+    assert!(retained.status == prospect.status);
     assert!(
         candidate.full_name.is_none() && candidate.email.is_none() && candidate.phone.is_none()
     );
