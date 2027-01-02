@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -61,11 +61,15 @@ export function RecordedInterviews(props: Props) {
     enabled: visible && hasUnitPermission(me, unit, "candidates.read"),
     select: (candidate) => candidate.consents.interview_recording.status,
   });
+  // A live reload resets the stages: an open upload dialog keeps its options meanwhile.
+  const [lastStages, setLastStages] = useState(stages.data?.items);
+  useEffect(() => {
+    if (stages.data) setLastStages(stages.data.items);
+  }, [stages.data]);
+  const stageItems = stages.data?.items ?? lastStages;
   if (!visible || !me?.user) return null;
   const options =
-    stages.data?.items.filter((stage) =>
-      manage ? !stage.archived_at : panel.some((row) => row.stage_id === stage.id),
-    ) ?? [];
+    stageItems?.filter((stage) => (manage ? !stage.archived_at : panel.some((row) => row.stage_id === stage.id))) ?? [];
   const upload = (manage || panel.length > 0) && options.length > 0;
   return (
     <section className="space-y-3" data-testid="recorded-interviews">
@@ -116,7 +120,7 @@ export function RecordedInterviews(props: Props) {
                 <bdi {...USER_CONTENT} className="break-words">
                   {stageName(
                     t,
-                    stages.data?.items.find((stage) => stage.id === item.stage_id),
+                    stageItems?.find((stage) => stage.id === item.stage_id),
                   )}
                 </bdi>
                 <time dateTime={item.created_at} className="tabular-nums">

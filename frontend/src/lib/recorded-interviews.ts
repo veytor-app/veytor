@@ -61,9 +61,9 @@ export function interviewsQuery(unit: string, application: string) {
     queryKey: listKey(unit, application),
     queryFn: (context) =>
       apiClient.GET(list, {
-        ...backgroundHeaders(context),
         params: { path: { business_unit_id: unit, application_id: application } },
         signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }
