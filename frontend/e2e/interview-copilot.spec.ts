@@ -205,7 +205,7 @@ test("a recruiter and a panelist review the same interview stage with and withou
   const detailUrl = new URL(`/v1/business-units/${unit}${panelPath}`, origin).href;
   app.monitor.expectErrorResponse({ url: detailUrl, status: 403 });
   await page.goBack();
-  await expect(page.getByTestId("interview-error")).toBeVisible();
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
   await expect(page.getByTestId("interview-page")).toHaveCount(0);
   await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
 });
