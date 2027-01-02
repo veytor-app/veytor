@@ -130,6 +130,27 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await expect(error).toContainText(app.t("interviews.recorded.errors.format"));
   await expect(vtt).toBeDisabled();
   await file.setInputFiles(fixture("sample.webm"));
+  // A dropped connection leaves the outcome unknown: the recording can still be sent again.
+  app.monitor.expectFailedRequest(failedUrl);
+  await page.route(failedUrl, (route) => route.abort(), { times: 1 });
+  await upload.click();
+  await expect(error).toContainText(app.t("interviews.recorded.errors.unknownRecording"));
+  await expect(upload).toBeEnabled();
+  // The refusal the server gives when that lost attempt had attached the recording after all.
+  app.monitor.expectErrorResponse({ url: failedUrl, status: 409 });
+  await page.route(
+    failedUrl,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: { status: 409, title: "Interview State Conflict", type: "urn:talvoro:problem:interview-state-conflict" },
+      }),
+    { times: 1 },
+  );
+  await upload.click();
+  await expect(error).toContainText(app.t("interviews.recorded.errors.checkInterview"));
+  await expect(page.getByTestId("interview-continue")).toBeEnabled();
   const retry = page.waitForResponse(
     (response) => response.url() === failedUrl && response.request().method() === "PUT",
   );
@@ -159,6 +180,36 @@ test("a recruiter and a panelist review the same interview stage with and withou
     .toEqual({ time: 3, frameReady: true });
   await page.getByTestId("transcript-previous").press("Enter");
   await expect(page.getByTestId("segment-2")).toHaveAttribute("aria-current", "true");
+
+  // A failed search keeps the transcript; a refusal that can mean lost access replaces it.
+  const searchUrl = /\/transcript\?q=/;
+  const refuseSearch = async (status: number, word: string) => {
+    app.monitor.expectErrorResponse({ url: searchUrl, status });
+    await page.route(
+      searchUrl,
+      (route) =>
+        route.fulfill({
+          status,
+          contentType: "application/problem+json",
+          json: { status, title: "Refused", type: "about:blank" },
+        }),
+      { times: 1 },
+    );
+    await search.fill(word);
+    await search.press("Enter");
+  };
+  await refuseSearch(503, "Cafe");
+  await expect(page.getByTestId("transcript-search-error")).toBeVisible();
+  await expect(page.getByTestId("interview-transcript")).toBeVisible();
+  await expect(player).toBeVisible();
+  await page.getByTestId("transcript-search-error-retry").click();
+  await expect(page.getByTestId("transcript-count")).toContainText("2");
+  await expect(page.getByTestId("transcript-search-error")).toHaveCount(0);
+  await refuseSearch(403, "cafe");
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
   const citation = page.getByTestId(`interview-citation-${attribute}-1-0-0`);
   await expect(citation).toContainText("First point", { timeout: 30_000 });
   await expect(page.getByTestId("interview-synthesis-disclaimer")).toContainText(
@@ -215,6 +266,8 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await expect(page.getByTestId("recorded-interviews")).not.toContainText(
     app.t("interviews.recorded.kind.human_with_ai_copilot"),
   );
+  // No candidate access: the fallback is its own element, set apart from the consent label.
+  await expect(page.getByTestId("interview-consent-unverified")).toHaveText(app.t("interviews.recorded.unverified"));
   await page.getByTestId("interview-upload").click();
   await expect(page.getByTestId("interview-person")).toBeDisabled();
   await vtt.setInputFiles({ name: "sample.vtt", mimeType: "", buffer: await readFile(fixture("sample.vtt")) });

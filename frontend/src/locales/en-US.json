@@ -2060,6 +2060,8 @@
       },
       "errors": {
         "unknown": "Check the interview list before trying again. We could not confirm the upload.",
+        "unknownRecording": "We could not confirm the recording upload. Retry the recording.",
+        "checkInterview": "The interview may already have this recording. Open the interview to check.",
         "consent": "Recording consent is required. The candidate can grant it in their privacy portal.",
         "invalid": "Check the fields and try again.",
         "size": "The file is too large. Choose a smaller file.",

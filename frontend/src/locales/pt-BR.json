@@ -2060,6 +2060,8 @@
       },
       "errors": {
         "unknown": "Confira a lista de entrevistas antes de tentar novamente. Não foi possível confirmar o envio.",
+        "unknownRecording": "Não foi possível confirmar o envio da gravação. Reenvie a gravação.",
+        "checkInterview": "A entrevista pode já ter esta gravação. Abra a entrevista para conferir.",
         "consent": "É necessário o consentimento para gravação. A pessoa candidata pode concedê-lo no portal de privacidade.",
         "invalid": "Confira os campos e tente novamente.",
         "size": "O arquivo é muito grande. Escolha um arquivo menor.",

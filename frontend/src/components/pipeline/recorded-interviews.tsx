@@ -16,7 +16,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { hasUnitPermission, useMe } from "@/lib/access";
-import { isWriteOutcomeUnknown } from "@/lib/api-client";
 import { candidateQueryOptions } from "@/lib/candidates";
 import { type Stage, stagesQuery } from "@/lib/pipeline/api";
 import type { ApplicationScorecards } from "@/lib/pipeline/scorecards";
@@ -26,6 +25,7 @@ import {
   currentRead,
   interviewError,
   interviewsQuery,
+  isResubmitUnsafe,
   listKey,
 } from "@/lib/recorded-interviews";
 import { poolCandidatesQuery } from "@/lib/scheduling/pools";
@@ -82,11 +82,11 @@ export function RecordedInterviews(props: Props) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {t("interviews.recorded.consent")}
+        <span>{t("interviews.recorded.consent")}</span>
         {consent.isSuccess ? (
           <ConsentStatusBadge status={consent.data} testId="interview-consent" />
         ) : (
-          t("interviews.recorded.unverified")
+          <span data-testid="interview-consent-unverified">{t("interviews.recorded.unverified")}</span>
         )}
       </div>
       {!items && !list.isError && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}
@@ -179,7 +179,7 @@ function UploadDialog({
       }
     },
   });
-  const uncertain = isWriteOutcomeUnknown(save.error);
+  const unsafe = isResubmitUnsafe(save.error, created);
   const busy = save.isPending;
   return (
     <Dialog
@@ -197,7 +197,7 @@ function UploadDialog({
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!busy && !uncertain) save.mutate();
+            if (!busy && !unsafe) save.mutate();
           }}
         >
           <div className="space-y-2">
@@ -284,7 +284,7 @@ function UploadDialog({
             <Button
               type="submit"
               data-testid="interview-submit"
-              disabled={busy || uncertain || !stage || !transcript || (created !== undefined && !recording)}
+              disabled={busy || unsafe || !stage || !transcript || (created !== undefined && !recording)}
             >
               {t(created ? "interviews.recorded.retryRecording" : "interviews.recorded.upload")}
             </Button>

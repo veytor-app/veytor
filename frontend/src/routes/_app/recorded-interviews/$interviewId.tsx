@@ -25,6 +25,7 @@ import { candidateQueryOptions } from "@/lib/candidates";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import {
   currentRead,
+  deniesTranscript,
   type Interview,
   interviewError,
   interviewKey,
@@ -361,7 +362,7 @@ function Review({
     target?.scrollIntoView({ block: "nearest" });
   }
 
-  if (transcript.isError || (q && search.isError && !(isApiError(search.error) && search.error.status === 422))) {
+  if (transcript.isError || (q && deniesTranscript(search.error))) {
     const failed = transcript.isError ? transcript : search;
     return (
       <QueryError
@@ -432,11 +433,21 @@ function Review({
               </Button>
             </div>
           </form>
-          {q && search.isError && (
-            <p role="alert" className="text-destructive">
-              {interviewError(t, search.error)}
-            </p>
-          )}
+          {q &&
+            search.isError &&
+            (isApiError(search.error) && search.error.status === 422 ? (
+              <p role="alert" className="text-destructive">
+                {interviewError(t, search.error)}
+              </p>
+            ) : (
+              <QueryError
+                testId="transcript-search-error"
+                error={search.error}
+                message={interviewError(t, search.error)}
+                retryLabel={t("pipeline.retry")}
+                onRetry={() => void search.refetch()}
+              />
+            ))}
           {results && (
             <div className="flex flex-wrap items-center gap-2">
               <span role="status" data-testid="transcript-count" className="tabular-nums">

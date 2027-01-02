@@ -172,9 +172,11 @@ export function createInterview(
 }
 
 export function attachRecording(unit: string, id: string, file: File) {
+  // Some systems give no type for a video file. The extension then names its container.
+  const container = /\.(mp4|webm)$/i.exec(file.name)?.[1]?.toLowerCase();
   return apiClient.PUT(recording, {
     params: { path: path(unit, id) },
-    headers: { "Content-Type": file.type },
+    headers: { "Content-Type": file.type || (container ? `video/${container}` : "") },
     body: file.name,
     bodySerializer: () => file,
   });
@@ -191,8 +193,21 @@ export function saveSpeakers(unit: string, id: string, roles: Schema["SpeakerAss
   return apiClient.PUT(`${detail}/speakers`, { params: { path: path(unit, id) }, body: { roles } });
 }
 
+// Creating an interview twice duplicates it. Sending its recording again cannot: the server takes only one.
+export function isResubmitUnsafe(error: unknown, created: string | undefined) {
+  return !created && isWriteOutcomeUnknown(error);
+}
+
+// These refusals can mean that the reader lost access to the transcript.
+export function deniesTranscript(error: unknown) {
+  return isApiError(error) && [401, 403, 404, 410].includes(error.status);
+}
+
 export function interviewError(t: TFunction, error: unknown, upload?: "transcript" | "recording") {
-  if (isWriteOutcomeUnknown(error)) return t("interviews.recorded.errors.unknown");
+  if (isWriteOutcomeUnknown(error))
+    return t(
+      upload === "recording" ? "interviews.recorded.errors.unknownRecording" : "interviews.recorded.errors.unknown",
+    );
   if (isApiError(error)) {
     if (error.type === "urn:talvoro:problem:consent-required") return t("interviews.recorded.errors.consent");
     if (error.type === "urn:talvoro:problem:synthesis-unavailable")
@@ -209,6 +224,9 @@ export function interviewError(t: TFunction, error: unknown, upload?: "transcrip
       );
     if (error.status === 403) return t("interviews.recorded.errors.denied");
     if (error.status === 404 || error.status === 410) return t("interviews.recorded.errors.unavailable");
+    // A retried recording is refused when an earlier attempt did attach it, or the interview moved on.
+    if (upload === "recording" && error.type === "urn:talvoro:problem:interview-state-conflict")
+      return t("interviews.recorded.errors.checkInterview");
     if (error.status === 409) return t("interviews.recorded.errors.changed");
   }
   return t("interviews.recorded.errors.failed");
