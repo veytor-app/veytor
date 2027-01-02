@@ -1,10 +1,18 @@
 //! The shared interview room contract (ADR 0026 A5–A6).
+use crate::ai::{Clock, LlmGateway};
 use crate::auth::sessions::StaffPrincipal;
+use crate::candidates::identity::DigestKeys;
+use crate::email::EmailSender;
 use crate::ids::{ApplicationId, BusinessUnitId, InterviewAttemptId, InterviewId};
-use crate::interviews::{InterviewStatus, room::RoomLink, transcripts::Metadata};
-use crate::storage::{BoxFuture, ObjectStream};
+use crate::interviews::{
+    InterviewStatus,
+    room::{RoomKey, RoomLink},
+    transcripts::Metadata,
+};
+use crate::storage::{BoxFuture, ObjectStore, ObjectStream};
 use serde::{Deserialize, Serialize};
-use std::{fmt, time::Duration};
+use sqlx::PgPool;
+use std::{fmt, sync::Arc, time::Duration};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -270,6 +278,11 @@ pub enum Error {
 }
 
 pub trait AiInterviewer: fmt::Debug + Send + Sync {
+    /// The service that replaces this one once the server's resources exist. A binary builds
+    /// its extensions before them. `None`: this service stays.
+    fn activate(&self, _runtime: InterviewerRuntime) -> Option<Arc<dyn AiInterviewer>> {
+        None
+    }
     /// Reject disabled requests before parsing a body or reading a link.
     fn available(&self) -> bool;
     fn staff<'a>(
@@ -284,6 +297,25 @@ pub trait AiInterviewer: fmt::Debug + Send + Sync {
         link: RoomLink,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>>;
+}
+
+/// What a server gives its interviewer (ADR 0026 A5).
+pub struct InterviewerRuntime {
+    pub pool: PgPool,
+    /// `INTERVIEW_LINK_KEY`: without it no invitation can be sent.
+    pub link_key: Option<RoomKey>,
+    /// `None` without `EMAIL_BACKEND`.
+    pub email: Option<Arc<dyn EmailSender>>,
+    /// `PUBLIC_ORIGIN`, the origin of the invitation links.
+    pub public_origin: Option<String>,
+    pub clock: Arc<dyn Clock>,
+    /// `None`: no question is written by a model and no answer can be taken.
+    pub gateway: Option<LlmGateway>,
+    pub digest_keys: DigestKeys,
+    /// `None` without object storage: an attempt's recording is refused.
+    pub store: Option<Arc<dyn ObjectStore>>,
+    /// `INTERVIEW_TURN_TIMEOUT_SECONDS`.
+    pub turn_timeout: Duration,
 }
 
 #[derive(Debug)]

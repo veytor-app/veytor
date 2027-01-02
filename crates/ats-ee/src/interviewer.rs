@@ -15,7 +15,7 @@ use ats_core::{
     ai::{Clock, gateway::CONTROL_CHARACTER},
     auth::sessions::StaffPrincipal,
     country_packs::messaging::fill,
-    email::{EmailSender, IdempotencyKey, Mailbox, OutboundEmail},
+    email::{EmailError, EmailSender, IdempotencyKey, Mailbox, OutboundEmail, SentEmail},
     extensions::{
         interviewer::*,
         license::{EnterpriseFeature, LicenseGate},
@@ -43,6 +43,78 @@ pub(crate) fn visible_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result
         return Err(D::Error::custom("a blank text"));
     }
     Ok(text)
+}
+
+/// What the Enterprise binaries compose. It refuses everything, as Community does, until the
+/// server activates it with its resources.
+#[derive(Debug)]
+pub struct Installer {
+    license: Arc<dyn LicenseGate>,
+}
+
+impl Installer {
+    pub fn new(license: Arc<dyn LicenseGate>) -> Self {
+        Self { license }
+    }
+}
+
+impl AiInterviewer for Installer {
+    fn activate(&self, runtime: InterviewerRuntime) -> Option<Arc<dyn AiInterviewer>> {
+        // An invitation that cannot reach its candidate answers 503 before anything is written.
+        let reachable = runtime.email.is_some() && runtime.public_origin.is_some();
+        if runtime.link_key.is_none() || !reachable {
+            tracing::warn!(
+                "no interview invitation can be sent: set {}, EMAIL_BACKEND and PUBLIC_ORIGIN",
+                ats_core::interviews::room::KEY_VARIABLE
+            );
+        }
+        let mut interviewer = Interviewer::new(
+            runtime.pool,
+            self.license.clone(),
+            runtime.link_key.filter(|_| reachable),
+            runtime.email.unwrap_or_else(|| Arc::new(NoEmail)),
+            runtime.public_origin.unwrap_or_default(),
+            runtime.clock,
+        )
+        .with_turn_timeout(runtime.turn_timeout);
+        if let Some(gateway) = runtime.gateway {
+            interviewer = interviewer.with_planner(gateway, runtime.digest_keys);
+        }
+        if let Some(store) = runtime.store {
+            interviewer = interviewer.with_recordings(store);
+        }
+        Some(Arc::new(interviewer))
+    }
+
+    fn available(&self) -> bool {
+        CommunityInterviewer.available()
+    }
+
+    fn staff<'a>(
+        &'a self,
+        principal: &'a StaffPrincipal,
+        unit: BusinessUnitId,
+        operation: StaffOperation,
+    ) -> BoxFuture<'a, Result<StaffResult, Error>> {
+        Box::pin(async move { CommunityInterviewer.staff(principal, unit, operation).await })
+    }
+
+    fn room<'a>(
+        &'a self,
+        link: RoomLink,
+        operation: RoomOperation,
+    ) -> BoxFuture<'a, Result<RoomResult, Error>> {
+        Box::pin(async move { CommunityInterviewer.room(link, operation).await })
+    }
+}
+
+/// The sender of a server without `EMAIL_BACKEND`.
+struct NoEmail;
+
+impl EmailSender for NoEmail {
+    fn send(&self, _: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
+        Box::pin(async { Err(EmailError::Unavailable) })
+    }
 }
 
 pub struct Interviewer {

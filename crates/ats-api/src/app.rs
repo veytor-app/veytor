@@ -24,6 +24,7 @@ use ats_core::config::{
 use ats_core::db::{self, DbError};
 use ats_core::email::{EmailSender, EmailSettings};
 use ats_core::extensions::Extensions;
+use ats_core::extensions::interviewer::InterviewerRuntime;
 use ats_core::extensions::license::LicenseStatus;
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
@@ -206,6 +207,9 @@ pub struct ApiConfig {
     /// `INTERVIEW_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interviews
     /// spec §7.5). Optional: without it no interview link opens the room.
     pub interview_link_key: Option<RoomKey>,
+    /// `INTERVIEW_TURN_TIMEOUT_SECONDS` (default 60, 1 to 300): how long one answer of the
+    /// interview room may wait for the AI provider.
+    pub interview_turn_timeout: std::time::Duration,
 }
 
 /// Settings of inbound email (resume matching spec §7.4).
@@ -518,6 +522,14 @@ impl ApiConfig {
                 let raw = ats_core::config::require_var(&lookup, name)?;
                 SchedulingLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
                 Secret::new(raw)
+            },
+            interview_turn_timeout: {
+                const NAME: &str = "INTERVIEW_TURN_TIMEOUT_SECONDS";
+                let seconds = parse_var(&lookup, NAME, 60_u64)?;
+                if !(1..=300).contains(&seconds) {
+                    return Err(ConfigError::Invalid { name: NAME });
+                }
+                std::time::Duration::from_secs(seconds)
             },
             interview_link_key: {
                 use ats_core::interviews::room::KEY_VARIABLE;
@@ -1565,6 +1577,7 @@ pub struct PreparedApi {
     layers: LayerConfig,
     retention_sweep_schedule: String,
     talent: ats_workers::talent_jobs::TalentSettings,
+    interview_turn_timeout: std::time::Duration,
 }
 
 impl PreparedApi {
@@ -1767,7 +1780,29 @@ impl PreparedApi {
             state,
             layers: config.layers,
             retention_sweep_schedule: config.retention_sweep_schedule.clone(),
+            interview_turn_timeout: config.interview_turn_timeout,
         })
+    }
+
+    /// The state to serve: the extensions that need the server's resources get them here,
+    /// after every builder has run.
+    fn activated(&self) -> AppState {
+        let mut state = self.state.clone();
+        let runtime = InterviewerRuntime {
+            pool: state.pool.clone(),
+            link_key: state.interview_link_key.clone(),
+            email: state.email.clone(),
+            public_origin: state.auth.public_origin.clone(),
+            clock: state.clock.clone(),
+            gateway: state.llm_gateway.clone(),
+            digest_keys: state.digest_keys.clone(),
+            store: state.storage.as_ref().map(ConfiguredStore::store),
+            turn_timeout: self.interview_turn_timeout,
+        };
+        if let Some(interviewer) = state.extensions.interviewer.activate(runtime) {
+            state.extensions.interviewer = interviewer;
+        }
+        state
     }
 
     /// Replaces the Community [`Extensions`] with a binary's own.
@@ -1804,7 +1839,7 @@ impl PreparedApi {
     }
 
     pub fn router(&self) -> Router {
-        router(self.state.clone(), self.layers)
+        router(self.activated(), self.layers)
     }
 
     /// Starts the job workers, then serves until `shutdown` resolves. On shutdown it finishes
@@ -1815,6 +1850,7 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
+        self.state = self.activated();
         let resumes = match &self.state.llm_gateway {
             Some(gateway) => {
                 let sandbox = Arc::new(SandboxExtractor::of_server(
@@ -1896,7 +1932,7 @@ impl PreparedApi {
         if let Some(jobs) = workers.resumes() {
             self.state.resume_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
-        let app = self.router();
+        let app = router(self.state.clone(), self.layers);
         if let Ok(addr) = listener.local_addr() {
             tracing::info!(%addr, "serving");
         }

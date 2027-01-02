@@ -10,6 +10,7 @@ use ats_core::ai::{
     ProviderKind,
 };
 use ats_core::tenancy::TenantTx;
+use ats_ee::interviewer::{next_step, question_plan};
 use uuid::Uuid;
 
 struct MarkedFake {
@@ -65,6 +66,8 @@ pub fn install(
     directory: &Path,
 ) -> Result<PreparedApi, StartupError> {
     let fake = served_fake();
+    question_plan::register_fixtures(&fake);
+    next_step::register_fixtures(&fake);
     let directory = directory.to_owned();
     api.with_llm_stand_in(config, Arc::new(fake), |stored| {
         Arc::new(MarkedFake { directory, stored })

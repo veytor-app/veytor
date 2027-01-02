@@ -1,9 +1,10 @@
 //! Official attempt question plans (ATS-010 §§5.3 and 6.6).
 //! Question text and skill names can contain candidate data. Keep them out of diagnostics.
 
-use ats_core::ai::JsonSchema;
+use ats_core::ai::provider::ProviderRequest;
+use ats_core::ai::{FakeProvider, JsonSchema};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::visible_text;
@@ -129,4 +130,42 @@ pub fn output_schema() -> JsonSchema {
         }
     }))
     .expect("valid interview question plan schema")
+}
+
+/// Registers the rule on a served fake: one question for each planned slot, cycling through
+/// the job's criteria, each anchored to its criterion.
+pub fn register_fixtures(fake: &FakeProvider) {
+    fake.respond_with(PURPOSE, criterion_questions);
+}
+
+fn criterion_questions(request: &ProviderRequest) -> Value {
+    // The instructions open with the number of questions that the room asked for.
+    let count = request
+        .instructions
+        .split_whitespace()
+        .nth(1)
+        .and_then(|word| word.parse::<usize>().ok())
+        .unwrap_or_default();
+    let criteria: String = request
+        .content
+        .lines()
+        .skip_while(|line| !line.ends_with("label=\"criteria\">"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("</untrusted-"))
+        .collect();
+    let criteria: Vec<Value> = serde_json::from_str(&criteria).unwrap_or_default();
+    let questions: Vec<Value> = criteria
+        .iter()
+        .cycle()
+        .take(count)
+        .zip(1..)
+        .map(|(criterion, number)| {
+            json!({
+                "text": format!("Tell me about a past situation that shows this skill, example {number}."),
+                "criterion_id": criterion["id"],
+                "anchor": {"kind": "criterion"},
+            })
+        })
+        .collect();
+    json!({ "questions": questions })
 }

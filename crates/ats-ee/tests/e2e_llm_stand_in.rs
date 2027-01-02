@@ -13,10 +13,11 @@ use tower::ServiceExt;
 
 const ORIGIN: &str = "https://ats.veytor.test";
 
-#[tokio::test]
-async fn only_a_marked_organization_gets_an_answer() {
-    let database = TestDatabase::create().await;
+fn config(database: &TestDatabase, extra: &[(&str, &str)]) -> ApiConfig {
     let mut config = ApiConfig::from_lookup(|name| {
+        if let Some((_, value)) = extra.iter().find(|(key, _)| *key == name) {
+            return Some((*value).to_owned());
+        }
         Some(match name {
             "IDENTITY_DIGEST_KEY" => testing::TEST_IDENTITY_DIGEST_KEY.to_owned(),
             "PIPELINE_CURSOR_KEY" => testing::TEST_PIPELINE_CURSOR_KEY.to_owned(),
@@ -31,6 +32,43 @@ async fn only_a_marked_organization_gets_an_answer() {
     })
     .unwrap();
     config.database = database.settings();
+    config
+}
+
+/// A prepared Enterprise server serves the activated interviewer: a bad link is refused as a
+/// link, not as a Community server refuses the feature.
+#[tokio::test]
+async fn the_enterprise_server_activates_its_interviewer() {
+    let database = TestDatabase::create().await;
+    let config = config(
+        &database,
+        &[(
+            "INTERVIEW_LINK_KEY",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        )],
+    );
+    let extensions = ats_ee::extensions_with_keys(&[], "").unwrap();
+    let router = PreparedApi::prepare(&config)
+        .await
+        .unwrap()
+        .with_extensions(extensions)
+        .router();
+    let request = Request::get("/v1/interview-room")
+        .header("authorization", "Interview not-a-link")
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            40_000,
+        ))))
+        .body(Body::empty())
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 401);
+}
+
+#[tokio::test]
+async fn only_a_marked_organization_gets_an_answer() {
+    let database = TestDatabase::create().await;
+    let config = config(&database, &[]);
     let directory = tempfile::tempdir().unwrap();
     let api = PreparedApi::prepare(&config).await.unwrap();
     let api = llm_stand_in::install(api, &config, directory.path()).unwrap();
