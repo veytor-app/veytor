@@ -25,6 +25,7 @@ import { candidateQueryOptions } from "@/lib/candidates";
 import { scorecardsQuery } from "@/lib/pipeline/scorecards";
 import {
   currentRead,
+  deniesTranscript,
   type Interview,
   interviewError,
   interviewKey,
@@ -71,7 +72,7 @@ function Detail({ unit, id }: { unit: string; id: string }) {
   const manage = hasUnitPermission(me, unit, "interviews.manage");
   const panel = useQuery({
     ...scorecardsQuery(unit, interview?.application_id ?? ""),
-    // The application ID arrives after mount. Recheck even a fresh drawer snapshot.
+    // Enabled after the interview loads, past the mount: only stale data is read again then.
     staleTime: 0,
     enabled: !!interview && !!me?.user && (interview.has_transcript || interview.interviewer?.id === me.user.id),
     refetchOnMount: "always",
@@ -361,7 +362,7 @@ function Review({
     target?.scrollIntoView({ block: "nearest" });
   }
 
-  if (transcript.isError || (q && search.isError && !(isApiError(search.error) && search.error.status === 422))) {
+  if (transcript.isError || (q && deniesTranscript(search.error))) {
     const failed = transcript.isError ? transcript : search;
     return (
       <QueryError
@@ -432,11 +433,21 @@ function Review({
               </Button>
             </div>
           </form>
-          {q && search.isError && (
-            <p role="alert" className="text-destructive">
-              {interviewError(t, search.error)}
-            </p>
-          )}
+          {q &&
+            search.isError &&
+            (isApiError(search.error) && search.error.status === 422 ? (
+              <p role="alert" className="text-destructive">
+                {interviewError(t, search.error)}
+              </p>
+            ) : (
+              <QueryError
+                testId="transcript-search-error"
+                error={search.error}
+                message={interviewError(t, search.error)}
+                retryLabel={t("pipeline.retry")}
+                onRetry={() => void search.refetch()}
+              />
+            ))}
           {results && (
             <div className="flex flex-wrap items-center gap-2">
               <span role="status" data-testid="transcript-count" className="tabular-nums">
@@ -456,7 +467,7 @@ function Review({
                   setPosition((position + matches.length - 1) % matches.length);
                 }}
               >
-                <ChevronUp aria-hidden="true" />
+                <ChevronUp size={16} strokeWidth={1.75} aria-hidden="true" />
                 {t("interviews.recorded.previous")}
               </Button>
               <Button
@@ -470,7 +481,7 @@ function Review({
                   setPosition((position + 1) % matches.length);
                 }}
               >
-                <ChevronDown aria-hidden="true" />
+                <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />
                 {t("interviews.recorded.next")}
               </Button>
             </div>
@@ -490,7 +501,7 @@ function Review({
                 aria-current={selected === segment.segment_id ? "true" : undefined}
                 className={
                   selected === segment.segment_id
-                    ? "bg-accent p-4"
+                    ? "bg-secondary p-4 font-semibold"
                     : highlighted.has(segment.segment_id)
                       ? "bg-secondary p-4"
                       : "p-4"
