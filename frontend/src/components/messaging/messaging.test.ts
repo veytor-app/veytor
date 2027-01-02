@@ -64,7 +64,7 @@ it.each(["en-US", "pt-BR"] as const)("renders the accounts, the write-only field
     title: "Encryption Not Configured",
     status: 503,
   });
-  expect(render(createElement(FormAlert, { testId: "e", children: i18n.t(messagingFailureKey(refusal)) }))).toContain(
-    i18n.t("settings.messaging.errors.encryption"),
-  );
+  // biome-ignore lint/correctness/noChildrenProp: a `.ts` test has no JSX to nest the child in.
+  const alert = createElement(FormAlert, { testId: "e", children: i18n.t(messagingFailureKey(refusal)) });
+  expect(render(alert)).toContain(i18n.t("settings.messaging.errors.encryption"));
 });
