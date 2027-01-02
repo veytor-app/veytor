@@ -211,8 +211,12 @@ function Room({
       ) : (
         <div className="flex flex-col gap-4">
           {active && (
-            <section className="bg-card shadow-card rounded-xl border p-5" data-testid="interview-room-attempt">
-              <p role="status">{t("interviewRoom.active")}</p>
+            // The attempt screens draw their own cards.
+            <section
+              className={attempt ? undefined : "bg-card shadow-card rounded-xl border p-5"}
+              data-testid="interview-room-attempt"
+            >
+              {!attempt && <p role="status">{t("interviewRoom.active")}</p>}
               {attempt?.({
                 room,
                 signal,
