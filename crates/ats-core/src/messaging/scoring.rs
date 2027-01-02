@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::screening::{ScreeningCriterion, ScreeningQuestion};
-use crate::ai::JsonSchema;
+use crate::ai::{JsonSchema, audio::is_transcript_char, sanitize};
 use crate::repo::screening_answer_scores::{CriterionResult, Evidence};
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -52,6 +52,21 @@ pub fn input_for(
     }
 }
 
+/// A part as a transcript of it would read, so that typed text and speech are scored alike, and
+/// the character index in `text` of each character kept.
+fn as_transcript(text: &str) -> (String, Vec<usize>) {
+    let kept: Vec<(usize, char)> = text
+        .chars()
+        .enumerate()
+        .filter(|(_, c)| is_transcript_char(*c))
+        .collect();
+    let spoken = |(_, c): &(usize, char)| !c.is_whitespace();
+    let start = kept.iter().position(spoken).unwrap_or(kept.len());
+    let end = kept.iter().rposition(spoken).map_or(start, |last| last + 1);
+    let (at, view): (Vec<usize>, String) = kept[start..end].iter().copied().unzip();
+    (view, at)
+}
+
 impl ScoringInput {
     fn parts(&self) -> impl Iterator<Item = &AnswerPart> {
         self.answer
@@ -65,12 +80,15 @@ impl ScoringInput {
         let labelled = |parts: &[AnswerPart]| {
             parts
                 .iter()
-                .map(|part| json!({"part": format!("m{}", part.ordinal), "text": part.text}))
+                .map(|part| json!({"part": format!("m{}", part.ordinal), "text": as_transcript(&part.text).0}))
                 .collect::<Vec<_>>()
         };
         let answer = json!({"answer": labelled(&self.answer),
             "follow_up": self.follow_up.as_ref().map(|(_, parts)| labelled(parts))});
-        (rubric.to_string(), answer.to_string())
+        (
+            sanitize::guard_json_escapes(&rubric.to_string()),
+            sanitize::guard_json_escapes(&answer.to_string()),
+        )
     }
 
     /// One required occurrence of each criterion, even for a response with duplicates.
@@ -158,9 +176,10 @@ pub fn evaluate(input: &ScoringInput, value: &Value, ids: &[Uuid]) -> Option<Eva
                     .parts()
                     .zip(ids)
                     .find(|(part, _)| format!("m{}", part.ordinal) == quote.part)?;
-                let offset = part.text.find(&quote.quote)?;
-                let start = u32::try_from(part.text[..offset].chars().count()).ok()?;
-                let end = start.checked_add(u32::try_from(quote.quote.chars().count()).ok()?)?;
+                let (view, at) = as_transcript(&part.text);
+                let (start, end) = sanitize::find_cleaned(&view, &quote.quote)?;
+                let start = u32::try_from(*at.get(start)?).ok()?;
+                let end = u32::try_from(at.get(end.checked_sub(1)?)? + 1).ok()?;
                 Some(Evidence {
                     message_id: *id,
                     start,
@@ -220,6 +239,20 @@ fn invalid() -> DbError {
     DbError::Query("invalid screening rubric".into())
 }
 
+fn consent_error(error: ConsentError) -> DbError {
+    match error {
+        ConsentError::Database(error) => error,
+        error => DbError::Query(Box::new(error)),
+    }
+}
+
+fn audit_error(error: ai_audit::AppendError) -> DbError {
+    match error {
+        ai_audit::AppendError::Database(error) => error,
+        error => DbError::Query(Box::new(error)),
+    }
+}
+
 async fn consent(
     tx: &mut TenantTx,
     held: &Held,
@@ -229,7 +262,7 @@ async fn consent(
     match require_active_consent(tx, held.unit, held.candidate, purpose, now).await {
         Ok(proof) => Ok(Some(proof)),
         Err(ConsentError::NoActiveConsent { .. } | ConsentError::CandidateAnonymized) => Ok(None),
-        Err(error) => Err(DbError::Query(Box::new(error))),
+        Err(error) => Err(consent_error(error)),
     }
 }
 
@@ -548,7 +581,7 @@ impl Pending {
                 now,
             )
             .await
-            .map_err(|err| DbError::Query(Box::new(err)))?;
+            .map_err(audit_error)?;
             result.status = "scored".into();
             result.reason = None;
             result.score = Some(evaluated.score);

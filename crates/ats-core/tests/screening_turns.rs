@@ -7,6 +7,7 @@ mod storage_support;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ats_core::ai::sanitize::sanitize;
 use ats_core::messaging::delivery::{Settings, deliver};
 use ats_core::messaging::inbound::{Account, Content, InboundEvent, Services, receive};
 use ats_core::messaging::session::Digit;
@@ -2011,6 +2012,91 @@ async fn scoring_fences_duplicate_jobs_and_recovers_a_spent_attempt() {
 }
 
 #[tokio::test]
+async fn scoring_keeps_the_provider_answer_past_a_lock_timeout() {
+    let world = World::with_choice(Digit::One).await;
+    let criterion = world
+        .fixture
+        .uuid("SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    fake.script(ats_core::ai::FakeStep::Gated {
+        output: serde_json::json!({"vague":false,"criteria":[{
+            "criterion_id":criterion, "met":true, "evidence":[{"part":"m1","quote":"example"}]
+        }]})
+        .to_string(),
+        started: started.clone(),
+        release: release.clone(),
+    });
+    world.reply("first", "An example", None).await;
+    let gateway = ats_core::testing::ai_feature::fake_gateway(
+        fake.clone(),
+        Arc::new(ats_core::ai::SystemClock),
+    )
+    .with_authorization_pool(world.fixture.pool.clone());
+    let backend = storage_support::Backend::local(DEFAULT_MAX_OBJECT_BYTES);
+    let channels: [Arc<dyn MessagingChannel>; 1] = [Arc::new(world.channel.clone())];
+    let settings = ats_core::messaging::audio::Settings {
+        store: Some(backend.store()),
+        channels: &channels,
+        gateway: Some(&gateway),
+        upload: Default::default(),
+    };
+    let services = world.services();
+    let job = ats_core::messaging::turns::handle_audio(
+        &world.fixture.pool,
+        &services,
+        Duration::from_millis(200),
+        world.job(0),
+        &settings,
+    );
+    let (won, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(job, async {
+            started.notified().await;
+            let mut holder = world.fixture.begin().await;
+            sqlx::query("SELECT id FROM candidates FOR UPDATE")
+                .execute(&mut *holder)
+                .await
+                .unwrap();
+            release.notify_one();
+            // A second waiting transaction shows that the first one timed out.
+            let mut waiters = std::collections::HashSet::new();
+            while waiters.len() < 2 {
+                let seen: Vec<String> = sqlx::query_scalar(
+                    "SELECT xact_start::text FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .fetch_all(&world.fixture.pool)
+                .await
+                .unwrap();
+                waiters.extend(seen);
+            }
+            holder.commit().await.unwrap();
+        })
+    })
+    .await
+    .unwrap();
+    assert!(won.unwrap());
+    assert_eq!(fake.requests().len(), 1);
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM screening_answer_scores WHERE score = 100")
+            .await,
+        1
+    );
+    assert_eq!(
+        world
+            .fixture
+            .count("SELECT count(*) FROM ai_scoring_audit_logs WHERE feature = 'screening.score'")
+            .await,
+        1
+    );
+    assert_eq!(world.sent("question").await, 2);
+}
+
+#[tokio::test]
 async fn scoring_discards_on_either_withdrawal() {
     gated_scoring("recording").await;
     gated_scoring("scoring").await;
@@ -2234,14 +2320,17 @@ async fn compare_channels(parts: Vec<String>) -> proptest::test_runner::TestCase
         prop_assert!(request.content.contains("untrusted_candidate_data"));
         let result = fixture.text("SELECT jsonb_build_object('score', score, 'vague', vague, 'quote', substring(coalesce(m.transcript, m.body) FROM (e->>'start')::int + 1 FOR (e->>'end')::int - (e->>'start')::int))::text FROM screening_answer_scores s CROSS JOIN LATERAL jsonb_array_elements(s.criteria_results->0->'evidence') e JOIN messaging_messages m ON m.id = (e->>'message_id')::uuid").await;
         let stored: serde_json::Value = serde_json::from_str(&result).unwrap();
-        prop_assert_eq!(
-            &stored,
-            &serde_json::json!({"score":100,"vague":false,"quote":quote})
-        );
+        // The stored range keeps the characters cleaning removes inside it.
+        let clean = |text: &str| sanitize(text, usize::MAX).text;
+        prop_assert_eq!(&stored["score"], 100);
+        prop_assert_eq!(&stored["vague"], false);
+        let heard = |text: &str| clean(&text.replace('\r', ""));
+        let quoted = heard(stored["quote"].as_str().unwrap());
+        prop_assert_eq!(&quoted, &heard(quote.trim()));
         outputs.push((
             labelled_scoring_inputs(request),
             quote_last_part(request),
-            stored,
+            quoted,
         ));
     }
     prop_assert_eq!(&outputs[0], &outputs[1]);
@@ -2250,6 +2339,7 @@ async fn compare_channels(parts: Vec<String>) -> proptest::test_runner::TestCase
 
 #[test]
 fn scoring_matches_across_whatsapp_text_and_transcribed_audio() {
+    use proptest::prelude::*;
     use proptest::test_runner::{Config, TestRunner};
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut runner = TestRunner::new(Config {
@@ -2260,29 +2350,40 @@ fn scoring_matches_across_whatsapp_text_and_transcribed_audio() {
     let compare = |parts| runtime.block_on(compare_channels(parts));
     compare(vec!["x".into()]).unwrap();
     compare(vec!["a".into(), "b".into(), "z".repeat(3998)]).unwrap();
+    // Line breaks, combining marks, and joiners at both edges of the parts.
+    compare(vec![
+        "\ncafe\u{301}\r\n\u{1f469}\u{200d}\u{1f4bb}\r\n".into(),
+        "\u{301}\u{645}\u{6cc}\u{200c}\u{631}\u{648}\u{645}\u{200d}".into(),
+    ])
+    .unwrap();
+    let character = prop::sample::select(vec![
+        'a',
+        '\u{e9}',
+        'e',
+        '\u{301}',
+        '\u{327}',
+        '\u{200c}',
+        '\u{200d}',
+        '\u{200b}',
+        '\u{1f30d}',
+        '\u{6f22}',
+        '\u{1100}',
+        '\u{1161}',
+        '<',
+        '=',
+        '\u{338}',
+        '\n',
+        '\r',
+        ' ',
+    ]);
+    // Empty text after cleaning is no answer; the alphabet cannot spell NUL or a stop word.
+    let part = prop::collection::vec(character, 1..=1333)
+        .prop_map(|chars| chars.into_iter().collect::<String>())
+        .prop_filter("empty after cleaning", |text| {
+            !sanitize(text, usize::MAX).text.trim().is_empty()
+        });
     runner
-        .run(&(1usize..=3, 1usize..=4000), |(count, length)| {
-            let size = length.max(count);
-            let chars: Vec<_> = "a\u{1f30d}\n\u{6f22}\u{e9}"
-                .chars()
-                .cycle()
-                .take(size)
-                .collect();
-            let parts = (0..count)
-                .map(|index| {
-                    let mut part = chars[index * size / count..(index + 1) * size / count].to_vec();
-                    if part[0] == '\n' {
-                        part[0] = 'x';
-                    }
-                    let last = part.len() - 1;
-                    if part[last] == '\n' {
-                        part[last] = 'y';
-                    }
-                    part.into_iter().collect()
-                })
-                .collect();
-            compare(parts)
-        })
+        .run(&prop::collection::vec(part, 1..=3), compare)
         .unwrap();
 }
 

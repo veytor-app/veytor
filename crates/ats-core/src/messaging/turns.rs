@@ -23,6 +23,9 @@ use crate::tenancy::{TenantScope, TenantTx};
 
 /// How long a turn execution holds its claim.
 const TURN_LEASE: Duration = Duration::from_secs(300);
+/// The attempts to commit a provider's answer while another transaction holds a lock. Each waits
+/// at most the lock timeout, so all of them end well inside [`TURN_LEASE`].
+const ANSWER_COMMIT_ATTEMPTS: u32 = 5;
 /// How long a message stays deliverable before the sweep looks for its task.
 const DELIVERY_GRACE: SignedDuration = SignedDuration::from_mins(15);
 /// The sessions or messages of one kind that one sweep of an organization handles.
@@ -148,6 +151,29 @@ async fn commit_decision(
     plan: Plan,
     pending: Option<super::scoring::Pending>,
 ) -> Result<bool, DbError> {
+    // The trigger is spent, so a retried job cannot ask the provider again: keep its answer and
+    // retry here. Only a lock timeout is known to have written nothing.
+    let mut attempts = if pending.is_some() {
+        ANSWER_COMMIT_ATTEMPTS
+    } else {
+        1
+    };
+    loop {
+        let result = try_commit(pool, services, lock_timeout, &plan, pending.as_ref()).await;
+        attempts -= 1;
+        if !matches!(result, Err(DbError::LockTimeout)) || attempts == 0 {
+            return result;
+        }
+    }
+}
+
+async fn try_commit(
+    pool: &PgPool,
+    services: &Services<'_>,
+    lock_timeout: Duration,
+    plan: &Plan,
+    pending: Option<&super::scoring::Pending>,
+) -> Result<bool, DbError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(plan.input.organization_id));
     let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
     let current = current(&mut tx, &plan.input).await?;
@@ -156,7 +182,7 @@ async fn commit_decision(
             && let Some(subject) = sessions::session_subject(&mut tx, plan.input.session_id).await?
         {
             let held = inbound::load(&mut tx, &subject).await?;
-            pending.finish(&mut tx, &held, &plan, false).await?;
+            pending.finish(&mut tx, &held, plan, false).await?;
             tx.commit().await?;
         }
         return Ok(false);
@@ -165,7 +191,7 @@ async fn commit_decision(
     let winner = messages == plan.messages
         && sessions::release_turn(&mut tx, held.unit, held.id, plan.token).await?;
     let probe = if let Some(pending) = pending {
-        pending.finish(&mut tx, &held, &plan, winner).await?
+        pending.finish(&mut tx, &held, plan, winner).await?
     } else {
         None
     };
