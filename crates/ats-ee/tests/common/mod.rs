@@ -221,10 +221,11 @@ impl EnterpriseApp {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
             });
-        let state = match passwords {
+        let mut state = match passwords {
             Some(passwords) => state.with_passwords(passwords),
             None => state,
         };
+        state.interview_link_key = Some(ats_core::interviews::room::RoomKey::new([7; 32]));
         let background = state.background.clone();
         (router(state, LayerConfig::default()), background)
     }

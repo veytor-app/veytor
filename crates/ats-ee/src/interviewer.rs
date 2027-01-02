@@ -19,7 +19,7 @@ use ats_core::{
 };
 use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::PgPool;
-use std::{fmt, net::IpAddr, sync::Arc};
+use std::{fmt, sync::Arc};
 
 /// Decodes a model-written text a person reads: not blank, and with no control character
 /// (PostgreSQL refuses a NUL in `jsonb`). The schema does not say this with a `pattern`, which
@@ -67,13 +67,6 @@ impl Interviewer {
             origin,
             clock,
         }
-    }
-
-    /// Count the request once, before the first transaction. A provider result
-    /// reuses this identity and takes a new lock instead of counting twice.
-    pub async fn admit(&self, token: &str, ip: IpAddr) -> Result<RoomLink, Error> {
-        let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
-        room::admit(&self.pool, key, token, ip, self.clock.now()).await
     }
 
     pub fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
@@ -182,12 +175,10 @@ impl AiInterviewer for Interviewer {
 
     fn room<'a>(
         &'a self,
-        authorization: &'a str,
-        client_ip: IpAddr,
+        link: RoomLink,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
         Box::pin(async move {
-            let link = self.admit(authorization, client_ip).await?;
             let org = link.organization_id();
             match operation {
                 RoomOperation::Open => {
