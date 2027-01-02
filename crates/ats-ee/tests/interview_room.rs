@@ -1252,3 +1252,58 @@ async fn answer_receipt_uses_the_inclusive_grace_boundary() {
     let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
     assert!(open.json["current_attempt"].is_null());
 }
+
+#[tokio::test]
+async fn official_attempts_use_the_fallback_and_stop_after_two_early_ends() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let before = testing::TenantDigest::interview_decisions()
+        .read(&app.pool)
+        .await;
+    for number in 1..=2 {
+        let attempt = start_mode(&app, &auth, "official").await;
+        assert_eq!(attempt.status, 201, "{}", attempt.text);
+        assert_eq!(attempt.json["number"], number);
+        assert_eq!(attempt.json["total"], 5);
+        let start: jiff::Timestamp = attempt.json["started_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let end: jiff::Timestamp = attempt.json["deadline_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(end.duration_since(start).as_secs(), 1320);
+        let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        assert_eq!(
+            open.json["current_attempt"]["question"],
+            attempt.json["question"]
+        );
+        assert_eq!(open.json["status"], "in_progress");
+        let ended = end_attempt(&app, &auth, &attempt.json["id"]).await;
+        assert_eq!(ended.status, 200, "{}", ended.text);
+        assert_eq!(ended.json["status"], "ended_by_candidate");
+    }
+    let refused = start_mode(&app, &auth, "official").await;
+    common::assert_problem(&refused, 409, "attempts-exhausted");
+    assert_eq!(refused.json["limit"], 2);
+    let state = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT status || ':' || (transcript_segments_json IS NULL)::text FROM interviews
+         WHERE organization_id='{}' AND id='{id}'",
+            app.organization
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(state, "incomplete:true");
+    assert_eq!(
+        before,
+        testing::TenantDigest::interview_decisions()
+            .read(&app.pool)
+            .await
+    );
+}

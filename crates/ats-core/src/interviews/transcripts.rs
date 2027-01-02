@@ -10,7 +10,9 @@ use super::{
 };
 use crate::country_packs::Purpose;
 use crate::db::DbError;
-use crate::ids::{ApplicationId, CandidateId, InterviewId, JobId, PipelineStageId, UserId};
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, InterviewId, JobId, PipelineStageId, UserId,
+};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::guard::{ConsentError, require_active_consent_at};
 use crate::repo::{self, tenant_sql};
@@ -408,24 +410,7 @@ pub async fn set_roles(
         .execute(tx.conn())
         .await?;
     // The original cues are immutable. A correction rewrites exactly the same segment IDs.
-    let indexed: Vec<_> = segments
-        .iter()
-        .map(|segment| IndexedSegment {
-            segment_id: segment.segment_id,
-            speaker: segment.speaker,
-            start_ms: segment.start_ms,
-            end_ms: segment.end_ms,
-            text: &segment.text,
-            words: search::index_words(&segment.text),
-        })
-        .collect();
-    sqlx::query(&tenant_sql(REPLACE_INDEX))
-        .bind(tx.organization_id().as_uuid())
-        .bind(access.unit.as_uuid())
-        .bind(id.as_uuid())
-        .bind(Json(indexed))
-        .execute(tx.conn())
-        .await?;
+    index_segments(tx, access.unit, id, &segments).await?;
     audit(
         tx,
         access,
@@ -593,4 +578,31 @@ async fn read_content(
         .fetch_all(tx.conn())
         .await?;
     Ok((segments, matches.into_iter().map(|id| id as u32).collect()))
+}
+
+pub(super) async fn index_segments(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: InterviewId,
+    segments: &[Segment],
+) -> Result<(), DbError> {
+    let indexed: Vec<_> = segments
+        .iter()
+        .map(|segment| IndexedSegment {
+            segment_id: segment.segment_id,
+            speaker: segment.speaker,
+            start_ms: segment.start_ms,
+            end_ms: segment.end_ms,
+            text: &segment.text,
+            words: search::index_words(&segment.text),
+        })
+        .collect();
+    sqlx::query(&tenant_sql(REPLACE_INDEX))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .bind(Json(indexed))
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }

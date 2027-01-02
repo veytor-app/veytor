@@ -22,6 +22,9 @@ impl LockedRoom {
     async fn finalize(&mut self, id: InterviewAttemptId, reason: Finish) -> Result<Attempt, Error> {
         self.require_active(id)?;
         let mut attempt = self.current_attempt().await?.ok_or(Error::StateConflict)?;
+        if matches!(reason, Finish::Completed) && attempt.answered < attempt.total {
+            return Err(Error::StateConflict);
+        }
         let (status, label) = match reason {
             Finish::Candidate => (AttemptStatus::EndedByCandidate, "ended_by_candidate"),
             Finish::TimedOut => (AttemptStatus::TimedOut, "timed_out"),
@@ -50,10 +53,137 @@ impl LockedRoom {
             .bind(id.as_uuid())
             .execute(self.tx.conn())
             .await?;
+        } else if matches!(reason, Finish::Completed)
+            || self.state.official_attempts_used == self.state.max_official_attempts
+        {
+            self.final_interview(id, matches!(reason, Finish::Completed))
+                .await?;
         }
         attempt.question = None;
         attempt.status = status;
         Ok(attempt)
+    }
+}
+
+impl LockedRoom {
+    async fn final_interview(
+        &mut self,
+        id: InterviewAttemptId,
+        completed: bool,
+    ) -> Result<(), Error> {
+        use crate::interviews::{Segment, Speaker, transcripts};
+        use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
+        let org = self.link.org.as_uuid();
+        let unit = self.link.unit.as_uuid();
+        let interview = self.link.interview.as_uuid();
+        let chosen: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
+            "SELECT a.id FROM interview_attempts a JOIN interview_turns t
+              ON t.organization_id=a.organization_id AND t.business_unit_id=a.business_unit_id
+              AND t.attempt_id=a.id AND t.kind='answer' AND t.text <> ''
+             WHERE /*tenant*/a.organization_id=$1 AND a.business_unit_id=$2 AND a.interview_id=$3
+              AND a.mode='official' AND (NOT $4 OR a.id=$5)
+             GROUP BY a.id, a.number ORDER BY count(*) DESC, a.number ASC LIMIT 1",
+        ))
+        .bind(org)
+        .bind(unit)
+        .bind(interview)
+        .bind(completed)
+        .bind(id.as_uuid())
+        .fetch_optional(self.tx.conn())
+        .await?;
+        let segments = if let Some(chosen) = chosen {
+            let turns: Vec<(String, i32, i32, String)> = sqlx::query_as(&tenant_sql(
+                "SELECT kind,start_ms,end_ms,text FROM interview_turns
+                 WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND attempt_id=$3
+                 AND (kind <> 'answer' OR text <> '') ORDER BY seq",
+            ))
+            .bind(org)
+            .bind(unit)
+            .bind(chosen)
+            .fetch_all(self.tx.conn())
+            .await?;
+            let segments: Vec<_> = turns
+                .into_iter()
+                .enumerate()
+                .map(|(index, (kind, start, end, text))| Segment {
+                    segment_id: index as u32 + 1,
+                    speaker: if kind == "answer" {
+                        Speaker::Candidate
+                    } else {
+                        Speaker::InterviewerAi
+                    },
+                    start_ms: start as u32,
+                    end_ms: end as u32,
+                    text,
+                })
+                .collect();
+            transcripts::index_segments(
+                &mut self.tx,
+                self.link.unit,
+                self.link.interview,
+                &segments,
+            )
+            .await?;
+            Some(Json(segments))
+        } else {
+            None
+        };
+        let status = if completed {
+            InterviewStatus::Completed
+        } else {
+            InterviewStatus::Incomplete
+        };
+        sqlx::query(&tenant_sql(
+            "UPDATE interviews SET status=$4, transcript_segments_json=$5,
+             transcript_source=CASE WHEN $5::jsonb IS NOT NULL THEN 'ai_room' END
+             WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND id=$3",
+        ))
+        .bind(org)
+        .bind(unit)
+        .bind(interview)
+        .bind(if completed { "completed" } else { "incomplete" })
+        .bind(segments)
+        .execute(self.tx.conn())
+        .await?;
+        self.state.status = Json(status);
+        let discarded: Vec<(Uuid, Option<String>)> = sqlx::query_as(&tenant_sql(
+            "SELECT id,recording_object_key FROM interview_attempts
+             WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
+              AND id IS DISTINCT FROM $4 AND mode='official'",
+        ))
+        .bind(org)
+        .bind(unit)
+        .bind(interview)
+        .bind(chosen)
+        .fetch_all(self.tx.conn())
+        .await?;
+        for (attempt, key) in discarded {
+            sqlx::query(&tenant_sql(
+                "DELETE FROM interview_turns WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND attempt_id=$3",
+            )).bind(org).bind(unit).bind(attempt).execute(self.tx.conn()).await?;
+            if let Some(key) = key {
+                let object_key = crate::storage::ObjectKey::parse_stored(&key)
+                    .map_err(|_| Error::Unavailable)?;
+                object_deletions::schedule(
+                    &mut self.tx,
+                    &NewDeletion {
+                        object_key: &object_key,
+                        reason: DeletionReason::Disposed,
+                        erasure_request_id: None,
+                        due: Due::AtOnce,
+                    },
+                    self.now,
+                )
+                .await
+                .map_err(|_| Error::Unavailable)?;
+            }
+        }
+        sqlx::query(&tenant_sql(
+            "UPDATE interview_attempts SET plan=NULL, recording_object_key=NULL, recording_size_bytes=NULL
+             WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
+              AND id IS DISTINCT FROM $4 AND mode='official'",
+        )).bind(org).bind(unit).bind(interview).bind(chosen).execute(self.tx.conn()).await?;
+        Ok(())
     }
 }
 

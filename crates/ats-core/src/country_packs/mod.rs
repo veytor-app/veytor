@@ -881,3 +881,11 @@ mod tests {
         );
     }
 }
+
+/// Shared general STAR prompts for packs without a local override.
+pub fn star_questions(locale: &str) -> &'static str {
+    match locale {
+        "pt-BR" => include_str!("generic/interviews/star.pt-BR.txt"),
+        _ => include_str!("generic/interviews/star.en-US.txt"),
+    }
+}

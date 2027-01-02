@@ -66,7 +66,7 @@ pub enum AttemptStatus {
     TimedOut,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionKind {
     Question,
