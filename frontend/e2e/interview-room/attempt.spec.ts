@@ -88,6 +88,8 @@ test("microphone retry and independent limits", async ({ page, open, appLocale }
   await show(page, { screen: "setup", check: "failed" });
   await expect(check).toHaveText(translate(appLocale, "roomAttempt.retryCheck"));
   await press(page, "room-check");
+  await show(page, { screen: "setup", check: "passed", startFailed: true });
+  await expect(page.getByTestId("room-check-status")).toHaveText(translate(appLocale, "roomAttempt.startFailed"));
   await show(page, { screen: "setup", check: "passed" });
   await expect(page.getByTestId("room-practice")).toBeHidden();
   await expect(page.getByTestId("room-official")).toBeEnabled();
