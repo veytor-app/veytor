@@ -82,11 +82,11 @@ export function RecordedInterviews(props: Props) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {t("interviews.recorded.consent")}
+        <span>{t("interviews.recorded.consent")}</span>
         {consent.isSuccess ? (
           <ConsentStatusBadge status={consent.data} testId="interview-consent" />
         ) : (
-          t("interviews.recorded.unverified")
+          <span data-testid="interview-consent-unverified">{t("interviews.recorded.unverified")}</span>
         )}
       </div>
       {!items && !list.isError && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}

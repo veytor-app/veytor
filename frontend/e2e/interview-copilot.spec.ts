@@ -181,6 +181,8 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await expect(page.getByTestId("recorded-interviews")).not.toContainText(
     app.t("interviews.recorded.kind.human_with_ai_copilot"),
   );
+  // No candidate access: the fallback is its own element, set apart from the consent label.
+  await expect(page.getByTestId("interview-consent-unverified")).toHaveText(app.t("interviews.recorded.unverified"));
   await page.getByTestId("interview-upload").click();
   await expect(page.getByTestId("interview-person")).toBeDisabled();
   await vtt.setInputFiles({ name: "sample.vtt", mimeType: "", buffer: await readFile(fixture("sample.vtt")) });
