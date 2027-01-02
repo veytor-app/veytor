@@ -55,6 +55,28 @@ fn request_body(method: &str, path: &str) -> Value {
             json!({ "organization_slug": "acme", "email": "owner@example.com" })
         }
         ("get" | "delete", "/v1/sso/oidc") | ("get", "/v1/auth/sso/callback") => Value::Null,
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+        ) => json!({"stage_id": uuid::Uuid::new_v4()}),
+        ("post", "/v1/interview-room/consent") => {
+            json!({"notice_version":1,"notice_sha256":"a".repeat(64)})
+        }
+        ("post", "/v1/interview-room/attempts") => json!({"mode":"practice"}),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend"
+            | "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel"
+            | "/v1/interview-room/opt-out"
+            | "/v1/interview-room/attempts/{attempt_id}/answers"
+            | "/v1/interview-room/attempts/{attempt_id}/end",
+        )
+        | (
+            "get",
+            "/v1/interview-room"
+            | "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/attempts",
+        )
+        | ("put", "/v1/interview-room/attempts/{attempt_id}/recording") => Value::Null,
         _ => panic!("add a request for the annotated operation {method} {path}"),
     }
 }
@@ -92,10 +114,15 @@ async fn every_annotated_operation_refuses_an_organization_without_its_module() 
             "2099-01-01T00:00:00Z",
         )));
         let session = (!path.starts_with("/v1/auth/")).then_some(app.owner_session.as_str());
+        let uri = path
+            .replace("{business_unit_id}", &app.unit.to_string())
+            .replace("{application_id}", &uuid::Uuid::new_v4().to_string())
+            .replace("{interview_id}", &uuid::Uuid::new_v4().to_string())
+            .replace("{attempt_id}", &uuid::Uuid::new_v4().to_string());
         let response = app
             .send(
                 &method.to_uppercase(),
-                &path,
+                &uri,
                 session,
                 request_body(&method, &path),
             )
@@ -127,6 +154,8 @@ fn the_registry_lists_every_enterprise_implementation() {
             license: _,
             // Both editions launch nothing until the Enterprise checklists (offers spec S3).
             onboarding: _,
+            // Both builds use the disabled implementation until the room is wired.
+            interviewer: _,
         } = extensions;
         [
             ("pii_masker", format!("{pii_masker:?}")),
