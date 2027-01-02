@@ -427,6 +427,67 @@
         ],
         "type": "object"
       },
+      "Answer": {
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/Attempt"
+          },
+          "heard": {
+            "type": "string"
+          },
+          "next": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Question"
+              }
+            ]
+          }
+        },
+        "required": [
+          "heard",
+          "next",
+          "attempt"
+        ],
+        "type": "object"
+      },
+      "AnswerForm": {
+        "properties": {
+          "audio": {
+            "contentMediaType": "audio/webm",
+            "format": "binary",
+            "type": "string"
+          },
+          "client_turn_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "end_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "question_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "client_turn_id",
+          "question_id",
+          "start_ms",
+          "end_ms",
+          "audio"
+        ],
+        "type": "object"
+      },
       "ApiKeyBody": {
         "description": "An API key, without the key itself.",
         "properties": {
@@ -1746,6 +1807,144 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "Attempt": {
+        "properties": {
+          "answered": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AttemptMode"
+          },
+          "number": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "question": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Question"
+              }
+            ]
+          },
+          "server_now": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AttemptStatus"
+          },
+          "total": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "number",
+          "status",
+          "started_at",
+          "deadline_at",
+          "server_now",
+          "question",
+          "answered",
+          "total"
+        ],
+        "type": "object"
+      },
+      "AttemptHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AttemptSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AttemptMode": {
+        "enum": [
+          "practice",
+          "official"
+        ],
+        "type": "string"
+      },
+      "AttemptStatus": {
+        "enum": [
+          "in_progress",
+          "completed",
+          "ended_by_candidate",
+          "timed_out"
+        ],
+        "type": "string"
+      },
+      "AttemptSummary": {
+        "properties": {
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AttemptMode"
+          },
+          "number": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AttemptStatus"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "number",
+          "status",
+          "started_at",
+          "deadline_at",
+          "ended_at"
         ],
         "type": "object"
       },
@@ -4722,6 +4921,24 @@
         ],
         "type": "object"
       },
+      "ConsentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice_sha256": {
+            "type": "string"
+          },
+          "notice_version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "notice_version",
+          "notice_sha256"
+        ],
+        "type": "object"
+      },
       "ConsentReceipt": {
         "description": "A consent receipt: everything the candidate needs to prove what they agreed to.",
         "properties": {
@@ -6769,6 +6986,28 @@
         ],
         "type": "string"
       },
+      "Evidence": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewCitation"
+            },
+            "type": "array"
+          },
+          "polarity": {
+            "$ref": "#/components/schemas/Polarity"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "polarity",
+          "citations"
+        ],
+        "type": "object"
+      },
       "ExpiredOfferState": {
         "additionalProperties": false,
         "description": "An offer past its expiry discloses no offer content.",
@@ -7517,6 +7756,32 @@
         ],
         "type": "object"
       },
+      "ExportInterviewSynthesis": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "description": "Omitted when the reader cannot see the draft. Null when it has no items yet.",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -7692,6 +7957,16 @@
           "status": {
             "$ref": "#/components/schemas/InterviewStatus"
           },
+          "synthesis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportInterviewSynthesis"
+              }
+            ]
+          },
           "transcript": {
             "items": {
               "$ref": "#/components/schemas/Segment"
@@ -7710,7 +7985,8 @@
           "completed_at",
           "transcript",
           "recording",
-          "attempts"
+          "attempts",
+          "synthesis"
         ],
         "type": "object"
       },
@@ -10475,6 +10751,35 @@
         ],
         "type": "object"
       },
+      "InterviewCitation": {
+        "properties": {
+          "end_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "segment_id": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_ms",
+          "end_ms",
+          "quote"
+        ],
+        "type": "object"
+      },
       "InterviewJob": {
         "properties": {
           "id": {
@@ -10545,6 +10850,57 @@
           "channel",
           "status",
           "outcome_code"
+        ],
+        "type": "object"
+      },
+      "InterviewRoom": {
+        "properties": {
+          "attempts": {
+            "$ref": "#/components/schemas/InterviewAttempts"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/RoomConsent"
+          },
+          "current_attempt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Attempt"
+              }
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "notices": {
+            "$ref": "#/components/schemas/RoomNotices"
+          },
+          "organization_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          }
+        },
+        "required": [
+          "organization_name",
+          "job_title",
+          "locale",
+          "status",
+          "notices",
+          "consent",
+          "attempts",
+          "current_attempt",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -10632,6 +10988,76 @@
           "has_recording",
           "created_at",
           "completed_at"
+        ],
+        "type": "object"
+      },
+      "InterviewSynthesis": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disclaimer": {
+            "type": "string"
+          },
+          "dropped_items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          },
+          "template": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateAttribute"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "template",
+          "items",
+          "dropped_items",
+          "model",
+          "prompt_version",
+          "created_at",
+          "completed_at",
+          "truncated",
+          "disclaimer"
         ],
         "type": "object"
       },
@@ -10789,6 +11215,40 @@
         ],
         "type": "object"
       },
+      "Invitation": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "default": 7,
+            "format": "int32",
+            "maximum": 14,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "locale": {
+            "pattern": "^(en-US|pt-BR)$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "question_count": {
+            "default": 5,
+            "format": "int32",
+            "maximum": 8,
+            "minimum": 3,
+            "type": "integer"
+          },
+          "stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage_id"
+        ],
+        "type": "object"
+      },
       "InvitationBody": {
         "description": "An invitation to join the caller's organization. Never the token.",
         "properties": {
@@ -10914,6 +11374,36 @@
           "organization_name",
           "organization_slug",
           "email"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "properties": {
+          "attribute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array"
+          },
+          "suggested_rating": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardRecommendation"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attribute_id",
+          "evidence",
+          "suggested_rating"
         ],
         "type": "object"
       },
@@ -11778,6 +12268,18 @@
         },
         "required": [
           "country_code"
+        ],
+        "type": "object"
+      },
+      "LockedSynthesis": {
+        "properties": {
+          "locked": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "locked"
         ],
         "type": "object"
       },
@@ -13776,6 +14278,23 @@
         ],
         "type": "string"
       },
+      "OptOut": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/OptedOut"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "OptedOut": {
+        "enum": [
+          "opted_out"
+        ],
+        "type": "string"
+      },
       "OrgRoleName": {
         "description": "An organization role.",
         "enum": [
@@ -14786,6 +15305,13 @@
           "bulk_move_id"
         ],
         "type": "object"
+      },
+      "Polarity": {
+        "enum": [
+          "supporting",
+          "contradicting"
+        ],
+        "type": "string"
       },
       "PoolAllocation": {
         "enum": [
@@ -16534,6 +17060,33 @@
         ],
         "type": "object"
       },
+      "Question": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/QuestionKind"
+          },
+          "question_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "kind",
+          "text"
+        ],
+        "type": "object"
+      },
+      "QuestionKind": {
+        "enum": [
+          "question",
+          "follow_up"
+        ],
+        "type": "string"
+      },
       "RaiseToday": {
         "additionalProperties": false,
         "description": "A new ceiling for today.",
@@ -18004,6 +18557,57 @@
           "permissions"
         ],
         "type": "object"
+      },
+      "RoomConsent": {
+        "enum": [
+          "active",
+          "none"
+        ],
+        "type": "string"
+      },
+      "RoomNotice": {
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "text"
+        ],
+        "type": "object"
+      },
+      "RoomNotices": {
+        "properties": {
+          "ai_disclosure": {
+            "$ref": "#/components/schemas/RoomNotice"
+          },
+          "interview_recording": {
+            "$ref": "#/components/schemas/RoomNotice"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/RoomNotice"
+          }
+        },
+        "required": [
+          "privacy",
+          "interview_recording",
+          "ai_disclosure"
+        ],
+        "type": "object"
+      },
+      "RoomRecording": {
+        "format": "binary",
+        "type": "string"
       },
       "RuleCategoryName": {
         "description": "What a guardrail rule protects.",
@@ -20988,6 +21592,18 @@
         ],
         "type": "object"
       },
+      "StartAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/AttemptMode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
       "StartScreening": {
         "additionalProperties": false,
         "properties": {
@@ -21215,6 +21831,16 @@
           "status"
         ],
         "type": "object"
+      },
+      "SynthesisResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/InterviewSynthesis"
+          },
+          {
+            "$ref": "#/components/schemas/LockedSynthesis"
+          }
+        ]
       },
       "SynthesisStatus": {
         "enum": [
@@ -21913,6 +22539,26 @@
         "required": [
           "kind",
           "value"
+        ],
+        "type": "object"
+      },
+      "TemplateAttribute": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
         ],
         "type": "object"
       },
@@ -23354,6 +24000,14 @@
           "remote"
         ],
         "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "interviewLink": {
+        "description": "Interview <token> from the invitation fragment",
+        "in": "header",
+        "name": "Authorization",
+        "type": "apiKey"
       }
     }
   },
@@ -26078,6 +26732,147 @@
         "tags": [
           "recorded-interviews"
         ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai": {
+      "post": {
+        "operationId": "inviteAiInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Invitation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "Invite."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature, forbidden or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-already-open"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate-anonymized"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "candidate.no_email or invalid invitation."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ],
+        "x-enterprise-module": "base"
       }
     },
     "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot": {
@@ -40130,6 +40925,198 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/attempts": {
+      "get": {
+        "operationId": "listInterviewAttempts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptHistory"
+                }
+              }
+            },
+            "description": "Attempts."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature, forbidden or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel": {
+      "post": {
+        "operationId": "cancelAiInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "Cancel."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature, forbidden or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-state-conflict"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording": {
       "delete": {
         "description": "Requires `interviews.manage`.",
@@ -40497,6 +41484,107 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend": {
+      "post": {
+        "operationId": "resendAiInterview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Interview"
+                }
+              }
+            },
+            "description": "Resend."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature, forbidden or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-state-conflict"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers": {
       "put": {
         "description": "Requires `interviews.manage`, or a panel row for this application and stage.",
@@ -40624,6 +41712,194 @@
           }
         },
         "summary": "Set the role of every speaker label.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis": {
+      "get": {
+        "operationId": "getInterviewSynthesis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SynthesisResponse"
+                }
+              }
+            },
+            "description": "The current draft or the blind review lock."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No visible draft."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ]
+      },
+      "post": {
+        "operationId": "requestInterviewSynthesis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SynthesisRef"
+                }
+              }
+            },
+            "description": "The pending draft, reused if one exists."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No transcript, no candidate segment, no template or consent required."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
         "tags": [
           "recorded-interviews"
         ]
@@ -43594,6 +44870,887 @@
         "tags": [
           "files"
         ]
+      }
+    },
+    "/v1/interview-room": {
+      "get": {
+        "operationId": "getInterviewRoom",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterviewRoom"
+                }
+              }
+            },
+            "description": "Open."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/attempts": {
+      "post": {
+        "operationId": "startInterviewAttempt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAttempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attempt"
+                }
+              }
+            },
+            "description": "Start."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "consent-required, attempts-exhausted, attempt-in-progress or interview-state-conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/attempts/{attempt_id}/answers": {
+      "post": {
+        "operationId": "answerInterviewQuestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            },
+            "description": "Answer."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "attempt-time-over or interview-state-conflict",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the live claim expires. Present only for a live claim.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported media type."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "media.*"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying after a provider failure or admission saturation.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/attempts/{attempt_id}/end": {
+      "post": {
+        "operationId": "endInterviewAttempt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attempt"
+                }
+              }
+            },
+            "description": "End."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-state-conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/attempts/{attempt_id}/recording": {
+      "put": {
+        "operationId": "uploadInterviewAttemptRecording",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attempt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "audio/webm": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recording."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-state-conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too large."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unsupported media type."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "media.video_not_allowed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/consent": {
+      "post": {
+        "operationId": "grantInterviewRoomConsent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Consent."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "notice-changed or interview-state-conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid input."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
+      }
+    },
+    "/v1/interview-room/opt-out": {
+      "post": {
+        "operationId": "optOutOfInterview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptOut"
+                }
+              }
+            },
+            "description": "Opt out."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "invalid-token"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "enterprise-feature or csrf-rejected."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "interview-state-conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "rate-limited",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the client may retry.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
+          }
+        },
+        "security": [
+          {
+            "interviewLink": []
+          }
+        ],
+        "tags": [
+          "interview-room"
+        ],
+        "x-enterprise-module": "base"
       }
     },
     "/v1/invitations": {
@@ -52841,6 +54998,10 @@
     {
       "description": "Interview transcripts, recordings and keyword search.",
       "name": "recorded-interviews"
+    },
+    {
+      "description": "The candidate's AI interview room, opened by an invitation link.",
+      "name": "interview-room"
     },
     {
       "description": "The built-in roles and the role matrix.",

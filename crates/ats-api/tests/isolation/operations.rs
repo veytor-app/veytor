@@ -1462,11 +1462,20 @@ fn recorded_interview_plans(
 
     let suffix = path.strip_prefix("/v1/business-units/{business_unit_id}/")?;
     let verb = match (method, suffix) {
-        ("post", "applications/{application_id}/recorded-interviews/copilot") => "POST",
+        (
+            "post",
+            "applications/{application_id}/recorded-interviews/copilot"
+            | "applications/{application_id}/recorded-interviews/ai"
+            | "recorded-interviews/{interview_id}/resend"
+            | "recorded-interviews/{interview_id}/cancel"
+            | "recorded-interviews/{interview_id}/synthesis",
+        ) => "POST",
         (
             "get",
             "applications/{application_id}/recorded-interviews"
             | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/synthesis"
+            | "recorded-interviews/{interview_id}/attempts"
             | "recorded-interviews/{interview_id}/transcript"
             | "recorded-interviews/{interview_id}/recording",
         ) => "GET",
@@ -1494,13 +1503,23 @@ fn recorded_interview_plans(
         .into_iter()
         .map(|foreign| Plan::foreign(verb, uri(&foreign, target), None))
         .collect();
-    let permission = if verb == "DELETE" {
+    let disabled = suffix.ends_with("/ai")
+        || suffix.ends_with("/resend")
+        || suffix.ends_with("/cancel")
+        || suffix.ends_with("/attempts");
+    let permission = if suffix.ends_with("/attempts") {
+        UnitPermission::InterviewsRead
+    } else if disabled || verb == "DELETE" {
         UnitPermission::InterviewsManage
     } else {
         UnitPermission::InterviewsFeedbackWrite
     };
     let held = Permissions::for_user(caller.role, &caller.memberships).has_in(unit_id, permission);
-    let plan = if held { Plan::foreign } else { Plan::own };
+    let plan = if held && !disabled {
+        Plan::foreign
+    } else {
+        Plan::own
+    };
     plans.push(plan(verb, uri(&unit, target), None));
     plans.push(Plan::own(verb, uri(&unit, own), None));
     Some(plans)
@@ -1517,6 +1536,19 @@ fn plans(
     target: &Tenant,
     n: u32,
 ) -> Option<Vec<Plan>> {
+    if path == "/v1/interview-room" || path.starts_with("/v1/interview-room/") {
+        let verb = match method {
+            "get" => "GET",
+            "post" => "POST",
+            "put" => "PUT",
+            _ => return None,
+        };
+        return Some(vec![Plan::own(
+            verb,
+            path.replace("{attempt_id}", &target.recorded_interview.to_string()),
+            None,
+        )]);
+    }
     if let Some(plans) = recorded_interview_plans(method, path, own, caller, target) {
         return Some(plans);
     }
@@ -3280,6 +3312,7 @@ async fn populated_foreign_interviews_are_invisible_and_unchanged() {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
     ] {
@@ -3291,14 +3324,34 @@ async fn populated_foreign_interviews_are_invisible_and_unchanged() {
         .into_iter()
         .filter(|(_, path)| path.contains("recorded-interviews/{interview_id}"))
     {
+        // The Community Edition refuses these before any lookup, so their plan against the
+        // caller's own unit is not a foreign one.
+        let disabled =
+            path.ends_with("/resend") || path.ends_with("/cancel") || path.ends_with("/attempts");
         let plan = recorded_interview_plans(method, &path, &own, caller, &target)
             .unwrap()
             .into_iter()
-            .find(|plan| plan.uri.contains(&own.units[0].id.to_string()) && plan.foreign)
+            .find(|plan| {
+                plan.uri.contains(&own.units[0].id.to_string())
+                    && plan.uri.contains(&target.recorded_interview.to_string())
+                    && plan.foreign != disabled
+            })
             .unwrap();
         assert!(plan.uri.contains(&target.recorded_interview.to_string()));
         let response = common::call(&app.router, plan.method, &plan.uri, &token, None).await;
-        assert_eq!(response.status, 404, "{} {}", plan.method, plan.uri);
+        let expected = if disabled { 403 } else { 404 };
+        assert_eq!(response.status, expected, "{} {}", plan.method, plan.uri);
+        if disabled {
+            assert!(
+                response.json()["type"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("enterprise-feature"),
+                "{} {}",
+                plan.method,
+                plan.uri
+            );
+        }
     }
     assert_others_unchanged(
         &before,
@@ -3356,6 +3409,21 @@ async fn seed_recorded_interviews(pool: &sqlx::PgPool, tenant: &mut Tenant) {
         cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Private response\n")
             .unwrap(),
     };
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        upload.stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Design".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
         .unwrap();
@@ -3605,6 +3673,14 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/export-files/interview-recording/{token}")
+            // The interview link token names the only room these read.
+            | ("get", "/v1/interview-room")
+            | ("post", "/v1/interview-room/consent")
+            | ("post", "/v1/interview-room/opt-out")
+            | ("post", "/v1/interview-room/attempts")
+            | ("post", "/v1/interview-room/attempts/{attempt_id}/answers")
+            | ("post", "/v1/interview-room/attempts/{attempt_id}/end")
+            | ("put", "/v1/interview-room/attempts/{attempt_id}/recording")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
             | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
@@ -3758,7 +3834,23 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
 /// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 36] = [
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/attempts",
+    ),
     (
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
@@ -3794,6 +3886,14 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
     (
         "get",
         "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
     ),
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
@@ -4428,6 +4528,7 @@ fn check(seed: u64, cases: u32) {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
         "jobs",

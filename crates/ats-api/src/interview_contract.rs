@@ -60,30 +60,9 @@ pub struct Recording {
     pub size_bytes: u64,
 }
 
-#[derive(Serialize, ToSchema)]
-pub struct InterviewAttempts {
-    pub practice_used: u16,
-    pub official_used: u16,
-    pub max_practice: u16,
-    pub max_official: u16,
-}
+pub use ats_core::extensions::interviewer::InterviewAttempts;
 
-#[derive(Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SynthesisStatus {
-    Pending,
-    Completed,
-    Failed,
-    SkippedNoConsent,
-    DiscardedConsentChanged,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct SynthesisRef {
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
-    pub status: SynthesisStatus,
-}
+pub use ats_core::interviews::synthesis::{SynthesisRef, SynthesisStatus};
 
 #[derive(Serialize, ToSchema)]
 pub struct Interview {

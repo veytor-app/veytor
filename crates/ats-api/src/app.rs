@@ -28,6 +28,7 @@ use ats_core::extensions::license::LicenseStatus;
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::fast_apply::upload::{Admission, AdmissionSettings, Limits};
 use ats_core::ids::OrganizationId;
+use ats_core::interviews::room::RoomKey;
 use ats_core::jobs::architect;
 use ats_core::jobs::indexing::google::GoogleIndexingSettings;
 use ats_core::jobs::indexing::{Indexing, IndexingProducer};
@@ -202,6 +203,9 @@ pub struct ApiConfig {
     /// `SCHEDULING_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interview
     /// scheduling spec §7.5). Required: the API refuses to start without it.
     pub scheduling_link_key: Secret<String>,
+    /// `INTERVIEW_LINK_KEY`: 32 bytes, base64url, shared by every API instance (interviews
+    /// spec §7.5). Optional: without it no interview link opens the room.
+    pub interview_link_key: Option<RoomKey>,
 }
 
 /// Settings of inbound email (resume matching spec §7.4).
@@ -515,6 +519,14 @@ impl ApiConfig {
                 SchedulingLinkKey::parse(&raw).map_err(|_| ConfigError::Invalid { name })?;
                 Secret::new(raw)
             },
+            interview_link_key: {
+                use ats_core::interviews::room::KEY_VARIABLE;
+                lookup(KEY_VARIABLE)
+                    .map(|value| {
+                        RoomKey::parse(&value).ok_or(ConfigError::Invalid { name: KEY_VARIABLE })
+                    })
+                    .transpose()?
+            },
         })
     }
 }
@@ -723,6 +735,8 @@ pub struct AppState {
     pub scheduling_link_key: SchedulingLinkKey,
     /// `OFFER_LINK_KEY`, which derives every offer link (offers spec §7.6).
     pub offer_link_key: OfferLinkKey,
+    /// `INTERVIEW_LINK_KEY`, which derives every interview room link.
+    pub interview_link_key: Option<RoomKey>,
     pub assessment_link_key: Option<ats_core::assessments::credential::AssessmentLinkKey>,
     /// Where postal codes are (resume matching spec §6.5). Empty without `POSTAL_CODES_PATH`.
     pub geocoder: Arc<dyn PostalGeocoder>,
@@ -847,6 +861,7 @@ impl AppState {
             offer_emails: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
+            interview_link_key: None,
             assessment_link_key: None,
             invitation_emails: Arc::default(),
             calendar_sync_queue: Arc::new(NoSchedulingJobs),
@@ -1671,6 +1686,7 @@ impl PreparedApi {
                     name: ats_core::offers::links::KEY_VARIABLE,
                 }
             })?;
+        state.interview_link_key = config.interview_link_key.clone();
         state.geocoder = Arc::new(geocoder);
         // The live board: its cursor key, its limits, and a one-connection pool for the
         // poller so streams and refetches cannot starve it (ADR 0009 §2).
@@ -1894,6 +1910,7 @@ pub async fn migrate_only(config: &DatabaseSettings) -> Result<(), StartupError>
 fn served_fake() -> FakeProvider {
     let fake = FakeProvider::non_recording();
     architect::register_fixtures(&fake);
+    ats_core::interviews::synthesis::register_fixtures(&fake);
     ats_core::career_site::generate::register_fixtures(&fake);
     ats_core::resumes::fixtures::register_fixtures(&fake);
     ats_core::fit::explain::fixtures::register_fixtures(&fake);
