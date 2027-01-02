@@ -2267,6 +2267,39 @@ async fn planning_checks_questions_in_the_language_of_the_room() {
     assert!(!stored_plan(&app, id).await.contains("grávida"));
 }
 
+#[tokio::test]
+async fn a_control_character_from_the_provider_falls_back_to_the_fixed_questions() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let (fake, criterion) = with_planner(&mut app, id).await;
+    fake.respond_for(
+        ats_ee::interviewer::question_plan::PURPOSE,
+        serde_json::json!({"questions":[
+            {"text":"NulCanary\u{0}","criterion_id":criterion,"anchor":{"kind":"criterion"}}
+        ]}),
+    );
+    let response = start_mode(&app, &auth, "official").await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    // The first answer and its one repair attempt.
+    assert_eq!(fake.requests().len(), 2);
+    let plan = stored_plan(&app, id).await;
+    assert!(!plan.contains("NulCanary"));
+    assert_eq!(plan_texts(&plan).len(), 5);
+}
+
+#[test]
+fn the_longest_criterion_question_fits_the_question_limit() {
+    let name = "é".repeat(120);
+    for locale in ["en-US", "pt-BR"] {
+        let text = ats_core::country_packs::criterion_question(locale, &name);
+        assert!(text.contains(&name));
+        assert!(
+            text.chars().count() <= ats_ee::interviewer::question_plan::MAX_QUESTION_CHARS,
+            "{locale}"
+        );
+    }
+}
+
 #[derive(Clone, Default)]
 struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 

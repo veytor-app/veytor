@@ -6,7 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::visible_text;
+
 pub const PURPOSE: &str = "interviews.question_plan";
+/// The longest question a candidate is asked, in characters.
+pub const MAX_QUESTION_CHARS: usize = ats_core::jobs::MAX_QUESTION_CHARS;
+/// The longest skill name the parsed profile holds, in characters.
+pub const MAX_SKILL_NAME_CHARS: usize = 120;
+/// The highest `question_count` an interview allows.
+pub const MAX_QUESTIONS: usize = 8;
 
 /// Structured output for the candidate gateway. The planner checks the proposed
 /// criteria and anchors against the job and the permitted profile before storage.
@@ -19,6 +27,7 @@ pub struct QuestionPlanOutput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionProposal {
+    #[serde(deserialize_with = "visible_text")]
     pub text: String,
     pub criterion_id: Uuid,
     pub anchor: Anchor,
@@ -27,8 +36,13 @@ pub struct QuestionProposal {
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Anchor {
-    Position { index: u32 },
-    Skill { name: String },
+    Position {
+        index: u32,
+    },
+    Skill {
+        #[serde(deserialize_with = "visible_text")]
+        name: String,
+    },
     Criterion {},
 }
 
@@ -59,6 +73,8 @@ impl PlannedQuestion {
 
 /// The provider may propose a short plan. The planner fills gaps after validation.
 pub fn output_schema() -> JsonSchema {
+    // The content rules are checked when the answer is decoded (`visible_text`).
+    let text = |max: usize| json!({"type": "string", "minLength": 1, "maxLength": max});
     JsonSchema::new(json!({
         "type": "object",
         "additionalProperties": false,
@@ -66,12 +82,13 @@ pub fn output_schema() -> JsonSchema {
         "properties": {
             "questions": {
                 "type": "array",
+                "maxItems": MAX_QUESTIONS,
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["text", "criterion_id", "anchor"],
                     "properties": {
-                        "text": {"type": "string"},
+                        "text": text(MAX_QUESTION_CHARS),
                         "criterion_id": {
                             "type": "string",
                             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -93,7 +110,7 @@ pub fn output_schema() -> JsonSchema {
                                     "required": ["kind", "name"],
                                     "properties": {
                                         "kind": {"type": "string", "enum": ["skill"]},
-                                        "name": {"type": "string"}
+                                        "name": text(MAX_SKILL_NAME_CHARS)
                                     }
                                 },
                                 {

@@ -1,9 +1,11 @@
 #![cfg(feature = "enterprise")]
 
+use ats_core::ai::gateway::CONTROL_CHARACTER;
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{EndpointSource, FakeProvider, LlmProvider, ProviderConfig, ProviderKind};
 use ats_ee::interviewer::question_plan::{
-    Anchor, PURPOSE, PlannedQuestion, QuestionPlan, QuestionPlanOutput, output_schema,
+    Anchor, MAX_QUESTION_CHARS, MAX_QUESTIONS, MAX_SKILL_NAME_CHARS, PURPOSE, PlannedQuestion,
+    QuestionPlan, QuestionPlanOutput, output_schema,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -165,6 +167,105 @@ fn assert_rejected(schema: &ats_core::ai::JsonSchema, value: Value) {
             .all(|note| !note.contains("private-canary"))
     );
     assert!(serde_json::from_value::<QuestionPlanOutput>(value).is_err());
+}
+
+fn proposal(text: &str, skill: &str) -> Value {
+    json!({
+        "text": text,
+        "criterion_id": CRITERION,
+        "anchor": {"kind": "skill", "name": skill}
+    })
+}
+
+/// The schema refuses the answer, and the repair notes do not repeat it.
+fn assert_out_of_bounds(schema: &ats_core::ai::JsonSchema, value: &Value) {
+    let violations = schema.violations(value);
+    assert!(!violations.is_empty());
+    assert!(
+        violations
+            .iter()
+            .all(|note| !note.contains("private-canary"))
+    );
+}
+
+fn decoding_error(text: &str, name: &str) -> String {
+    let answer = json!({"questions": [proposal(text, name)]});
+    serde_json::from_value::<QuestionPlanOutput>(answer)
+        .err()
+        .expect("the decoding refuses the answer")
+        .to_string()
+}
+
+#[test]
+fn provider_text_and_skill_names_are_bounded() {
+    assert_eq!(MAX_QUESTION_CHARS, 300);
+    assert_eq!(MAX_SKILL_NAME_CHARS, 120);
+    let schema = output_schema();
+    let too_long = |max: usize| {
+        format!(
+            "private-canary{}",
+            "é".repeat(max - "private-canary".len() + 1)
+        )
+    };
+    for text in [String::new(), too_long(MAX_QUESTION_CHARS)] {
+        assert_out_of_bounds(&schema, &json!({"questions": [proposal(&text, "Rust")]}));
+    }
+    for name in [String::new(), too_long(MAX_SKILL_NAME_CHARS)] {
+        assert_out_of_bounds(&schema, &json!({"questions": [proposal("Why?", &name)]}));
+    }
+    for (text, name) in [
+        (
+            "é".repeat(MAX_QUESTION_CHARS),
+            "é".repeat(MAX_SKILL_NAME_CHARS),
+        ),
+        ("é".into(), "C".into()),
+        (" Why Rust? ".into(), "Machine learning".into()),
+    ] {
+        let answer = json!({"questions": [proposal(&text, &name)]});
+        assert!(schema.is_valid(&answer));
+        assert!(serde_json::from_value::<QuestionPlanOutput>(answer).is_ok());
+    }
+}
+
+#[test]
+fn decoding_refuses_blank_texts_and_skill_names() {
+    for blank in [" ", "\u{a0}\u{3000}"] {
+        for error in [decoding_error(blank, "Rust"), decoding_error("Why?", blank)] {
+            assert_eq!(error, "a blank text");
+        }
+    }
+}
+
+#[test]
+fn decoding_names_the_control_character_rule_without_the_text() {
+    for control in ["\0", "\nsecond line", "\u{85}"] {
+        let bad = format!("private-canary{control}");
+        for error in [decoding_error(&bad, "Rust"), decoding_error("Why?", &bad)] {
+            assert_eq!(error, CONTROL_CHARACTER);
+        }
+    }
+}
+
+#[test]
+fn no_provider_text_carries_a_pattern() {
+    let schema = output_schema();
+    let question = &schema.value()["properties"]["questions"]["items"]["properties"];
+    assert!(question["text"].get("pattern").is_none());
+    assert!(
+        question["anchor"]["anyOf"][1]["properties"]["name"]
+            .get("pattern")
+            .is_none()
+    );
+}
+
+#[test]
+fn provider_cannot_propose_more_than_the_highest_question_count() {
+    assert_eq!(MAX_QUESTIONS, 8);
+    let schema = output_schema();
+    let plan = |count| json!({"questions": vec![proposal("private-canary", "Rust"); count]});
+    assert!(schema.is_valid(&plan(0)));
+    assert!(schema.is_valid(&plan(MAX_QUESTIONS)));
+    assert_out_of_bounds(&schema, &plan(MAX_QUESTIONS + 1));
 }
 
 #[test]

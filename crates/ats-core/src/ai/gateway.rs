@@ -337,7 +337,7 @@ fn clamp(usage: TokenUsage) -> TokenUsage {
 
 /// The error a type gives when it refuses a text for a control character, so that the repair
 /// attempt can name the rule.
-pub(crate) const CONTROL_CHARACTER: &str = "a control character";
+pub const CONTROL_CHARACTER: &str = "a control character";
 
 fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Result<T, Vec<String>> {
     let value = serde_json::from_str(output)

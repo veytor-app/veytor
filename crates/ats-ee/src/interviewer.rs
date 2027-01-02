@@ -8,6 +8,7 @@ pub use ats_core::interviews::room::{
 };
 use ats_core::{
     ai::Clock,
+    ai::gateway::CONTROL_CHARACTER,
     auth::sessions::StaffPrincipal,
     country_packs::messaging::fill,
     email::{EmailSender, IdempotencyKey, Mailbox, OutboundEmail},
@@ -19,8 +20,23 @@ use ats_core::{
     interviews::room::{self, Mail},
     storage::BoxFuture,
 };
+use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::PgPool;
 use std::{fmt, net::IpAddr, sync::Arc};
+
+/// Decodes a model-written text a person reads: not blank, and with no control character
+/// (PostgreSQL refuses a NUL in `jsonb`). The schema does not say this with a `pattern`, which
+/// some provider grammar backends refuse or misread. Neither error holds the text.
+pub(crate) fn visible_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.chars().any(char::is_control) {
+        return Err(D::Error::custom(CONTROL_CHARACTER));
+    }
+    if text.trim().is_empty() {
+        return Err(D::Error::custom("a blank text"));
+    }
+    Ok(text)
+}
 
 pub struct Interviewer {
     pool: PgPool,

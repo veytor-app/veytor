@@ -116,7 +116,7 @@ fn validate(
         }
         let text = proposal.text.trim();
         if text.is_empty()
-            || text.chars().count() > 20000
+            || text.chars().count() > question_plan::MAX_QUESTION_CHARS
             || plan.iter().any(|q| q.text == text)
             || !criteria.iter().any(|c| c.id == proposal.criterion_id)
             || !passes(text, language)
