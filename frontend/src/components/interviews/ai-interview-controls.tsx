@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -30,6 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { components, operations } from "@/lib/api-types.gen";
 import type { Stage } from "@/lib/pipeline/api";
 import { stageTones } from "@/lib/pipeline/stage-tone";
+import { ENTERPRISE_FEATURE_TYPE } from "@/lib/team";
 
 type Schema = components["schemas"];
 type Interview = Schema["Interview"];
@@ -47,7 +48,8 @@ type Notice =
   | "failed"
   | "refreshFailed"
   | "missing"
-  | "anonymous";
+  | "anonymous"
+  | "unavailable";
 
 export interface AiInterviewControlsProps {
   edition: Schema["EditionName"];
@@ -76,7 +78,13 @@ function isOpen(interview: Interview) {
   return interview.status === "invited" || interview.status === "in_progress";
 }
 
+/** The edition or its license refuses the feature: trying again cannot help. */
+function isUnavailable(error: unknown) {
+  return typeof error === "object" && !!error && "type" in error && error.type === ENTERPRISE_FEATURE_TYPE;
+}
+
 function failure(error: unknown): { notice: Notice; id?: string } {
+  if (isUnavailable(error)) return { notice: "unavailable" };
   if (typeof error === "object" && error && "status" in error) {
     if (error.status === 410) return { notice: "anonymous" };
     if (
@@ -119,6 +127,7 @@ function Controls(props: AiInterviewControlsProps) {
   const { application, stages, interviews, canRead, canManage, email, anonymized } = props;
   const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [historyVersions, setHistoryVersions] = useState<Record<string, number>>({});
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
@@ -129,7 +138,7 @@ function Controls(props: AiInterviewControlsProps) {
   const tones = stageTones(stages);
   const missing = !email?.trim() || notice === "missing";
   const blocked = anonymized || notice === "anonymous";
-  const locked = busy || blocked || notice === "refreshFailed";
+  const locked = busy || blocked || unavailable || notice === "refreshFailed";
   const open = records.some(isOpen);
 
   async function run(write?: (signal: AbortSignal) => Promise<Interview>, success?: Notice) {
@@ -149,8 +158,9 @@ function Controls(props: AiInterviewControlsProps) {
       result = failure(error);
     }
     if (signal.aborted) return;
+    if (result.notice === "unavailable") setUnavailable(true);
     try {
-      if (result.notice !== "anonymous" && result.notice !== "missing") {
+      if (result.notice !== "anonymous" && result.notice !== "missing" && result.notice !== "unavailable") {
         await props.refresh(application, signal, result.id);
         // Resending can end a practice attempt without changing the interview or its counters.
         if (canRead && !signal.aborted) {
@@ -179,7 +189,12 @@ function Controls(props: AiInterviewControlsProps) {
       <h4 className="font-display font-semibold">{t("interviews.ai.title")}</h4>
       {blocked && <p role="alert">{t("interviews.ai.anonymous")}</p>}
       {!blocked && canManage && missing && <p role="alert">{t("interviews.ai.missing")}</p>}
-      {notice && notice !== "anonymous" && notice !== "missing" && (
+      {!blocked && unavailable && (
+        <p role="alert" data-testid="ai-unavailable">
+          {t("interviews.ai.unavailable")}
+        </p>
+      )}
+      {notice && notice !== "anonymous" && notice !== "missing" && notice !== "unavailable" && (
         <div role="status" data-testid="ai-notice" className="grid gap-2">
           {t(`interviews.ai.${notice}`)}
           {notice === "refreshFailed" && (
@@ -243,7 +258,13 @@ function Controls(props: AiInterviewControlsProps) {
               </div>
             )}
             {canRead && !blocked && (
-              <AttemptList path={path} load={props.attempts} interview={row} version={historyVersions[row.id] ?? 0} />
+              <AttemptList
+                path={path}
+                load={props.attempts}
+                interview={row}
+                version={historyVersions[row.id] ?? 0}
+                onUnavailable={setUnavailable}
+              />
             )}
           </article>
         );
@@ -408,11 +429,13 @@ function AttemptList({
   load,
   interview,
   version,
+  onUnavailable,
 }: {
   path: InterviewPath;
   load: AiInterviewControlsProps["attempts"];
   interview: Interview;
   version: number;
+  onUnavailable: (unavailable: true) => void;
 }) {
   const { t } = useTranslation();
   const date = useFormatDateTime();
@@ -423,6 +446,12 @@ function AttemptList({
     retry: false,
     gcTime: 0,
   });
+  const refused = history.isError && isUnavailable(history.error);
+  useEffect(() => {
+    if (refused) onUnavailable(true);
+  }, [refused, onUnavailable]);
+  // The controls show the one notice for it: no retry, and no "no access" page.
+  if (refused) return null;
   if (history.isPending) return <QueryLoading testId="ai-loading" label={t("interviews.ai.loading")} />;
   if (history.isError)
     return (

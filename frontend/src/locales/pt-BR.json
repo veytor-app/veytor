@@ -2148,6 +2148,7 @@
       "sent": "Convite enviado.",
       "resent": "Novo link enviado. O link anterior foi invalidado.",
       "revoked": "Convite cancelado. O link foi invalidado.",
+      "unavailable": "As ações de entrevista por IA estão indisponíveis porque este recurso Enterprise não está ativo nesta instalação.",
       "duplicate": "Esta candidatura já tem uma entrevista com IA em aberto. Confira o convite atual.",
       "conflict": "A entrevista mudou. Confira o status atual antes de continuar.",
       "failed": "Confira a lista de entrevistas antes de tentar novamente.",

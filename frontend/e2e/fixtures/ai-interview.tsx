@@ -2,11 +2,13 @@ import "@fontsource-variable/hanken-grotesk";
 import "@fontsource-variable/bricolage-grotesque";
 import "@/styles/tokens.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 
 import { AiInterviewControls, type AiInterviewControlsProps } from "@/components/interviews/ai-interview-controls";
+import { ApiError } from "@/lib/api-client";
 import { createI18n } from "@/lib/i18n";
 import type { Locale } from "@/lib/preferences";
 
@@ -54,6 +56,9 @@ export function mount(locale: Locale, theme: string) {
   const client = new QueryClient();
   const calls: string[] = [];
   let issue: unknown;
+  let historyIssue: ApiError | undefined;
+  // The "no access" page links home, so it needs a router around it.
+  const router = createRouter({ routeTree: createRootRoute() });
   let pending: Promise<void> | undefined;
   let resume: (() => void) | undefined;
   let current = interview;
@@ -93,6 +98,7 @@ export function mount(locale: Locale, theme: string) {
     },
     async cancel(path) {
       calls.push(`cancel:${path.interview_id}`);
+      if (issue) throw issue;
       current = { ...current, status: "cancelled" };
       return current;
     },
@@ -101,6 +107,7 @@ export function mount(locale: Locale, theme: string) {
       const snapshot = history;
       await pending;
       if (signal.aborted) calls.push("read-aborted");
+      if (historyIssue) throw historyIssue;
       return snapshot;
     },
     async refresh(path, signal, id) {
@@ -111,13 +118,15 @@ export function mount(locale: Locale, theme: string) {
   function render(changes: Partial<Props>) {
     Object.assign(props, changes);
     root.render(
-      <I18nextProvider i18n={i18n}>
-        <QueryClientProvider client={client}>
-          <main className="bg-background text-foreground mx-auto grid max-w-2xl p-4">
-            <AiInterviewControls {...props} />
-          </main>
-        </QueryClientProvider>
-      </I18nextProvider>,
+      <RouterContextProvider router={router}>
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={client}>
+            <main className="bg-background text-foreground mx-auto grid max-w-2xl p-4">
+              <AiInterviewControls {...props} />
+            </main>
+          </QueryClientProvider>
+        </I18nextProvider>
+      </RouterContextProvider>,
     );
   }
   render({});
@@ -126,6 +135,9 @@ export function mount(locale: Locale, theme: string) {
     render,
     fail(problem: unknown) {
       issue = problem;
+    },
+    failAttempts(type: string) {
+      historyIssue = new ApiError({ type, title: "Forbidden", status: 403 });
     },
     show(status: Interview["status"]) {
       current = { ...interview, status };

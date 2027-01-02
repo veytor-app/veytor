@@ -2148,6 +2148,7 @@
       "sent": "Invitation sent.",
       "resent": "New link sent. The previous link is revoked.",
       "revoked": "Invitation cancelled. The link is revoked.",
+      "unavailable": "AI interview actions are unavailable because this Enterprise feature is not active in this installation.",
       "duplicate": "This application already has an open AI interview. Review the current invitation.",
       "conflict": "The interview changed. Review the current status before continuing.",
       "failed": "Check the interview list before trying again.",

@@ -7,6 +7,9 @@ import pt from "../src/locales/pt-BR.json" with { type: "json" };
 import { expect, test } from "./support/app-test";
 import { animationsFinished, findContrastFailures } from "./support/audits";
 
+// Spelled out: the app module reads Vite's environment, which the test runner lacks.
+const ENTERPRISE_FEATURE_TYPE = "urn:talvoro:problem:enterprise-feature";
+
 // Bundle the isolated fixture in memory. The production router never exposes a test page.
 let script: string;
 let styles: string;
@@ -181,6 +184,59 @@ test("invalid limits and server errors prevent a second invitation", async ({ pa
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveText(copy.anonymous);
   await expect(page.getByTestId("ai-resend-first")).toHaveCount(0);
+});
+
+for (const action of ["send", "resend", "cancel"] as const) {
+  test(`an unlicensed ${action} says the feature is unavailable and locks the actions`, async ({ page, appLocale }) => {
+    const copy = (appLocale === "pt-BR" ? pt : en).interviews.ai;
+    await page.evaluate(
+      ({ action, type }) => {
+        if (action !== "send") window.fixture.show("invited");
+        window.fixture.fail({ status: 403, type });
+      },
+      { action, type: ENTERPRISE_FEATURE_TYPE },
+    );
+    if (action !== "send") await expect(page.getByTestId("ai-attempt-practice")).toBeVisible();
+    await page.getByTestId(action === "send" ? "ai-send" : `ai-${action}-first`).click();
+    if (action !== "send") await page.getByTestId("ai-confirm").click();
+    await expect(page.getByTestId("ai-unavailable")).toHaveText(copy.unavailable);
+    await expect(page.getByTestId("ai-notice")).toHaveCount(0);
+    if (action === "send") await expect(page.getByTestId("ai-send")).toBeDisabled();
+    else {
+      await expect(page.getByTestId("ai-resend-first")).toBeDisabled();
+      await expect(page.getByTestId("ai-cancel-first")).toBeDisabled();
+      // Reading needs no license: the history that loaded stays.
+      await expect(page.getByTestId("ai-attempt-practice")).toBeVisible();
+    }
+    expect(await page.evaluate(() => window.fixture.calls.filter((call) => call.startsWith("refresh:")))).toEqual([]);
+    // The disabled controls are exempt from the contrast rule: audit the notice.
+    expect(await findContrastFailures(page, '[data-testid="ai-unavailable"]')).toEqual([]);
+  });
+}
+
+test("an unlicensed attempt history locks the actions without a retry", async ({ page, appLocale }) => {
+  const copy = (appLocale === "pt-BR" ? pt : en).interviews.ai;
+  await page.evaluate((type) => {
+    window.fixture.failAttempts(type);
+    window.fixture.show("invited");
+  }, ENTERPRISE_FEATURE_TYPE);
+  await expect(page.getByTestId("ai-unavailable")).toHaveText(copy.unavailable);
+  await expect(page.getByTestId("ai-resend-first")).toBeDisabled();
+  await expect(page.getByTestId("ai-cancel-first")).toBeDisabled();
+  await expect(page.getByTestId("forbidden-page")).toHaveCount(0);
+  await expect(page.getByTestId("ai-history-error")).toHaveCount(0);
+  await page.evaluate(() => window.fixture.show("cancelled"));
+  await expect(page.getByTestId("ai-send")).toBeDisabled();
+});
+
+test("another refusal of the attempt history shows the no-access page", async ({ page }) => {
+  await page.evaluate(() => {
+    window.fixture.failAttempts("urn:talvoro:problem:forbidden");
+    window.fixture.show("invited");
+  });
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  await expect(page.getByTestId("ai-unavailable")).toHaveCount(0);
+  await expect(page.getByTestId("ai-resend-first")).toBeEnabled();
 });
 
 test("edition, permission changes and late responses stay scoped", async ({ page, appLocale }) => {
