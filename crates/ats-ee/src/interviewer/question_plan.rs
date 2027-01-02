@@ -7,6 +7,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 pub const PURPOSE: &str = "interviews.question_plan";
+/// The longest question a candidate is asked, in characters.
+pub const MAX_QUESTION_CHARS: usize = ats_core::jobs::MAX_QUESTION_CHARS;
+/// The longest skill name the parsed profile holds, in characters.
+pub const MAX_SKILL_NAME_CHARS: usize = 120;
+/// The highest `question_count` an interview allows.
+pub const MAX_QUESTIONS: usize = 8;
 
 /// Structured output for the candidate gateway. The planner checks the proposed
 /// criteria and anchors against the job and the permitted profile before storage.
@@ -59,6 +65,9 @@ impl PlannedQuestion {
 
 /// The provider may propose a short plan. The planner fills gaps after validation.
 pub fn output_schema() -> JsonSchema {
+    // At least one visible character and no control character: PostgreSQL refuses a NUL in
+    // `jsonb`.
+    let text = |max: usize| json!({"type": "string", "maxLength": max, "pattern": "^\\P{Cc}*[^\\p{Z}\\p{Cc}]\\P{Cc}*$"});
     JsonSchema::new(json!({
         "type": "object",
         "additionalProperties": false,
@@ -66,12 +75,13 @@ pub fn output_schema() -> JsonSchema {
         "properties": {
             "questions": {
                 "type": "array",
+                "maxItems": MAX_QUESTIONS,
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["text", "criterion_id", "anchor"],
                     "properties": {
-                        "text": {"type": "string"},
+                        "text": text(MAX_QUESTION_CHARS),
                         "criterion_id": {
                             "type": "string",
                             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -93,7 +103,7 @@ pub fn output_schema() -> JsonSchema {
                                     "required": ["kind", "name"],
                                     "properties": {
                                         "kind": {"type": "string", "enum": ["skill"]},
-                                        "name": {"type": "string"}
+                                        "name": text(MAX_SKILL_NAME_CHARS)
                                     }
                                 },
                                 {

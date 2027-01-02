@@ -3,7 +3,8 @@
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{EndpointSource, FakeProvider, LlmProvider, ProviderConfig, ProviderKind};
 use ats_ee::interviewer::question_plan::{
-    Anchor, PURPOSE, PlannedQuestion, QuestionPlan, QuestionPlanOutput, output_schema,
+    Anchor, MAX_QUESTION_CHARS, MAX_QUESTIONS, MAX_SKILL_NAME_CHARS, PURPOSE, PlannedQuestion,
+    QuestionPlan, QuestionPlanOutput, output_schema,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -165,6 +166,74 @@ fn assert_rejected(schema: &ats_core::ai::JsonSchema, value: Value) {
             .all(|note| !note.contains("private-canary"))
     );
     assert!(serde_json::from_value::<QuestionPlanOutput>(value).is_err());
+}
+
+fn proposal(text: &str, skill: &str) -> Value {
+    json!({
+        "text": text,
+        "criterion_id": CRITERION,
+        "anchor": {"kind": "skill", "name": skill}
+    })
+}
+
+/// The schema refuses the answer, and the repair notes do not repeat it.
+fn assert_out_of_bounds(schema: &ats_core::ai::JsonSchema, value: &Value) {
+    let violations = schema.violations(value);
+    assert!(!violations.is_empty());
+    assert!(
+        violations
+            .iter()
+            .all(|note| !note.contains("private-canary"))
+    );
+}
+
+/// Refused for the question text and, separately, for the skill name.
+fn bad_strings(max: usize) -> [String; 7] {
+    [
+        String::new(),
+        " ".into(),
+        "\u{a0}\u{3000}".into(),
+        format!(
+            "private-canary{}",
+            "é".repeat(max - "private-canary".len() + 1)
+        ),
+        "private-canary\0".into(),
+        "private-canary\nsecond line".into(),
+        "private-canary\u{85}".into(),
+    ]
+}
+
+#[test]
+fn provider_text_and_skill_names_are_bounded() {
+    assert_eq!(MAX_QUESTION_CHARS, 300);
+    assert_eq!(MAX_SKILL_NAME_CHARS, 120);
+    let schema = output_schema();
+    for text in bad_strings(MAX_QUESTION_CHARS) {
+        assert_out_of_bounds(&schema, &json!({"questions": [proposal(&text, "Rust")]}));
+    }
+    for name in bad_strings(MAX_SKILL_NAME_CHARS) {
+        assert_out_of_bounds(&schema, &json!({"questions": [proposal("Why?", &name)]}));
+    }
+    for (text, name) in [
+        (
+            "é".repeat(MAX_QUESTION_CHARS),
+            "é".repeat(MAX_SKILL_NAME_CHARS),
+        ),
+        ("é".into(), "C".into()),
+        (" Why Rust? ".into(), "Machine learning".into()),
+    ] {
+        assert!(schema.is_valid(&json!({"questions": [proposal(&text, &name)]})));
+    }
+}
+
+#[test]
+fn provider_cannot_propose_more_than_the_highest_question_count() {
+    assert_eq!(MAX_QUESTIONS, 8);
+    let schema = output_schema();
+    let plan = |count| json!({"questions": vec![proposal("private-canary", "Rust"); count]});
+    assert!(schema.is_valid(&plan(0)));
+    assert!(schema.is_valid(&plan(MAX_QUESTIONS)));
+    assert_out_of_bounds(&schema, &plan(MAX_QUESTIONS + 1));
 }
 
 #[test]
