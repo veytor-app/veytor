@@ -14093,7 +14093,10 @@
         "properties": {
           "id": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/PipelinePrincipalKind"
@@ -14109,6 +14112,8 @@
         "enum": [
           "user",
           "api_key",
+          "assessment",
+          "automated",
           "candidate"
         ],
         "type": "string"

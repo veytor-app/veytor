@@ -250,7 +250,7 @@ impl World {
                     from_stage: PipelineStageId::from_uuid(from),
                     expected_revision: revision,
                 }],
-                moved_by: CreatedBy::User(self.user),
+                moved_by: CreatedBy::User(self.user).into(),
                 trace_id: None,
                 at: later(),
                 candidate_message_provenance: None,
