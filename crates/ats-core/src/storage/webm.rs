@@ -1,6 +1,10 @@
 //! EBML inspection for recordings. Only the header, Segment, Tracks and
 //! TrackEntry are descended into. Sizes select slices of the supplied prefix.
 
+use futures_util::{StreamExt, stream};
+
+use super::{ContentKind, ObjectStream};
+
 const HEADER: u64 = 0x1a45dfa3;
 const SEGMENT: u64 = 0x18538067;
 const TRACKS: u64 = 0x1654ae6b;
@@ -163,4 +167,69 @@ pub fn webm_tracks(bytes: &[u8]) -> Result<WebmTracks> {
             return Err(UnreadableWebm);
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum WebmUploadError {
+    #[error("the recording is over the size limit")]
+    TooLarge,
+    #[error("the recording is not a WebM file")]
+    NotWebm,
+    #[error("unreadable WebM tracks")]
+    Unreadable,
+    #[error("the recording was declared as audio and has other tracks")]
+    NotAudio,
+    #[error("the recording could not be read")]
+    Read,
+}
+
+pub struct CheckedWebm<'a> {
+    /// `audio/webm` or `video/webm`, as the tracks say.
+    pub media_type: &'static str,
+    /// Every byte of the upload, the inspected prefix included.
+    pub stream: ObjectStream<'a>,
+}
+
+/// Check the signature and tracks of a WebM upload in its first MiB, before
+/// anything is stored. `limit` is enforced here only on that prefix; the store
+/// enforces it on the whole stream.
+pub async fn check_webm_upload(
+    mut body: ObjectStream<'_>,
+    declared_audio: bool,
+    limit: u64,
+) -> std::result::Result<CheckedWebm<'_>, WebmUploadError> {
+    let bound = limit.min(MAX_BYTES as u64) as usize;
+    let mut prefix = Vec::new();
+    let mut remainder = None;
+    while prefix.len() < bound {
+        let Some(chunk) = body.next().await else {
+            break;
+        };
+        let mut chunk = chunk.map_err(|_| WebmUploadError::Read)?;
+        if chunk.len() as u64 > limit - prefix.len() as u64 {
+            return Err(WebmUploadError::TooLarge);
+        }
+        let take = chunk.len().min(bound - prefix.len());
+        prefix.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            remainder = Some(chunk.split_off(take));
+        }
+    }
+    if ContentKind::detect(&prefix) != Some(ContentKind::Webm) {
+        return Err(WebmUploadError::NotWebm);
+    }
+    let tracks = webm_tracks(&prefix).map_err(|_| WebmUploadError::Unreadable)?;
+    if declared_audio && !tracks.audio_only() {
+        return Err(WebmUploadError::NotAudio);
+    }
+    let media_type = if tracks.audio_only() {
+        "audio/webm"
+    } else {
+        "video/webm"
+    };
+    let rest = stream::iter(remainder.map(Ok)).chain(body);
+    Ok(CheckedWebm {
+        media_type,
+        stream: Box::pin(stream::once(async move { Ok(prefix) }).chain(rest)),
+    })
 }

@@ -3,7 +3,8 @@
 mod storage_support;
 
 use ats_core::storage::{
-    ContentKind, ObjectKey, ObjectStore, RangeError, StorageError, WebmTracks, webm_tracks,
+    ContentKind, ObjectKey, ObjectStore, RangeError, StorageError, WebmTracks, WebmUploadError,
+    check_webm_upload, webm_tracks,
 };
 use futures_util::StreamExt;
 use futures_util::stream;
@@ -432,4 +433,55 @@ async fn multipart_abort_retries_after_a_transient_failure_on_error_and_drop() {
         result.expect("abort finished after the transient error");
         assert_eq!(attempts.load(Ordering::SeqCst), (failures + 1).min(3));
     }
+}
+
+async fn checked(
+    chunks: Vec<Result<Vec<u8>, StorageError>>,
+    declared_audio: bool,
+    limit: u64,
+) -> Result<(&'static str, Vec<u8>), WebmUploadError> {
+    let upload = check_webm_upload(Box::pin(stream::iter(chunks)), declared_audio, limit).await?;
+    let bytes: Vec<_> = upload.stream.map(Result::unwrap).concat().await;
+    Ok((upload.media_type, bytes))
+}
+
+#[tokio::test]
+async fn a_webm_upload_keeps_every_byte_and_names_its_tracks() {
+    let mut recording = WEBM.to_vec();
+    recording.resize(2 * 1024 * 1024 + 7, 0);
+    // One chunk crosses the inspected first MiB.
+    let chunks = recording.chunks(700_000).map(|c| Ok(c.to_vec())).collect();
+    let (media_type, bytes) = checked(chunks, true, PART as u64).await.unwrap();
+    assert_eq!(media_type, "audio/webm");
+    assert_eq!(bytes, recording);
+    let mut video = WEBM.to_vec();
+    *video.last_mut().unwrap() = 1;
+    let (media_type, _) = checked(vec![Ok(video.clone())], false, 1024).await.unwrap();
+    assert_eq!(media_type, "video/webm");
+    assert_eq!(
+        checked(vec![Ok(video)], true, 1024).await,
+        Err(WebmUploadError::NotAudio)
+    );
+}
+
+#[tokio::test]
+async fn a_webm_upload_is_refused_before_it_is_stored() {
+    let one = |bytes: &[u8]| vec![Ok(bytes.to_vec())];
+    assert_eq!(
+        checked(one(WEBM), false, 8).await,
+        Err(WebmUploadError::TooLarge)
+    );
+    assert_eq!(
+        checked(one(MP4), false, 1024).await,
+        Err(WebmUploadError::NotWebm)
+    );
+    assert_eq!(
+        checked(one(&WEBM[..WEBM.len() - 2]), false, 1024).await,
+        Err(WebmUploadError::Unreadable)
+    );
+    let broken = StorageError::UnsupportedContent;
+    assert_eq!(
+        checked(vec![Err(broken)], false, 1024).await,
+        Err(WebmUploadError::Read)
+    );
 }

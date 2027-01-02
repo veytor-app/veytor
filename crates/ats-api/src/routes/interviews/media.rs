@@ -185,7 +185,9 @@ pub(crate) async fn play(
 }
 
 use ats_core::interviews::recording::{Pending, Recording};
-use ats_core::storage::{ContentKind, StorageError, webm_tracks};
+use ats_core::storage::{
+    ContentKind, ObjectStream, StorageError, WebmUploadError, check_webm_upload,
+};
 use axum::extract::Request;
 use futures_util::StreamExt;
 
@@ -263,52 +265,30 @@ async fn stream_recording(
         limit,
         body,
     } = prepared;
-    let mut body = body.into_data_stream();
-    let mut prefix = Vec::new();
-    let mut remainder = None;
-    // The track parser inspects only the first MiB. Replay it into the same upload.
-    let media_type = if kind == ContentKind::Webm {
-        let bound = limit.min(1024 * 1024) as usize;
-        while prefix.len() < bound {
-            let Some(chunk) = body.next().await else {
-                break;
-            };
-            let chunk = chunk.map_err(|_| ApiError::MalformedRequest)?;
-            if chunk.len() as u64 > limit - prefix.len() as u64 {
-                return Err(ApiError::PayloadTooLarge);
-            }
-            let take = chunk.len().min(bound - prefix.len());
-            prefix.extend_from_slice(&chunk[..take]);
-            if take < chunk.len() {
-                remainder = Some(chunk.slice(take..));
-            }
-        }
-        if ContentKind::detect(&prefix) != Some(ContentKind::Webm) {
-            return Err(ApiError::UnsupportedMediaType);
-        }
-        let tracks = webm_tracks(&prefix).map_err(|_| super::invalid("", "media.unreadable"))?;
-        if audio && !tracks.audio_only() {
-            return Err(ApiError::UnsupportedMediaType);
-        }
-        if tracks.audio_only() {
-            "audio/webm"
-        } else {
-            "video/webm"
-        }
-    } else {
-        "video/mp4"
-    };
-    let chunks = stream::iter(remainder.into_iter().map(Ok)).chain(body);
-    let bytes = stream::once(async move { Ok(prefix) }).chain(chunks.map(|chunk| {
+    let bytes: ObjectStream<'static> = Box::pin(body.into_data_stream().map(|chunk| {
         chunk.map(|bytes| bytes.to_vec()).map_err(|_| {
             StorageError::Backend(ats_core::storage::BackendFailure::Io(
                 std::io::ErrorKind::UnexpectedEof,
             ))
         })
     }));
-    let file = store
-        .put_stream(pending.key(), kind, limit, Box::pin(bytes))
-        .await?;
+    let (media_type, bytes) = if kind == ContentKind::Webm {
+        let checked =
+            check_webm_upload(bytes, audio, limit)
+                .await
+                .map_err(|error| match error {
+                    WebmUploadError::TooLarge => ApiError::PayloadTooLarge,
+                    WebmUploadError::NotWebm | WebmUploadError::NotAudio => {
+                        ApiError::UnsupportedMediaType
+                    }
+                    WebmUploadError::Unreadable => super::invalid("", "media.unreadable"),
+                    WebmUploadError::Read => ApiError::MalformedRequest,
+                })?;
+        (checked.media_type, checked.stream)
+    } else {
+        ("video/mp4", bytes)
+    };
+    let file = store.put_stream(pending.key(), kind, limit, bytes).await?;
     Recording::from_stored(&file, media_type).map_err(ApiError::internal)
 }
 
