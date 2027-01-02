@@ -252,6 +252,24 @@ impl EnterpriseApp {
         self.send_with_auth(method, uri, session, None, body).await
     }
 
+    /// Posts `body` as `content_type` with the public `Origin` and an `Authorization` value.
+    pub async fn send_raw(
+        &self,
+        uri: &str,
+        authorization: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Response {
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("origin", ORIGIN)
+            .header("authorization", authorization)
+            .header("content-type", content_type)
+            .body(Body::from(body));
+        self.respond(request.unwrap()).await
+    }
+
     pub async fn send_with_auth(
         &self,
         method: &str,
@@ -277,7 +295,11 @@ impl EnterpriseApp {
                 .header("content-type", "application/json")
                 .body(Body::from(body.to_string()))
         };
-        let response = self.router.clone().oneshot(request.unwrap()).await.unwrap();
+        self.respond(request.unwrap()).await
+    }
+
+    async fn respond(&self, request: Request<Body>) -> Response {
+        let response = self.router.clone().oneshot(request).await.unwrap();
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();

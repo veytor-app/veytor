@@ -176,6 +176,8 @@ impl LockedRoom {
         let turn = match stored {
             Some(turn) if turn.claim_count >= MAX_CLAIMS => return Err(Error::StateConflict),
             Some(mut turn) => {
+                room.require_no_later_overlap(attempt, turn.seq, turn.end_ms)
+                    .await?;
                 turn.claim_count += 1;
                 sqlx::query(&tenant_sql(
                     "UPDATE interview_turns SET claim_count=$4,
@@ -216,7 +218,8 @@ impl LockedRoom {
                  (SELECT coalesce(max(end_ms),0) FROM interview_turns t
                    WHERE t.organization_id=a.organization_id
                    AND t.business_unit_id=a.business_unit_id AND t.attempt_id=a.id
-                   AND t.kind='answer' AND t.text <> ''),
+                   AND t.kind='answer' AND (t.claim_expires_at IS NULL
+                     OR t.claim_expires_at > $5::text::timestamptz)),
                  (extract(epoch FROM a.deadline_at - a.started_at)*1000)::bigint
                  FROM interview_attempts a
                  WHERE /*tenant*/a.organization_id=$1 AND a.business_unit_id=$2 AND a.id=$3",
@@ -225,6 +228,7 @@ impl LockedRoom {
             .bind(self.link.unit.as_uuid())
             .bind(attempt.as_uuid())
             .bind(&question_id)
+            .bind(self.now.to_string())
             .fetch_one(self.tx.conn())
             .await?;
         if !asked {
@@ -267,6 +271,34 @@ impl LockedRoom {
             claim_count: 1,
             claim_expires: None,
         })
+    }
+
+    /// A claim that expired holds no time, so a later answer may have taken its range. Such a
+    /// turn is neither claimed again nor committed: the timeline only moves forward.
+    async fn require_no_later_overlap(
+        &mut self,
+        attempt: InterviewAttemptId,
+        seq: i16,
+        end_ms: i32,
+    ) -> Result<(), Error> {
+        let overlaps: bool = sqlx::query_scalar(&tenant_sql(
+            "SELECT EXISTS (SELECT 1 FROM interview_turns
+             WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND attempt_id=$3
+              AND kind='answer' AND seq > $4 AND start_ms < $5
+              AND (claim_expires_at IS NULL OR claim_expires_at > $6::text::timestamptz))",
+        ))
+        .bind(self.link.org.as_uuid())
+        .bind(self.link.unit.as_uuid())
+        .bind(attempt.as_uuid())
+        .bind(seq)
+        .bind(end_ms)
+        .bind(self.now.to_string())
+        .fetch_one(self.tx.conn())
+        .await?;
+        if overlaps {
+            return Err(Error::StateConflict);
+        }
+        Ok(())
     }
 
     async fn read_claim(
@@ -359,6 +391,8 @@ impl LockedRoom {
         if !self.require_active(claim.attempt)?.matches(&claim.ticket) {
             return Err(Error::StateConflict);
         }
+        self.require_no_later_overlap(claim.attempt, claim.seq, claim.end_ms)
+            .await?;
         let text: String = heard
             .value
             .text

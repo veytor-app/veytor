@@ -7,9 +7,11 @@ use ats_core::{
         StartAttempt, Upload,
     },
     ids::InterviewAttemptId,
+    interviews::{recording::Recording, room::discard_upload},
     storage::{LocalFsObjectStore, ObjectStore},
 };
 use std::{sync::Arc, time::Duration};
+use tokio::sync::Notify;
 
 /// A WebM header and one audio track; the last byte is the track type.
 const AUDIO: &[u8] = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\xff\x16\x54\xae\x6b\x85\xae\x83\x83\x81\x02";
@@ -26,6 +28,10 @@ struct Room {
 
 impl Room {
     async fn new() -> Self {
+        Self::with_turn_timeout(Duration::from_secs(60)).await
+    }
+
+    async fn with_turn_timeout(timeout: Duration) -> Self {
         let mut app = common::EnterpriseApp::new().await;
         let (id, auth) = consented_room(&mut app).await;
         testing::system_scalar(
@@ -55,7 +61,8 @@ impl Room {
         let provider = Arc::new(
             service(&app, Some(RoomKey::new([7; 32])))
                 .with_planner(gateway, ats_core::testing::digest_keys())
-                .with_recordings(store.clone()),
+                .with_recordings(store.clone())
+                .with_turn_timeout(timeout),
         );
         Self {
             app,
@@ -486,8 +493,8 @@ async fn a_revocation_during_a_recording_upload_attaches_nothing_and_queues_the_
             "{action}"
         );
         assert_eq!(
-            room.scalar("SELECT (count(*) > 0)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%'").await,
-            "true",
+            room.scalar("SELECT count(*)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%' AND reason<>'upload_reconcile'").await,
+            "1",
             "{action}"
         );
     }
@@ -587,4 +594,335 @@ async fn assert_no_attempt_content(room: &Room, action: &str) {
         "1",
         "{action}"
     );
+}
+
+/// A `COMMIT` can succeed while its answer is lost, so the room may discard an upload that
+/// is in fact attached.
+#[tokio::test]
+async fn discarding_an_attached_upload_deletes_nothing() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    room.end(attempt.id).await;
+    let link = room.link().await;
+    let id = InterviewAttemptId::from_uuid(attempt.id);
+    let pending = link
+        .lock(&room.app.pool, Some(id))
+        .await
+        .unwrap()
+        .reserve_attempt_recording(id)
+        .await
+        .unwrap()
+        .unwrap();
+    let file = Recording {
+        media_type: "audio/webm",
+        size_bytes: 1,
+        sha256: [1; 32],
+    };
+    link.lock(&room.app.pool, Some(id))
+        .await
+        .unwrap()
+        .attach_attempt_recording(&pending, &file)
+        .await
+        .unwrap();
+
+    discard_upload(&room.app.pool, link, &pending)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM object_deletions WHERE organization_id=$org AND object_key LIKE '%/recordings/%'").await,
+        "0"
+    );
+}
+
+/// The signals of one gated transcription.
+fn gate(room: &Room) -> (Arc<Notify>, Arc<Notify>) {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    room.fake.script_transcription(TranscribeStep::Gated {
+        started: started.clone(),
+        release: release.clone(),
+    });
+    (started, release)
+}
+
+const ANSWERS: &str = "SELECT count(*)::text FROM interview_turns \
+    WHERE organization_id=$org AND kind='answer' AND text<>''";
+
+#[tokio::test]
+async fn two_answers_claimed_together_add_one_next_question() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let (started_a, release_a) = gate(&room);
+    let (started_b, release_b) = gate(&room);
+    let done_a = Notify::new();
+
+    let first = async {
+        let answer = room.answer(attempt.id, clip(question, 1)).await;
+        done_a.notify_one();
+        answer
+    };
+    let second = async {
+        started_a.notified().await;
+        room.answer(attempt.id, clip(question, 2)).await
+    };
+    let order = async {
+        started_b.notified().await;
+        release_a.notify_one();
+        done_a.notified().await;
+        release_b.notify_one();
+    };
+    let (first, second, ()) = tokio::join!(first, second, order);
+
+    let added = first.unwrap().next.unwrap();
+    assert_eq!(second.unwrap().next.unwrap().text, added.text);
+    assert_eq!(room.scalar(ANSWERS).await, "2");
+    assert_eq!(
+        room.scalar("SELECT count(*)::text FROM interview_turns WHERE organization_id=$org AND kind<>'answer'").await,
+        "2",
+        "the first question and one next question"
+    );
+}
+
+fn offsets(question: &Question, start_ms: u32, end_ms: u32) -> AnswerClip {
+    let mut clip = clip(question, 1);
+    (clip.start_ms, clip.end_ms) = (start_ms, end_ms);
+    clip
+}
+
+fn assert_invalid_offsets(result: Result<Answer, Error>) {
+    assert!(matches!(
+        result,
+        Err(Error::InvalidMedia("media.invalid_offsets"))
+    ));
+}
+
+#[tokio::test]
+async fn an_answer_may_not_start_before_a_committed_or_live_one_ends() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let (started, release) = gate(&room);
+
+    let live = room.answer(attempt.id, offsets(question, 1_000, 9_000));
+    let meanwhile = async {
+        started.notified().await;
+        assert_invalid_offsets(
+            room.answer(attempt.id, offsets(question, 2_000, 3_000))
+                .await,
+        );
+        release.notify_one();
+    };
+    let (live, ()) = tokio::join!(live, meanwhile);
+    live.unwrap();
+
+    assert_invalid_offsets(
+        room.answer(attempt.id, offsets(question, 8_999, 9_500))
+            .await,
+    );
+    assert_eq!(room.fake.transcribe_requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_turn_is_not_claimed_again_under_a_later_answer() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let failed = offsets(question, 1_000, 9_000);
+    room.fake
+        .script_transcription(TranscribeStep::Fail(LlmError::ProviderRejected {
+            status: 500,
+        }));
+    assert!(room.answer(attempt.id, again(&failed)).await.is_err());
+
+    // A failed claim holds no time: the clip may be sent again under a new key.
+    room.answer(attempt.id, offsets(question, 2_000, 3_000))
+        .await
+        .unwrap();
+
+    let calls = room.fake.transcribe_requests().len();
+    assert!(matches!(
+        room.answer(attempt.id, failed).await,
+        Err(Error::StateConflict)
+    ));
+    assert_eq!(room.fake.transcribe_requests().len(), calls);
+}
+
+#[tokio::test]
+async fn an_expired_claim_commits_nothing_over_a_later_answer() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let question = attempt.question.as_ref().unwrap();
+    let (started, release) = gate(&room);
+
+    let slow = room.answer(attempt.id, offsets(question, 1_000, 9_000));
+    let meanwhile = async {
+        started.notified().await;
+        let mut tx = testing::tenant_tx(&room.app.pool, room.app.organization).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE interview_turns SET claim_expires_at=clock_timestamp()
+                 WHERE organization_id='{}' AND kind='answer'",
+                room.app.organization
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        room.answer(attempt.id, offsets(question, 2_000, 3_000))
+            .await
+            .unwrap();
+        release.notify_one();
+    };
+    let (slow, ()) = tokio::join!(slow, meanwhile);
+
+    assert!(matches!(slow, Err(Error::StateConflict)));
+    assert_eq!(room.scalar(ANSWERS).await, "1");
+}
+
+#[tokio::test]
+async fn a_turn_that_outlasts_its_timeout_may_be_sent_again() {
+    let room = Room::with_turn_timeout(Duration::from_secs(3)).await;
+    let attempt = room.start(AttemptMode::Official).await;
+    let sent = clip(attempt.question.as_ref().unwrap(), 1);
+    room.fake.script_transcription(TranscribeStep::Hang);
+
+    assert!(matches!(
+        room.answer(attempt.id, again(&sent)).await,
+        Err(Error::RetryableUnavailable(_))
+    ));
+    room.answer(attempt.id, sent).await.unwrap();
+    assert_eq!(room.scalar(ANSWERS).await, "1");
+}
+
+/// The tables of the organization that hold `text` in some row.
+async fn tables_holding(room: &Room, text: &str) -> String {
+    room.scalar(&format!(
+        "SELECT coalesce(string_agg(c.table_name, ',' ORDER BY c.table_name), '')
+         FROM information_schema.columns c JOIN information_schema.tables t
+           USING (table_schema, table_name)
+         WHERE c.table_schema='public' AND c.column_name='organization_id'
+           AND t.table_type='BASE TABLE'
+           AND (xpath('/row/n/text()', query_to_xml(format(
+             'SELECT count(*) AS n FROM public.%I r WHERE r.organization_id=%L
+              AND to_jsonb(r)::text LIKE %L', c.table_name, $org, '%{text}%'),
+             false, true, '')))[1]::text <> '0'"
+    ))
+    .await
+}
+
+/// One answer as the room posts it, over HTTP.
+async fn post_answer(room: &Room, attempt: Uuid, sent: &AnswerClip) -> common::Response {
+    let mut body = Vec::new();
+    for (name, value) in [
+        ("client_turn_id", sent.client_turn_id.to_string()),
+        ("question_id", sent.question_id.to_string()),
+        ("start_ms", sent.start_ms.to_string()),
+        ("end_ms", sent.end_ms.to_string()),
+    ] {
+        body.extend(
+            format!("--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+                .bytes(),
+        );
+    }
+    body.extend(
+        b"--b\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"a.webm\"\r\n\
+          Content-Type: audio/webm\r\n\r\n",
+    );
+    body.extend(&sent.audio.bytes);
+    body.extend(b"\r\n--b--\r\n");
+    room.app
+        .send_raw(
+            &format!("/v1/interview-room/attempts/{attempt}/answers"),
+            &format!("Interview {}", room.token),
+            "multipart/form-data; boundary=b",
+            body,
+        )
+        .await
+}
+
+/// The canary of §7.8: what the candidate said stays out of logs, audit records, jobs and
+/// errors, and leaves every row with an erasure.
+#[tokio::test]
+async fn what_a_candidate_said_stays_out_of_diagnostics_and_is_erased() {
+    const CANARY: &str = "Northwind";
+    let logs = Logs::capture();
+    let mut room = Room::new().await;
+    let mut extensions = common::licensed_extensions(&common::license_key(
+        room.app.organization,
+        &common::ALL_MODULES,
+        "2099-01-01T00:00:00Z",
+    ));
+    extensions.interviewer = room.provider.clone();
+    room.app.set_extensions(extensions);
+    let start = logs.len();
+
+    for mode in [AttemptMode::Practice, AttemptMode::Official] {
+        let official = matches!(mode, AttemptMode::Official);
+        let attempt = room.start(mode).await;
+        let sent = clip(attempt.question.as_ref().unwrap(), 1);
+        let answer = room.answer(attempt.id, again(&sent)).await.unwrap();
+        assert!(answer.heard.contains(CANARY));
+        // A different clip under the same offsets is refused once the answer is stored.
+        let refused = post_answer(
+            &room,
+            attempt.id,
+            &clip(attempt.question.as_ref().unwrap(), 1),
+        )
+        .await;
+        assert!(refused.status >= 400, "{}", refused.text);
+        assert!(refused.json["type"].is_string(), "{}", refused.text);
+        assert!(!refused.text.contains(CANARY), "{}", refused.text);
+        // A practice attempt ends with its one answer.
+        if official {
+            room.end(attempt.id).await;
+        }
+    }
+
+    let captured = logs.since(start);
+    assert!(
+        captured.contains("interview_turns"),
+        "the answers were not captured"
+    );
+    assert!(!captured.contains(CANARY), "the answer was logged");
+    let stored = room
+        .scalar(
+            "SELECT concat_ws('|',
+               (SELECT jsonb_agg(to_jsonb(a))::text FROM ai_scoring_audit_logs a WHERE organization_id=$org),
+               (SELECT jsonb_agg(to_jsonb(a))::text FROM audit_logs a WHERE organization_id=$org),
+               (SELECT string_agg(input::text, ',') FROM underway.task))",
+        )
+        .await;
+    assert!(!stored.contains(CANARY));
+
+    assert_ne!(tables_holding(&room, CANARY).await, "");
+    let candidate = room
+        .scalar("SELECT candidate_id::text FROM interviews WHERE organization_id=$org AND id=$id")
+        .await;
+    let mut tx = testing::tenant_tx(&room.app.pool, room.app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE candidates SET created_at='2016-01-01', last_activity_at='2016-01-01'
+             WHERE organization_id='{}' AND id='{candidate}'",
+            room.app.organization
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let erased = room
+        .app
+        .send(
+            "POST",
+            &format!(
+                "/v1/business-units/{}/candidates/{candidate}/erasure",
+                room.app.unit
+            ),
+            Some(&room.app.owner_session),
+            serde_json::json!({"confirm":true}),
+        )
+        .await;
+    assert_eq!(erased.json["status"], "completed", "{}", erased.text);
+    assert_eq!(tables_holding(&room, CANARY).await, "");
 }

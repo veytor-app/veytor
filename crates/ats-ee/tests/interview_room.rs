@@ -2372,6 +2372,32 @@ fn the_longest_criterion_question_fits_the_question_limit() {
 #[derive(Clone, Default)]
 struct Logs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
+impl Logs {
+    /// One global capture for the whole binary, so that callsites first reached by other
+    /// tests are still captured.
+    fn capture() -> &'static Logs {
+        static LOGS: std::sync::OnceLock<Logs> = std::sync::OnceLock::new();
+        LOGS.get_or_init(|| {
+            let logs = Logs::default();
+            let writer = logs.clone();
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || writer.clone())
+                .try_init()
+                .unwrap();
+            logs
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    fn since(&self, start: usize) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()[start..]).into_owned()
+    }
+}
+
 impl std::io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap().extend_from_slice(bytes);
@@ -2384,14 +2410,7 @@ impl std::io::Write for Logs {
 
 #[tokio::test]
 async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_plans() {
-    // Global, so that callsites first reached by other tests are still captured.
-    let logs = Logs::default();
-    let writer = logs.clone();
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .try_init()
-        .unwrap();
+    let logs = Logs::capture();
     let mut app = common::EnterpriseApp::new().await;
     let (id, auth) = consented_room(&mut app).await;
     let candidate = authenticate(
@@ -2431,12 +2450,12 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
         {"text":"Describe QuestionTextCanary.","criterion_id":criterion,"anchor":{"kind":"skill","name":"SkillAnchorCanary"}}
     ]}));
     // The setup above writes the canaries itself, in SQL that sqlx logs.
-    logs.0.lock().unwrap().clear();
+    let start = logs.len();
     let response = start_mode(&app, &auth, "official").await;
     assert_eq!(response.status, 201, "{}", response.text);
     let plan = stored_plan(&app, id).await;
     // Only what the application logged so far: the assertions below read the canaries.
-    let captured = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+    let captured = logs.since(start);
     assert!(plan.contains("QuestionTextCanary") && plan.contains("SkillAnchorCanary"));
     let prompt = &fake.requests()[0].content;
     assert!(!prompt.contains("Foreign") && !plan.contains("Foreign"));

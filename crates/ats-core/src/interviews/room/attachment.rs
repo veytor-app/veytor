@@ -101,15 +101,7 @@ impl LockedRoom {
         }
         let org = self.link.org.as_uuid();
         let key = pending.key().as_str();
-        // The key lock of the deletion worker, before either cleanup intent is read.
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended(
-            'object_deletions:' || $1::uuid::text || ':' || $2::text, 0))",
-        )
-        .bind(org)
-        .bind(key)
-        .execute(self.tx.conn())
-        .await?;
+        lock_key(&mut self.tx, org, key).await?;
         self.recheck_recording(pending).await?;
         sqlx::query(&tenant_sql(
             "UPDATE interview_attempts SET recording_object_key=$4, recording_size_bytes=$5,
@@ -170,13 +162,43 @@ impl LockedRoom {
     }
 }
 
-/// An upload that the room refused after it was stored. It needs no room lock, so it also
-/// works when the link no longer opens the room.
+/// The key lock of the deletion worker, taken before either cleanup intent is read.
+async fn lock_key(tx: &mut TenantTx, org: Uuid, key: &str) -> Result<(), Error> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(
+        'object_deletions:' || $1::uuid::text || ':' || $2::text, 0))",
+    )
+    .bind(org)
+    .bind(key)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
+/// An upload that the room could not attach after it was stored. It needs no room lock, so it
+/// also works when the link no longer opens the room. The failure may be a lost answer to a
+/// `COMMIT` that succeeded, so a key that a row holds is left alone.
 pub async fn discard_upload(pool: &PgPool, link: RoomLink, pending: &Pending) -> Result<(), Error> {
     let mut tx = TenantTx::begin(pool, &TenantScope::new(link.org)).await?;
-    let now = database_now(&mut tx).await?;
-    recording::reconcile_late_upload(&mut tx, pending, now)
-        .await
-        .map_err(|_| Error::Unavailable)?;
+    let org = link.org.as_uuid();
+    let key = pending.key().as_str();
+    // Waits for a `COMMIT` that is still under way.
+    lock_key(&mut tx, org, key).await?;
+    let held: bool = sqlx::query_scalar(&tenant_sql(
+        "SELECT EXISTS (SELECT 1 FROM interview_attempts
+           WHERE /*tenant*/organization_id=$1 AND recording_object_key=$2)
+         OR EXISTS (SELECT 1 FROM interviews
+           WHERE /*tenant*/organization_id=$1 AND recording_object_key=$2)",
+    ))
+    .bind(org)
+    .bind(key)
+    .fetch_one(tx.conn())
+    .await?;
+    if !held {
+        let now = database_now(&mut tx).await?;
+        recording::reconcile_late_upload(&mut tx, pending, now)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+    }
     Ok(tx.commit().await?)
 }
