@@ -2597,6 +2597,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInterviewSynthesis"];
+        put?: never;
+        post: operations["requestInterviewSynthesis"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/transcript": {
         parameters: {
             query?: never;
@@ -7473,6 +7489,11 @@ export interface components {
         };
         /** @enum {string} */
         EuAiActPack: "eu_ai_act";
+        Evidence: {
+            citations: components["schemas"]["InterviewCitation"][];
+            polarity: components["schemas"]["Polarity"];
+            statement: string;
+        };
         /** @description An offer past its expiry discloses no offer content. */
         ExpiredOfferState: {
             /** @description Always true. */
@@ -7691,6 +7712,13 @@ export interface components {
             /** @description Only in a portal export. Available for an hour after completion. */
             url?: string | null;
         };
+        ExportInterviewSynthesis: {
+            /** Format: uuid */
+            id: string;
+            /** @description Omitted when the reader cannot see the draft. Null when it has no items yet. */
+            items?: components["schemas"]["Item"][] | null;
+            status: components["schemas"]["SynthesisStatus"];
+        };
         ExportMetadata: {
             /** Format: int32 */
             format_version: number;
@@ -7748,6 +7776,7 @@ export interface components {
             kind: components["schemas"]["InterviewKind"];
             recording: null | components["schemas"]["ExportInterviewRecording"];
             status: components["schemas"]["InterviewStatus"];
+            synthesis: null | components["schemas"]["ExportInterviewSynthesis"];
             transcript: components["schemas"]["Segment"][] | null;
         };
         ExportRediscoverySuggestion: {
@@ -8549,6 +8578,15 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        InterviewCitation: {
+            /** Format: int32 */
+            end_ms: number;
+            quote: string;
+            /** Format: int32 */
+            segment_id: number;
+            /** Format: int32 */
+            start_ms: number;
+        };
         InterviewJob: {
             /** Format: uuid */
             id: string;
@@ -8605,6 +8643,23 @@ export interface components {
             /** Format: uuid */
             stage_id: string;
             status: components["schemas"]["InterviewStatus"];
+        };
+        InterviewSynthesis: {
+            /** Format: date-time */
+            completed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            disclaimer: string;
+            /** Format: int32 */
+            dropped_items: number;
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["Item"][] | null;
+            model: string | null;
+            prompt_version: string;
+            status: components["schemas"]["SynthesisStatus"];
+            template: components["schemas"]["TemplateAttribute"][];
+            truncated: boolean;
         };
         Interviewer: {
             /** Format: uuid */
@@ -8710,6 +8765,12 @@ export interface components {
             email: string;
             organization_name: string;
             organization_slug: string;
+        };
+        Item: {
+            /** Format: uuid */
+            attribute_id: string;
+            evidence: components["schemas"]["Evidence"][];
+            suggested_rating: null | components["schemas"]["ScorecardRecommendation"];
         };
         /** @description A job. */
         JobBody: {
@@ -8981,6 +9042,10 @@ export interface components {
             country_code: string;
             /** @description ISO 3166-2, such as `US-CO`. */
             subdivision_code?: string | null;
+        };
+        LockedSynthesis: {
+            /** @example true */
+            locked: boolean;
         };
         MatchJustification: {
             distance: null | components["schemas"]["TalentDistance"];
@@ -9941,6 +10006,8 @@ export interface components {
             /** Format: uuid */
             to_stage_id: string;
         };
+        /** @enum {string} */
+        Polarity: "supporting" | "contradicting";
         /** @enum {string} */
         PoolAllocation: "round_robin" | "least_busy";
         PoolCreator: {
@@ -12026,6 +12093,7 @@ export interface components {
             id: string;
             status: components["schemas"]["SynthesisStatus"];
         };
+        SynthesisResponse: components["schemas"]["InterviewSynthesis"] | components["schemas"]["LockedSynthesis"];
         /** @enum {string} */
         SynthesisStatus: "pending" | "completed" | "failed" | "skipped_no_consent" | "discarded_consent_changed";
         TalentCompensationFilter: {
@@ -12255,6 +12323,12 @@ export interface components {
              *     stored or returned.
              */
             value: string;
+        };
+        TemplateAttribute: {
+            description: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         Transcript: {
             /** @description The `segment_id`s that contain every word of `q`, in transcript order. Empty without `q`. */
@@ -25431,6 +25505,151 @@ export interface operations {
             };
             /** @description Validation Failed. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unavailable, or a lock wait timed out. Retry the request. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getInterviewSynthesis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current draft or the blind review lock. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SynthesisResponse"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No visible draft. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    requestInterviewSynthesis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                interview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending draft, reused if one exists. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SynthesisRef"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No transcript, no candidate segment, no template or consent required. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate Anonymized. */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
