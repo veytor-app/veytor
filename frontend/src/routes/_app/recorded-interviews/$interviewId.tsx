@@ -141,11 +141,18 @@ function Detail({ unit, id }: { unit: string; id: string }) {
         <EmptyState
           icon={FileText}
           title={t("interviews.recorded.noTranscript")}
-          description={t(awaiting ? "interviews.recorded.waiting" : "interviews.recorded.errors.unavailable")}
+          description={t(noTranscriptReason(interview))}
         />
       )}
     </div>
   );
+}
+
+function noTranscriptReason({ kind, status }: Interview) {
+  if (status === "awaiting_speakers") return "interviews.recorded.waiting";
+  if (kind !== "ai_autonomous_voice" || status === "ready") return "interviews.recorded.errors.unavailable";
+  if (status === "invited") return "interviews.recorded.aiInvited";
+  return status === "in_progress" ? "interviews.recorded.aiInProgress" : "interviews.recorded.aiEnded";
 }
 
 const choices: SpeakerRole[] = ["candidate", "interviewer", "other"];

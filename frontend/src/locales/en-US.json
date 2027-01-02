@@ -2125,7 +2125,10 @@
           "too_long": "Use up to 200 characters and 64 per word.",
           "too_many_words": "Search for up to 10 words."
         }
-      }
+      },
+      "aiInvited": "The candidate has not started this interview.",
+      "aiInProgress": "The interview is in progress. The transcript is available after it ends.",
+      "aiEnded": "This interview ended without a transcript."
     },
     "ai": {
       "title": "AI interview",
@@ -2175,7 +2178,8 @@
         "purged": "Content removed",
         "ended_by_candidate": "Ended by candidate",
         "timed_out": "Timed out"
-      }
+      },
+      "open": "Open interview"
     },
     "description": "Your upcoming interviews and your scorecards.",
     "empty": {

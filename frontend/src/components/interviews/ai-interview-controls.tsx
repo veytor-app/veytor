@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -62,6 +62,8 @@ export interface AiInterviewControlsProps {
   stages: readonly StageChoice[];
   currentStageId: string;
   interviews: readonly Interview[];
+  /** The way to an interview's own page, for who may read it. */
+  link?: ((interview: Interview) => ReactNode) | undefined;
   send: (path: ApplicationPath, body: Invitation, signal: AbortSignal) => Promise<Interview>;
   resend: (path: InterviewPath, signal: AbortSignal) => Promise<Interview>;
   cancel: (path: InterviewPath, signal: AbortSignal) => Promise<Interview>;
@@ -174,7 +176,7 @@ function Controls(props: AiInterviewControlsProps) {
   if (!canManage && !records.length) return null;
   return (
     <section data-testid="ai-interview" className="grid min-w-0 gap-4" aria-busy={busy}>
-      <h3 className="font-display font-semibold">{t("interviews.ai.title")}</h3>
+      <h4 className="font-display font-semibold">{t("interviews.ai.title")}</h4>
       {blocked && <p role="alert">{t("interviews.ai.anonymous")}</p>}
       {!blocked && canManage && missing && <p role="alert">{t("interviews.ai.missing")}</p>}
       {notice && notice !== "anonymous" && notice !== "missing" && (
@@ -222,6 +224,7 @@ function Controls(props: AiInterviewControlsProps) {
                   {t(`interviews.ai.states.${row.status}`)}
                 </Badge>
               )}
+              {!blocked && props.link && <span className="ml-auto">{props.link(row)}</span>}
             </div>
             <Counters interview={row} />
             {canManage && isOpen(row) && !blocked && (
