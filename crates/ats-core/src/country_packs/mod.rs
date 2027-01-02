@@ -309,6 +309,9 @@ pub trait CountryPack: Send + Sync {
 
     /// Every e-signature disclosure the pack ever published (offers spec §6.4), from its
     /// `offers` directory.
+    fn interview_mail(&self, locale: NoticeLocale, opt_out: bool) -> &'static str;
+    fn interview_disclosures(&self) -> &'static [Disclosure];
+
     fn offer_disclosures(&self) -> &'static [Disclosure];
 
     /// The business days of `country` (outbound sourcing spec §6.3), from the pack's

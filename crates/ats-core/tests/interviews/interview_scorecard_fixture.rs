@@ -10,23 +10,6 @@ use ats_core::testing;
 use jiff::Timestamp;
 use sqlx::PgPool;
 
-pub fn decision_digest() -> testing::TenantDigest {
-    let mut watched = vec![
-        "applications".into(),
-        "stage_transitions".into(),
-        "application_fit_evaluations".into(),
-    ];
-    watched.extend(
-        ats_core::privacy::registry::PROVIDERS
-            .iter()
-            .flat_map(|provider| provider.tables())
-            .filter(|table| table.starts_with("scorecard_"))
-            .map(|table| table.to_string()),
-    );
-    assert!(watched.len() > 3);
-    testing::TenantDigest::for_tables(watched)
-}
-
 pub async fn request(
     pool: &PgPool,
     org: OrganizationId,

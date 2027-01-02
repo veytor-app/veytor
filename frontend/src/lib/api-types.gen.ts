@@ -8528,6 +8528,11 @@ export interface components {
             status: components["schemas"]["InterviewStatus"];
             synthesis: null | components["schemas"]["SynthesisRef"];
         };
+        /** @description A second invitation for the same application identifies its existing interview. */
+        InterviewAlreadyOpen: components["schemas"]["ProblemDetails"] & {
+            /** Format: uuid */
+            interview_id: string;
+        };
         InterviewAttempts: {
             /** Format: int32 */
             max_official: number;
@@ -8688,6 +8693,7 @@ export interface components {
          * @enum {string}
          */
         InvitationChannel: "email" | "whatsapp" | "sms" | "shared" | "none";
+        InvitationConflict: components["schemas"]["InterviewAlreadyOpen"] | components["schemas"]["ProblemDetails"];
         /** @enum {string} */
         InvitationDelivery: "pending" | "sending" | "sent" | "failed" | "recipient_changed" | "no_channel" | "shared";
         /** @description Pending invitations. */
@@ -14794,13 +14800,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description interview-already-open */
+            /** @description interview-already-open includes interview_id. interview-state-conflict has no interview_id. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["InvitationConflict"];
                 };
             };
             /** @description candidate-anonymized */

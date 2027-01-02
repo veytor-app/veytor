@@ -4,7 +4,7 @@ use crate::{
     app::AppState,
     auth::{ClientIp, scope::StaffBusinessUnitScope},
     error::{ApiError, ApiJson, ProblemDetails},
-    interview_contract::Interview,
+    interview_contract::{Interview, InvitationConflict},
     routes::team::path_id,
 };
 use ats_core::{
@@ -29,7 +29,9 @@ impl From<Error> for ApiError {
             Error::Disabled => Self::EnterpriseFeature,
             Error::InvalidToken => Self::InvalidInterviewLink,
             Error::NotFound => Self::NotFound,
-            Error::AlreadyOpen => Self::InterviewAlreadyOpen,
+            Error::AlreadyOpen(id) => Self::InterviewAlreadyOpen {
+                interview_id: id.as_uuid(),
+            },
             Error::Anonymized => Self::CandidateAnonymized,
             Error::NoEmail => invalid("/candidate", "candidate.no_email"),
             Error::NoticeChanged => Self::NoticeChanged,
@@ -188,7 +190,7 @@ responses(
 (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 409, description = "interview-already-open", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 409, description = "interview-already-open includes interview_id. interview-state-conflict has no interview_id.", body = InvitationConflict, content_type = "application/problem+json"),
 (status = 410, description = "candidate-anonymized", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "candidate.no_email or invalid invitation.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),

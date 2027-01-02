@@ -57,7 +57,7 @@ pub enum AttemptMode {
     Official,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptStatus {
     InProgress,
@@ -189,8 +189,8 @@ pub enum StaffResult {
     Attempts(AttemptHistory),
 }
 
-/// The provider checks the link before using any room data. The authorization
-/// value is never logged or stored.
+/// The provider checks the link before using any room data. The router removes the Interview
+/// scheme once. The bare token is never logged or stored.
 pub enum RoomOperation {
     Open,
     Consent(ConsentInput),
@@ -230,7 +230,7 @@ pub enum Error {
     Disabled,
     InvalidToken,
     NotFound,
-    AlreadyOpen,
+    AlreadyOpen(InterviewId),
     Anonymized,
     NoEmail,
     NoticeChanged,
