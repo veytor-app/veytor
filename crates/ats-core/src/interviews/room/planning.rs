@@ -159,6 +159,9 @@ impl LockedRoom {
         })
     }
 
+    /// Whether the provider's result may be used. An invitation that expired
+    /// during the call does not end the attempt it started: the result is
+    /// discarded and the caller plans from the criteria alone.
     pub async fn recheck_plan<T>(
         &mut self,
         check: &PlanCheck,
@@ -169,9 +172,12 @@ impl LockedRoom {
         if self.link.version != check.link.version || self.link.interview != check.link.interview {
             return Err(Error::InvalidToken);
         }
-        if !proof.matches(ticket) || self.now >= self.expires_at() {
+        let matches = proof.matches(ticket);
+        let deadline = repo::from_micros(self.deadline_micros(check.attempt).await?);
+        if !matches || self.now >= deadline {
             return Err(Error::StateConflict);
         }
+        let expired = self.now >= self.expires_at();
         let proof = self.consent.as_ref().ok_or(Error::ConsentRequired)?;
         if let Some(completion) = completion {
             ai_audit::append(&mut self.tx,proof,ai_audit::NewAiAuditEntry {
@@ -179,6 +185,9 @@ impl LockedRoom {
                 weights:&ai_audit::Weights::default(),
                 outcome:&serde_json::json!({"interview_id":self.link.interview.as_uuid(), "attempt_id":check.attempt.as_uuid(), "question_count":self.state.question_count}),
             },self.now).await.map_err(|_| Error::Unavailable)?;
+        }
+        if expired {
+            return Ok(false);
         }
         if let Some(ticket) = &check.scoring {
             return match require_active_consent(

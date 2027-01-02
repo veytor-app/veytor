@@ -205,9 +205,10 @@ impl LockedRoom {
             "SELECT a.number, to_jsonb(a.mode) AS mode, (extract(epoch FROM a.started_at)*1000000)::bigint AS started,
              (extract(epoch FROM a.deadline_at)*1000000)::bigint AS deadline,
              t.question_id, to_jsonb(t.kind) AS kind,t.text,
-             (SELECT count(*) FROM interview_turns ans WHERE ans.organization_id=a.organization_id
+             (SELECT count(DISTINCT ans.question_id) FROM interview_turns ans WHERE ans.organization_id=a.organization_id
                AND ans.business_unit_id=a.business_unit_id AND ans.attempt_id=a.id
-               AND ans.kind='answer' AND ans.text <> '') AS answered
+               AND ans.kind='answer' AND ans.text <> ''
+               AND (a.plan IS NULL OR a.plan @> jsonb_build_array(jsonb_build_object('question_id', ans.question_id)))) AS answered
              FROM interview_attempts a
              LEFT JOIN LATERAL (SELECT question_id, kind, text FROM interview_turns
                WHERE organization_id=a.organization_id AND business_unit_id=a.business_unit_id

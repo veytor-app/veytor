@@ -1144,7 +1144,17 @@ async fn deadline_job_respects_grace_and_rejects_a_late_turn_commit() {
     let claim = link.lock(&app.pool, Some(id)).await.unwrap();
     claim.require_active(id).unwrap();
     claim.commit().await.unwrap();
+    let queued = "SELECT count(*)::text FROM underway.task WHERE task_queue_name='interviews.attempt_deadline'";
+    assert_eq!(
+        testing::system_scalar(&app.pool, queued).await.unwrap(),
+        "1"
+    );
+    // A job that runs early leaves the attempt open and schedules itself again.
     assert!(!attempt_deadline(&app.pool, job).await.unwrap());
+    assert_eq!(
+        testing::system_scalar(&app.pool, queued).await.unwrap(),
+        "2"
+    );
     move_deadline(&app, &job, 31).await;
     let (one, two) = tokio::join!(
         attempt_deadline(&app.pool, job),
@@ -1442,6 +1452,7 @@ async fn official_planning_discards_late_results_after_revocation() {
         "cancel",
         "opt_out",
         "expiry",
+        "deadline",
         "correction",
         "recording",
         "scoring",
@@ -1486,6 +1497,11 @@ async fn official_planning_discards_late_results_after_revocation() {
                 "expiry" => {
                     let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
                     testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
+                    tx.commit().await.unwrap();
+                }
+                "deadline" => {
+                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+                    testing::execute_plain(&mut tx,&format!("UPDATE interview_attempts SET started_at=clock_timestamp()-interval '30 minutes', deadline_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND interview_id='{id}'",app.organization)).await;
                     tx.commit().await.unwrap();
                 }
                 "correction" => {
@@ -1538,14 +1554,22 @@ async fn official_planning_discards_late_results_after_revocation() {
         .await
         .unwrap();
         assert_eq!(fake.requests().len(), 1, "{action}");
-        if action == "scoring" {
-            assert_eq!(response.status, 201, "{}", response.text);
+        if matches!(action, "scoring" | "expiry") {
+            assert_eq!(response.status, 201, "{action}: {}", response.text);
             assert!(
                 response.json["question"]["text"]
                     .as_str()
                     .unwrap()
                     .contains("Debugging")
             );
+            let stored = testing::system_scalar(&app.pool,&format!(
+                "SELECT (a.plan IS NOT NULL AND a.plan::text NOT LIKE '%LateCanary%')::text || ':' || i.official_attempts_used::text
+                 FROM interview_attempts a JOIN interviews i ON i.organization_id=a.organization_id AND i.id=a.interview_id
+                 WHERE a.organization_id='{}' AND a.interview_id='{id}'",app.organization
+            )).await.unwrap();
+            assert_eq!(stored, "true:1", "{action}");
+            let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+            assert_eq!(room.json["current_attempt"]["id"], response.json["id"]);
         } else {
             assert!(
                 matches!(response.status, 401 | 409),
@@ -1708,4 +1732,56 @@ async fn recording_reservation_rechecks_consent_and_revocation_before_attachment
         app.organization,pending.key().as_str()
     )).await.unwrap();
     assert_eq!(cleanup, "2");
+}
+
+#[tokio::test]
+async fn completion_counts_planned_questions_and_waits_for_open_follow_ups() {
+    use ats_core::ids::InterviewAttemptId;
+    use ats_ee::interviewer::Finish;
+    let mut app = common::EnterpriseApp::new().await;
+    let (_, auth) = consented_room(&mut app).await;
+    let link = authenticate(
+        &app.pool,
+        &RoomKey::new([7; 32]),
+        auth.strip_prefix("Interview ").unwrap(),
+    )
+    .await
+    .unwrap();
+    let started = start_mode(&app, &auth, "official").await;
+    let attempt = started.json["id"].as_str().unwrap();
+    let id = InterviewAttemptId::from_uuid(attempt.parse().unwrap());
+    let org = app.organization;
+    let unit = app.unit;
+    // Appends one turn about the planned question at a one-based position.
+    let turn = async |seq: i32, kind: &str, position: i32| {
+        let mut tx = testing::tenant_tx(&app.pool, org).await;
+        testing::execute_plain(&mut tx, &format!(
+            "INSERT INTO interview_turns (id,organization_id,business_unit_id,attempt_id,seq,kind,question_id,text,start_ms,end_ms,created_at)
+             SELECT gen_random_uuid(),'{org}','{unit}','{attempt}',{seq},'{kind}',plan->{position}-1->>'question_id','Evidence',0,0,clock_timestamp()
+             FROM interview_attempts WHERE organization_id='{org}' AND id='{attempt}'"
+        )).await;
+        tx.commit().await.unwrap();
+    };
+    let refused = async |answered: u16| {
+        let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        assert_eq!(room.json["current_attempt"]["answered"], answered);
+        let room = link.lock(&app.pool, Some(id)).await.unwrap();
+        assert!(matches!(
+            room.finish(id, Finish::Completed).await,
+            Err(Error::StateConflict)
+        ));
+    };
+    for position in 1..=4 {
+        turn(position * 2, "answer", position).await;
+    }
+    turn(9, "follow_up", 4).await;
+    turn(10, "answer", 4).await;
+    refused(4).await;
+    turn(11, "answer", 5).await;
+    turn(12, "follow_up", 5).await;
+    refused(5).await;
+    turn(13, "answer", 5).await;
+    let room = link.lock(&app.pool, Some(id)).await.unwrap();
+    let done = room.finish(id, Finish::Completed).await.unwrap();
+    assert_eq!(done.answered, 5);
 }

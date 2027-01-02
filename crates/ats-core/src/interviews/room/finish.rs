@@ -1,5 +1,6 @@
 use super::*;
 use crate::extensions::interviewer::{Attempt, AttemptMode, AttemptStatus};
+use std::time::Duration;
 
 /// A turn may finish an attempt only after its last answer has been stored.
 pub enum Finish {
@@ -232,6 +233,10 @@ impl LockedRoom {
     }
 
     async fn past_grace(&mut self, id: InterviewAttemptId, at: Timestamp) -> Result<bool, Error> {
+        past_grace(self.deadline_micros(id).await?, at)
+    }
+
+    pub(super) async fn deadline_micros(&mut self, id: InterviewAttemptId) -> Result<i64, Error> {
         let deadline: i64 = sqlx::query_scalar(&tenant_sql(
             "SELECT (extract(epoch FROM deadline_at)*1000000)::bigint FROM interview_attempts
              WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3",
@@ -241,15 +246,26 @@ impl LockedRoom {
         .bind(id.as_uuid())
         .fetch_one(self.tx.conn())
         .await?;
-        past_grace(deadline, at)
+        Ok(deadline)
     }
 }
 
-fn past_grace(deadline: i64, at: Timestamp) -> Result<bool, Error> {
-    let cutoff = Timestamp::from_microsecond(deadline)
+/// The last instant at which an answer is still received in time.
+fn cutoff(deadline: i64) -> Result<Timestamp, Error> {
+    Timestamp::from_microsecond(deadline)
         .and_then(|deadline| deadline.checked_add(super::attempts::GRACE))
-        .map_err(|_| Error::Unavailable)?;
-    Ok(at > cutoff)
+        .map_err(|_| Error::Unavailable)
+}
+
+fn past_grace(deadline: i64, at: Timestamp) -> Result<bool, Error> {
+    Ok(at > cutoff(deadline)?)
+}
+
+/// How long the recovery of an attempt still has to wait; `None` once it is due,
+/// which includes the cutoff itself.
+fn until_due(deadline: i64, now: Timestamp) -> Result<Option<Duration>, Error> {
+    let left = cutoff(deadline)?.duration_since(now);
+    Ok((left.is_positive()).then(|| left.unsigned_abs()))
 }
 
 async fn process(
@@ -271,9 +287,21 @@ async fn process(
         return Ok(false);
     }
     if let Some(id) = room.active {
-        if expected.is_some_and(|attempt| attempt != id.as_uuid())
-            || !room.past_grace(id, room.now).await?
-        {
+        if expected.is_some_and(|attempt| attempt != id.as_uuid()) {
+            return Ok(false);
+        }
+        if let Some(wait) = until_due(room.deadline_micros(id).await?, room.now)? {
+            if expected.is_some() {
+                let job = AttemptDeadline {
+                    organization_id: org,
+                    business_unit_id: unit,
+                    interview_id: interview,
+                    attempt_id: id.as_uuid(),
+                };
+                crate::talent::queue::enqueue(room.tx.conn(), ATTEMPT_DEADLINE_JOB, &job, wait)
+                    .await?;
+                room.commit().await?;
+            }
             return Ok(false);
         }
         room.finalize(id, Finish::TimedOut).await?;
@@ -342,5 +370,22 @@ mod tests {
             let receipt = Timestamp::from_microsecond(deadline + offset).unwrap();
             prop_assert_eq!(past_grace(deadline,receipt).unwrap(), offset > 30_000_000);
         }
+
+        #[test]
+        fn recovery_is_due_from_the_cutoff_on(
+            deadline in -2_000_000_000_000_000i64..2_000_000_000_000_000,
+            offset in -60_000_000i64..60_000_000,
+        ) {
+            let now = Timestamp::from_microsecond(deadline + offset).unwrap();
+            let wait = (offset < 30_000_000)
+                .then(|| Duration::from_micros((30_000_000 - offset) as u64));
+            prop_assert_eq!(until_due(deadline,now).unwrap(), wait);
+        }
+    }
+
+    #[test]
+    fn recovery_is_due_exactly_at_the_cutoff() {
+        let now = Timestamp::from_microsecond(30_000_000).unwrap();
+        assert_eq!(until_due(0, now).unwrap(), None);
     }
 }
