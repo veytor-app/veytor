@@ -2004,8 +2004,7 @@ async fn enable_assessments(p: &Provisioned) {
 
 #[tokio::test]
 async fn assessment_recovery_matches_only_the_exact_live_issuance() {
-    use ats_core::assessments::jobs::AssessmentQueue;
-    use ats_core::queue::{AssessmentInvitation, ProtectedAssessmentQueue};
+    use ats_core::queue::{AssessmentInvitation, AssessmentQueue, ProtectedAssessmentQueue};
     let p = provision().await;
     enable_assessments(&p).await;
     let runtime = assessment_runtime(&p).await;
