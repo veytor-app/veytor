@@ -87,6 +87,12 @@ struct ApiDoc;
 
 /// Every route the API serves, each with its operation in the document.
 fn documented_routes() -> OpenApiRouter<AppState> {
+    public_and_service_routes(workspace_routes())
+}
+
+// Keep each registration chain on a separate stack frame. CSRF initializes the
+// served document on the first unsafe request, inside the request future.
+fn workspace_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(health::healthz))
         .routes(routes!(health::readyz))
@@ -281,6 +287,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offer_page::accept_current_offer))
         .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
+}
+
+fn public_and_service_routes(router: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+    router
         .routes(routes!(public_jobs::get_job_feed))
         .routes(routes!(spam_clusters::list_spam_clusters))
         .routes(routes!(spam_clusters::get_spam_cluster))
