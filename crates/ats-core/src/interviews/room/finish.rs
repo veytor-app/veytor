@@ -22,7 +22,7 @@ impl LockedRoom {
     async fn finalize(&mut self, id: InterviewAttemptId, reason: Finish) -> Result<Attempt, Error> {
         self.require_active(id)?;
         let mut attempt = self.current_attempt().await?.ok_or(Error::StateConflict)?;
-        if matches!(reason, Finish::Completed) && attempt.answered < attempt.total {
+        if matches!(reason, Finish::Completed) && !self.all_answered(id, &attempt).await? {
             return Err(Error::StateConflict);
         }
         let (status, label) = match reason {
@@ -66,6 +66,33 @@ impl LockedRoom {
 }
 
 impl LockedRoom {
+    async fn all_answered(
+        &mut self,
+        id: InterviewAttemptId,
+        attempt: &Attempt,
+    ) -> Result<bool, Error> {
+        if attempt.answered < attempt.total {
+            return Ok(false);
+        }
+        let ready = sqlx::query_scalar(&tenant_sql(
+            "SELECT NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(a.plan) q
+                WHERE NOT EXISTS (SELECT 1 FROM interview_turns t
+                    WHERE t.organization_id=a.organization_id AND t.business_unit_id=a.business_unit_id
+                     AND t.attempt_id=a.id AND t.kind='answer' AND t.text <> ''
+                     AND t.question_id=q->>'question_id'))
+              AND NOT EXISTS (SELECT 1 FROM interview_turns f
+                WHERE f.organization_id=a.organization_id AND f.business_unit_id=a.business_unit_id
+                 AND f.attempt_id=a.id AND f.kind='follow_up' AND NOT EXISTS (
+                    SELECT 1 FROM interview_turns t WHERE t.organization_id=f.organization_id
+                     AND t.business_unit_id=f.business_unit_id AND t.attempt_id=f.attempt_id
+                     AND t.question_id=f.question_id AND t.seq > f.seq AND t.kind='answer' AND t.text <> ''))
+             FROM interview_attempts a
+             WHERE /*tenant*/a.organization_id=$1 AND a.business_unit_id=$2 AND a.id=$3",
+        )).bind(self.link.org.as_uuid()).bind(self.link.unit.as_uuid()).bind(id.as_uuid()).fetch_one(self.tx.conn()).await?;
+        Ok(ready)
+    }
+
     async fn final_interview(
         &mut self,
         id: InterviewAttemptId,
@@ -214,11 +241,15 @@ impl LockedRoom {
         .bind(id.as_uuid())
         .fetch_one(self.tx.conn())
         .await?;
-        let cutoff = Timestamp::from_microsecond(deadline)
-            .and_then(|deadline| deadline.checked_add(super::attempts::GRACE))
-            .map_err(|_| Error::Unavailable)?;
-        Ok(at > cutoff)
+        past_grace(deadline, at)
     }
+}
+
+fn past_grace(deadline: i64, at: Timestamp) -> Result<bool, Error> {
+    let cutoff = Timestamp::from_microsecond(deadline)
+        .and_then(|deadline| deadline.checked_add(super::attempts::GRACE))
+        .map_err(|_| Error::Unavailable)?;
+    Ok(at > cutoff)
 }
 
 async fn process(
@@ -295,4 +326,21 @@ pub async fn expire_sweep(pool: &PgPool) -> Result<usize, Error> {
         }
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn grace_is_inclusive_to_the_microsecond(
+            deadline in -2_000_000_000_000_000i64..2_000_000_000_000_000,
+            offset in -60_000_000i64..60_000_000,
+        ) {
+            let receipt = Timestamp::from_microsecond(deadline + offset).unwrap();
+            prop_assert_eq!(past_grace(deadline,receipt).unwrap(), offset > 30_000_000);
+        }
+    }
 }

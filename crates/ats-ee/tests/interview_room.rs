@@ -1307,3 +1307,405 @@ async fn official_attempts_use_the_fallback_and_stop_after_two_early_ends() {
             .await
     );
 }
+
+async fn with_planner(
+    app: &mut common::EnterpriseApp,
+    id: InterviewId,
+) -> (std::sync::Arc<ats_core::ai::FakeProvider>, Uuid) {
+    use std::sync::Arc;
+    let fake = Arc::new(ats_core::ai::FakeProvider::new());
+    let gateway = testing::ai_feature::fake_gateway(
+        fake.clone(),
+        Arc::new(ats_core::ai::ManualClock::new(common::now()).holding_every_sleep()),
+    )
+    .with_authorization_pool(app.pool.clone());
+    let mut extensions = common::licensed_extensions(&common::license_key(
+        app.organization,
+        &common::ALL_MODULES,
+        "2099-01-01T00:00:00Z",
+    ));
+    extensions.interviewer = Arc::new(
+        service(app, Some(RoomKey::new([7; 32]))).with_planner(gateway, testing::digest_keys()),
+    );
+    app.set_extensions(extensions);
+    let criterion = Uuid::new_v4();
+    let requirements =
+        serde_json::json!({"criteria":[{"id":criterion,"weight":100,"name":"Debugging"}]});
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE jobs SET requirements_json='{requirements}'::jsonb
+         WHERE organization_id='{}' AND id=(SELECT job_id FROM interviews WHERE organization_id='{}' AND id='{id}')",app.organization,app.organization
+    )).await;
+    tx.commit().await.unwrap();
+    fake.respond_for(ats_ee::interviewer::question_plan::PURPOSE, serde_json::json!({"questions":[
+        {"text":"Describe a past debugging task.","criterion_id":criterion,"anchor":{"kind":"skill","name":"Rust"}},
+        {"text":"What happened during that project?","criterion_id":criterion,"anchor":{"kind":"position","index":0}},
+        {"text":"How did you resolve the issue?","criterion_id":criterion,"anchor":{"kind":"position","index":99}}
+    ]}));
+    (fake, criterion)
+}
+
+#[tokio::test]
+async fn official_planning_without_scoring_consent_drops_profile_anchors() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let (fake, _) = with_planner(&mut app, id).await;
+    let attempt = start_mode(&app, &auth, "official").await;
+    assert_eq!(attempt.status, 201, "{}", attempt.text);
+    assert_eq!(
+        attempt.json["question"]["text"],
+        "Describe a past debugging task."
+    );
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(!requests[0].content.contains("Candidate"));
+    let plan = testing::system_scalar(&app.pool, &format!(
+        "SELECT plan::text FROM interview_attempts WHERE organization_id='{}' AND interview_id='{id}'", app.organization
+    )).await.unwrap();
+    let plan: Vec<serde_json::Value> = serde_json::from_str(&plan).unwrap();
+    assert_eq!(plan.len(), 5);
+    assert!(
+        plan.iter()
+            .all(|item| item["anchor"]["kind"] == "criterion")
+    );
+}
+
+async fn permit_profile(app: &common::EnterpriseApp, id: InterviewId) {
+    use ats_core::{country_packs::Purpose, privacy::consents::ConsentAction};
+    let candidate = authenticate(
+        &app.pool,
+        &RoomKey::new([7; 32]),
+        &RoomKey::new([7; 32]).token(app.organization, id, 1),
+    )
+    .await
+    .unwrap()
+    .candidate_id();
+    let grant = testing::ai_feature::append_consent(
+        &app.pool,
+        app.organization,
+        app.unit,
+        candidate,
+        Purpose::AiScoring,
+        ConsentAction::Granted,
+        1,
+        None,
+        common::now(),
+    )
+    .await;
+    let (org, unit, document) = (app.organization, app.unit, Uuid::new_v4());
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    let profile = serde_json::json!({"version":1,"positions":[{"title":"Engineer","employer":"EmployerCanary","start":"2020-01"}],"skills":[{"name":"Rust"}]});
+    testing::execute_plain(&mut tx,&format!(
+        "INSERT INTO candidate_documents (id,organization_id,business_unit_id,candidate_id,application_id,kind,object_key,
+          content_kind,size_bytes,sha256,created_at,channel,review_status)
+         SELECT '{document}','{org}','{unit}','{candidate}',application_id,'resume','orgs/{org}/resumes/{document}',
+            'pdf',10,encode(sha256(convert_to('{document}','UTF8')),'hex'),clock_timestamp(),'staff_upload','accepted'
+         FROM interviews WHERE organization_id='{org}' AND id='{id}'"
+    )).await;
+    testing::execute_plain(&mut tx,&format!(
+        "INSERT INTO resume_parses (id,organization_id,business_unit_id,candidate_id,document_id,status,extractor,
+           parser_version,source_text,source_text_sha256,parsed_profile_json,consent_grant_id,received_on,created_at,completed_at)
+         VALUES (gen_random_uuid(),'{org}','{unit}','{candidate}','{document}','succeeded','pdf_text','rp1',
+         'SourceCanary',sha256(convert_to('SourceCanary','UTF8')),'{profile}'::jsonb,'{}','2026-12-01',clock_timestamp(),clock_timestamp())",grant.id
+    )).await;
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn official_planning_projects_only_permitted_anchors() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    permit_profile(&app, id).await;
+    let (fake, _) = with_planner(&mut app, id).await;
+    let response = start_mode(&app, &auth, "official").await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1);
+    let content = &requests[0].content;
+    assert!(content.contains("Rust") && content.contains("Engineer"));
+    assert!(!content.contains("Canary") && !content.contains("candidate@example.test"));
+    let plan = testing::system_scalar(&app.pool, &format!(
+        "SELECT plan::text FROM interview_attempts WHERE organization_id='{}' AND interview_id='{id}'",app.organization
+    )).await.unwrap();
+    let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    assert_eq!(plan[0]["anchor"]["kind"], "skill");
+    assert_eq!(plan[1]["anchor"]["kind"], "position");
+    assert_eq!(plan[2]["anchor"]["kind"], "criterion");
+}
+
+#[tokio::test]
+async fn official_planning_discards_late_results_after_revocation() {
+    use ats_core::{ai::FakeStep, country_packs::Purpose, privacy::consents::ConsentAction};
+    use std::sync::Arc;
+    for action in [
+        "resend",
+        "cancel",
+        "opt_out",
+        "expiry",
+        "correction",
+        "recording",
+        "scoring",
+    ] {
+        let mut app = common::EnterpriseApp::new().await;
+        let (id, auth) = consented_room(&mut app).await;
+        if action == "scoring" {
+            permit_profile(&app, id).await;
+        }
+        let (fake, criterion) = with_planner(&mut app, id).await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let output = serde_json::json!({"questions":[{"text":"LateCanary","criterion_id":criterion,"anchor":{"kind":"position","index":0}}]});
+        fake.script(FakeStep::Gated {
+            output: output.to_string(),
+            started: started.clone(),
+            release: release.clone(),
+        });
+        let link = authenticate(
+            &app.pool,
+            &RoomKey::new([7; 32]),
+            auth.strip_prefix("Interview ").unwrap(),
+        )
+        .await
+        .unwrap();
+        let change = async {
+            started.notified().await;
+            match action {
+                "resend" | "cancel" => {
+                    ats_core::interviews::room::manage(
+                        &app.pool,
+                        app.organization,
+                        app.unit,
+                        app.owner,
+                        id,
+                        action == "resend",
+                    )
+                    .await
+                    .unwrap();
+                }
+                "opt_out" => link.opt_out(&app.pool).await.unwrap(),
+                "expiry" => {
+                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+                    testing::execute_plain(&mut tx,&format!("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE organization_id='{}' AND id='{id}'",app.organization)).await;
+                    tx.commit().await.unwrap();
+                }
+                "correction" => {
+                    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+                    let candidate =
+                        ats_core::repo::candidates::get(&mut tx, app.unit, link.candidate_id())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let mut fields = candidate.fields().unwrap();
+                    fields.email = Some("other@example.test".to_owned());
+                    ats_core::repo::candidates::update_dated(
+                        &mut tx,
+                        &testing::digest_keys(),
+                        app.unit,
+                        candidate.id,
+                        &fields,
+                        None,
+                        common::now(),
+                    )
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                }
+                _ => {
+                    let purpose = if action == "scoring" {
+                        Purpose::AiScoring
+                    } else {
+                        Purpose::InterviewRecording
+                    };
+                    testing::ai_feature::append_consent(
+                        &app.pool,
+                        app.organization,
+                        app.unit,
+                        link.candidate_id(),
+                        purpose,
+                        ConsentAction::Withdrawn,
+                        1,
+                        None,
+                        common::now(),
+                    )
+                    .await;
+                }
+            }
+            release.notify_one();
+        };
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            tokio::join!(start_mode(&app, &auth, "official"), change)
+        })
+        .await
+        .unwrap();
+        assert_eq!(fake.requests().len(), 1, "{action}");
+        if action == "scoring" {
+            assert_eq!(response.status, 201, "{}", response.text);
+            assert!(
+                response.json["question"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Debugging")
+            );
+        } else {
+            assert!(
+                matches!(response.status, 401 | 409),
+                "{action}: {}",
+                response.text
+            );
+            let empty = testing::system_scalar(&app.pool,&format!(
+                "SELECT (plan IS NULL)::text FROM interview_attempts WHERE organization_id='{}' AND interview_id='{id}'",app.organization
+            )).await.unwrap();
+            assert_eq!(empty, "true");
+        }
+    }
+}
+
+#[tokio::test]
+async fn finalization_selects_the_answered_attempt_and_indexes_only_its_turns() {
+    use ats_core::ids::InterviewAttemptId;
+    use ats_ee::interviewer::Finish;
+    for completed in [false, true] {
+        let mut app = common::EnterpriseApp::new().await;
+        let (id, auth) = consented_room(&mut app).await;
+        let link = authenticate(
+            &app.pool,
+            &RoomKey::new([7; 32]),
+            auth.strip_prefix("Interview ").unwrap(),
+        )
+        .await
+        .unwrap();
+        let first = start_mode(&app, &auth, "official").await;
+        let attempt = first.json["id"].as_str().unwrap();
+        let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+        let org = app.organization;
+        let unit = app.unit;
+        let count = if completed { 5 } else { 1 };
+        testing::execute_plain(&mut tx,&format!(
+            "INSERT INTO interview_turns (id,organization_id,business_unit_id,attempt_id,seq,kind,question_id,text,start_ms,end_ms,created_at)
+             SELECT gen_random_uuid(),'{org}','{unit}','{attempt}',n+1,'answer',q->>'question_id','CandidateEvidence',n*100,n*100+10,clock_timestamp()
+             FROM interview_attempts a CROSS JOIN LATERAL jsonb_array_elements(a.plan) WITH ORDINALITY AS items(q,n)
+             WHERE a.organization_id='{org}' AND a.id='{attempt}' AND n <= {count}"
+        )).await;
+        tx.commit().await.unwrap();
+        let attempt_id = InterviewAttemptId::from_uuid(attempt.parse().unwrap());
+        if completed {
+            let room = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
+            room.finish(attempt_id, Finish::Completed).await.unwrap();
+            common::assert_problem(
+                &start_mode(&app, &auth, "official").await,
+                409,
+                "interview-state-conflict",
+            );
+        } else {
+            let job = ats_ee::interviewer::AttemptDeadline {
+                organization_id: org.as_uuid(),
+                business_unit_id: unit.as_uuid(),
+                interview_id: id.as_uuid(),
+                attempt_id: attempt_id.as_uuid(),
+            };
+            move_deadline(&app, &job, 31).await;
+            assert!(
+                ats_ee::interviewer::attempt_deadline(&app.pool, job)
+                    .await
+                    .unwrap()
+            );
+            let second = start_mode(&app, &auth, "official").await;
+            assert_eq!(second.json["number"], 2);
+            assert_eq!(
+                end_attempt(&app, &auth, &second.json["id"]).await.status,
+                200
+            );
+        }
+        let status = testing::system_scalar(&app.pool,&format!(
+            "SELECT status || ':' || (transcript_segments_json->1->>'speaker') || ':' ||
+             (SELECT count(*)::text FROM interview_transcript_segments s WHERE s.organization_id=i.organization_id AND s.interview_id=i.id)
+             FROM interviews i WHERE organization_id='{org}' AND id='{id}'"
+        )).await.unwrap();
+        assert_eq!(
+            status,
+            format!(
+                "{}:candidate:{}",
+                if completed { "completed" } else { "incomplete" },
+                count + 1
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn official_planning_replaces_protected_questions_and_excludes_foreign_records() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let (fake, criterion) = with_planner(&mut app, id).await;
+    fake.respond_for(ats_ee::interviewer::question_plan::PURPOSE,serde_json::json!({"questions":[
+        {"text":"How old are you?","criterion_id":criterion,"anchor":{"kind":"position","index":0}},
+        {"text":"ForeignCanary","criterion_id":Uuid::new_v4(),"anchor":{"kind":"skill","name":"Rust"}}
+    ]}));
+    let response = start_mode(&app, &auth, "official").await;
+    assert_eq!(response.status, 201, "{}", response.text);
+    assert!(
+        response.json["question"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Debugging")
+    );
+    let plan = testing::system_scalar(&app.pool,&format!(
+        "SELECT plan::text FROM interview_attempts WHERE organization_id='{}' AND interview_id='{id}'", app.organization
+    )).await.unwrap();
+    assert!(!plan.contains("ForeignCanary") && !plan.contains("How old"));
+    let audit = testing::system_scalar(&app.pool,&format!(
+        "SELECT count(*)::text FROM ai_scoring_audit_logs WHERE organization_id='{}' AND feature='interviews.question_plan'",app.organization
+    )).await.unwrap();
+    assert_eq!(audit, "1");
+}
+
+#[tokio::test]
+async fn recording_reservation_rechecks_consent_and_revocation_before_attachment() {
+    use ats_core::ids::InterviewAttemptId;
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    let link = authenticate(
+        &app.pool,
+        &RoomKey::new([7; 32]),
+        auth.strip_prefix("Interview ").unwrap(),
+    )
+    .await
+    .unwrap();
+    let attempt = start_mode(&app, &auth, "official").await;
+    let attempt_id =
+        InterviewAttemptId::from_uuid(attempt.json["id"].as_str().unwrap().parse().unwrap());
+    let room = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
+    assert!(matches!(
+        room.reserve_attempt_recording(attempt_id).await,
+        Err(Error::StateConflict)
+    ));
+    assert_eq!(
+        end_attempt(&app, &auth, &attempt.json["id"]).await.status,
+        200
+    );
+    let room = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
+    let pending = room
+        .reserve_attempt_recording(attempt_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        pending
+            .key()
+            .as_str()
+            .contains(&format!("{id}/attempts/{attempt_id}/recordings/"))
+    );
+    let mut room = link.lock(&app.pool, Some(attempt_id)).await.unwrap();
+    room.recheck_recording(&pending).await.unwrap();
+    room.commit().await.unwrap();
+    link.opt_out(&app.pool).await.unwrap();
+    assert!(matches!(
+        link.lock(&app.pool, Some(attempt_id)).await,
+        Err(Error::InvalidToken)
+    ));
+    let cleanup = testing::system_scalar(&app.pool,&format!(
+        "SELECT count(*)::text FROM object_deletions WHERE organization_id='{}' AND object_key='{}' AND reason='upload_reconcile'",
+        app.organization,pending.key().as_str()
+    )).await.unwrap();
+    assert_eq!(cleanup, "2");
+}

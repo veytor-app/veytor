@@ -40,21 +40,34 @@ impl LockedRoom {
         Ok(attempt)
     }
 
+    pub async fn locale_country(&mut self) -> Result<crate::country_packs::CountryCode, Error> {
+        if let Some(country) = self.candidate.country {
+            return Ok(country);
+        }
+        let unit = repo::business_units::get(&mut self.tx, self.link.unit)
+            .await?
+            .ok_or(Error::NotFound)?;
+        crate::country_packs::CountryCode::parse(&unit.country_code).ok_or(Error::Unavailable)
+    }
+
     pub fn locale(&self) -> &str {
         &self.state.locale
     }
 
     pub async fn start_official(&mut self) -> Result<Attempt, Error> {
-        if self.status() == InterviewStatus::Incomplete
-            || self.state.official_attempts_used >= self.state.max_official_attempts
-                && self.is_open()
-        {
+        if self.status() == InterviewStatus::Incomplete {
             return Err(Error::AttemptsExhausted {
                 mode: AttemptMode::Official,
                 limit: self.state.max_official_attempts as u16,
             });
         }
         self.require_start()?;
+        if self.state.official_attempts_used >= self.state.max_official_attempts {
+            return Err(Error::AttemptsExhausted {
+                mode: AttemptMode::Official,
+                limit: self.state.max_official_attempts as u16,
+            });
+        }
         let attempt = self.start(AttemptMode::Official, None).await?;
         self.active = Some(InterviewAttemptId::from_uuid(attempt.id));
         self.state.official_attempts_used += 1;

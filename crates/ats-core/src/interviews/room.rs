@@ -1,8 +1,11 @@
 //! Short transactions for the AI interview room. No provider call holds these locks.
+mod attachment;
 mod attempts;
 mod consent;
 mod finish;
 mod link;
+mod planning;
+pub use planning::{Anchors, PlanCheck, PlanInput};
 mod revoke;
 mod staff;
 use super::{InterviewStatus, privacy};

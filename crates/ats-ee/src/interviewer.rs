@@ -29,6 +29,7 @@ pub struct Interviewer {
     sender: Arc<dyn EmailSender>,
     origin: String,
     clock: Arc<dyn Clock>,
+    planner: Option<planning::Planner>,
 }
 
 impl fmt::Debug for Interviewer {
@@ -53,6 +54,7 @@ impl Interviewer {
             sender,
             origin,
             clock,
+            planner: None,
         }
     }
 

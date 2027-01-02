@@ -889,3 +889,11 @@ pub fn star_questions(locale: &str) -> &'static str {
         _ => include_str!("generic/interviews/star.en-US.txt"),
     }
 }
+
+pub fn criterion_question(locale: &str, criterion: &str) -> String {
+    let template = match locale {
+        "pt-BR" => include_str!("generic/interviews/criterion.pt-BR.txt"),
+        _ => include_str!("generic/interviews/criterion.en-US.txt"),
+    };
+    messaging::fill(template.trim(), &[("criterion", criterion)])
+}
