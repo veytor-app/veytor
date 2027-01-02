@@ -1197,7 +1197,7 @@ async fn unknown_and_known_addresses_reach_the_limit_after_the_same_requests() {
 }
 
 /// The operations that need no credential (as in `auth_coverage.rs`).
-const PUBLIC: [(&str, &str); 47] = [
+const PUBLIC: [(&str, &str); 48] = [
     // Authenticated by the token of the interview link (AI interviewer spec §7.5).
     ("get", "/v1/interview-room"),
     ("post", "/v1/interview-room/consent"),
@@ -1225,6 +1225,8 @@ const PUBLIC: [(&str, &str); 47] = [
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
     ("get", "/v1/export-files/interview-recording/{token}"),
+    // The link token is the credential (screening spec §7.14).
+    ("get", "/v1/export-files/screening-audio/{token}"),
     ("post", "/v1/auth/sessions"),
     ("delete", "/v1/auth/sessions/current"),
     ("post", "/v1/auth/password-reset"),

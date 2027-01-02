@@ -22,6 +22,7 @@ pub mod ingress;
 pub mod operations;
 pub mod page;
 pub mod routing;
+pub mod scoring;
 pub mod screening;
 pub mod session;
 pub mod start;

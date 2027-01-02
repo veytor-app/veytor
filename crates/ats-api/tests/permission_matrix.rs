@@ -66,6 +66,7 @@ enum Requirement {
     ScorecardSubmit,
     /// An organization permission behind the business unit scope.
     StaffExport,
+    StaffHandover,
     /// `privacy.manage` behind the business unit scope, with an unconfirmed body: `422` for a
     /// caller who may erase.
     StaffErasure,
@@ -522,6 +523,12 @@ fn requirement(
             "POST",
             "/v1/business-units/{u}/interviews/00000000-0000-4000-8000-000000000000/cancel",
             Some(json!({ "reopen_link": false })),
+        ),
+        ("get", "/v1/export-files/screening-audio/{token}") => (
+            Nothing,
+            "GET",
+            "/v1/export-files/screening-audio/invalid",
+            None,
         ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
         ("post", "/v1/offers/current/accept") => (
@@ -1276,6 +1283,24 @@ fn requirement(
             StaffExport,
             "POST",
             "/v1/business-units/{u}/candidates/{c}/export",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}",
+        ) => (
+            StaffHandover,
+            "GET",
+            "/v1/business-units/{u}/privacy-requests/00000000-0000-4000-8000-000000000000/screening-audio/00000000-0000-4000-8000-000000000001",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio",
+        ) => (
+            StaffHandover,
+            "GET",
+            "/v1/business-units/{u}/privacy-requests/00000000-0000-4000-8000-000000000000/screening-audio",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/privacy-requests") => (
@@ -2725,6 +2750,16 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                     404
                 } else if holds(OrgPermission::PrivacyManage) {
                     422
+                } else {
+                    403
+                };
+                assert_eq!(response.status, expected, "{what}");
+            }
+            Requirement::StaffHandover => {
+                let expected = if archived && !holds(OrgPermission::BusinessUnitsManage)
+                    || holds(OrgPermission::PrivacyManage)
+                {
+                    404
                 } else {
                     403
                 };

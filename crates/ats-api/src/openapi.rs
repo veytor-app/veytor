@@ -493,6 +493,9 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(screening_sessions::get_screening_session))
         .routes(routes!(screening_sessions::get_screening_audio))
+        .routes(routes!(screening_sessions::download_export_audio))
+        .routes(routes!(screening_sessions::list_handover_audio))
+        .routes(routes!(screening_sessions::download_handover_audio))
         .routes(routes!(screening_sessions::cancel_screening_session))
         .routes(routes!(screening_sessions::confirm_screening_recipient))
 }

@@ -1071,6 +1071,7 @@ pub enum AuditEvent {
     },
     ScreeningAudioAccessed {
         message_id: Uuid,
+        request_id: Option<Uuid>,
     },
     /// A contact correction withdrew a grant made in a session (spec §6.2).
     ScreeningConsentWithdrawn {
@@ -2133,7 +2134,13 @@ impl AuditEvent {
                 "end_reason": end_reason,
             }),
             Self::ScreeningCancelled { session_id } => json!({ "session_id": session_id }),
-            Self::ScreeningAudioAccessed { message_id } => json!({ "message_id": message_id }),
+            Self::ScreeningAudioAccessed {
+                message_id,
+                request_id,
+            } => match request_id {
+                Some(id) => json!({ "message_id": message_id, "request_id": id }),
+                None => json!({ "message_id": message_id }),
+            },
             Self::ScreeningRecipientConfirmed {
                 session_id,
                 candidate_id,

@@ -285,3 +285,24 @@ pub async fn skill_names(
         })
         .collect())
 }
+
+/// The two channel-independent inputs are assembled under this transaction's scoring proof.
+pub(crate) fn screening(
+    tx: &TenantTx,
+    proof: &ConsentProof,
+    input: (String, String),
+) -> Result<Vec<CandidateAiInput>, ConsentError> {
+    proof.check(tx)?;
+    Ok([
+        ("screening_rubric", input.0),
+        ("untrusted_candidate_data", input.1),
+    ]
+    .into_iter()
+    .map(|(name, text)| CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label: Label::new(name).expect("valid scoring label"),
+        text,
+    })
+    .collect())
+}

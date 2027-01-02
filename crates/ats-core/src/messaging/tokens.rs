@@ -46,6 +46,34 @@ impl PageTokenKey {
         mac.finalize().into_bytes().into()
     }
 
+    pub fn export_audio(&self, org: Uuid, request: Uuid, message: Uuid) -> Secret<String> {
+        let mut bytes = Vec::with_capacity(80);
+        bytes.extend_from_slice(org.as_bytes());
+        bytes.extend_from_slice(request.as_bytes());
+        bytes.extend_from_slice(message.as_bytes());
+        bytes.extend_from_slice(&self.mac(b"export-audio", org, &bytes[16..]));
+        Secret::new(URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    pub fn verify_export_audio(&self, token: &str) -> Option<(Uuid, Uuid, Uuid)> {
+        if token.len() != 107 {
+            return None;
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(token).ok()?;
+        if bytes.len() != 80 {
+            return None;
+        }
+        let org = Uuid::from_slice(&bytes[..16]).ok()?;
+        if !bool::from(bytes[48..].ct_eq(&self.mac(b"export-audio", org, &bytes[16..48]))) {
+            return None;
+        }
+        Some((
+            org,
+            Uuid::from_slice(&bytes[16..32]).ok()?,
+            Uuid::from_slice(&bytes[32..48]).ok()?,
+        ))
+    }
+
     /// `base64url(session_id ‖ HMAC("screening-page" ‖ session_id))`.
     pub fn page_token(&self, session: Uuid) -> Secret<String> {
         let mut bytes = session.as_bytes().to_vec();

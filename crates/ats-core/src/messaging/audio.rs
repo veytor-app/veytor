@@ -737,3 +737,62 @@ pub async fn playback(
         .filter(|row| row.media_upload_state.as_deref() == Some("confirmed"))
         .map(|row| Playback { candidate, row }))
 }
+
+#[derive(sqlx::FromRow)]
+pub struct Recording {
+    pub message_id: Uuid,
+    pub session_id: Uuid,
+    pub seconds: i64,
+    pub bytes: i32,
+    pub sha256: String,
+}
+
+pub async fn handover(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    request: Uuid,
+) -> Result<Option<Vec<Recording>>, DbError> {
+    let Some(row) = repo::privacy_requests::find(tx, unit, request, None).await? else {
+        return Ok(None);
+    };
+    let ids =
+        crate::privacy::export::handover_audio(tx, unit, row.candidate_id, request, None).await?;
+    Ok(Some(
+        rows::recordings(tx, unit, row.candidate_id, &ids).await?,
+    ))
+}
+
+pub async fn portal_recording(
+    pool: &PgPool,
+    organization: OrganizationId,
+    lock_timeout: Duration,
+    request: Uuid,
+    message: Uuid,
+    keys: &crate::candidates::identity::DigestKeys,
+) -> Result<Option<(TenantTx, BusinessUnitId, Playback)>, DbError> {
+    let mut transaction =
+        TenantTx::begin_guarded(pool, &TenantScope::new(organization), lock_timeout).await?;
+    let tx = &mut transaction;
+    let Some((unit, candidate)) = repo::privacy_requests::audio_owner(tx, request).await? else {
+        return Ok(None);
+    };
+    if crate::privacy::export::portal_audio(tx, unit, candidate, request, keys, true)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let ids = rows::exported(tx, unit, candidate, request).await?;
+    if ids.binary_search(&message).is_err() {
+        return Ok(None);
+    }
+    let Some(recording) = rows::recordings(tx, unit, candidate, &[message])
+        .await?
+        .pop()
+    else {
+        return Ok(None);
+    };
+    Ok(playback(tx, unit, recording.session_id, message)
+        .await?
+        .map(|reference| (transaction, unit, reference)))
+}

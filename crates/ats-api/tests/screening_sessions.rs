@@ -398,6 +398,122 @@ async fn insert_audio_answer(
     (session, uri, bytes)
 }
 
+async fn record_scores(
+    world: &World,
+    session: Uuid,
+    candidate: ats_core::ids::CandidateId,
+    message: Uuid,
+    results: &Value,
+) -> (
+    ats_core::tenancy::TenantTx,
+    ats_core::repo::screening_answer_scores::AnswerScore,
+    Uuid,
+) {
+    use ats_core::ai::{AiCallContext, CandidateRequest, Clock, FakeProvider, NoFurtherCheck};
+    use ats_core::country_packs::Purpose;
+    use ats_core::privacy::ai_audit::{self, NewAiAuditEntry, Weights};
+    use ats_core::privacy::consents::ConsentAction;
+    use ats_core::privacy::guard::require_active_consent;
+    use ats_core::repo::screening_answer_scores::AnswerScore;
+    let pool = &world.app.pool;
+    let now = world.app.clock.now();
+    let purpose = Purpose::AiScoring;
+    testing::ai_feature::append_consent(
+        pool,
+        world.org,
+        world.unit,
+        candidate,
+        purpose,
+        ConsentAction::Granted,
+        1,
+        None,
+        now,
+    )
+    .await;
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap();
+    let input = ats_core::privacy::ai_inputs::profile(&mut tx, &proof)
+        .await
+        .unwrap();
+    let ticket = proof.ticket();
+    tx.commit().await.unwrap();
+    let fake = Arc::new(FakeProvider::new());
+    fake.respond_for("screening.score", json!({"score":100,"citations":[]}));
+    let gateway = testing::ai_feature::fake_gateway(fake, world.app.clock.clone())
+        .with_authorization_pool(pool.clone());
+    let mut evaluations = Vec::new();
+    for attempt in 0..2 {
+        let completion = gateway
+            .complete_for_candidate::<Value>(
+                &AiCallContext {
+                    organization_id: world.org.as_uuid(),
+                    purpose: "screening.score",
+                    request_id: format!("{session}-{attempt}"),
+                },
+                &ticket,
+                CandidateRequest {
+                    instructions: "Assess the answer.".into(),
+                    inputs: vec![input.clone()],
+                    image: None,
+                    schema: testing::ai_feature::schema(),
+                    max_output_tokens: 300,
+                },
+                &NoFurtherCheck,
+            )
+            .await
+            .unwrap();
+        evaluations.push(completion);
+    }
+    let mut tx = testing::tenant_tx(pool, world.org).await;
+    let proof = require_active_consent(&mut tx, world.unit, candidate, purpose, now)
+        .await
+        .unwrap();
+    let first = ai_audit::append(
+        &mut tx,
+        &proof,
+        NewAiAuditEntry {
+            completion: &evaluations[0],
+            feature: "screening.score",
+            prompt_version: "1",
+            weights: &Weights::default(),
+            outcome: &json!({"session_id":session,"message_ids":[message],"part_lengths":[6],
+                "score":0,"vague":true,"criteria_results":[]}),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    let audit = ai_audit::append(
+        &mut tx,
+        &proof,
+        NewAiAuditEntry {
+            completion: &evaluations[1],
+            feature: "screening.score",
+            prompt_version: "1",
+            weights: &Weights::default(),
+            outcome: &json!({
+                "session_id": session, "message_ids": [message], "score": 100,
+                "vague": false, "part_lengths":[6], "criteria_results": results
+            }),
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    let score = AnswerScore {
+        status: "scored".into(),
+        reason: None,
+        score: Some(100),
+        vague: Some(true),
+        criteria_results: Some(results.clone()),
+        ai_audit_log_id: Some(audit.as_uuid()),
+        scored_at: now,
+    };
+    (tx, score, first.as_uuid())
+}
+
 #[tokio::test]
 async fn erasure_keeps_the_score_without_evidence_and_hides_both_staff_reads() {
     use ats_core::ai::{AiCallContext, CandidateRequest, Clock, FakeProvider, NoFurtherCheck};
@@ -824,6 +940,32 @@ async fn transcription_visibility_follows_recipient_confirmation_on_every_candid
     let candidate =
         ats_core::ids::CandidateId::from_uuid(world.scalar("SELECT id FROM candidates").await);
     record_transcription(&world, session, candidate).await;
+    let message: Uuid = world
+        .scalar("SELECT id FROM messaging_messages WHERE content_kind = 'audio'")
+        .await;
+    let question: Uuid = world
+        .scalar("SELECT (questions_snapshot->0->>'id')::uuid FROM messaging_sessions")
+        .await;
+    let criterion: Uuid = world
+        .scalar(
+            "SELECT (questions_snapshot->0->'criteria'->0->>'id')::uuid FROM messaging_sessions",
+        )
+        .await;
+    let results = json!([{"criterion_id":criterion,"met":true,"unverified":false,
+        "evidence":[{"message_id":message,"start":0,"end":6}]}]);
+    let mut tx = testing::tenant_tx(&world.app.pool, world.org).await;
+    testing::try_execute(&mut tx, "UPDATE messaging_messages SET transcript = 'Answer', transcript_status = 'done', question_id = $2 WHERE id = $1", message, question).await.unwrap();
+    tx.commit().await.unwrap();
+    let (mut tx, score, first) = record_scores(&world, session, candidate, message, &results).await;
+    assert!(
+        ats_core::repo::screening_answer_scores::store(
+            &mut tx, world.unit, candidate, session, question, &score
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let second = score.ai_audit_log_id.unwrap();
     let path = world.uri(&format!("candidates/{candidate}"));
     let mut original = None;
     for (email, hidden) in [
@@ -860,7 +1002,7 @@ async fn transcription_visibility_follows_recipient_confirmation_on_every_candid
         .await;
         let get = |uri| portal_call(&world.router, "GET", uri, token.cookie_value(), None);
         let overview = get("/v1/portal/me").await;
-        let page = get("/v1/portal/ai-evaluations?limit=1").await;
+        let page = get("/v1/portal/ai-evaluations?limit=10").await;
         let portal = get("/v1/portal/export").await;
         let staff = world
             .post(&world.admin, &format!("{path}/export"), None)
@@ -869,26 +1011,67 @@ async fn transcription_visibility_follows_recipient_confirmation_on_every_candid
             assert_eq!(response.status, 200, "{}", response.text);
         }
         let rows = [
-            overview.json()["ai_evaluations"][0].clone(),
-            page.json()["items"][0].clone(),
-            portal.json()["ai_evaluations"][0].clone(),
-            staff.json()["ai_evaluations"][0].clone(),
+            overview.json()["ai_evaluations"].clone(),
+            page.json()["items"].clone(),
+            portal.json()["ai_evaluations"].clone(),
+            staff.json()["ai_evaluations"].clone(),
         ];
         let visible = original.get_or_insert_with(|| rows.clone());
-        assert_eq!(visible[0]["feature"], "screening.transcription");
-        assert_eq!(visible[2]["outcome"]["characters"], 6);
-        if hidden {
-            for row in rows {
+        for (index, (list, baseline)) in rows.iter().zip(visible.iter()).enumerate() {
+            let list = list.as_array().unwrap();
+            assert_eq!(list.len(), 3);
+            for entry in list {
+                let prior = baseline
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == entry["id"])
+                    .unwrap();
+                if hidden {
+                    assert_eq!(
+                        entry,
+                        &json!({"id":prior["id"],"feature":prior["feature"],
+                        "occurred_at":prior["occurred_at"],"recipient_unverified":true})
+                    );
+                } else {
+                    assert_eq!(entry, prior);
+                    if index < 2 {
+                        assert!(entry.get("outcome").is_none());
+                        assert_eq!(entry["provider"], prior["provider"]);
+                        assert!(entry["model"].is_string());
+                    } else if entry["feature"] == "screening.transcription" {
+                        assert_eq!(entry["outcome"]["characters"], 6);
+                    } else {
+                        assert_eq!(entry["feature"], "screening.score");
+                        assert_eq!(entry["outcome"]["message_ids"], json!([message]));
+                        assert_eq!(entry["outcome"]["vague"], entry["id"] == first.to_string());
+                    }
+                }
+            }
+            for id in [first, second] {
+                assert!(list.iter().any(|row| row["id"] == id.to_string()));
+            }
+        }
+        for doc in [portal.json(), staff.json()] {
+            let session = &doc["screenings"][0];
+            if hidden {
+                assert!(session["questions"].is_null());
+                assert!(session["messages"].is_null());
+            } else {
+                let score = &session["questions"][0]["score"];
+                assert!(
+                    session["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|row| row["id"] == message.to_string())
+                );
+                assert_eq!(score["vague"], true);
                 assert_eq!(
-                    row,
-                    json!({
-                        "id":visible[0]["id"], "feature":"screening.transcription",
-                        "occurred_at":visible[0]["occurred_at"], "recipient_unverified":true
-                    })
+                    score["criteria_results"][0]["evidence"][0]["quote"],
+                    "Answer"
                 );
             }
-        } else {
-            assert_eq!(&rows, visible);
         }
         let report = world
             .post(&world.admin, "/v1/ai-audit-logs/verify", None)
@@ -1065,8 +1248,7 @@ async fn playback_rechecks_access_after_the_storage_read() {
         assert_eq!(response.status, 404);
         assert!(!response.text.contains("OggS"));
         let mut body = response.json();
-        assert_eq!(body["instance"], uri);
-        body.as_object_mut().unwrap().remove("instance");
+        assert_eq!(body["instance"], "/v1/screening-audio");
         body.as_object_mut().unwrap().remove("trace_id");
         assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
         let count: i64 = world
