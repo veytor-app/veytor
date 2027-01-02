@@ -311,6 +311,15 @@ describe("attempt host", () => {
     expect(harness.port.answer.mock.calls[2]?.[0]).toBe("attempt-2");
   });
 
+  it.each([429, 0])("says that nothing started after a %s on start", async (status) => {
+    const harness = setup();
+    harness.port.start.mockRejectedValueOnce(problem(status));
+    await begin(harness);
+    expect(view(harness)).toEqual({ screen: "setup", check: "passed", startFailed: true });
+    await harness.host.start("official");
+    expect(view(harness)).toMatchObject({ screen: "attempt" });
+  });
+
   it("stays closed when the re-read after a refused start says the link is invalid", async () => {
     const harness = setup();
     harness.port.start.mockRejectedValueOnce(problem(503));

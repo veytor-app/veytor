@@ -346,9 +346,12 @@ export function createAttemptHost(options: AttemptHostOptions) {
         }
         showAttempt(attempt);
       },
-      () => {
+      async () => {
         release();
-        return reconcile(() => showSetup("passed"));
+        await reconcile(() => showSetup("passed"));
+        // Back on setup: say that nothing started, or the button seems to do nothing.
+        const now = view();
+        if (!dead() && now.screen === "setup") show({ ...now, startFailed: true });
       },
     );
   }

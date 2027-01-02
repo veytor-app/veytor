@@ -21,7 +21,12 @@ export type InterviewAttempts = {
 };
 
 export type AttemptViewState =
-  | { screen: "setup"; check: "idle" | "pending" | "failed" | "passed"; starting?: Attempt["mode"] }
+  | {
+      screen: "setup";
+      check: "idle" | "pending" | "failed" | "passed";
+      starting?: Attempt["mode"];
+      startFailed?: boolean;
+    }
   | {
       screen: "attempt";
       attempt: Attempt;
