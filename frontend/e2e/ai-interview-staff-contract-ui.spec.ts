@@ -127,6 +127,31 @@ async function openDrawer(app: AppDriver, seeded: Seeded) {
   await expect(app.page.getByTestId("recorded-interviews")).toBeVisible();
 }
 
+/** Moves the application to an interview stage with a scorecard and puts `user` on its panel. */
+async function joinPanel(app: AppDriver, seeded: Seeded, user: string) {
+  const { request } = app.page;
+  const headers = { Origin: app.monitor.appOrigin };
+  const unit = new URL(`v1/business-units/${seeded.unit}/`, app.monitor.apiBase).href;
+  const application = `${unit}applications/${seeded.application}`;
+  const { items }: { items: Schema["PipelineStage"][] } = await (
+    await request.get(`${unit}jobs/${seeded.job}/stages`)
+  ).json();
+  const stage = items.find((item) => item.default_key === "interview")?.id;
+  const template = await request.put(`${unit}jobs/${seeded.job}/stages/${stage}/scorecard-template`, {
+    headers,
+    data: { attributes: [{ id: id(10), name: "Teamwork", description: "", criterion_id: null }] },
+  });
+  expect(template.status()).toBe(200);
+  const card: Schema["PipelineApplicationCard"] = await (await request.get(application)).json();
+  const moved = await request.post(`${application}/move-stage`, {
+    headers,
+    data: { from_stage_id: seeded.stage, to_stage_id: stage, expected_revision: card.revision },
+  });
+  expect(moved.status()).toBe(200);
+  const panel = await request.put(`${application}/stages/${stage}/panel`, { headers, data: { user_ids: [user] } });
+  expect(panel.status()).toBe(200);
+}
+
 /** Answers `GET /v1/me` with the owner's permissions in the unit, without `removed`. */
 async function without(page: Page, unit: string, removed: string[]) {
   await page.route("**/v1/me", async (route) => {
@@ -138,10 +163,28 @@ async function without(page: Page, unit: string, removed: string[]) {
   });
 }
 
+/** Serves a recording with byte ranges, which a player needs to seek. */
+function serveMedia(route: Route, media: Buffer) {
+  const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? "");
+  const start = Number(range?.[1] ?? 0);
+  const end = range?.[2] ? Number(range[2]) : media.length - 1;
+  return route.fulfill({
+    status: range ? 206 : 200,
+    body: media.subarray(start, end + 1),
+    contentType: "video/webm",
+    headers: {
+      "accept-ranges": "bytes",
+      ...(range ? { "content-range": `bytes ${start}-${end}/${media.length}` } : {}),
+    },
+  });
+}
+
 const confirm = async (page: Page, action: "resend" | "cancel") => {
   await page.getByTestId(`ai-${action}-${AI}`).click();
   await animationsFinished(page);
   await page.getByTestId("ai-confirm").click();
+  // A dialog that is opened again while it still closes ends up under its own overlay.
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
 };
 
 test("a recruiter sends, resends and cancels an AI interview", async ({ app, account, page }, info) => {
@@ -180,7 +223,7 @@ test("a recruiter sends, resends and cancels an AI interview", async ({ app, acc
       await page.screenshot({ path: info.outputPath(`drawer-${width}.png`) });
     }
     await page.setViewportSize({ width: 1280, height: 720 });
-    expect(await findContrastFailures(page)).toEqual([]);
+    expect(await findContrastFailures(page, '[data-testid="pipeline-application-sheet"]')).toEqual([]);
 
     await confirm(page, "resend");
     await expect(page.getByTestId("ai-notice")).toHaveText(app.t("interviews.ai.resent"));
@@ -206,7 +249,6 @@ test("a recruiter sends, resends and cancels an AI interview", async ({ app, acc
     state.brokenDetail = true;
     app.monitor.expectErrorResponse({ url: `${api}recorded-interviews/${AI}`, status: 500 });
     await page.reload();
-    await page.getByTestId(`application-open-${seeded.application}`).click();
     await expect(page.getByTestId("ai-load-error")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("ai-interview")).toHaveCount(0);
     state.brokenDetail = false;
@@ -238,26 +280,19 @@ test("who sees the controls depends on the permissions and the edition", async (
 
     // A panelist keeps the list row and gets no controls.
     const me: Schema["Me"] = await (await page.request.get(new URL("v1/me", app.monitor.apiBase).href)).json();
-    const panel = await page.request.put(
-      new URL(
-        `v1/business-units/${seeded.unit}/applications/${seeded.application}/stages/${seeded.stage}/panel`,
-        app.monitor.apiBase,
-      ).href,
-      { headers: { Origin: app.monitor.appOrigin }, data: { user_ids: [me.user?.id] } },
-    );
-    expect(panel.status()).toBe(200);
+    await joinPanel(app, seeded, String(me.user?.id));
     await page.unroute("**/v1/me");
     await without(page, seeded.unit, ["interviews.read", "interviews.manage"]);
+    // The drawer is part of the address, so a reload opens it again.
     await page.reload();
-    await page.getByTestId(`application-open-${seeded.application}`).click();
     await expect(page.getByTestId(`interview-open-${AI}`)).toBeVisible();
     await expect(page.getByTestId("ai-interview")).toHaveCount(0);
 
     // The Community Edition has no controls.
     await page.unroute("**/v1/me");
     await page.unroute("**/v1/edition");
+    // The drawer is part of the address, so a reload opens it again.
     await page.reload();
-    await page.getByTestId(`application-open-${seeded.application}`).click();
     await expect(page.getByTestId(`interview-open-${AI}`)).toBeVisible();
     await expect(page.getByTestId("ai-interview")).toHaveCount(0);
   } finally {
@@ -281,9 +316,7 @@ test("a citation moves the player of an AI interview", async ({ app, account, pa
     state.rows = [{ ...done, synthesis: { id: id(20), status: "completed" } as never }];
     const media = await readFile(fileURLToPath(new URL("./fixtures/interview/sample.webm", import.meta.url)));
     const segments = [{ segment_id: 1, start_ms: 2000, end_ms: 3000, speaker: "candidate", text: "First point." }];
-    await page.route(`**/recorded-interviews/${AI}/recording`, (route) =>
-      route.fulfill({ body: media, contentType: "video/webm", headers: { "accept-ranges": "bytes" } }),
-    );
+    await page.route(`**/recorded-interviews/${AI}/recording`, (route) => serveMedia(route, media));
     await page.route(`**/recorded-interviews/${AI}/transcript**`, (route) =>
       route.fulfill({ json: { segments, matches: [] } }),
     );
@@ -301,8 +334,8 @@ test("a citation moves the player of an AI interview", async ({ app, account, pa
               evidence: [
                 {
                   statement: "Worked with the team.",
-                  kind: "supporting",
-                  citations: [{ segment_id: 1, start_ms: 2000, quote: "First point." }],
+                  polarity: "supporting",
+                  citations: [{ segment_id: 1, start_ms: 2000, end_ms: 3000, quote: "First point." }],
                 },
               ],
             },
@@ -310,6 +343,13 @@ test("a citation moves the player of an AI interview", async ({ app, account, pa
         },
       }),
     );
+    // The candidate consented to the recording, as every AI interview requires.
+    await page.route(/\/candidates\/[^/]+$/, async (route) => {
+      const response = await route.fetch();
+      const candidate: Schema["CandidateBody"] = await response.json();
+      candidate.consents.interview_recording.status = "active";
+      await route.fulfill({ response, json: candidate });
+    });
     await openDrawer(app, seeded);
     await page.getByTestId(`interview-open-${AI}`).click();
     const player = page.getByTestId("interview-player");

@@ -60,7 +60,7 @@ export function useAiInterviews(options: Options) {
     enterprise && read ? (items?.filter((item) => item.kind === "ai_autonomous_voice").map(({ id }) => id) ?? []) : [];
   const details = useQueries({ queries: ids.map((id) => interviewQuery(unit, id)) });
   const failed = details.find((query) => query.isError);
-  const complete = items !== undefined && details.every((query) => query.data);
+  const complete = enterprise && items !== undefined && details.every((query) => query.data);
   const loaded = useLast(complete ? details.flatMap((query) => query.data ?? []) : undefined);
   // Without `interviews.read` the reads are refused: only this session's own writes are shown.
   const [written, setWritten] = useState<Interview[]>([]);
