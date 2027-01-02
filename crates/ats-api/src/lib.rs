@@ -9,6 +9,7 @@ pub mod career_site_contract;
 pub mod cli;
 pub mod emails;
 pub mod enrollment_contract;
+pub mod enrollment_eligibility;
 pub mod error;
 mod fair_admission;
 pub mod fast_apply_contract;
