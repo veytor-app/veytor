@@ -524,9 +524,10 @@ pub async fn put_interview_recording(
     let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;
     let result = recording::reserve(&mut tx, access, id, &|| state.clock.now())
         .await
-        .map_err(|error| interview_error(error, &state));
-    let pending = end_guarded(tx, result, state.lock_timeout).await?;
-    let upload = media::upload(&state, &pending, request).await;
+        .map_err(|error| interview_error(error, &state))
+        .and_then(|pending| Ok((pending, media::prepare_upload(&state, request)?)));
+    let (pending, prepared) = end_guarded(tx, result, state.lock_timeout).await?;
+    let upload = media::upload(&pending, prepared).await;
     let now = state.clock.now();
     if now >= pending.first_cleanup() {
         let mut tx = scope.ctx.guarded_tx(state.lock_timeout).await?;

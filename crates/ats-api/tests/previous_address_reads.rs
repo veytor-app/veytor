@@ -561,10 +561,164 @@ async fn resolving_a_withheld_request_sends_no_message() {
 }
 
 #[tokio::test]
+async fn restored_email_cannot_revive_an_export_proof() {
+    let w = World::new("export-restore").await;
+    let session = w.sign_in().await;
+    let review = w.answered_request(&session, None, "MARKER-review").await;
+    let export = bound_export(&w).await;
+    let original = request_row(&w.app.pool, &export).await;
+    assert_eq!(original["proof_kind"], "email");
+    assert!(original["proof_key_digest"].is_string());
+
+    w.correct(json!({ "phone": "+5511912345678" })).await;
+    assert_eq!(request_row(&w.app.pool, &export).await, original);
+    for address in [NEW, OLD] {
+        w.correct_email(address).await;
+        assert_revoked(&w.app.pool, &export).await;
+    }
+    assert_eq!(
+        request_row(&w.app.pool, &review).await["proof_kind"],
+        "email"
+    );
+
+    let fresh = bound_export(&w).await;
+    assert_eq!(
+        request_row(&w.app.pool, &fresh).await["proof_key_digest"],
+        original["proof_key_digest"]
+    );
+    assert_revoked(&w.app.pool, &export).await;
+    w.correct(json!({ "email": null })).await;
+    assert_revoked(&w.app.pool, &fresh).await;
+}
+
+// S3 will bind the completing session. Seed that binding on a real completed export here.
+async fn bound_export(w: &World) -> String {
+    let (session, token) = common::portal::insert_portal_session(
+        &w.app.pool,
+        w.org.id,
+        w.org.unit,
+        w.candidate,
+        "export@ats.veytor.test",
+        w.app.clock.now(),
+    )
+    .await;
+    let response = w.get(token.cookie_value(), "/v1/portal/export").await;
+    assert_eq!(response.status, 200, "{}", response.text);
+    let row = testing::snapshot(&w.app.pool, "privacy_requests")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .find(|row| row["export_session_id"] == json!(session))
+        .unwrap();
+    assert_eq!(row["kind"], "export");
+    assert_eq!(row["status"], "completed");
+    let id = row["id"].as_str().unwrap();
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    ats_core::repo::privacy_requests::bind_proof(&mut tx, w.org.unit, id.parse().unwrap(), session)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id.to_owned()
+}
+
+async fn request_row(pool: &sqlx::PgPool, id: &str) -> Value {
+    testing::snapshot(pool, "privacy_requests")
+        .await
+        .into_iter()
+        .map(|row| serde_json::from_str::<Value>(&row).unwrap())
+        .find(|row| row["id"] == id)
+        .unwrap()
+}
+
+async fn assert_revoked(pool: &sqlx::PgPool, id: &str) {
+    let row = request_row(pool, id).await;
+    assert_eq!(row["status"], "completed");
+    assert!(row["proof_kind"].is_null());
+    assert!(row["proof_key_digest"].is_null());
+    assert!(row["proof_phone_revision"].is_null());
+}
+
+#[tokio::test]
+async fn sweep_expires_only_the_export_proofs_past_their_hour() {
+    use ats_core::privacy::{erasure::Erasure, sweep};
+
+    let w = World::on(
+        AuthApp::with_email(Arc::new(RecordingEmailSender::new())).await,
+        "export-expiry",
+    )
+    .await;
+    let session = w.sign_in().await;
+    let review = w.answered_request(&session, None, "MARKER-review").await;
+    w.correct(json!({"phone": "+14155550100"})).await;
+    let old = bound_export(&w).await;
+    let mut tx = testing::tenant_tx(&w.app.pool, w.org.id).await;
+    assert!(
+        !ats_core::privacy::export::handover_eligible(
+            &mut tx,
+            w.org.unit,
+            w.candidate,
+            old.parse().unwrap(),
+            Some(w.app.clock.now()),
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let due = w.app.clock.now() + jiff::SignedDuration::from_hours(1);
+    w.app.clock.advance(Duration::from_secs(1));
+    let fresh = bound_export(&w).await;
+    let org = w.org.id;
+    let other = World::on(w.app, "export-other").await;
+    let other_export = bound_export(&other).await;
+    other.app.background.idle().await;
+    let pool = &other.app.pool;
+    let erasure = Erasure::new(pool.clone(), testing::digest_keys());
+    let before = due - jiff::SignedDuration::from_secs(1);
+    let organizations = sweep::organizations_due(pool, before).await.unwrap();
+    assert!(!organizations.contains(&org));
+    sweep::sweep_organization(&erasure, org, before)
+        .await
+        .unwrap();
+    assert_eq!(request_row(pool, &old).await["proof_kind"], "email");
+
+    let organizations = sweep::organizations_due(pool, due).await.unwrap();
+    assert!(organizations.contains(&org));
+    assert!(!organizations.contains(&other.org.id));
+    for _ in 0..2 {
+        sweep::sweep_organization(&erasure, org, due).await.unwrap();
+    }
+    assert_revoked(pool, &old).await;
+    assert_eq!(request_row(pool, &fresh).await["proof_kind"], "email");
+    assert_eq!(request_row(pool, &review).await["proof_kind"], "email");
+    assert_eq!(
+        request_row(pool, &other_export).await["proof_kind"],
+        "email"
+    );
+    let organizations = sweep::organizations_due(pool, due).await.unwrap();
+    assert!(!organizations.contains(&org));
+    let later = due + jiff::SignedDuration::from_secs(1);
+    let organizations = sweep::organizations_due(pool, later).await.unwrap();
+    assert!(organizations.contains(&other.org.id));
+    sweep::sweep_organization(&erasure, org, later)
+        .await
+        .unwrap();
+    assert_revoked(pool, &fresh).await;
+    assert_eq!(
+        request_row(pool, &other_export).await["proof_kind"],
+        "email"
+    );
+}
+
+#[tokio::test]
 async fn erasure_clears_the_key_stored_with_a_request() {
     let w = World::new("previous-erased").await;
     let session = w.sign_in().await;
     w.answered_request(&session, None, "MARKER").await;
+    let export = bound_export(&w).await;
+    assert_eq!(
+        request_row(&w.app.pool, &export).await["proof_kind"],
+        "email"
+    );
     let erased = call(
         &w.app.router,
         "POST",
@@ -577,6 +731,7 @@ async fn erasure_clears_the_key_stored_with_a_request() {
     )
     .await;
     assert_eq!(erased.status, 200, "{}", erased.text);
+    assert_revoked(&w.app.pool, &export).await;
     let mut tx = w.app.pool.begin().await.unwrap();
     sqlx::query("SELECT set_config('talvoro.system_access', 'on', true)")
         .execute(&mut *tx)

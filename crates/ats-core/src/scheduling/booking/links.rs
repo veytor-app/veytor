@@ -18,7 +18,8 @@ use super::{
 use std::collections::BTreeMap;
 
 use super::change::{Queues, can_cancel, end_by_team};
-use crate::country_packs::{FieldKind, NoticeLocale, Severity};
+use super::messaging::{self, Messaging, Notice};
+use crate::country_packs::{CountryCode, FieldKind, NoticeLocale, Severity};
 use crate::db::DbError;
 use crate::ids::{
     ApplicationId, BusinessUnitId, CandidateId, InterviewerPoolId, JobId, ScheduledEventId,
@@ -26,6 +27,7 @@ use crate::ids::{
 };
 use crate::jobs::JobLanguage;
 use crate::jobs::guardrail::{Finding, JobGuardrail};
+use crate::messaging::ChannelKind;
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{SchedulingInvitationInput, SchedulingInvitationQueue};
 use crate::repo::{self, from_micros, micros, tenant_sql};
@@ -331,6 +333,10 @@ VALUES ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'open',
     timestamptz 'epoch' + $14 * interval '1 microsecond', $15, $16, $17,
     timestamptz 'epoch' + $18 * interval '1 microsecond',
     timestamptz 'epoch' + $18 * interval '1 microsecond')";
+
+const JOB_OF_LINK: &str = "\
+SELECT job_id FROM scheduling_links
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 /// A resend: a new version and a new delivery. The claim of the old one is gone, so its result
 /// write changes nothing. Only an `open` link's expiry moves,
@@ -669,12 +675,30 @@ fn event_record(row: &PgRow) -> Result<EventRecord, DbError> {
     })
 }
 
-/// The delivery rule before the messaging channels of S4 (spec §7.4): email, or no channel.
-fn delivery_rule(email: Option<&str>) -> (InvitationChannel, InvitationDelivery) {
-    match email {
-        Some(_) => (InvitationChannel::Email, InvitationDelivery::Pending),
-        None => (InvitationChannel::None, InvitationDelivery::NoChannel),
+/// The delivery rule of an invitation (spec §7.4): email, else WhatsApp, else SMS to an enrolled
+/// phone, else no channel.
+async fn delivery_rule(
+    tx: &mut TenantTx,
+    messaging: Option<&Messaging>,
+    candidate: &repo::candidates::Candidate,
+    country: CountryCode,
+) -> Result<(InvitationChannel, InvitationDelivery), DbError> {
+    let pending = |channel| Ok((channel, InvitationDelivery::Pending));
+    if candidate.email.is_some() {
+        return pending(InvitationChannel::Email);
     }
+    if messaging::enrolled(tx, candidate.phone_enrolled_at).await? {
+        let phone = candidate.phone.as_deref();
+        match messaging::first_route(tx, messaging, country, phone, Notice::Invitation)
+            .await?
+            .map(|route| route.kind)
+        {
+            Some(ChannelKind::Whatsapp) => return pending(InvitationChannel::Whatsapp),
+            Some(ChannelKind::Sms) => return pending(InvitationChannel::Sms),
+            _ => {}
+        }
+    }
+    Ok((InvitationChannel::None, InvitationDelivery::NoChannel))
 }
 
 fn after_days(now: Timestamp, days: u16) -> Timestamp {
@@ -759,6 +783,7 @@ pub async fn create(
     new: ValidLink,
     writer: &Writer,
     queue: &dyn SchedulingInvitationQueue,
+    messaging: Option<&Messaging>,
 ) -> Result<(LinkRecord, Vec<Finding>), LinkError> {
     let organization_id = tx.organization_id();
     let candidate_id = candidate_of_application(tx, unit, application).await?;
@@ -813,7 +838,8 @@ pub async fn create(
     check_target(tx, unit, new.target).await?;
 
     let id = SchedulingLinkId::new();
-    let (channel, delivery) = delivery_rule(candidate.email.as_deref());
+    let country = job.content.location.country;
+    let (channel, delivery) = delivery_rule(tx, messaging, &candidate, country).await?;
     let (pool, interviewer) = match new.target {
         LinkTarget::Pool(pool) => (Some(pool.as_uuid()), None),
         LinkTarget::Interviewer(user) => (None, Some(user.as_uuid())),
@@ -931,6 +957,7 @@ pub async fn resend(
     expires_in_days: Option<u16>,
     writer: &Writer,
     queue: &dyn SchedulingInvitationQueue,
+    messaging: Option<&Messaging>,
 ) -> Result<LinkRecord, LinkError> {
     let (candidate, status) = lock(tx, unit, id).await?;
     if candidate.is_anonymized() {
@@ -940,7 +967,19 @@ pub async fn resend(
         return Err(LinkError::Closed);
     }
     let organization_id = tx.organization_id();
-    let (channel, delivery) = delivery_rule(candidate.email.as_deref());
+    let job_id: Uuid = sqlx::query_scalar(&tenant_sql(JOB_OF_LINK))
+        .bind(organization_id.as_uuid())
+        .bind(unit.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?;
+    let country = repo::jobs::get(tx, unit, JobId::from_uuid(job_id))
+        .await?
+        .ok_or(LinkError::NotFound)?
+        .content
+        .location
+        .country;
+    let (channel, delivery) = delivery_rule(tx, messaging, &candidate, country).await?;
     sqlx::query(&tenant_sql(RESEND))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())

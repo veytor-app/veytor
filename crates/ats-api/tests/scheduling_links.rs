@@ -15,7 +15,7 @@ use ats_core::email::{
     BoxFuture, EmailError, EmailSender, Mailbox, OutboundEmail, RecordingEmailSender, SentEmail,
     SmtpSender,
 };
-use ats_core::ids::{BusinessUnitId, OrganizationId, UserId};
+use ats_core::ids::{BusinessUnitId, OrganizationId, SchedulingLinkId, UserId};
 use ats_core::queue::SchedulingInvitationInput;
 use ats_core::scheduling::booking::delivery::{self, Outcome, Settings};
 use ats_core::scheduling::booking::link::{LinkToken, SchedulingLinkKey};
@@ -173,6 +173,7 @@ impl World {
             link_key: SchedulingLinkKey::new(LINK_KEY),
             lock_timeout: LOCK,
             monotonic: Arc::new(Instant::now),
+            messaging: None,
         }
     }
 
@@ -707,6 +708,51 @@ async fn a_change_of_the_email_ends_the_link_sent_to_it() {
         .patch_candidate(&applied, json!({ "email": "c@example.com" }))
         .await;
     assert_eq!(world.scalar(&version).await, before);
+}
+
+#[tokio::test]
+async fn a_change_of_the_phone_ends_the_link_sent_by_message() {
+    let world = World::new().await;
+    let applied = world.applied(Some("a@example.com")).await;
+    world
+        .patch_candidate(&applied, json!({ "phone": "+14155550100" }))
+        .await;
+    let link = world.link(&applied).await;
+    // As a delivery by WhatsApp left the link: sent, to a digest of the number.
+    let sent_by_message = |delivery: &str| {
+        format!(
+            "UPDATE scheduling_links SET invitation_channel = 'whatsapp',
+                 invitation_delivery = '{delivery}', sent_to_digest = sha256('n')
+             WHERE id = '{link}'"
+        )
+    };
+    let token = |version: i32| {
+        LinkToken {
+            link_id: SchedulingLinkId::from_uuid(link.parse().unwrap()),
+            link_version: version,
+        }
+        .token(&SchedulingLinkKey::new(LINK_KEY))
+    };
+    world.execute_owned(sent_by_message("sent")).await;
+
+    // The email is not the key of a link sent by message.
+    world
+        .patch_candidate(&applied, json!({ "email": "b@example.com" }))
+        .await;
+    assert_eq!(state_of(&world.app.router, &token(1)).await.status, 200);
+
+    world
+        .patch_candidate(&applied, json!({ "phone": "+14155550199" }))
+        .await;
+    assert_eq!(state_of(&world.app.router, &token(1)).await.status, 401);
+    assert!(!world.delivery(&link).await.1);
+
+    // A delivery still waiting is over too.
+    world.execute_owned(sent_by_message("pending")).await;
+    world
+        .patch_candidate(&applied, json!({ "phone": "+14155550100" }))
+        .await;
+    assert_eq!(world.delivery(&link).await.0, "recipient_changed");
 }
 
 #[tokio::test]

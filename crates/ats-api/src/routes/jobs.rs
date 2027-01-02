@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use ats_core::auth::permissions::Permissions;
 use ats_core::auth::permissions::UnitPermission;
 use ats_core::country_packs::{CountryCode, Currency};
 use ats_core::country_packs::{RuleCategory, Severity};
@@ -47,6 +48,7 @@ use crate::app::AppState;
 use crate::auth::{AuthContext, BusinessUnitScope};
 use crate::error::{ApiError, ApiJson, FieldError, ProblemDetails};
 use crate::request_id::RequestId;
+use crate::routes::assessments::DiscVectorBody;
 use crate::routes::auth::trace_id;
 use crate::routes::fit;
 
@@ -447,6 +449,11 @@ pub struct JobBody {
     /// The legal guardrail's findings on the current content (`GET
     /// /v1/countries/{country_code}/job-profile` names the rule set).
     pub compliance: ComplianceBody,
+    /// The DISC profile the hiring team set for the job (`PUT
+    /// …/jobs/{job_id}/ideal-disc-profile`), or `null`: none is set, or the caller lacks
+    /// `assessments.read`.
+    #[schema(required = true)]
+    pub ideal_disc_vector: Option<DiscVectorBody>,
 }
 
 impl fmt::Debug for JobBody {
@@ -995,7 +1002,40 @@ pub(crate) fn body(job: Job, openings: &[Opening], pending: Option<&JobApproval>
         closed_at: job.closed_at.map(|at| at.to_string()),
         filled_at: job.filled_at.map(|at| at.to_string()),
         compliance,
+        // [`reveal_ideal_profiles`] fills it for a reader who may see it.
+        ideal_disc_vector: None,
     }
+}
+
+/// Adds each job's ideal DISC profile for a caller who holds `assessments.read` in its unit
+/// (assessments spec §7.2).
+pub(crate) async fn reveal_ideal_profiles(
+    tx: &mut TenantTx,
+    permissions: &Permissions,
+    jobs: &mut [JobBody],
+) -> Result<(), ApiError> {
+    let mut units: BTreeMap<Uuid, Vec<JobId>> = BTreeMap::new();
+    for job in jobs.iter() {
+        let unit = ats_core::ids::BusinessUnitId::from_uuid(job.business_unit_id);
+        if permissions.has_in(unit, UnitPermission::AssessmentsRead) {
+            units
+                .entry(job.business_unit_id)
+                .or_default()
+                .push(JobId::from_uuid(job.id));
+        }
+    }
+    for (unit, ids) in units {
+        let unit = ats_core::ids::BusinessUnitId::from_uuid(unit);
+        let mut profiles = ats_core::assessments::ideal::of_jobs(tx, unit, &ids).await?;
+        for job in jobs.iter_mut() {
+            job.ideal_disc_vector = job.ideal_disc_vector.take().or_else(|| {
+                profiles
+                    .remove(&JobId::from_uuid(job.id))
+                    .map(DiscVectorBody::from)
+            });
+        }
+    }
+    Ok(())
 }
 
 /// `job` with its openings, read in `tx`.
@@ -1007,7 +1047,14 @@ pub(crate) async fn with_openings(
     let unit = scope.business_unit.id;
     let openings = repo::jobs::openings(tx, unit, &[job.id]).await?;
     let pending = repo::job_workflow::pending_of(tx, unit, &[job.id]).await?;
-    Ok(body(job, &openings, pending.first()))
+    let mut response = body(job, &openings, pending.first());
+    reveal_ideal_profiles(
+        tx,
+        scope.ctx.permissions(),
+        std::slice::from_mut(&mut response),
+    )
+    .await?;
+    Ok(response)
 }
 
 /// Create a draft job.
@@ -1216,7 +1263,6 @@ pub async fn list_jobs(
     let ids: Vec<JobId> = found.iter().map(|job| job.id).collect();
     let openings = repo::jobs::openings(&mut tx, unit, &ids).await?;
     let pending = repo::job_workflow::pending_of(&mut tx, unit, &ids).await?;
-    tx.commit().await?;
     let next_cursor = found
         .last()
         .filter(|_| more)
@@ -1225,17 +1271,17 @@ pub async fn list_jobs(
     for opening in openings {
         by_job.entry(opening.job_id).or_default().push(opening);
     }
-    Ok(Json(JobList {
-        items: found
-            .into_iter()
-            .map(|job| {
-                let openings = by_job.remove(&job.id).unwrap_or_default();
-                let pending = pending.iter().find(|approval| approval.job_id == job.id);
-                body(job, &openings, pending)
-            })
-            .collect(),
-        next_cursor,
-    }))
+    let mut items: Vec<JobBody> = found
+        .into_iter()
+        .map(|job| {
+            let openings = by_job.remove(&job.id).unwrap_or_default();
+            let pending = pending.iter().find(|approval| approval.job_id == job.id);
+            body(job, &openings, pending)
+        })
+        .collect();
+    reveal_ideal_profiles(&mut tx, scope.ctx.permissions(), &mut items).await?;
+    tx.commit().await?;
+    Ok(Json(JobList { items, next_cursor }))
 }
 
 /// A job.

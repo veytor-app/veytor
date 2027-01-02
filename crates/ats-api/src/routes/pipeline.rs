@@ -10,7 +10,9 @@ use ats_core::auth::permissions::UnitPermission;
 use ats_core::auth::sessions;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
-use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
+use ats_core::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId, UserId,
+};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
 use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
@@ -38,9 +40,9 @@ use crate::pipeline_contract::{
     ListPipelineStages, LiveOfferApplication, MovePipelineApplication, MovePipelineApplications,
     PipelineApplication, PipelineApplicationCard, PipelineApplicationPage, PipelineAutomationRun,
     PipelineBoard, PipelineBoardColumn, PipelineBoardJob, PipelineCandidate, PipelineFilters,
-    PipelineIntakeConflict, PipelineMoveConflict, PipelineScorecardCounts, PipelineStage,
-    PipelineStages, PipelineTransition, StageEntryAutomation, StageEntryAutomationInput,
-    StalePipelineApplication, UpdatePipelineStage,
+    PipelineIntakeConflict, PipelineMoveConflict, PipelinePrincipal, PipelineScorecardCounts,
+    PipelineStage, PipelineStages, PipelineTransition, StageEntryAutomation,
+    StageEntryAutomationInput, StalePipelineApplication, UpdatePipelineStage,
 };
 use crate::request_id::RequestId;
 use crate::routes::auth::trace_id;
@@ -665,7 +667,7 @@ async fn application_bodies(
                 .remove(id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(history_body)
+                .map(|transition| history_body(transition, scope))
                 .collect::<Result<_, ApiError>>()?;
             let automation_runs = automation_runs
                 .remove(id)
@@ -688,12 +690,14 @@ async fn application_bodies(
 
 fn history_body(
     transition: repo::applications::Transition,
+    scope: &BusinessUnitScope,
 ) -> Result<PipelineTransition, ApiError> {
     Ok(PipelineTransition {
         id: transition.id.as_uuid(),
         from_stage_id: transition.from_stage_id,
         to_stage_id: transition.to_stage_id,
-        moved_by: decode(transition.moved_by)?,
+        moved_by: decode::<PipelinePrincipal>(transition.moved_by)?
+            .for_reader(scope.ctx.permissions(), scope.business_unit.id),
         moved_at: timestamp(transition.moved_at)?,
         bulk_move_id: transition.bulk_move_id,
     })
@@ -762,6 +766,7 @@ pub async fn create_pipeline_application(
     let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
+    ats_core::spam::detect::enqueue(&mut tx, unit, application).await?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     state.live.notify_poll();
@@ -1220,26 +1225,40 @@ pub(crate) async fn applications_of(
     Ok(CandidateApplications { items })
 }
 
-fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+fn live_offers(held: Vec<(ApplicationId, JobOfferId)>) -> Vec<LiveOfferApplication> {
+    held.into_iter()
+        .map(|(application, offer)| LiveOfferApplication {
+            application_id: application.as_uuid(),
+            offer_id: offer.as_uuid(),
+        })
+        .collect()
+}
+
+pub(crate) fn bulk_stage_conflict(
+    stale: Vec<applications::StaleMove>,
+    held: Vec<(ApplicationId, JobOfferId)>,
+) -> ApiError {
+    ApiError::BulkStageConflict {
+        items: stale
+            .into_iter()
+            .map(|item| StalePipelineApplication {
+                application_id: item.application.as_uuid(),
+                current_stage_id: item.current_stage.as_uuid(),
+                revision: item.revision,
+            })
+            .collect(),
+        offers: (!held.is_empty()).then(|| live_offers(held)),
+    }
+}
+
+pub(crate) fn bulk_move_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
-        ApplicationError::Stale(stale) => ApiError::BulkStageConflict {
-            items: stale
-                .into_iter()
-                .map(|item| StalePipelineApplication {
-                    application_id: item.application.as_uuid(),
-                    current_stage_id: item.current_stage.as_uuid(),
-                    revision: item.revision,
-                })
-                .collect(),
-        },
+        ApplicationError::Stale(stale) => bulk_stage_conflict(stale, Vec::new()),
         ApplicationError::OfferLive(held) => ApiError::BulkOfferLive {
-            items: held
-                .into_iter()
-                .map(|(application, offer)| LiveOfferApplication {
-                    application_id: application.as_uuid(),
-                    offer_id: offer.as_uuid(),
-                })
-                .collect(),
+            items: live_offers(held),
         },
         error => application_error(error, lock_timeout),
     }
@@ -1361,7 +1380,7 @@ pub(crate) async fn move_one(
             from_stage,
             expected_revision: request.expected_revision,
         }],
-        moved_by: created_by(&scope.ctx),
+        moved_by: created_by(&scope.ctx).into(),
         trace_id: TraceId::parse(trace_id),
         at: state.clock.now(),
         candidate_message_provenance: None,
@@ -1436,7 +1455,7 @@ pub async fn move_pipeline_applications(
                 expected_revision: item.expected_revision,
             })
             .collect(),
-        moved_by: created_by(&scope.ctx),
+        moved_by: created_by(&scope.ctx).into(),
         trace_id: TraceId::parse(trace_id(&request_id)),
         at: state.clock.now(),
         candidate_message_provenance: None,

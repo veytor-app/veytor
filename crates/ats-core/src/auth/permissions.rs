@@ -91,6 +91,9 @@ pub enum UnitPermission {
     CareerSiteManage,
     /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
     AnalyticsRead,
+    /// Lists, reads and reviews the unit's suspected spam clusters (analytics and spam spec
+    /// §7.1). Users only, never an API key: a person always decides.
+    SpamReview,
     /// Create and list the caller's own referral links. Never an API key: a referral link
     /// belongs to a person (career site spec §7.1).
     ReferralsCreate,
@@ -102,6 +105,12 @@ pub enum UnitPermission {
     /// Upload, map, preview, commit and stop imports (migration importer spec §7.2). Users
     /// only, never an API key or an MCP key.
     ImportsManage,
+    /// Reads the unit's assessment templates, answer keys included, submissions, and results
+    /// (assessments spec §7.1). Never `interviewer` or `client_reviewer`.
+    AssessmentsRead,
+    /// Creates, edits, and archives assessment templates; sends, resends, and cancels
+    /// assessments.
+    AssessmentsManage,
     /// Reads the unit's interviews, transcripts and recordings (interviews spec §7.1). Users
     /// only, never an API key: interview content is for people.
     InterviewsRead,
@@ -171,7 +180,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 27] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -190,10 +199,13 @@ impl UnitPermission {
         Self::ScreeningManage,
         Self::CareerSiteManage,
         Self::AnalyticsRead,
+        Self::SpamReview,
         Self::ReferralsCreate,
         Self::SchedulingRead,
         Self::SchedulingManage,
         Self::ImportsManage,
+        Self::AssessmentsRead,
+        Self::AssessmentsManage,
         Self::InterviewsRead,
         Self::InterviewsManage,
     ];
@@ -218,10 +230,13 @@ impl UnitPermission {
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
             Self::AnalyticsRead => "analytics.read",
+            Self::SpamReview => "spam.review",
             Self::ReferralsCreate => "referrals.create",
             Self::SchedulingRead => "scheduling.read",
             Self::SchedulingManage => "scheduling.manage",
             Self::ImportsManage => "imports.manage",
+            Self::AssessmentsRead => "assessments.read",
+            Self::AssessmentsManage => "assessments.manage",
             Self::InterviewsRead => "interviews.read",
             Self::InterviewsManage => "interviews.manage",
         }
@@ -243,6 +258,7 @@ impl UnitPermission {
                 | Self::ImportsManage
                 | Self::InterviewsRead
                 | Self::InterviewsManage
+                | Self::SpamReview
         )
     }
 }
@@ -388,7 +404,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 40] = [
+pub const MATRIX: [MatrixRow; 43] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -465,6 +481,7 @@ pub const MATRIX: [MatrixRow; 40] = [
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
     unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::SpamReview, &[Recruiter]),
     unit(
         UnitPermission::ReferralsCreate,
         &[Recruiter, HiringManager, Interviewer],
@@ -475,6 +492,8 @@ pub const MATRIX: [MatrixRow; 40] = [
         &[Recruiter, HiringManager],
     ),
     unit(UnitPermission::ImportsManage, &[Recruiter]),
+    unit(UnitPermission::AssessmentsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::AssessmentsManage, &[Recruiter]),
     unit(UnitPermission::InterviewsRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::InterviewsManage, &[Recruiter]),
 ];

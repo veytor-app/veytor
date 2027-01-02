@@ -65,6 +65,8 @@ mod privacy;
 mod purge;
 #[path = "fast_apply_confirmation/referral.rs"]
 mod referral;
+#[path = "fast_apply_confirmation/spam.rs"]
+mod spam;
 #[path = "fast_apply_confirmation/talent_pool.rs"]
 mod talent_pool;
 #[path = "fast_apply_confirmation/tenants.rs"]
@@ -917,7 +919,7 @@ async fn move_application(fixture: &Fixture, application: Uuid, from: Uuid) {
                 from_stage: PipelineStageId::from_uuid(from),
                 expected_revision: revision,
             }],
-            moved_by: CreatedBy::User(fixture.actor),
+            moved_by: CreatedBy::User(fixture.actor).into(),
             trace_id: None,
             at: now(),
             candidate_message_provenance: None,

@@ -1467,6 +1467,288 @@
         ],
         "type": "object"
       },
+      "AssessmentKindName": {
+        "description": "The schema of a template's `kind`; the values are those of the core type.",
+        "enum": [
+          "questionnaire",
+          "technical",
+          "disc"
+        ],
+        "type": "string"
+      },
+      "AssessmentKnockoutBody": {
+        "properties": {
+          "disqualifying_option_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "disqualifying_option_ids"
+        ],
+        "type": "object"
+      },
+      "AssessmentKnockoutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "disqualifying_option_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "disqualifying_option_ids"
+        ],
+        "type": "object"
+      },
+      "AssessmentOptionBody": {
+        "properties": {
+          "correct": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "correct"
+        ],
+        "type": "object"
+      },
+      "AssessmentOptionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "correct": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Assigned when missing; a knockout names its options by it.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "AssessmentQuestionBody": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "knockout": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentKnockoutBody"
+              }
+            ]
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentOptionBody"
+            },
+            "type": "array"
+          },
+          "points": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AssessmentQuestionTypeName"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "prompt",
+          "options",
+          "points",
+          "knockout"
+        ],
+        "type": "object"
+      },
+      "AssessmentQuestionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Assigned when missing; keep it to keep the question's identity.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "knockout": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AssessmentKnockoutRequest"
+              }
+            ]
+          },
+          "options": {
+            "description": "2 to 10 for a choice question, none for `free_text`.",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentOptionRequest"
+            },
+            "type": "array"
+          },
+          "points": {
+            "description": "0 to 100. A question with points is scored.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/AssessmentQuestionTypeName"
+          }
+        },
+        "required": [
+          "type",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "AssessmentQuestionTypeName": {
+        "description": "The schema of a question's `type`; the values are those of the core type.",
+        "enum": [
+          "single_choice",
+          "multiple_choice",
+          "free_text"
+        ],
+        "type": "string"
+      },
+      "AssessmentTemplateBody": {
+        "properties": {
+          "archived_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compliance": {
+            "$ref": "#/components/schemas/ComplianceBody",
+            "description": "The legal guardrail's findings, computed on every read with the rules of the unit's\ncountry. Each `code` is `assessment.compliance.<rule_id>`."
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/CreatedByBody"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "instrument": {
+            "description": "`talvoro-disc-v1` for a `disc` template, else `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AssessmentKindName"
+          },
+          "language": {
+            "$ref": "#/components/schemas/JobLanguageName"
+          },
+          "questions": {
+            "description": "Answer keys included: staff only.",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentQuestionBody"
+            },
+            "type": "array"
+          },
+          "time_limit_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "language",
+          "instructions",
+          "time_limit_minutes",
+          "instrument",
+          "questions",
+          "compliance",
+          "archived_at",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AssessmentTemplateList": {
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentTemplateBody"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "AuditActor": {
         "description": "Who acted.",
         "properties": {
@@ -2565,6 +2847,13 @@
             },
             "type": "array"
           },
+          "spam_clusters": {
+            "description": "The candidate's own entries in suspected spam clusters.",
+            "items": {
+              "$ref": "#/components/schemas/ExportSpamEntry"
+            },
+            "type": "array"
+          },
           "status": {
             "description": "`complete`, or `partial` when `omitted` or `offers_status` says that something was left out.",
             "type": "string"
@@ -2602,6 +2891,7 @@
           "import_rows",
           "interviews",
           "recorded_interviews",
+          "spam_clusters",
           "status",
           "omitted"
         ],
@@ -3960,6 +4250,25 @@
           }
         ]
       },
+      "ClusterReason": {
+        "description": "Why an application is in a cluster. The order is the order stored.",
+        "enum": [
+          "near_duplicate_resume",
+          "network_burst",
+          "application_burst",
+          "matches_confirmed_spam"
+        ],
+        "type": "string"
+      },
+      "ClusterStatus": {
+        "enum": [
+          "open",
+          "confirmed_spam",
+          "dismissed",
+          "merged"
+        ],
+        "type": "string"
+      },
       "CodeChannelLanes": {
         "description": "The four lanes of the day.",
         "properties": {
@@ -4803,6 +5112,49 @@
           "interviewer"
         ],
         "type": "string"
+      },
+      "CreateAssessmentTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "instructions": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AssessmentKindName"
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobLanguageName",
+                "description": "Default `en-US`."
+              }
+            ]
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentQuestionRequest"
+            },
+            "type": "array"
+          },
+          "time_limit_minutes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "type": "object"
       },
       "CreateBusinessUnit": {
         "additionalProperties": false,
@@ -5828,6 +6180,90 @@
         ],
         "type": "object"
       },
+      "DiscBlockBody": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "statements": {
+            "items": {
+              "$ref": "#/components/schemas/DiscStatementBody"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "statements"
+        ],
+        "type": "object"
+      },
+      "DiscInstrumentBody": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DiscBlockBody"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "blocks"
+        ],
+        "type": "object"
+      },
+      "DiscStatementBody": {
+        "properties": {
+          "dimension": {
+            "description": "`D`, `I`, `S`, or `C`.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "dimension"
+        ],
+        "type": "object"
+      },
+      "DiscVectorBody": {
+        "description": "Four shares in hundredths of a percent that add up to 10,000.",
+        "properties": {
+          "c": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "d": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "i": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "s": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "d",
+          "i",
+          "s",
+          "c"
+        ],
+        "type": "object"
+      },
       "DisqualifyingAnswerName": {
         "description": "The answer to a knockout question that does not meet the requirement.",
         "enum": [
@@ -6605,53 +7041,14 @@
         "type": "object"
       },
       "ExportEvaluation": {
-        "properties": {
-          "consent_id": {
-            "format": "uuid",
-            "type": "string"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisibleExportEvaluation"
           },
-          "feature": {
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "outcome": {
-            "description": "The evaluation payload while it exists. Its shape depends on the feature."
-          },
-          "prompt_version": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "purpose": {
-            "type": "string"
-          },
-          "weights": {
-            "$ref": "#/components/schemas/WeightsBody"
+          {
+            "$ref": "#/components/schemas/RecipientUnverifiedEvaluation"
           }
-        },
-        "required": [
-          "id",
-          "consent_id",
-          "purpose",
-          "feature",
-          "provider",
-          "model",
-          "prompt_version",
-          "weights",
-          "occurred_at"
-        ],
-        "type": "object"
+        ]
       },
       "ExportFile": {
         "properties": {
@@ -7598,6 +7995,46 @@
         ],
         "type": "object"
       },
+      "ExportSpamEntry": {
+        "description": "One of the candidate's applications in a suspected spam cluster.",
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_title": {
+            "type": "string"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MemberOutcome",
+                "description": "What the review decided about the application. Null before a review."
+              }
+            ]
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterReason"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClusterStatus"
+          }
+        },
+        "required": [
+          "job_title",
+          "status",
+          "reasons",
+          "outcome",
+          "added_at"
+        ],
+        "type": "object"
+      },
       "ExportStageTransition": {
         "properties": {
           "from_stage": {
@@ -8503,6 +8940,35 @@
           "with_review_request",
           "share_basis_points",
           "outcomes"
+        ],
+        "type": "object"
+      },
+      "IdealDiscProfileRequest": {
+        "additionalProperties": false,
+        "description": "Four weights: each 0 to 10,000, with a positive sum.",
+        "properties": {
+          "c": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "d": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "i": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "s": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "d",
+          "i",
+          "s",
+          "c"
         ],
         "type": "object"
       },
@@ -10474,6 +10940,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "ideal_disc_vector": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DiscVectorBody",
+                "description": "The DISC profile the hiring team set for the job (`PUT\n…/jobs/{job_id}/ideal-disc-profile`), or `null`: none is set, or the caller lacks\n`assessments.read`."
+              }
+            ]
+          },
           "knockout_questions": {
             "items": {
               "$ref": "#/components/schemas/KnockoutQuestionBody"
@@ -10570,7 +11047,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "compliance"
+          "compliance",
+          "ideal_disc_vector"
         ],
         "type": "object"
       },
@@ -11823,6 +12301,14 @@
         ],
         "type": "object"
       },
+      "MemberOutcome": {
+        "description": "What the review decided about a member.",
+        "enum": [
+          "rejected",
+          "kept"
+        ],
+        "type": "string"
+      },
       "MembershipBody": {
         "additionalProperties": false,
         "description": "One business unit role in one unit.",
@@ -11981,8 +12467,20 @@
       },
       "MessagingTemplates": {
         "additionalProperties": false,
-        "description": "A WhatsApp account's approved templates: `opening` carries the pack's opening text and two\nquick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an\naccount without any, and always for `sms`.",
+        "description": "A WhatsApp account's approved templates: `opening` carries the pack's opening text and two\nquick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the\n`interview_*` templates carry the interview messages of scheduling. `{}` for an account\nwithout any, and always for `sms`.",
         "properties": {
+          "interview_cancelled": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_confirmation": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_invitation": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
+          "interview_reminder": {
+            "$ref": "#/components/schemas/MessagingTemplateSet"
+          },
           "opening": {
             "$ref": "#/components/schemas/MessagingTemplateSet"
           },
@@ -13264,6 +13762,13 @@
           "name": {
             "type": "string"
           },
+          "outreach_daily_cap": {
+            "description": "First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
           "slug": {
             "description": "Fixed at creation.",
             "type": "string"
@@ -14040,7 +14545,10 @@
         "properties": {
           "id": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/PipelinePrincipalKind"
@@ -14056,6 +14564,8 @@
         "enum": [
           "user",
           "api_key",
+          "assessment",
+          "automated",
           "candidate"
         ],
         "type": "string"
@@ -14305,37 +14815,14 @@
       },
       "PortalAiEvaluation": {
         "description": "An AI evaluation of the candidate's data, from the AI audit log.",
-        "properties": {
-          "feature": {
-            "type": "string"
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VisiblePortalAiEvaluation"
           },
-          "id": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "occurred_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "purpose": {
-            "$ref": "#/components/schemas/PurposeBody"
+          {
+            "$ref": "#/components/schemas/RecipientUnverifiedEvaluation"
           }
-        },
-        "required": [
-          "id",
-          "occurred_at",
-          "purpose",
-          "feature",
-          "provider",
-          "model"
-        ],
-        "type": "object"
+        ]
       },
       "PortalAiEvaluationList": {
         "properties": {
@@ -16113,6 +16600,35 @@
         ],
         "type": "object"
       },
+      "RecipientUnverifiedEvaluation": {
+        "description": "A transcription from a previous contact. Only staff confirmation restores the details.",
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recipient_unverified": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "feature",
+          "occurred_at",
+          "recipient_unverified"
+        ],
+        "type": "object"
+      },
       "RecordPrivacyNotice": {
         "additionalProperties": false,
         "description": "How and when staff gave an outstanding privacy notice outside Veytor.",
@@ -17359,6 +17875,33 @@
         },
         "required": [
           "decision"
+        ],
+        "type": "object"
+      },
+      "ReviewSpamCluster": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/SpamReviewDecision"
+          },
+          "reject": {
+            "description": "Empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`.",
+            "items": {
+              "$ref": "#/components/schemas/SpamSelection"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "revision": {
+            "description": "The cluster revision the reviewer saw.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "revision",
+          "reject"
         ],
         "type": "object"
       },
@@ -19514,6 +20057,403 @@
         ],
         "type": "object"
       },
+      "SpamCluster": {
+        "properties": {
+          "candidate_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "first_member_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "job_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "jobs": {
+            "description": "The first 5 jobs by title; `job_count` counts them all.",
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterJob"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "last_member_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "member_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterReason"
+            },
+            "type": "array"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SpamClusterStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "reasons",
+          "revision",
+          "member_count",
+          "candidate_count",
+          "job_count",
+          "jobs",
+          "first_member_at",
+          "last_member_at",
+          "reviewed_at"
+        ],
+        "type": "object"
+      },
+      "SpamClusterDetail": {
+        "properties": {
+          "cluster": {
+            "$ref": "#/components/schemas/SpamCluster"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterMember"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cluster",
+          "members",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "SpamClusterJob": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "SpamClusterList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpamCluster"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "SpamClusterMember": {
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "applied_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/SpamMemberCandidate"
+          },
+          "current_stage": {
+            "$ref": "#/components/schemas/SpamMemberStage",
+            "description": "Its `id` is the `from_stage_id` of a selection."
+          },
+          "job": {
+            "$ref": "#/components/schemas/SpamClusterJob"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SpamMemberOutcome",
+                "description": "`null` until a review."
+              }
+            ]
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/SpamClusterReason"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "description": "The application's revision: the `expected_revision` of a selection.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "similarity": {
+            "description": "`64 − d` for a near duplicate, `d` the smallest Hamming distance to another member.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "job",
+          "candidate",
+          "current_stage",
+          "revision",
+          "source",
+          "applied_at",
+          "reasons",
+          "similarity",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "SpamClusterReason": {
+        "enum": [
+          "near_duplicate_resume",
+          "network_burst",
+          "application_burst",
+          "matches_confirmed_spam"
+        ],
+        "type": "string"
+      },
+      "SpamClusterReviewConflict": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "items": {
+                "description": "For `stage-conflict`, each stale application.",
+                "items": {
+                  "$ref": "#/components/schemas/StalePipelineApplication"
+                },
+                "type": "array"
+              },
+              "offers": {
+                "description": "Each application held by a live offer, for `offer-live` or alongside stale items for `stage-conflict`.",
+                "items": {
+                  "$ref": "#/components/schemas/LiveOfferApplication"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "description": "The cluster's current revision, for `spam-cluster-changed`.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "`spam-cluster-changed`, `spam-cluster-reviewed`, `stage-conflict`, or `offer-live`."
+      },
+      "SpamClusterReviewResult": {
+        "properties": {
+          "bulk_move_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cluster": {
+            "$ref": "#/components/schemas/SpamCluster"
+          },
+          "kept": {
+            "description": "Every other member, loaded on the page or not.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cluster",
+          "rejected",
+          "kept",
+          "bulk_move_ids"
+        ],
+        "type": "object"
+      },
+      "SpamClusterStatus": {
+        "enum": [
+          "open",
+          "confirmed_spam",
+          "dismissed",
+          "merged"
+        ],
+        "type": "string"
+      },
+      "SpamMemberCandidate": {
+        "properties": {
+          "display_name": {
+            "description": "`null` when the caller sees the name masked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "SpamMemberOutcome": {
+        "enum": [
+          "rejected",
+          "kept"
+        ],
+        "type": "string"
+      },
+      "SpamMemberStage": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/PipelineStageCategory"
+          },
+          "default_key": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PipelineStageDefaultKey"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "description": "`null` for a default stage that keeps the name of its `default_key`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "default_key",
+          "category"
+        ],
+        "type": "object"
+      },
+      "SpamReviewDecision": {
+        "enum": [
+          "confirm_spam",
+          "dismiss"
+        ],
+        "type": "string"
+      },
+      "SpamSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expected_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_stage_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "from_stage_id",
+          "expected_revision"
+        ],
+        "type": "object"
+      },
+      "SpamSummary": {
+        "properties": {
+          "applications_in_open_clusters": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "can_review": {
+            "description": "Whether the caller holds `spam.review` in the unit.",
+            "type": "boolean"
+          },
+          "open_clusters": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open_clusters",
+          "applications_in_open_clusters",
+          "can_review"
+        ],
+        "type": "object"
+      },
       "Speaker": {
         "description": "Who said a segment of a transcript.",
         "enum": [
@@ -21005,6 +21945,53 @@
         ],
         "type": "object"
       },
+      "UpdateAssessmentTemplate": {
+        "additionalProperties": false,
+        "description": "An edit: a missing member keeps its value. The kind never changes.",
+        "properties": {
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobLanguageName"
+              }
+            ]
+          },
+          "questions": {
+            "description": "The whole list, replacing the stored one.",
+            "items": {
+              "$ref": "#/components/schemas/AssessmentQuestionRequest"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "time_limit_minutes": {
+            "description": "`null` removes the limit.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateBusinessUnit": {
         "additionalProperties": false,
         "description": "Changes to a business unit. Every member is optional; a missing member keeps its value.",
@@ -21379,16 +22366,21 @@
       },
       "UpdateOrganization": {
         "additionalProperties": false,
-        "description": "The fields of the organization that may change. The slug never changes.",
+        "description": "Supply one or both settings. Omitted fields keep their current values. The slug never changes.",
+        "minProperties": 1,
         "properties": {
           "name": {
-            "description": "1 to 120 characters after trimming.",
+            "description": "1 to 120 characters after trimming, without a null character.",
             "type": "string"
+          },
+          "outreach_daily_cap": {
+            "description": "First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.",
+            "format": "int32",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
           }
         },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "UpdatePipelineStage": {
@@ -21572,6 +22564,88 @@
         },
         "required": [
           "code"
+        ],
+        "type": "object"
+      },
+      "VisibleExportEvaluation": {
+        "properties": {
+          "consent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "The evaluation payload while it exists. Its shape depends on the feature."
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/WeightsBody"
+          }
+        },
+        "required": [
+          "id",
+          "consent_id",
+          "purpose",
+          "feature",
+          "provider",
+          "model",
+          "prompt_version",
+          "weights",
+          "occurred_at"
+        ],
+        "type": "object"
+      },
+      "VisiblePortalAiEvaluation": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/PurposeBody"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "purpose",
+          "feature",
+          "provider",
+          "model"
         ],
         "type": "object"
       },
@@ -26136,6 +27210,593 @@
         "summary": "Archive a business unit.",
         "tags": [
           "business-units"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1": {
+      "get": {
+        "description": "Needs `assessments.read` in the unit.",
+        "operationId": "getDiscInstrument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscInstrumentBody"
+                }
+              }
+            },
+            "description": "The instrument."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such unit in the caller's organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The built-in DISC instrument: its blocks and statement IDs. The texts are the client's\ntranslations.",
+        "tags": [
+          "assessments"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-templates": {
+      "get": {
+        "description": "Needs `assessments.read` in the unit. Newest first, `limit` per page (default 50, at most\n100). Archived templates are listed only with `include_archived`.",
+        "operationId": "listAssessmentTemplates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AssessmentKindName"
+            }
+          },
+          {
+            "description": "Default `false`.",
+            "in": "query",
+            "name": "include_archived",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentTemplateList"
+                }
+              }
+            },
+            "description": "A page of the unit's templates."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed Request: a query parameter is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such unit in the caller's organization."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "A business unit's assessment templates.",
+        "tags": [
+          "assessments"
+        ]
+      },
+      "post": {
+        "description": "Needs `assessments.manage` in the unit. The legal guardrail checks every text in both\nlanguages: a `block` finding refuses the template with `422`, one error per finding, with\nthe code `assessment.compliance.<rule_id>`, the pointer, `start`, and `end`.",
+        "operationId": "createAssessmentTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAssessmentTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentTemplateBody"
+                }
+              }
+            },
+            "description": "The new template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such unit in the caller's organization."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid fields, or a text the legal guardrail blocks."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Create an assessment template.",
+        "tags": [
+          "assessments"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}": {
+      "get": {
+        "description": "Needs `assessments.read` in the unit. `compliance` reports the current rules' findings.",
+        "operationId": "getAssessmentTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentTemplateBody"
+                }
+              }
+            },
+            "description": "The template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.read."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such template in the unit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "An assessment template.",
+        "tags": [
+          "assessments"
+        ]
+      },
+      "patch": {
+        "description": "Needs `assessments.manage` in the unit. The whole resulting template is validated and\nchecked again, so one stored before a rule existed saves only once the finding is fixed.",
+        "operationId": "updateAssessmentTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAssessmentTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentTemplateBody"
+                }
+              }
+            },
+            "description": "The template after the edit."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such template in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Template Archived."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Invalid fields, or a text the legal guardrail blocks."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Edit an assessment template.",
+        "tags": [
+          "assessments"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive": {
+      "post": {
+        "description": "Needs `assessments.manage` in the unit. An archived template stays listed and readable, but\ncannot be edited or sent. Archiving it again changes nothing.",
+        "operationId": "archiveAssessmentTemplate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentTemplateBody"
+                }
+              }
+            },
+            "description": "The archived template."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires assessments.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such template in the unit."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Archive an assessment template.",
+        "tags": [
+          "assessments"
         ]
       }
     },
@@ -31597,7 +33258,7 @@
     },
     "/v1/business-units/{business_unit_id}/interviews/{event_id}/cancel": {
       "post": {
-        "description": "Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
+        "description": "Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is\nfalse. With `reopen_link` the candidate may book again with the same link.",
         "operationId": "cancelInterview",
         "parameters": [
           {
@@ -33032,6 +34693,221 @@
         "summary": "Close a job.",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile": {
+      "delete": {
+        "description": "Needs `jobs.manage` in the unit.",
+        "operationId": "deleteIdealDiscProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The job has no ideal profile."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job is `closed` or `filled`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Remove a job's ideal DISC profile.",
+        "tags": [
+          "assessments"
+        ]
+      },
+      "put": {
+        "description": "Needs `jobs.manage` in the unit. The four weights are normalized to shares that add up to\n10,000, and those are stored and returned. It is not job content: it sends nothing back to\napproval and no public page carries it.",
+        "operationId": "putIdealDiscProfile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdealDiscProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscVectorBody"
+                }
+              }
+            },
+            "description": "The stored profile."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Requires jobs.manage."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No such job in the unit."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Job State Conflict: the job is `closed` or `filled`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A weight is outside 0 to 10,000, or all are zero."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying."
+          }
+        },
+        "summary": "Set a job's ideal DISC profile.",
+        "tags": [
+          "assessments"
         ]
       }
     },
@@ -34727,6 +36603,88 @@
         "summary": "Save a job's screening questions.",
         "tags": [
           "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary": {
+      "get": {
+        "description": "Requires `applications.manage`, so an external client never learns of it.",
+        "operationId": "getJobSpamSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamSummary"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "How many open clusters touch a job, for the board's banner.",
+        "tags": [
+          "spam"
         ]
       }
     },
@@ -39932,6 +41890,495 @@
         ]
       }
     },
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio": {
+      "get": {
+        "operationId": "getScreeningAudio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The verified Ogg audio.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Audio unavailable."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Download capacity is in use. Retry the download."
+          }
+        },
+        "summary": "Play a screening answer. Each read checks the current recipient and staff access.",
+        "tags": [
+          "screening"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters": {
+      "get": {
+        "description": "Requires a user session with `spam.review`.",
+        "operationId": "listSpamClusters",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`open` when absent.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SpamClusterStatus"
+            }
+          },
+          {
+            "description": "Only clusters with a member in this job.",
+            "in": "query",
+            "name": "job_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query or cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "The unit's clusters in one status, newest `last_member_at` first.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}": {
+      "get": {
+        "description": "Requires a user session with `spam.review`.",
+        "operationId": "getSpamCluster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Members in the page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterDetail"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed query or cursor."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "summary": "A cluster with one page of its members, in the order they joined.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review": {
+      "post": {
+        "description": "Requires a user session with `spam.review`, plus `applications.manage` to reject.",
+        "operationId": "reviewSpamCluster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cluster_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSpamCluster"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterReviewResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden, and every API key."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpamClusterReviewConflict"
+                }
+              }
+            },
+            "description": "spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with all stale members in items and any live offer holds in offers, or offer-live with all holds when no member is stale."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate anonymized."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "A selection that does not fit the decision, or an application that is not a member."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Retryable lock timeout."
+          }
+        },
+        "summary": "Confirms a cluster as spam, rejecting the selected members, or dismisses it. It is all or\nnothing: a refused member refuses the whole review.",
+        "tags": [
+          "spam"
+        ]
+      }
+    },
     "/v1/business-units/{business_unit_id}/talent-pool/lookup": {
       "post": {
         "description": "Needs a user session and `candidates.pii.read` in the unit. An exact lookup: a part of a key\nfinds nothing. A key the caller sees masked finds nothing either. Lookups and searches share\nthe limit of 60 per user per minute.",
@@ -44219,7 +46666,7 @@
     },
     "/v1/organization": {
       "get": {
-        "description": "The caller's organization. Every signed-in user holds `organization.read`.",
+        "description": "The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.",
         "operationId": "getOrganization",
         "responses": {
           "200": {
@@ -44269,7 +46716,7 @@
         ]
       },
       "patch": {
-        "description": "Needs `organization.manage`. The slug cannot change.",
+        "description": "Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.",
         "operationId": "updateOrganization",
         "requestBody": {
           "content": {
@@ -44290,7 +46737,7 @@
                 }
               }
             },
-            "description": "The organization after the change."
+            "description": "The organization after the change, including the sender cap."
           },
           "401": {
             "content": {
@@ -44320,7 +46767,7 @@
                 }
               }
             },
-            "description": "Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type."
+            "description": "Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`)."
           },
           "500": {
             "content": {
@@ -44331,9 +46778,19 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying."
           }
         },
-        "summary": "Rename the organization.",
+        "summary": "Update the organization settings.",
         "tags": [
           "organization"
         ]
@@ -50279,6 +52736,10 @@
     {
       "description": "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets.",
       "name": "messaging"
+    },
+    {
+      "description": "Assessment templates and a job's ideal DISC profile.",
+      "name": "assessments"
     },
     {
       "description": "Asynchronous screening: a job's screening questions.",

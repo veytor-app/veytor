@@ -1,0 +1,1 @@
+A equipe cancelou sua entrevista para {job_title} em {start_local}.

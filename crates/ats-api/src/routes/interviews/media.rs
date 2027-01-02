@@ -198,25 +198,20 @@ async fn bounded_upload<T>(
         .map_err(|_| ApiError::service_unavailable("Recording upload timed out"))?
 }
 
-pub(super) async fn upload(
-    state: &AppState,
-    pending: &Pending,
-    request: Request,
-) -> Result<Recording, ApiError> {
-    bounded_upload(stream_recording(state, pending, request)).await
+pub(super) struct PreparedUpload {
+    store: Arc<dyn ObjectStore>,
+    kind: ContentKind,
+    audio: bool,
+    limit: u64,
+    body: Body,
 }
 
-async fn stream_recording(
+/// Check headers after authorization, while a refusal can still roll back the reservation.
+pub(super) fn prepare_upload(
     state: &AppState,
-    pending: &Pending,
     request: Request,
-) -> Result<Recording, ApiError> {
+) -> Result<PreparedUpload, ApiError> {
     let limit = state.interview_recording_max_bytes;
-    let store = state
-        .storage
-        .as_ref()
-        .ok_or_else(|| ApiError::service_unavailable("Storage is unavailable"))?
-        .store();
     let media = request
         .headers()
         .get(header::CONTENT_TYPE)
@@ -236,8 +231,39 @@ async fn stream_recording(
     {
         return Err(ApiError::PayloadTooLarge);
     }
-    let audio = media == "audio/webm";
-    let mut body = request.into_body().into_data_stream();
+    let store = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::service_unavailable("Storage is unavailable"))?
+        .store();
+    Ok(PreparedUpload {
+        store,
+        kind,
+        audio: media == "audio/webm",
+        limit,
+        body: request.into_body(),
+    })
+}
+
+pub(super) async fn upload(
+    pending: &Pending,
+    prepared: PreparedUpload,
+) -> Result<Recording, ApiError> {
+    bounded_upload(stream_recording(pending, prepared)).await
+}
+
+async fn stream_recording(
+    pending: &Pending,
+    prepared: PreparedUpload,
+) -> Result<Recording, ApiError> {
+    let PreparedUpload {
+        store,
+        kind,
+        audio,
+        limit,
+        body,
+    } = prepared;
+    let mut body = body.into_data_stream();
     let mut prefix = Vec::new();
     let mut remainder = None;
     // The track parser inspects only the first MiB. Replay it into the same upload.

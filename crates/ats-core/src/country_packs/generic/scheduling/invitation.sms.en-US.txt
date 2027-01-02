@@ -1,0 +1,1 @@
+{organization_name} invites you to schedule your interview for {job_title}: {link}

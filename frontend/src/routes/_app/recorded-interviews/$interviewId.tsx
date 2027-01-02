@@ -456,7 +456,7 @@ function Review({
                   setPosition((position + matches.length - 1) % matches.length);
                 }}
               >
-                <ChevronUp aria-hidden="true" />
+                <ChevronUp size={16} strokeWidth={1.75} aria-hidden="true" />
                 {t("interviews.recorded.previous")}
               </Button>
               <Button
@@ -470,7 +470,7 @@ function Review({
                   setPosition((position + 1) % matches.length);
                 }}
               >
-                <ChevronDown aria-hidden="true" />
+                <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />
                 {t("interviews.recorded.next")}
               </Button>
             </div>
@@ -490,7 +490,7 @@ function Review({
                 aria-current={selected === segment.segment_id ? "true" : undefined}
                 className={
                   selected === segment.segment_id
-                    ? "bg-accent p-4"
+                    ? "bg-secondary p-4 font-semibold"
                     : highlighted.has(segment.segment_id)
                       ? "bg-secondary p-4"
                       : "p-4"

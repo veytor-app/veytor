@@ -12,6 +12,7 @@
 
 pub mod accounts;
 pub mod adapters;
+pub mod audio;
 pub(crate) mod candidate_data;
 pub mod delivery;
 pub mod guard;

@@ -6,6 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { IdealDisc } from "@/components/assessments/ideal-disc";
 import { JobReferral } from "@/components/referrals/job-referral";
 import type { UnitSwitch, UnsavedInUnit } from "@/components/shell/leave-guard";
 import { NotFoundContent } from "@/components/shell/not-found-page";
@@ -168,6 +169,13 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       )}
       {job.data.status === "open" && hasUnitPermission(me, unit.id, "referrals.create") && (
         <JobReferral businessUnitId={unit.id} jobId={jobId} />
+      )}
+      {hasUnitPermission(me, unit.id, "assessments.read") && (
+        <IdealDisc
+          unit={unit.id}
+          job={job.data}
+          editable={canManage && job.data.status !== "closed" && job.data.status !== "filled"}
+        />
       )}
       {editable ? (
         <JobEditor

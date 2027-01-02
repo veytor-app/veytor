@@ -98,7 +98,7 @@ fn message(message: &Value) -> Option<Event> {
             button_payload = secret(&message["button"]["payload"]);
             Content::Text(written(&message["button"]["text"])?)
         }
-        "audio" => Content::Audio,
+        "audio" => Content::Audio(secret(&message["audio"]["id"])?),
         _ => Content::Other,
     };
     Some(Event::Message(InboundEvent {

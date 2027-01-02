@@ -289,7 +289,7 @@ async fn board_and_column_queries_use_the_indexes_at_volume() {
                     from_stage: PipelineStageId::from_uuid(stage),
                     expected_revision: 0,
                 }],
-                moved_by: CreatedBy::User(UserId::from_uuid(Uuid::nil())),
+                moved_by: CreatedBy::User(UserId::from_uuid(Uuid::nil())).into(),
                 trace_id: None,
                 at: AT.parse().unwrap(),
                 candidate_message_provenance: None,

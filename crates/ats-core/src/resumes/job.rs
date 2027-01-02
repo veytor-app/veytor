@@ -1116,6 +1116,7 @@ impl ResumeJobs {
         .execute(tx.conn())
         .await?;
         crate::talent::enqueue_refresh(tx, claim.unit, claim.candidate).await?;
+        crate::spam::detect::enqueue_for_document(tx, claim.unit, claim.parse).await?;
         ai_audit::append(
             tx,
             proof,

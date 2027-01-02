@@ -39,6 +39,7 @@ import { Route as AppRecordedInterviewsInterviewIdRouteImport } from './routes/_
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsAiRouteImport } from './routes/_app/settings/ai'
 import { Route as AppSettingsApiKeysRouteImport } from './routes/_app/settings/api-keys'
+import { Route as AppSettingsAssessmentsRouteImport } from './routes/_app/settings/assessments'
 import { Route as AppSettingsBusinessUnitsRouteImport } from './routes/_app/settings/business-units'
 import { Route as AppSettingsCalendarRouteImport } from './routes/_app/settings/calendar'
 import { Route as AppSettingsCareerSiteRouteImport } from './routes/_app/settings/career-site'
@@ -219,6 +220,11 @@ const AppSettingsAiRoute = AppSettingsAiRouteImport.update({
 const AppSettingsApiKeysRoute = AppSettingsApiKeysRouteImport.update({
   id: '/api-keys',
   path: '/api-keys',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
+const AppSettingsAssessmentsRoute = AppSettingsAssessmentsRouteImport.update({
+  id: '/assessments',
+  path: '/assessments',
   getParentRoute: () => AppSettingsRouteRoute,
 } as any)
 const AppSettingsBusinessUnitsRoute =
@@ -413,6 +419,7 @@ export interface FileRoutesByFullPath {
   '/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
+  '/settings/assessments': typeof AppSettingsAssessmentsRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
@@ -469,6 +476,7 @@ export interface FileRoutesByTo {
   '/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/settings/ai': typeof AppSettingsAiRoute
   '/settings/api-keys': typeof AppSettingsApiKeysRoute
+  '/settings/assessments': typeof AppSettingsAssessmentsRoute
   '/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/settings/calendar': typeof AppSettingsCalendarRoute
   '/settings/career-site': typeof AppSettingsCareerSiteRoute
@@ -531,6 +539,7 @@ export interface FileRoutesById {
   '/_app/recorded-interviews/$interviewId': typeof AppRecordedInterviewsInterviewIdRoute
   '/_app/settings/ai': typeof AppSettingsAiRoute
   '/_app/settings/api-keys': typeof AppSettingsApiKeysRoute
+  '/_app/settings/assessments': typeof AppSettingsAssessmentsRoute
   '/_app/settings/business-units': typeof AppSettingsBusinessUnitsRoute
   '/_app/settings/calendar': typeof AppSettingsCalendarRoute
   '/_app/settings/career-site': typeof AppSettingsCareerSiteRoute
@@ -593,6 +602,7 @@ export interface FileRouteTypes {
     | '/recorded-interviews/$interviewId'
     | '/settings/ai'
     | '/settings/api-keys'
+    | '/settings/assessments'
     | '/settings/business-units'
     | '/settings/calendar'
     | '/settings/career-site'
@@ -649,6 +659,7 @@ export interface FileRouteTypes {
     | '/recorded-interviews/$interviewId'
     | '/settings/ai'
     | '/settings/api-keys'
+    | '/settings/assessments'
     | '/settings/business-units'
     | '/settings/calendar'
     | '/settings/career-site'
@@ -710,6 +721,7 @@ export interface FileRouteTypes {
     | '/_app/recorded-interviews/$interviewId'
     | '/_app/settings/ai'
     | '/_app/settings/api-keys'
+    | '/_app/settings/assessments'
     | '/_app/settings/business-units'
     | '/_app/settings/calendar'
     | '/_app/settings/career-site'
@@ -966,6 +978,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsApiKeysRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/assessments': {
+      id: '/_app/settings/assessments'
+      path: '/assessments'
+      fullPath: '/settings/assessments'
+      preLoaderRoute: typeof AppSettingsAssessmentsRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/business-units': {
       id: '/_app/settings/business-units'
       path: '/business-units'
@@ -1175,6 +1194,7 @@ declare module '@tanstack/react-router' {
 interface AppSettingsRouteRouteChildren {
   AppSettingsAiRoute: typeof AppSettingsAiRoute
   AppSettingsApiKeysRoute: typeof AppSettingsApiKeysRoute
+  AppSettingsAssessmentsRoute: typeof AppSettingsAssessmentsRoute
   AppSettingsBusinessUnitsRoute: typeof AppSettingsBusinessUnitsRoute
   AppSettingsCalendarRoute: typeof AppSettingsCalendarRoute
   AppSettingsCareerSiteRoute: typeof AppSettingsCareerSiteRoute
@@ -1191,6 +1211,7 @@ interface AppSettingsRouteRouteChildren {
 const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsAiRoute: AppSettingsAiRoute,
   AppSettingsApiKeysRoute: AppSettingsApiKeysRoute,
+  AppSettingsAssessmentsRoute: AppSettingsAssessmentsRoute,
   AppSettingsBusinessUnitsRoute: AppSettingsBusinessUnitsRoute,
   AppSettingsCalendarRoute: AppSettingsCalendarRoute,
   AppSettingsCareerSiteRoute: AppSettingsCareerSiteRoute,

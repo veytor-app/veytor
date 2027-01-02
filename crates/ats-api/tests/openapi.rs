@@ -8,6 +8,7 @@ use ats_api::app::{self, LayerConfig};
 use ats_api::openapi;
 use axum::body::Body;
 use axum::http::{Method, Request};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 
 const PROBLEM_DETAILS_REF: &str = "#/components/schemas/ProblemDetails";
@@ -30,6 +31,28 @@ fn operations(doc: &Value) -> Vec<(String, String, Value)> {
         }
     }
     found
+}
+
+#[test]
+fn organization_settings_document_optional_non_null_fields_and_the_cap_range() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    let patch = &schemas["UpdateOrganization"];
+    assert_eq!(patch["additionalProperties"], false);
+    assert_eq!(patch["minProperties"], 1);
+    for schema in [&schemas["Organization"], patch] {
+        let cap = &schema["properties"]["outreach_daily_cap"];
+        assert_eq!(cap["type"], "integer");
+        assert_eq!(cap["minimum"], 1);
+        assert_eq!(cap["maximum"], 200);
+        assert!(
+            !schema["required"]
+                .as_array()
+                .is_some_and(|fields| fields.contains(&"outreach_daily_cap".into()))
+        );
+    }
+    assert_eq!(patch["properties"]["name"]["type"], "string");
+    assert!(patch["required"].as_array().is_none_or(Vec::is_empty));
 }
 
 #[test]
@@ -114,6 +137,21 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                 (Some("movePipelineApplications"), "409") => {
                     assert_eq!(schema, "#/components/schemas/BulkPipelineMoveConflict");
                     &doc["components"]["schemas"]["BulkPipelineMoveConflict"]["allOf"][0]["$ref"]
+                }
+                (Some("reviewSpamCluster"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/SpamClusterReviewConflict");
+                    let conflict = &doc["components"]["schemas"]["SpamClusterReviewConflict"];
+                    let fields = &conflict["allOf"][1]["properties"];
+                    assert_eq!(fields["revision"]["type"], "integer");
+                    assert_eq!(
+                        fields["items"]["items"]["$ref"],
+                        "#/components/schemas/StalePipelineApplication"
+                    );
+                    assert_eq!(
+                        fields["offers"]["items"]["$ref"],
+                        "#/components/schemas/LiveOfferApplication"
+                    );
+                    &conflict["allOf"][0]["$ref"]
                 }
                 (Some("createOffer"), "409") => {
                     assert_eq!(schema, "#/components/schemas/OfferProblem");
@@ -308,6 +346,10 @@ async fn runtime_routes_match_documented_operation_availability() {
 /// Fills every `{parameter}` with a placeholder segment. A parameter whose route answers `404`
 /// for any value but a valid one gets a valid sample, so that `404` still means "not served".
 fn concrete_path(template: &str) -> String {
+    if template == "/v1/export-files/interview-recording/{token}" {
+        // Three UUIDs and a 32-byte MAC. The unreachable pool stops the lookup.
+        return template.replace("{token}", &URL_SAFE_NO_PAD.encode([0; 80]));
+    }
     template
         .split('/')
         .map(|segment| match segment {
@@ -319,6 +361,27 @@ fn concrete_path(template: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
+}
+
+#[tokio::test]
+async fn malformed_recording_export_links_return_not_found() {
+    let router = app::router(
+        common::state(common::unreachable_pool()),
+        LayerConfig::default(),
+    );
+    for token in ["x".to_owned(), "!".repeat(107)] {
+        let response = common::get(
+            &router,
+            &format!("/v1/export-files/interview-recording/{token}"),
+        )
+        .await;
+        response.assert_problem(
+            "urn:talvoro:problem:not-found",
+            "Not Found",
+            404,
+            "/v1/export-files/interview-recording/{token}",
+        );
+    }
 }
 
 #[tokio::test]
@@ -351,6 +414,32 @@ fn request_schema<'a>(doc: &'a Value, operation: &'a Value) -> &'a Value {
         doc,
         &operation["requestBody"]["content"]["application/json"]["schema"],
     )
+}
+
+#[test]
+fn both_evaluation_schemas_allow_only_the_recipient_warning_for_hidden_transcriptions() {
+    let doc = document();
+    let schemas = &doc["components"]["schemas"];
+    for name in ["ExportEvaluation", "PortalAiEvaluation"] {
+        let variants = schemas[name]["oneOf"]
+            .as_array()
+            .expect("visible and hidden rows");
+        assert_eq!(variants.len(), 2);
+        let hidden = variants
+            .iter()
+            .map(|variant| resolve_schema(&doc, variant))
+            .find(|schema| schema["properties"].get("recipient_unverified").is_some())
+            .expect("recipient warning");
+        assert_eq!(
+            hidden["required"],
+            serde_json::json!(["id", "feature", "occurred_at", "recipient_unverified"])
+        );
+        assert_eq!(hidden["properties"].as_object().unwrap().len(), 4);
+        assert_eq!(
+            hidden["properties"]["recipient_unverified"]["enum"],
+            serde_json::json!([true])
+        );
+    }
 }
 
 #[test]

@@ -28,7 +28,7 @@ import { readInBackground, refreshActive } from "@/lib/background-reads";
 import { cn } from "@/lib/utils";
 
 import { DrilldownDialog, type OpenDrilldown } from "./drilldown-dialog";
-import { JobFilter, PeriodPicker, UnitFilter } from "./filters";
+import { FeedbackSlaFilter, JobFilter, PeriodPicker, UnitFilter } from "./filters";
 import { analyticsLabel } from "./labels";
 import { BreakdownCard, type Drill, DurationCard, FunnelCard, KpiCard, SeriesCard } from "./widgets";
 
@@ -70,7 +70,7 @@ export function AnalyticsPage({ search, changeSearch }: { search: AnalyticsSearc
   return (
     <div data-testid="page-analytics" className="flex flex-col gap-4">
       <PageHeader title={t("nav.analytics")} description={t("analytics.description")} />
-      <nav aria-label={t("analytics.dashboards")} className="flex gap-1 overflow-x-auto border-b">
+      <nav aria-label={t("analytics.dashboards")} className="flex flex-wrap gap-1 border-b">
         {tabs.map((id) => (
           <Link
             key={id}
@@ -142,6 +142,7 @@ function DashboardView({
           <UnitFilter search={search} change={change} />
         )}
         {dashboard === "jobs_funnel" && jobs ? <JobFilter search={search} change={change} jobs={jobs.rows} /> : null}
+        {dashboard === "interviews" ? <FeedbackSlaFilter search={search} change={change} /> : null}
         {query.isPlaceholderData ? (
           <p role="status" className="text-muted-foreground ml-auto py-1 text-xs" data-testid="analytics-updating">
             {t("analytics.loading")}

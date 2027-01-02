@@ -49,7 +49,16 @@ describe("analytics filters", () => {
   });
 
   it("drops URL values it cannot read", () => {
-    expect(analyticsSearchSchema.parse({ tab: "offers", period: 7, from: "soon", unit: ["x"], job: 3 })).toEqual({});
+    expect(analyticsSearchSchema.parse({ tab: "spam", period: 7, from: "soon", unit: ["x"], job: 3 })).toEqual({});
+  });
+
+  it("sends the feedback hours to Interviews & SLA only, and drops a value outside 1 to 336", () => {
+    expect(dashboardFilters("interviews", { feedback_sla_hours: 24 })).toEqual({ feedback_sla_hours: 24 });
+    expect(dashboardFilters("offers", { feedback_sla_hours: 24 })).toEqual({});
+    for (const value of [0, 337, 1.5, "soon"]) {
+      expect(analyticsSearchSchema.parse({ feedback_sla_hours: value }).feedback_sla_hours).toBeUndefined();
+    }
+    expect(analyticsSearchSchema.parse({ feedback_sla_hours: 336 }).feedback_sla_hours).toBe(336);
   });
 
   it("sends each dashboard only the filters it takes", () => {
