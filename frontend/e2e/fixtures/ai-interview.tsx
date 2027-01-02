@@ -32,16 +32,16 @@ const interview: Interview = {
   speaker_labels: [],
   synthesis: null,
 };
-const attempts = {
+const active = {
   items: [
     {
       id: "practice",
       mode: "practice",
-      status: "timed_out",
+      status: "in_progress",
       number: 1,
       started_at: started,
       deadline_at: "2027-01-02T10:02:00Z",
-      ended_at: "2027-01-02T10:02:00Z",
+      ended_at: null,
     },
   ],
 } satisfies Awaited<ReturnType<Props["attempts"]>>;
@@ -57,6 +57,7 @@ export function mount(locale: Locale, theme: string) {
   let pending: Promise<void> | undefined;
   let resume: (() => void) | undefined;
   let current = interview;
+  let history: Awaited<ReturnType<Props["attempts"]>> = active;
   const props: Props = {
     identity: "staff",
     edition: "enterprise",
@@ -83,6 +84,11 @@ export function mount(locale: Locale, theme: string) {
     async resend(path) {
       calls.push(`resend:${path.interview_id}`);
       if (issue) throw issue;
+      history = {
+        items: active.items.map((attempt) => ({ ...attempt, status: "timed_out", ended_at: "2027-01-02T10:01:00Z" })),
+      };
+      // Keep the first read pending while the refreshed history returns immediately.
+      pending = undefined;
       return current;
     },
     async cancel(path) {
@@ -92,9 +98,10 @@ export function mount(locale: Locale, theme: string) {
     },
     async attempts(path, signal) {
       calls.push(`attempts:${path.interview_id}`);
+      const snapshot = history;
       await pending;
       if (signal.aborted) calls.push("read-aborted");
-      return attempts;
+      return snapshot;
     },
     async refresh(path, signal, id) {
       calls.push(`refresh:${path.application_id}:${id}`);

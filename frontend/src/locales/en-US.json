@@ -2093,7 +2093,7 @@
       "resend": "Resend invitation",
       "cancel": "Cancel invitation",
       "keep": "Keep current link",
-      "resendWarning": "Sending a new link revokes the previous link. The candidate will receive the new link by email.",
+      "resendWarning": "The candidate will receive a new link by email. This revokes the old link and ends any attempt in progress. The candidate will lose the answers from that attempt.",
       "cancelWarning": "This revokes the link and ends any attempt in progress. The candidate will lose the answers from that attempt.",
       "choice": "The candidate can choose a human interview instead.",
       "missing": "Add an email address to send an invitation.",

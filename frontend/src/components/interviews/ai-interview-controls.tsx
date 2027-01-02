@@ -117,6 +117,7 @@ function Controls(props: AiInterviewControlsProps) {
   const { application, stages, interviews, canRead, canManage, email, anonymized } = props;
   const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(false);
+  const [historyVersions, setHistoryVersions] = useState<Record<string, number>>({});
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
   const records = interviews.filter(
@@ -149,6 +150,17 @@ function Controls(props: AiInterviewControlsProps) {
     try {
       if (result.notice !== "anonymous" && result.notice !== "missing") {
         await props.refresh(application, signal, result.id);
+        // Resending can end a practice attempt without changing the interview or its counters.
+        if (canRead && !signal.aborted) {
+          const id = result.id;
+          setHistoryVersions((versions) => {
+            const next = { ...versions };
+            for (const row of records) {
+              if (!id || row.id === id) next[row.id] = (versions[row.id] ?? 0) + 1;
+            }
+            return next;
+          });
+        }
       }
     } catch {
       result = { notice: "refreshFailed" };
@@ -227,7 +239,9 @@ function Controls(props: AiInterviewControlsProps) {
                 ))}
               </div>
             )}
-            {canRead && !blocked && <AttemptList path={path} load={props.attempts} interview={row} />}
+            {canRead && !blocked && (
+              <AttemptList path={path} load={props.attempts} interview={row} version={historyVersions[row.id] ?? 0} />
+            )}
           </article>
         );
       })}
@@ -390,16 +404,18 @@ function AttemptList({
   path,
   load,
   interview,
+  version,
 }: {
   path: InterviewPath;
   load: AiInterviewControlsProps["attempts"];
   interview: Interview;
+  version: number;
 }) {
   const { t } = useTranslation();
   const date = useFormatDateTime();
   const scope = useId();
   const history = useQuery({
-    queryKey: ["staff-interview-attempts", scope, path, interview.status, interview.attempts],
+    queryKey: ["staff-interview-attempts", scope, path, interview.status, interview.attempts, version],
     queryFn: ({ signal }) => load(path, signal),
     retry: false,
     gcTime: 0,

@@ -2093,7 +2093,7 @@
       "resend": "Reenviar convite",
       "cancel": "Cancelar convite",
       "keep": "Manter link atual",
-      "resendWarning": "O envio de um novo link invalida o anterior. A pessoa candidata receberá o novo link por e-mail.",
+      "resendWarning": "A pessoa candidata receberá um novo link por e-mail. O reenvio invalida o link anterior e encerra qualquer tentativa em andamento. A pessoa candidata perderá as respostas dessa tentativa.",
       "cancelWarning": "O link será invalidado e qualquer tentativa em andamento será encerrada. A pessoa candidata perderá as respostas dessa tentativa.",
       "choice": "A pessoa candidata pode optar por uma entrevista com uma pessoa.",
       "missing": "Adicione um endereço de e-mail para enviar o convite.",
