@@ -9864,7 +9864,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
+        PipelineAutomationOutcome: "already_sent" | "template_archived" | "compliance_blocked" | "result_voided" | "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
         PipelineAutomationRun: {
             /** Format: uuid */
             automation_id: string;
@@ -9881,7 +9881,7 @@ export interface components {
         /** @enum {string} */
         PipelineAutomationStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
         /** @enum {string} */
-        PipelineAutomationType: "send_candidate_email" | "notify_users";
+        PipelineAutomationType: "send_assessment" | "send_candidate_email" | "notify_users";
         PipelineBoard: {
             /**
              * @description The live-event position this read covers (spec §7.10): pass it as `after` when
@@ -12043,6 +12043,22 @@ export interface components {
             /** @enum {string} */
             type: "notify_users";
             user_ids: string[];
+        } | {
+            /** Format: uuid */
+            advance_to_stage_id?: string;
+            /**
+             * Format: int64
+             * @default 7
+             */
+            expires_in_days: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            passing_score?: number;
+            /** Format: uuid */
+            template_id: string;
+            /** @enum {string} */
+            type: "send_assessment";
         };
         /** @description Omit the ID to let the server allocate it. */
         StageEntryAutomationInput: {
@@ -12059,6 +12075,22 @@ export interface components {
             /** @enum {string} */
             type: "notify_users";
             user_ids: string[];
+        } | {
+            /** Format: uuid */
+            advance_to_stage_id?: string;
+            /**
+             * Format: int64
+             * @description Defaults to seven days when omitted.
+             */
+            expires_in_days?: number;
+            /** Format: uuid */
+            id?: string;
+            /** Format: int64 */
+            passing_score?: number;
+            /** Format: uuid */
+            template_id: string;
+            /** @enum {string} */
+            type: "send_assessment";
         };
         StageScorecardTemplate: {
             attributes: components["schemas"]["ScorecardAttribute"][];
