@@ -170,11 +170,14 @@ test("each question is spoken once and speech stops", async ({ page, open, appLo
     page,
     running(
       "ready",
-      { question: { question_id: "first", kind: "follow_up", text: "What was the result?" } },
+      { answered: 1, question: { question_id: "first", kind: "follow_up", text: "What was the result?" } },
       "I led it.",
     ),
   );
   await expect(page.getByTestId("room-heard")).toContainText("I led it.");
+  await expect(page.getByTestId("room-progress")).toHaveText(
+    translate(appLocale, "roomAttempt.progress", { current: "1", total: "2" }),
+  );
   expect(await spoken(page)).toEqual(["cancel", `speak:${appLocale}:What was the result?`]);
   await page.getByTestId("human").click();
   await expect(page.getByTestId("room-attempt")).toBeHidden();
@@ -223,6 +226,7 @@ test("completion, upload retry and withdrawal", async ({ page, open, appLocale }
     screen: "done",
     attempt: { ...running("ready").attempt, status: "completed" },
     heard: "My answer.",
+    final: false,
   } as const;
   await show(page, { ...done, upload: { status: "uploading", indexed: true } });
   await expect(page.getByTestId("room-back")).toBeDisabled();
@@ -240,6 +244,82 @@ test("completion, upload retry and withdrawal", async ({ page, open, appLocale }
   await expect(page.getByText("My answer.")).toBeHidden();
 });
 
+test("the keyboard focus follows the attempt", async ({ page, open }) => {
+  await open();
+  const focused = (id: string) => expect(page.getByTestId(id)).toBeFocused();
+  // Only Tab, Shift+Tab and Enter from here: the views must put the focus where it belongs.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("room-check")).toBeDisabled();
+  await show(page, { screen: "setup", check: "failed" });
+  await focused("room-check");
+  await page.keyboard.press("Enter");
+  await show(page, { screen: "setup", check: "passed" });
+  await focused("room-check-status");
+  await page.keyboard.press("Tab");
+  await focused("room-official");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("room-attempt").getByRole("heading").first()).toBeFocused();
+  await snapshot(page, running("recorded"));
+  await page.keyboard.press("Tab");
+  await focused("room-answer");
+  await page.keyboard.press("Enter");
+  await snapshot(page, running("sending"));
+  await expect(page.getByTestId("room-answer")).toBeDisabled();
+  await snapshot(page, running("ready", { answered: 1 }, "A long answer. ".repeat(200)));
+  await focused("room-answer");
+  await page.keyboard.press("Shift+Tab");
+  await focused("room-heard-text");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await focused("room-end");
+  await page.keyboard.press("Enter");
+  await focused("room-end-cancel");
+  await expect(page.getByTestId("room-end-cancel")).toHaveAccessibleDescription(/.+/);
+  await page.keyboard.press("Enter");
+  await focused("room-end");
+  await show(page, {
+    screen: "done",
+    attempt: { ...running("ready").attempt, status: "ended_by_candidate" },
+    final: false,
+  });
+  await focused("room-ending");
+});
+
+test("a refused answer is recorded again", async ({ page, open, appLocale }) => {
+  await open();
+  await snapshot(page, running("rejected"));
+  await expect(page.getByTestId("room-answer-status")).toHaveText(translate(appLocale, "roomAttempt.answerRejected"));
+  await expect(page.getByTestId("room-answer")).toHaveText(translate(appLocale, "roomAttempt.record"));
+  await press(page, "room-answer");
+  expect(await calls(page)).toEqual(["record"]);
+});
+
+test("a finished interview and a closed upload", async ({ page, open, appLocale }) => {
+  await open();
+  const done = { screen: "done", attempt: { ...running("ready").attempt, status: "completed" } } as const;
+  const finished = page.getByTestId("room-finished");
+  const back = page.getByTestId("room-back");
+  for (const status of ["uploading", "failed"] as const) {
+    await show(page, { ...done, final: true, upload: { status, indexed: true } });
+    await expect(page.getByTestId("room-upload")).toHaveText(translate(appLocale, `roomAttempt.upload.${status}`));
+    await expect(finished).toBeHidden();
+    await expect(back).toBeHidden();
+  }
+  await show(page, { ...done, final: true, upload: { status: "uploaded", indexed: true } });
+  await expect(finished).toHaveText(translate(appLocale, "roomAttempt.done.finished"));
+  await expect(back).toBeHidden();
+  await show(page, { ...done, final: false, upload: { status: "closed", indexed: false } });
+  await expect(page.getByTestId("room-upload")).toHaveText(translate(appLocale, "roomAttempt.upload.closed"));
+  await expect(page.getByTestId("room-upload-retry")).toBeHidden();
+  await expect(page.getByTestId("room-limited-seeking")).toBeHidden();
+  await expect(back).toBeEnabled();
+  await show(page, { ...done, final: true, upload: { status: "closed", indexed: false } });
+  await expect(finished).toBeVisible();
+  await expect(back).toBeHidden();
+});
+
 for (const width of [1440, 1280, 1024, 768, 390]) {
   test(`fits and reads at ${width} px`, async ({ page, open }, testInfo) => {
     await page.setViewportSize({ width, height: 720 });
@@ -252,6 +332,7 @@ for (const width of [1440, 1280, 1024, 768, 390]) {
         {
           screen: "done",
           attempt: { ...running("ready").attempt, status: "timed_out" },
+          final: false,
           upload: { status: "failed", indexed: false },
         },
       ],

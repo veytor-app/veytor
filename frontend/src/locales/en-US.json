@@ -5639,6 +5639,7 @@
     "recording": "Recording your answer.",
     "recorded": "Answer recorded. It has not been sent yet.",
     "sendFailed": "Your answer wasn’t sent. Send it again.",
+    "answerRejected": "Your answer couldn’t be used. Record a new one.",
     "ending": "Ending the attempt…",
     "heard": "What we heard",
     "end": "End attempt",
@@ -5649,12 +5650,14 @@
       "ended": "You ended the attempt",
       "timedOut": "The attempt ran out of time",
       "practice": "Practice isn’t kept.",
-      "back": "Back to attempts"
+      "back": "Back to attempts",
+      "finished": "Your interview is finished. You can close this page."
     },
     "upload": {
       "uploading": "Uploading your recording. Keep this page open.",
       "uploaded": "Your recording was uploaded.",
       "failed": "Your recording wasn’t uploaded. Keep this page open and try again.",
+      "closed": "This recording can no longer be uploaded.",
       "limitedSeeking": "We couldn’t index this recording. Playback may only jump within the part already loaded.",
       "retry": "Upload again"
     }

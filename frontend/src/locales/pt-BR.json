@@ -5639,6 +5639,7 @@
     "recording": "Gravando sua resposta.",
     "recorded": "Resposta gravada. Ela ainda não foi enviada.",
     "sendFailed": "Sua resposta não foi enviada. Envie de novo.",
+    "answerRejected": "Não foi possível usar sua resposta. Grave uma nova.",
     "ending": "Encerrando a tentativa…",
     "heard": "O que ouvimos",
     "end": "Encerrar tentativa",
@@ -5649,12 +5650,14 @@
       "ended": "Você encerrou a tentativa",
       "timedOut": "O tempo da tentativa acabou",
       "practice": "O treino não fica guardado.",
-      "back": "Voltar às tentativas"
+      "back": "Voltar às tentativas",
+      "finished": "Sua entrevista terminou. Você pode fechar esta página."
     },
     "upload": {
       "uploading": "Enviando sua gravação. Mantenha esta página aberta.",
       "uploaded": "Sua gravação foi enviada.",
       "failed": "Sua gravação não foi enviada. Mantenha esta página aberta e tente de novo.",
+      "closed": "Não é mais possível enviar esta gravação.",
       "limitedSeeking": "Não conseguimos indexar esta gravação. A reprodução talvez só avance dentro da parte já carregada.",
       "retry": "Enviar gravação de novo"
     }

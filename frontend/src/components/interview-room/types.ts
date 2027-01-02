@@ -27,7 +27,7 @@ export type AttemptViewState =
       attempt: Attempt;
       /** `performance.now()` when the server's snapshot of `attempt` arrived. */
       receivedAt: number;
-      answer: "ready" | "recording" | "recorded" | "sending" | "failed" | "ending";
+      answer: "ready" | "recording" | "recorded" | "sending" | "failed" | "rejected" | "ending";
       /** The transcript of the answer just sent. */
       heard?: string;
     }
@@ -35,8 +35,10 @@ export type AttemptViewState =
       screen: "done";
       attempt: Attempt;
       heard?: string;
-      /** Only an official attempt has a recording to upload. */
-      upload?: { status: "uploading" | "uploaded" | "failed"; indexed: boolean };
+      /** No further attempt can follow: the interview is over. */
+      final: boolean;
+      /** Only an official attempt has a recording to upload. `closed`: the server no longer accepts it. */
+      upload?: { status: "uploading" | "uploaded" | "failed" | "closed"; indexed: boolean };
     };
 
 export type AttemptViewsProps = {
