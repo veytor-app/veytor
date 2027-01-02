@@ -16,12 +16,15 @@ pub const AUDIO_TOKENS_PER_SECOND: u64 = 50;
 pub enum AudioMediaType {
     /// Ogg with Opus, what a WhatsApp voice note is.
     Ogg,
+    /// WebM with Opus, what a browser records in the interview room.
+    Webm,
 }
 
 impl AudioMediaType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ogg => "audio/ogg",
+            Self::Webm => "audio/webm",
         }
     }
 
@@ -29,6 +32,38 @@ impl AudioMediaType {
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Ogg => "audio.ogg",
+            Self::Webm => "audio.webm",
+        }
+    }
+}
+
+/// What an audio is (ADR 0026 A7). Only the fake reads it: no real adapter sends, logs or
+/// records anything of it.
+///
+/// `Debug` never shows the job title.
+#[derive(Clone, PartialEq, Eq)]
+pub enum AudioSubject {
+    ScreeningMessage,
+    InterviewTurn {
+        job_title: String,
+        /// The official or practice attempt, from 1.
+        attempt: u16,
+        /// The number of the answer in its attempt, from 1. A retry of a turn repeats it.
+        answer: u16,
+    },
+}
+
+impl fmt::Debug for AudioSubject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ScreeningMessage => f.write_str("ScreeningMessage"),
+            Self::InterviewTurn {
+                attempt, answer, ..
+            } => f
+                .debug_struct("InterviewTurn")
+                .field("attempt", attempt)
+                .field("answer", answer)
+                .finish_non_exhaustive(),
         }
     }
 }
@@ -36,7 +71,7 @@ impl AudioMediaType {
 /// One audio of one candidate. The gateway refuses it under a consent ticket of another
 /// candidate or organization.
 ///
-/// `Debug` shows sizes only, never the audio.
+/// `Debug` shows sizes and the kind of subject, never the audio or a job title.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AudioInput {
     pub organization_id: OrganizationId,
@@ -47,6 +82,7 @@ pub struct AudioInput {
     pub seconds: u32,
     /// A locale or language tag, such as `pt-BR`.
     pub language_hint: Option<String>,
+    pub subject: AudioSubject,
 }
 
 impl AudioInput {
@@ -71,6 +107,7 @@ impl fmt::Debug for AudioInput {
             .field("media_type", &self.media_type.as_str())
             .field("seconds", &self.seconds)
             .field("language_hint", &self.language_hint)
+            .field("subject", &self.subject)
             .finish_non_exhaustive()
     }
 }
