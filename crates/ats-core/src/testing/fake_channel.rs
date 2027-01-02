@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::ai::BoxFuture;
+use crate::messaging::accounts::AccountCheck;
+use crate::messaging::templates::{TemplateDefinition, TemplateReadError, TemplateReader};
 use crate::messaging::{
     AudioMedia, Capabilities, ChannelAccount, ChannelKind, MediaError, MediaRef, MessagingChannel,
     OutboundBody, OutboundMessage, SendFailure, SendResult, Sent, WindowDecision,
@@ -48,7 +50,14 @@ struct State {
     opted_out: BTreeSet<String>,
     media: BTreeMap<String, AudioMedia>,
     next_id: u64,
+    templates: BTreeMap<String, Vec<TemplateDefinition>>,
+    templates_unreachable: bool,
+    template_reads: Vec<String>,
+    on_template_read: Option<TemplateHook>,
 }
+
+/// Run while a template read is "at the provider", to change state under the caller.
+pub type TemplateHook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
 /// The deterministic channel. Cloning shares the recording.
 #[derive(Clone)]
@@ -87,6 +96,26 @@ impl FakeChannel {
         self.state().media.insert(reference.to_owned(), media);
     }
 
+    /// Lists `definitions` as the languages of the template `name`.
+    pub fn set_template(&self, name: &str, definitions: Vec<TemplateDefinition>) {
+        self.state().templates.insert(name.to_owned(), definitions);
+    }
+
+    /// Makes every template read fail as a provider that does not answer.
+    pub fn set_templates_unreachable(&self, unreachable: bool) {
+        self.state().templates_unreachable = unreachable;
+    }
+
+    /// Runs `hook` during the next template read.
+    pub fn on_next_template_read(&self, hook: TemplateHook) {
+        self.state().on_template_read = Some(hook);
+    }
+
+    /// The names read so far, in order.
+    pub fn template_reads(&self) -> Vec<String> {
+        self.state().template_reads.clone()
+    }
+
     /// Every send the channel accepted, in order.
     pub fn sends(&self) -> Vec<RecordedSend> {
         self.state().sends.clone()
@@ -100,6 +129,31 @@ impl FakeChannel {
                 code: "account_mismatch",
             }),
         }
+    }
+}
+
+impl TemplateReader for FakeChannel {
+    fn templates<'a>(
+        &'a self,
+        _account: &'a AccountCheck,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<TemplateDefinition>, TemplateReadError>> {
+        Box::pin(async move {
+            let (found, hook) = {
+                let mut state = self.state();
+                state.template_reads.push(name.to_owned());
+                let found = if state.templates_unreachable {
+                    Err(TemplateReadError::Unreachable)
+                } else {
+                    Ok(state.templates.get(name).cloned().unwrap_or_default())
+                };
+                (found, state.on_template_read.take())
+            };
+            if let Some(hook) = hook {
+                hook().await;
+            }
+            found
+        })
     }
 }
 

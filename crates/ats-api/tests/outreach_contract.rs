@@ -1647,7 +1647,17 @@ async fn outreach_preview_tracks_the_saved_revision_and_utf16_substitutions() {
     );
     assert_eq!(whatsapp["subject_spans"], json!([]));
     assert_eq!(whatsapp["body_spans"], json!([]));
-    let mut previous = edited;
+    // Activating a WhatsApp step needs an account (`outreach_template_check`).
+    let email_only = call(
+        &app.router,
+        "PATCH",
+        &path,
+        &opened.owner,
+        Some(json!({"steps":[steps[0]]})),
+    )
+    .await;
+    assert_eq!(email_only.status, 200, "{}", email_only.text);
+    let mut previous = email_only.json();
     app.clock.set("2026-11-29T10:00:00Z".parse().unwrap());
     for action in ["activate", "archive"] {
         let changed = call(

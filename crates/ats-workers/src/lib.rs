@@ -404,6 +404,11 @@ pub struct WorkerSettings {
     pub outreach_hash: Option<ats_core::messaging::hash_key::HashKey>,
     pub outreach_domain: Option<String>,
     pub stage_entry: Option<stage_entry::StageEntrySettings>,
+    /// Reads the WhatsApp templates that the template check compares. `None`: its tasks are
+    /// retried.
+    pub template_reader: Option<Arc<dyn ats_core::messaging::templates::TemplateReader>>,
+    /// Decrypts the messaging account of the template check.
+    pub secrets: Option<Arc<ats_core::secrets::SecretKeys>>,
     /// `None` while screening messaging is not configured.
     pub screening: Option<screening::ScreeningSettings>,
     /// Sends the queued confirmation emails of applications. `None` without an email provider
@@ -459,6 +464,8 @@ impl WorkerSettings {
             outreach_domain: None,
             stage_entry: None,
             screening: None,
+            template_reader: None,
+            secrets: None,
             confirmation_mail: None,
             offer_mail: None,
             invitation_mail: None,
@@ -480,7 +487,7 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 59;
+pub const JOB_WORKERS: u32 = 60;
 
 /// The jobs that also have a schedule, and so a running scheduler.
 pub const SCHEDULERS: u32 = 23;
@@ -516,6 +523,10 @@ const INDEXING_CONNECTIONS: u32 = 2 * INDEXING_CONCURRENCY as u32;
 /// and its transaction.
 const SPAM_CONNECTIONS: u32 = 2 * spam_jobs::DETECT_CONCURRENCY as u32;
 
+/// The connections the template check holds while its task runs: the task's own and its
+/// transaction. One task at a time, as each calls the provider.
+const TEMPLATE_CHECK_CONNECTIONS: u32 = 2;
+
 /// The size of the workers' own pool: the idle connections, as many again as the API's default
 /// pool for the tasks that run, and those of the fit jobs and the talent refreshes, so they take
 /// none from the others.
@@ -526,6 +537,7 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + webhooks::CONNECTIONS
     + INDEXING_CONNECTIONS
     + SPAM_CONNECTIONS
+    + TEMPLATE_CHECK_CONNECTIONS
     + 2;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
@@ -752,6 +764,17 @@ impl Workers {
                 domain: settings.outreach_domain,
                 phone: phone_notices.clone(),
                 stages: Arc::clone(&stages),
+            },
+        )
+        .await?;
+        outreach::start_template_check(
+            &mut supervisor,
+            ats_core::outreach::template_check::TemplateCheck {
+                pool: pool.clone(),
+                clock: settings.clock.clone(),
+                reader: settings.template_reader,
+                secrets: settings.secrets,
+                lock_timeout: IMPORT_LOCK_TIMEOUT,
             },
         )
         .await?;

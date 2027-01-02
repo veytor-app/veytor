@@ -58,6 +58,15 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
     let value = |input: serde_json::Result<Value>| input.expect("serialize a queue input");
     let mut inputs = BTreeMap::from([
         (
+            ats_core::repo::outreach::template_checks::QUEUE,
+            value(serde_json::to_value(
+                ats_core::repo::outreach::template_checks::Input {
+                    organization_id: org,
+                    account_id: id,
+                },
+            )),
+        ),
+        (
             ats_core::spam::detect::DETECT_QUEUE,
             value(serde_json::to_value(ats_core::spam::detect::DetectInput {
                 organization_id: org,

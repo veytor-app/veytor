@@ -394,7 +394,11 @@ fn caller(ctx: &AuthContext) -> Result<Caller<'static>, ApiError> {
 
 /// Open the caller's guarded transaction through the authenticated context and lock the
 /// organization before any account or credential row.
-async fn begin_account_write(ctx: &AuthContext, state: &AppState) -> Result<TenantTx, ApiError> {
+async fn begin_account_write(
+    ctx: &AuthContext,
+    state: &AppState,
+    kind: ChannelKind,
+) -> Result<TenantTx, ApiError> {
     let mut tx = ctx
         .guarded_tx(state.lock_timeout)
         .await
@@ -403,6 +407,9 @@ async fn begin_account_write(ctx: &AuthContext, state: &AppState) -> Result<Tena
             other => other,
         })?;
     repo::organizations::lock(&mut tx)
+        .await
+        .map_err(|error| guard_error(error.into(), state))?;
+    repo::messaging_accounts::lock_channel(&mut tx, kind)
         .await
         .map_err(|error| guard_error(error.into(), state))?;
     Ok(tx)
@@ -557,7 +564,7 @@ async fn create_account(
             .transpose()?,
         templates: valid.templates,
     };
-    let mut tx = begin_account_write(ctx, state).await?;
+    let mut tx = begin_account_write(ctx, state, new.kind).await?;
     let outcome = async {
         let checked = guard::recheck(&mut tx, caller, state.clock.as_ref())
             .await
@@ -774,7 +781,7 @@ async fn update_account(
             ))
         })
         .transpose()?;
-    let mut tx = begin_account_write(ctx, state).await?;
+    let mut tx = begin_account_write(ctx, state, read.kind).await?;
     let outcome = async {
         let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
             .await
@@ -891,13 +898,14 @@ async fn disable_account(
     let id = account_id(raw_id)?;
     let organization_id: OrganizationId = ctx.organization_id;
     let mut tx = ctx.tenant_tx().await?;
-    repo::messaging_accounts::get(&mut tx, id)
+    let kind = repo::messaging_accounts::get(&mut tx, id)
         .await?
-        .ok_or(ApiError::NotFound)?;
+        .ok_or(ApiError::NotFound)?
+        .kind;
     tx.commit().await?;
     ctx.require(OrgPermission::MessagingManage)?;
     let caller = caller(ctx)?;
-    let mut tx = begin_account_write(ctx, state).await?;
+    let mut tx = begin_account_write(ctx, state, kind).await?;
     let outcome = async {
         let locked = repo::messaging_accounts::get_for_update(&mut tx, id)
             .await
