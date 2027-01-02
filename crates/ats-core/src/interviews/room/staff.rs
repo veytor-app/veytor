@@ -56,6 +56,7 @@ impl LockedRoom {
     }
 
     async fn invitation_mail(&mut self) -> Result<Mail, Error> {
+        let job = self.job_id();
         let recipient = self.candidate.email.clone().ok_or(Error::NoEmail)?;
         let title = self.job_content().await?.title;
         let organization = repo::organizations::current(&mut self.tx)
