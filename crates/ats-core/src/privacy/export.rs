@@ -715,7 +715,7 @@ pub async fn finish(
                 unit,
                 reference.candidate_id,
                 principal.session_id,
-                now,
+                context.clock.database_time_override(),
             )
             .await?
             .ok_or(ExportError::SessionEnded)?;
