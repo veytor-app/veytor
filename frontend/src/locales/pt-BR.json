@@ -2118,7 +2118,10 @@
           "too_long": "Use até 200 caracteres e 64 por palavra.",
           "too_many_words": "Busque até 10 palavras."
         }
-      }
+      },
+      "aiInvited": "O candidato ainda não começou esta entrevista.",
+      "aiInProgress": "A entrevista está em andamento. A transcrição fica disponível quando ela terminar.",
+      "aiEnded": "Esta entrevista terminou sem transcrição."
     },
     "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
@@ -2378,7 +2381,8 @@
         "purged": "Conteúdo removido",
         "ended_by_candidate": "Encerrada pela pessoa candidata",
         "timed_out": "Tempo esgotado"
-      }
+      },
+      "open": "Abrir entrevista"
     }
   },
   "settings": {

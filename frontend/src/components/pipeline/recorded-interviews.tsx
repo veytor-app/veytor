@@ -32,6 +32,7 @@ import { poolCandidatesQuery } from "@/lib/scheduling/pools";
 import { bindToIdentity } from "@/lib/session";
 
 import { stageName } from "./labels";
+import { useAiInterviews } from "./recorded-ai-interviews";
 
 type Props = {
   unit: string;
@@ -52,8 +53,10 @@ export function RecordedInterviews(props: Props) {
   const read = hasUnitPermission(me, unit, "interviews.read");
   const panel =
     scorecards?.stages.filter((stage) => stage.panel.some((member) => member.user.id === me?.user?.id)) ?? [];
-  const visible = read || panel.length > 0;
-  const list = useQuery({ ...interviewsQuery(unit, applicationId), enabled: visible });
+  // A manager without `interviews.read` sends invitations but reads no list.
+  const listed = read || panel.length > 0;
+  const visible = listed || manage;
+  const list = useQuery({ ...interviewsQuery(unit, applicationId), enabled: listed });
   const items = currentRead(list)?.items;
   const stages = useQuery({ ...stagesQuery(unit, jobId), enabled: visible });
   const consent = useQuery({
@@ -67,10 +70,20 @@ export function RecordedInterviews(props: Props) {
     if (stages.data) setLastStages(stages.data.items);
   }, [stages.data]);
   const stageItems = stages.data?.items ?? lastStages;
-  if (!visible || !me?.user) return null;
+  const ai = useAiInterviews({
+    ...props,
+    stages: stageItems,
+    items,
+    identity: `${me?.organization.id}:${me?.user?.id}`,
+    manage,
+    read,
+    readCandidate: hasUnitPermission(me, unit, "candidates.read"),
+  });
+  const rows = items?.filter((item) => !ai.shown.has(item.id));
+  if (!visible || !me?.user || (!listed && !ai.enterprise)) return null;
   const options =
     stageItems?.filter((stage) => (manage ? !stage.archived_at : panel.some((row) => row.stage_id === stage.id))) ?? [];
-  const upload = (manage || panel.length > 0) && options.length > 0;
+  const upload = listed && (manage || panel.length > 0) && options.length > 0;
   return (
     <section className="space-y-3" data-testid="recorded-interviews">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -89,7 +102,7 @@ export function RecordedInterviews(props: Props) {
           t("interviews.recorded.unverified")
         )}
       </div>
-      {!items && !list.isError && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}
+      {listed && !items && !list.isError && <QueryLoading testId="recorded-loading" label={t("pipeline.loading")} />}
       {list.isError && (
         <QueryError
           error={list.error}
@@ -100,9 +113,9 @@ export function RecordedInterviews(props: Props) {
         />
       )}
       {items && items.length === 0 && <p className="text-muted-foreground text-sm">{t("interviews.recorded.empty")}</p>}
-      {items && items.length > 0 && (
+      {rows && rows.length > 0 && (
         <ul className="bg-card divide-y rounded-xl border">
-          {items.map((item) => (
+          {rows.map((item) => (
             <li key={item.id} className="space-y-2 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button asChild variant="link" size="xs">
@@ -131,6 +144,7 @@ export function RecordedInterviews(props: Props) {
           ))}
         </ul>
       )}
+      {ai.section}
       {open && upload && (
         <UploadDialog {...props} options={options} manage={manage} user={me.user} close={() => setOpen(false)} />
       )}

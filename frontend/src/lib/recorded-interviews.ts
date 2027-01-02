@@ -213,3 +213,38 @@ export function interviewError(t: TFunction, error: unknown, upload?: "transcrip
   }
   return t("interviews.recorded.errors.failed");
 }
+
+export function inviteAiInterview(unit: string, application: string, body: Schema["Invitation"], signal: AbortSignal) {
+  return apiClient.POST(`${list}/ai`, {
+    params: { path: { business_unit_id: unit, application_id: application } },
+    body,
+    signal,
+  });
+}
+
+export function resendAiInterview(unit: string, id: string, signal: AbortSignal) {
+  return apiClient.POST(`${detail}/resend`, { params: { path: path(unit, id) }, signal });
+}
+
+export function cancelAiInterview(unit: string, id: string, signal: AbortSignal) {
+  return apiClient.POST(`${detail}/cancel`, { params: { path: path(unit, id) }, signal });
+}
+
+export function aiInterviewAttempts(unit: string, id: string, signal: AbortSignal) {
+  return apiClient.GET(`${detail}/attempts`, { params: { path: path(unit, id) }, signal });
+}
+
+/** Reads the list and each AI interview's detail again. Rejects when one of them fails. */
+export async function refreshAiInterviews(client: QueryClient, unit: string, application: string) {
+  // A read already under way may predate the write: cancel it, so it is not reused.
+  await client.cancelQueries({ queryKey: listKey(unit, application), exact: true });
+  const { items } = await client.fetchQuery({ ...interviewsQuery(unit, application), staleTime: 0, retry: false });
+  await Promise.all(
+    items
+      .filter((item) => item.kind === "ai_autonomous_voice")
+      .map(async ({ id }) => {
+        await client.cancelQueries({ queryKey: interviewKey(unit, id), exact: true });
+        await client.fetchQuery({ ...interviewQuery(unit, id), staleTime: 0, retry: false });
+      }),
+  );
+}
