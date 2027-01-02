@@ -45,7 +45,7 @@ pub(super) async fn unit_country(
 }
 
 impl LockedRoom {
-    pub(super) async fn job_content(&mut self) -> Result<crate::jobs::JobContent, Error> {
+    pub async fn job_content(&mut self) -> Result<crate::jobs::JobContent, Error> {
         let job = self.job_id();
         Ok(repo::jobs::get(&mut self.tx, self.link.unit, job)
             .await?

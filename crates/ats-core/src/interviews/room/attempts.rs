@@ -126,6 +126,17 @@ impl LockedRoom {
             duration + GRACE,
         )
         .await?;
+        let actor = crate::privacy::audit::Actor::Candidate(self.link.candidate);
+        self.audit(
+            actor,
+            crate::privacy::audit::AuditEvent::InterviewAttemptStarted {
+                interview_id: self.link.interview,
+                attempt_id: InterviewAttemptId::from_uuid(id),
+                mode: mode.as_str(),
+                number: number as u16,
+            },
+        )
+        .await?;
         let now = self.now.to_string();
         Ok(Attempt {
             id,

@@ -213,8 +213,8 @@ impl LockedRoom {
         if !self.is_open() || self.now >= self.expires_at() {
             return Err(Error::StateConflict);
         }
-        if self.active.is_some() {
-            return Err(Error::AttemptInProgress);
+        if let Some(attempt) = self.active {
+            return Err(Error::AttemptInProgress(attempt));
         }
         self.require_consent()
     }

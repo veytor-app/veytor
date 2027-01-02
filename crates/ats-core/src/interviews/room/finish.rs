@@ -1,5 +1,8 @@
 use super::*;
-use crate::extensions::interviewer::{Attempt, AttemptMode, AttemptStatus};
+use crate::{
+    extensions::interviewer::{Attempt, AttemptMode, AttemptStatus},
+    privacy::audit::{Actor, AuditEvent},
+};
 use std::time::Duration;
 
 /// A turn may finish an attempt only after its last answer has been stored.
@@ -15,13 +18,25 @@ impl LockedRoom {
         id: InterviewAttemptId,
         reason: Finish,
     ) -> Result<Attempt, Error> {
-        let attempt = self.finalize(id, reason).await?;
+        let actor = Actor::Candidate(self.link.candidate);
+        let attempt = self.finalize(id, reason, actor).await?;
         self.commit().await?;
         Ok(attempt)
     }
 
-    async fn finalize(&mut self, id: InterviewAttemptId, reason: Finish) -> Result<Attempt, Error> {
-        self.require_active(id)?;
+    /// Only `Completed` needs consent: an attempt must be able to end without it.
+    async fn finalize(
+        &mut self,
+        id: InterviewAttemptId,
+        reason: Finish,
+        actor: Actor,
+    ) -> Result<Attempt, Error> {
+        if !self.is_open() || self.active != Some(id) {
+            return Err(Error::StateConflict);
+        }
+        if matches!(reason, Finish::Completed) {
+            self.require_consent()?;
+        }
         let mut attempt = self.current_attempt().await?.ok_or(Error::StateConflict)?;
         if matches!(reason, Finish::Completed) && !self.all_answered(id, &attempt).await? {
             return Err(Error::StateConflict);
@@ -44,6 +59,17 @@ impl LockedRoom {
         .bind(self.now.to_string())
         .execute(self.tx.conn())
         .await?;
+        self.audit(
+            actor,
+            AuditEvent::InterviewAttemptEnded {
+                interview_id: self.link.interview,
+                attempt_id: id,
+                mode: attempt.mode.as_str(),
+                number: attempt.number,
+                status: label,
+            },
+        )
+        .await?;
         if matches!(attempt.mode, AttemptMode::Practice) {
             sqlx::query(&tenant_sql(
                 "DELETE FROM interview_turns WHERE /*tenant*/organization_id = $1
@@ -57,7 +83,7 @@ impl LockedRoom {
         } else if matches!(reason, Finish::Completed)
             || self.state.official_attempts_used == self.state.max_official_attempts
         {
-            self.final_interview(id, matches!(reason, Finish::Completed))
+            self.final_interview(id, matches!(reason, Finish::Completed), actor)
                 .await?;
         }
         attempt.question = None;
@@ -98,18 +124,21 @@ impl LockedRoom {
         &mut self,
         id: InterviewAttemptId,
         completed: bool,
+        actor: Actor,
     ) -> Result<(), Error> {
         use crate::interviews::{Segment, Speaker, transcripts};
         use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
         let org = self.link.org.as_uuid();
         let unit = self.link.unit.as_uuid();
         let interview = self.link.interview.as_uuid();
+        // Without consent no attempt is chosen, so no content is kept.
+        let consented = self.consent.is_some();
         let chosen: Option<Uuid> = sqlx::query_scalar(&tenant_sql(
             "SELECT a.id FROM interview_attempts a JOIN interview_turns t
               ON t.organization_id=a.organization_id AND t.business_unit_id=a.business_unit_id
               AND t.attempt_id=a.id AND t.kind='answer' AND t.text <> ''
              WHERE /*tenant*/a.organization_id=$1 AND a.business_unit_id=$2 AND a.interview_id=$3
-              AND a.mode='official' AND (NOT $4 OR a.id=$5)
+              AND a.mode='official' AND (NOT $4 OR a.id=$5) AND $6
              GROUP BY a.id, a.number ORDER BY count(*) DESC, a.number ASC LIMIT 1",
         ))
         .bind(org)
@@ -117,8 +146,10 @@ impl LockedRoom {
         .bind(interview)
         .bind(completed)
         .bind(id.as_uuid())
+        .bind(consented)
         .fetch_optional(self.tx.conn())
         .await?;
+        let mut duration_ms = None;
         let segments = if let Some(chosen) = chosen {
             let turns: Vec<(String, i32, i32, String)> = sqlx::query_as(&tenant_sql(
                 "SELECT kind,start_ms,end_ms,text FROM interview_turns
@@ -152,6 +183,7 @@ impl LockedRoom {
                 &segments,
             )
             .await?;
+            duration_ms = segments.last().map(|segment| segment.end_ms as i32);
             Some(Json(segments))
         } else {
             None
@@ -163,7 +195,8 @@ impl LockedRoom {
         };
         sqlx::query(&tenant_sql(
             "UPDATE interviews SET status=$4, transcript_segments_json=$5,
-             transcript_source=CASE WHEN $5::jsonb IS NOT NULL THEN 'ai_room' END
+             transcript_source=CASE WHEN $5::jsonb IS NOT NULL THEN 'ai_room' END,
+             duration_ms=$6, completed_at=CASE WHEN $4='completed' THEN $7::text::timestamptz END
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND id=$3",
         ))
         .bind(org)
@@ -171,9 +204,16 @@ impl LockedRoom {
         .bind(interview)
         .bind(if completed { "completed" } else { "incomplete" })
         .bind(segments)
+        .bind(duration_ms)
+        .bind(self.now.to_string())
         .execute(self.tx.conn())
         .await?;
         self.state.status = Json(status);
+        if completed {
+            let interview_id = self.link.interview;
+            self.audit(actor, AuditEvent::InterviewCompleted { interview_id })
+                .await?;
+        }
         let discarded: Vec<(Uuid, Option<String>)> = sqlx::query_as(&tenant_sql(
             "SELECT id,recording_object_key FROM interview_attempts
              WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND interview_id=$3
@@ -224,11 +264,14 @@ impl LockedRoom {
         id: InterviewAttemptId,
         received: Timestamp,
     ) -> Result<Self, Error> {
-        self.require_active(id)?;
         if self.past_grace(id, received).await? {
-            self.finish(id, Finish::TimedOut).await?;
+            // The deadline job or the sweep may have ended the attempt already.
+            if self.is_open() && self.active == Some(id) {
+                self.finish(id, Finish::TimedOut).await?;
+            }
             return Err(Error::TimeOver);
         }
+        self.require_active(id)?;
         Ok(self)
     }
 
@@ -304,14 +347,13 @@ async fn process(
             }
             return Ok(false);
         }
-        room.finalize(id, Finish::TimedOut).await?;
+        room.finalize(id, Finish::TimedOut, Actor::System).await?;
         room.active = None;
     } else if expected.is_some() || room.now < room.expires_at() {
         return Ok(false);
     }
     if expected.is_none() && room.is_open() && room.now >= room.expires_at() {
-        room.change(revoke::Change::Expire, crate::privacy::audit::Actor::System)
-            .await?;
+        room.change(revoke::Change::Expire, Actor::System).await?;
     }
     room.commit().await?;
     Ok(true)
@@ -342,18 +384,21 @@ pub async fn expire_sweep(pool: &PgPool) -> Result<usize, Error> {
           AND a.business_unit_id=i.business_unit_id AND a.interview_id=i.id AND a.status='in_progress'
          WHERE i.kind='ai_autonomous_voice' AND i.status IN ('invited','in_progress')
           AND (a.deadline_at + interval '30 seconds' < clock_timestamp()
-               OR (a.id IS NULL AND i.expires_at <= clock_timestamp()))",
+               OR (a.id IS NULL AND i.expires_at <= clock_timestamp()))
+         ORDER BY i.id",
     ).fetch_all(tx.conn()).await?;
     tx.commit().await?;
     let mut changed = 0;
+    let mut failed = None;
     for (org, unit, interview) in due {
         match process(pool, org, unit, interview, None).await {
             Ok(true) => changed += 1,
             Ok(false) | Err(Error::NotFound | Error::InvalidToken | Error::StateConflict) => (),
-            Err(error) => return Err(error),
+            // One interview that fails must not hold back the others.
+            Err(error) => failed = failed.or(Some(error)),
         }
     }
-    Ok(changed)
+    failed.map_or(Ok(changed), Err)
 }
 
 #[cfg(test)]

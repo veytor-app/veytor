@@ -57,6 +57,15 @@ pub enum AttemptMode {
     Official,
 }
 
+impl AttemptMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Practice => "practice",
+            Self::Official => "official",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptStatus {
@@ -240,7 +249,7 @@ pub enum Error {
         mode: AttemptMode,
         limit: u16,
     },
-    AttemptInProgress,
+    AttemptInProgress(InterviewAttemptId),
     TimeOver,
     /// The same client turn still has a live claim.
     TurnClaimed(Duration),

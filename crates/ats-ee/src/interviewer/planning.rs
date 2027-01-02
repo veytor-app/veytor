@@ -6,7 +6,7 @@ use ats_core::{
     candidates::identity::DigestKeys,
     country_packs::{CountryCode, FieldKind},
     ids::InterviewAttemptId,
-    jobs::{JobContent, guardrail::JobGuardrail},
+    jobs::{JobContent, JobLanguage, guardrail::JobGuardrail},
 };
 use question_plan::{PURPOSE, QuestionPlanOutput};
 
@@ -25,7 +25,16 @@ impl Interviewer {
         let mut room = link.lock(&self.pool, None).await?;
         let attempt = room.start_official().await?;
         let Some(planner) = &self.planner else {
-            let plan = fallback(room.locale(), attempt.total);
+            let job = room.job_content().await?;
+            let country = room.locale_country().await?;
+            let plan = validate(
+                Vec::new(),
+                &job,
+                None,
+                country,
+                room.locale(),
+                attempt.total,
+            );
             return persist(room, attempt.id, plan).await;
         };
         let id = InterviewAttemptId::from_uuid(attempt.id);
@@ -91,17 +100,26 @@ fn validate(
     total: u16,
 ) -> QuestionPlan {
     let criteria = &job.requirements.criteria;
-    let mut plan = Vec::new();
+    if criteria.is_empty() {
+        return fallback(locale, total);
+    }
+    let total = usize::from(total);
+    // Questions are written in the room's language, which may differ from the job's.
+    let language = JobLanguage::parse(locale).unwrap_or(job.language);
+    let passes = |text: &str, language| {
+        JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language).is_empty()
+    };
+    let mut plan: QuestionPlan = Vec::new();
     for proposal in proposals {
-        if plan.len() == usize::from(total) {
+        if plan.len() == total {
             break;
         }
         let text = proposal.text.trim();
         if text.is_empty()
             || text.chars().count() > 20000
+            || plan.iter().any(|q| q.text == text)
             || !criteria.iter().any(|c| c.id == proposal.criterion_id)
-            || !JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, job.language)
-                .is_empty()
+            || !passes(text, language)
         {
             continue;
         }
@@ -123,36 +141,42 @@ fn validate(
             anchor,
         ));
     }
-    let mut remaining = criteria
-        .iter()
-        .filter(|c| !plan.iter().any(|q| q.criterion_id == Some(c.id)))
-        .collect::<Vec<_>>();
-    if remaining.is_empty() {
-        remaining.extend(criteria);
-    }
-    for criterion in remaining
-        .into_iter()
-        .cycle()
-        .take(usize::from(total) - plan.len())
-    {
+    // One fixed question for each criterion without one. Its name comes from the job,
+    // so the text is checked in both languages.
+    for criterion in criteria {
+        if plan.len() == total {
+            break;
+        }
+        if plan.iter().any(|q| q.criterion_id == Some(criterion.id)) {
+            continue;
+        }
         let text = ats_core::country_packs::criterion_question(locale, &criterion.name);
-        let text =
-            if JobGuardrail::check_text(&text, country, FieldKind::KnockoutQuestion, job.language)
-                .is_empty()
-            {
-                text
-            } else {
-                ats_core::country_packs::star_questions(locale)
-                    .lines()
-                    .nth(plan.len())
-                    .expect("one prompt per allowed question")
-                    .to_owned()
-            };
-        plan.push(PlannedQuestion::new(
-            text,
-            Some(criterion.id),
-            Anchor::Criterion {},
-        ));
+        if passes(&text, language)
+            && passes(&text, job.language)
+            && !plan.iter().any(|q| q.text == text)
+        {
+            plan.push(PlannedQuestion::new(
+                text,
+                Some(criterion.id),
+                Anchor::Criterion {},
+            ));
+        }
+    }
+    // The pack's general questions fill the rest, each used once.
+    for (text, criterion) in ats_core::country_packs::star_questions(locale)
+        .lines()
+        .zip(criteria.iter().cycle())
+    {
+        if plan.len() == total {
+            break;
+        }
+        if !plan.iter().any(|q| q.text == text) {
+            plan.push(PlannedQuestion::new(
+                text.to_owned(),
+                Some(criterion.id),
+                Anchor::Criterion {},
+            ));
+        }
     }
     plan
 }

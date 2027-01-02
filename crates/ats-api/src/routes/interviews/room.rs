@@ -40,7 +40,9 @@ impl From<Error> for ApiError {
             },
             Error::StateConflict => Self::InterviewStateConflict { status: None },
             Error::AttemptsExhausted { mode, limit } => Self::AttemptsExhausted { mode, limit },
-            Error::AttemptInProgress => Self::AttemptInProgress,
+            Error::AttemptInProgress(id) => Self::AttemptInProgress {
+                attempt_id: id.as_uuid(),
+            },
             Error::TimeOver => Self::AttemptTimeOver,
             Error::TurnClaimed(retry_after) => Self::InterviewTurnClaimed { retry_after },
             Error::RetryableUnavailable(retry_after) => {

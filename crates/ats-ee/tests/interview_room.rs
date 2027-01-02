@@ -1878,7 +1878,6 @@ async fn lapse_recording(app: &common::EnterpriseApp, auth: &str) {
 /// A second organization with its own interview, criterion and parsed profile.
 struct Foreign {
     organization: ats_core::ids::OrganizationId,
-    unit: ats_core::ids::BusinessUnitId,
     interview: InterviewId,
     job: Uuid,
 }
@@ -1960,7 +1959,6 @@ async fn foreign_interview(app: &common::EnterpriseApp) -> Foreign {
     .await;
     Foreign {
         organization: org,
-        unit,
         interview: id,
         job,
     }
@@ -2029,9 +2027,32 @@ async fn sweep_ends_attempts_without_consent_and_continues_past_a_failure() {
     )).await;
     tx.commit().await.unwrap();
 
+    // The first interview fails on a stored key it cannot read; the other still ends.
+    let set_key = async |key: &str, size: &str| {
+        let mut tx = testing::tenant_tx(&app.pool, org).await;
+        testing::execute_plain(
+            &mut tx,
+            &format!(
+                "UPDATE interview_attempts SET recording_object_key={key}, recording_size_bytes={size}
+                 WHERE organization_id='{org}' AND number=1"
+            ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+    };
+    set_key("'/../unreadable'", "1").await;
+    assert!(ats_ee::interviewer::expire_sweep(&app.pool).await.is_err());
+    let open = testing::system_scalar(
+        &app.pool,
+        "SELECT string_agg(organization_id::text, ',') FROM interview_attempts WHERE status='in_progress'",
+    )
+    .await
+    .unwrap();
+    assert_eq!(open, org.to_string());
+    set_key("NULL", "NULL").await;
     assert_eq!(
         ats_ee::interviewer::expire_sweep(&app.pool).await.unwrap(),
-        2
+        1
     );
     let state = testing::system_scalar(
         &app.pool,
@@ -2130,7 +2151,7 @@ async fn fallback_questions_are_distinct_with_and_without_a_planner() {
         let (id, auth) = consented_room(&mut app).await;
         let (fake, _) = with_planner(&mut app, id).await;
         if planner {
-            fake.script(FakeStep::Fail(LlmError::Timeout));
+            fake.script(FakeStep::Fail(LlmError::AuthenticationFailed));
         } else {
             install(&mut app, RoomKey::new([7; 32]));
         }
@@ -2249,9 +2270,13 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
     fake.respond_for(ats_ee::interviewer::question_plan::PURPOSE, serde_json::json!({"questions":[
         {"text":"Describe QuestionTextCanary.","criterion_id":criterion,"anchor":{"kind":"skill","name":"SkillAnchorCanary"}}
     ]}));
+    // The setup above writes the canaries itself, in SQL that sqlx logs.
+    logs.0.lock().unwrap().clear();
     let response = start_mode(&app, &auth, "official").await;
     assert_eq!(response.status, 201, "{}", response.text);
     let plan = stored_plan(&app, id).await;
+    // Only what the application logged so far: the assertions below read the canaries.
+    let captured = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
     assert!(plan.contains("QuestionTextCanary") && plan.contains("SkillAnchorCanary"));
     let prompt = &fake.requests()[0].content;
     assert!(!prompt.contains("Foreign") && !plan.contains("Foreign"));
@@ -2265,11 +2290,17 @@ async fn plan_content_stays_out_of_diagnostics_and_foreign_records_stay_out_of_p
     )
     .await
     .unwrap();
-    tracing::info!("capture-marker");
-    let captured = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
-    assert!(captured.contains("capture-marker"));
+    assert!(
+        captured.contains("interview_attempts"),
+        "the start was not captured"
+    );
     for canary in ["QuestionTextCanary", "SkillAnchorCanary"] {
         assert!(!stored.contains(canary), "{canary} stored");
-        assert!(!captured.contains(canary), "{canary} logged");
+        if let Some(line) = captured.lines().find(|l| l.contains(canary)) {
+            panic!(
+                "{canary} logged: {}",
+                line.chars().take(900).collect::<String>()
+            );
+        }
     }
 }
