@@ -11,8 +11,8 @@ use super::session::SessionStatus;
 use super::turns::{self, Plan};
 use super::{MediaRef, MessagingChannel};
 use crate::ai::{
-    AiCallContext, AttemptCheck, AttemptRefusal, AudioInput, AudioMediaType, BoxFuture,
-    CandidateCallError, LlmGateway, RefusalReason,
+    AiCallContext, AttemptCheck, AttemptRefusal, AudioInput, AudioMediaType, AudioSubject,
+    BoxFuture, CandidateCallError, LlmGateway, RefusalReason,
 };
 use crate::config::{ConfigError, parse_var};
 use crate::country_packs::Purpose;
@@ -371,6 +371,7 @@ impl Turn<'_> {
                     media_type: AudioMediaType::Ogg,
                     seconds,
                     language_hint: Some(held.locale.as_str().to_owned()),
+                    subject: AudioSubject::ScreeningMessage,
                 };
                 let check = Check {
                     session: held.id,
