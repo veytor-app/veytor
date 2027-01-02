@@ -2,9 +2,13 @@
 //! access service. The final room slice installs the service.
 
 pub mod next_step;
+mod planning;
 pub mod question_plan;
 
-pub use ats_core::interviews::room::{LockedRoom, RoomKey, RoomLink, authenticate, expire};
+pub use ats_core::interviews::room::{
+    AttemptDeadline, EXPIRE_SWEEP_JOB, Finish, LockedRoom, RoomKey, RoomLink, attempt_deadline,
+    authenticate, expire, expire_sweep,
+};
 use ats_core::{
     ai::{Clock, gateway::CONTROL_CHARACTER},
     auth::sessions::StaffPrincipal,
@@ -43,6 +47,7 @@ pub struct Interviewer {
     sender: Arc<dyn EmailSender>,
     origin: String,
     clock: Arc<dyn Clock>,
+    planner: Option<planning::Planner>,
 }
 
 impl fmt::Debug for Interviewer {
@@ -67,6 +72,7 @@ impl Interviewer {
             sender,
             origin,
             clock,
+            planner: None,
         }
     }
 
@@ -202,6 +208,25 @@ impl AiInterviewer for Interviewer {
                     Ok(RoomResult::OptedOut(OptOut {
                         status: OptedOut::OptedOut,
                     }))
+                }
+                RoomOperation::Start(StartAttempt {
+                    mode: AttemptMode::Practice,
+                }) => {
+                    self.licensed(org)?;
+                    let room = link.lock(&self.pool, None).await?;
+                    Ok(RoomResult::Attempt(room.start_practice().await?))
+                }
+                RoomOperation::Start(StartAttempt {
+                    mode: AttemptMode::Official,
+                }) => {
+                    self.licensed(org)?;
+                    Ok(RoomResult::Attempt(self.start_official(link).await?))
+                }
+                RoomOperation::End(id) => {
+                    let room = link.lock(&self.pool, Some(id)).await?;
+                    Ok(RoomResult::Attempt(
+                        room.finish(id, room::Finish::Candidate).await?,
+                    ))
                 }
                 _ => Err(Error::Disabled),
             }

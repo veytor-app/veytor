@@ -20,8 +20,9 @@ use crate::tenancy::TenantTx;
 use super::transcripts::{self, Access, Error};
 
 pub struct Pending {
+    pub(super) attempt: Option<crate::ids::InterviewAttemptId>,
     id: InterviewId,
-    grant: ConsentId,
+    pub(super) grant: ConsentId,
     key: ObjectKey,
     first_cleanup: Timestamp,
 }
@@ -100,17 +101,30 @@ pub async fn reserve(
         &format!("{id}/recordings/{}", Uuid::new_v4()),
     )
     .map_err(|error| DbError::Query(Box::new(error)))?;
-    let now = clock();
+    reserve_upload(tx, access.unit, id, None, grant, key, clock()).await
+}
+
+pub(super) async fn reserve_upload(
+    tx: &mut TenantTx,
+    unit: crate::ids::BusinessUnitId,
+    id: InterviewId,
+    attempt: Option<crate::ids::InterviewAttemptId>,
+    grant: ConsentId,
+    key: ObjectKey,
+    now: Timestamp,
+) -> Result<Pending, Error> {
+    let org = tx.organization_id().as_uuid();
     sqlx::query(
         "INSERT INTO interview_pending_uploads
-        (organization_id, business_unit_id, interview_id, object_key, created_at)
-        VALUES ($1, $2, $3, $4, to_timestamp($5::float8 / 1000000))",
+        (organization_id, business_unit_id, interview_id, object_key, created_at, attempt_id)
+        VALUES ($1, $2, $3, $4, to_timestamp($5::float8 / 1000000), $6)",
     )
     .bind(org)
-    .bind(access.unit.as_uuid())
+    .bind(unit.as_uuid())
     .bind(id.as_uuid())
     .bind(key.as_str())
     .bind(repo::micros(now))
+    .bind(attempt.map(|id| id.as_uuid()))
     .execute(tx.conn())
     .await?;
     let deadline = |hours| {
@@ -133,6 +147,7 @@ pub async fn reserve(
         .map_err(|error| DbError::Query(Box::new(error)))?;
     }
     Ok(Pending {
+        attempt,
         id,
         grant,
         key,

@@ -285,3 +285,19 @@ pub async fn skill_names(
         })
         .collect())
 }
+
+/// Room inputs have already been projected under the candidate and attempt locks.
+pub(crate) fn interview_input(
+    tx: &mut TenantTx,
+    proof: &ConsentProof,
+    label: Label,
+    text: String,
+) -> Result<CandidateAiInput, ConsentError> {
+    proof.check(tx)?;
+    Ok(CandidateAiInput {
+        organization_id: proof.organization_id(),
+        candidate_id: proof.candidate_id(),
+        label,
+        text,
+    })
+}

@@ -318,6 +318,7 @@ pub trait CountryPack: Send + Sync {
     /// `offers` directory.
     fn interview_mail(&self, locale: NoticeLocale, opt_out: bool) -> &'static str;
     fn interview_disclosures(&self) -> &'static [Disclosure];
+    fn practice_question(&self, locale: NoticeLocale) -> &'static str;
 
     fn offer_disclosures(&self) -> &'static [Disclosure];
 
@@ -590,6 +591,22 @@ static TABLE: LazyLock<BTreeMap<&'static str, RegionalDefaults>> = LazyLock::new
         })
         .collect()
 });
+
+/// Shared general STAR prompts for packs without a local override.
+pub fn star_questions(locale: &str) -> &'static str {
+    match locale {
+        "pt-BR" => include_str!("generic/interviews/star.pt-BR.txt"),
+        _ => include_str!("generic/interviews/star.en-US.txt"),
+    }
+}
+
+pub fn criterion_question(locale: &str, criterion: &str) -> String {
+    let template = match locale {
+        "pt-BR" => include_str!("generic/interviews/criterion.pt-BR.txt"),
+        _ => include_str!("generic/interviews/criterion.en-US.txt"),
+    };
+    messaging::fill(template.trim(), &[("criterion", criterion)])
+}
 
 #[cfg(test)]
 mod tests {

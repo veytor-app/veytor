@@ -1,7 +1,12 @@
 //! The AI interview room: the link check that runs before any room data is read, and short
 //! transactions under row locks. No provider call holds these locks.
+mod attachment;
+mod attempts;
 mod consent;
+mod finish;
 mod link;
+mod planning;
+pub use planning::{Anchors, PlanCheck, PlanInput};
 mod revoke;
 mod staff;
 use super::{InterviewStatus, privacy};
@@ -14,7 +19,9 @@ use crate::{
     repo::{self, tenant_sql},
     tenancy::{TenantScope, TenantTx},
 };
+pub use attempts::{ATTEMPT_DEADLINE_JOB, AttemptDeadline};
 pub use consent::{OPT_OUT_NOTICE_JOB, OptOutNotice};
+pub use finish::{EXPIRE_SWEEP_JOB, Finish, attempt_deadline, expire_sweep};
 use jiff::Timestamp;
 pub use link::{KEY_VARIABLE, RoomKey, RoomLink, admit, authenticate};
 pub(crate) use revoke::contact_corrected;
@@ -207,8 +214,8 @@ impl LockedRoom {
         if !self.is_open() || self.now >= self.expires_at() {
             return Err(Error::StateConflict);
         }
-        if self.active.is_some() {
-            return Err(Error::AttemptInProgress);
+        if let Some(attempt) = self.active {
+            return Err(Error::AttemptInProgress(attempt));
         }
         self.require_consent()
     }

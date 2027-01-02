@@ -41,12 +41,7 @@ impl LockedRoom {
                     .find(|d| d.locale == locale)
             })
             .ok_or(Error::Unavailable)?;
-        let job = self.job_id();
-        let title = repo::jobs::get(&mut self.tx, self.link.unit, job)
-            .await?
-            .ok_or(Error::Unavailable)?
-            .content
-            .title;
+        let title = self.job_content().await?.title;
         let room = InterviewRoom {
             organization_name: context.organization.name,
             job_title: title,
@@ -72,7 +67,7 @@ impl LockedRoom {
                 max_practice: self.state.max_practice_attempts as u16,
                 max_official: self.state.max_official_attempts as u16,
             },
-            current_attempt: None,
+            current_attempt: self.current_attempt().await?,
             expires_at: self.expires_at().to_string(),
         };
         self.commit().await?;

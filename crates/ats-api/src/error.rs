@@ -256,9 +256,12 @@ pub enum ApiError {
     #[error("interview already open")]
     InterviewAlreadyOpen { interview_id: uuid::Uuid },
     #[error("attempts exhausted")]
-    AttemptsExhausted,
+    AttemptsExhausted {
+        mode: ats_core::extensions::interviewer::AttemptMode,
+        limit: u16,
+    },
     #[error("attempt in progress")]
-    AttemptInProgress,
+    AttemptInProgress { attempt_id: uuid::Uuid },
     #[error("attempt time over")]
     AttemptTimeOver,
     #[error("interview turn already claimed")]
@@ -608,8 +611,8 @@ impl ApiError {
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
             Self::SynthesisUnavailable(_) => &SYNTHESIS_UNAVAILABLE,
             Self::InterviewAlreadyOpen { .. } => &INTERVIEW_ALREADY_OPEN,
-            Self::AttemptsExhausted => &ATTEMPTS_EXHAUSTED,
-            Self::AttemptInProgress => &ATTEMPT_IN_PROGRESS,
+            Self::AttemptsExhausted { .. } => &ATTEMPTS_EXHAUSTED,
+            Self::AttemptInProgress { .. } => &ATTEMPT_IN_PROGRESS,
             Self::AttemptTimeOver => &ATTEMPT_TIME_OVER,
             Self::InterviewStateConflict { .. } | Self::InterviewTurnClaimed { .. } => {
                 &INTERVIEW_STATE_CONFLICT
@@ -1216,6 +1219,32 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         },
     };
     match error {
+        ApiError::AttemptsExhausted { mode, limit } => {
+            #[derive(serde::Serialize)]
+            struct Exhausted<T> {
+                #[serde(flatten)]
+                problem: T,
+                mode: ats_core::extensions::interviewer::AttemptMode,
+                limit: u16,
+            }
+            serde_json::to_vec(&Exhausted {
+                problem: body,
+                mode: *mode,
+                limit: *limit,
+            })
+        }
+        ApiError::AttemptInProgress { attempt_id } => {
+            #[derive(serde::Serialize)]
+            struct InProgress<T> {
+                #[serde(flatten)]
+                problem: T,
+                attempt_id: uuid::Uuid,
+            }
+            serde_json::to_vec(&InProgress {
+                problem: body,
+                attempt_id: *attempt_id,
+            })
+        }
         ApiError::InterviewAlreadyOpen { interview_id } => {
             serde_json::to_vec(&crate::interview_contract::InterviewAlreadyOpen {
                 problem: body,

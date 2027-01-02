@@ -235,6 +235,9 @@ pub enum AuditAction {
     InterviewCancelled,
     InterviewOptedOut,
     InterviewExpired,
+    InterviewAttemptStarted,
+    InterviewAttemptEnded,
+    InterviewCompleted,
     InterviewCreated,
     InterviewSpeakersSet,
     InterviewSynthesisRequested,
@@ -410,6 +413,9 @@ impl AuditAction {
         Self::InterviewCancelled,
         Self::InterviewOptedOut,
         Self::InterviewExpired,
+        Self::InterviewAttemptStarted,
+        Self::InterviewAttemptEnded,
+        Self::InterviewCompleted,
         Self::InterviewCreated,
         Self::InterviewSpeakersSet,
         Self::InterviewSynthesisRequested,
@@ -583,6 +589,9 @@ impl AuditAction {
             Self::InterviewCancelled => "interview.cancelled",
             Self::InterviewOptedOut => "interview.opted_out",
             Self::InterviewExpired => "interview.expired",
+            Self::InterviewAttemptStarted => "interview.attempt_started",
+            Self::InterviewAttemptEnded => "interview.attempt_ended",
+            Self::InterviewCompleted => "interview.completed",
             Self::InterviewCreated => "interview.created",
             Self::InterviewSpeakersSet => "interview.speakers_set",
             Self::InterviewSynthesisRequested => "interview.synthesis_requested",
@@ -1695,6 +1704,22 @@ pub enum AuditEvent {
     InterviewExpired {
         interview_id: crate::ids::InterviewId,
     },
+    InterviewAttemptStarted {
+        interview_id: crate::ids::InterviewId,
+        attempt_id: crate::ids::InterviewAttemptId,
+        mode: &'static str,
+        number: u16,
+    },
+    InterviewAttemptEnded {
+        interview_id: crate::ids::InterviewId,
+        attempt_id: crate::ids::InterviewAttemptId,
+        mode: &'static str,
+        number: u16,
+        status: &'static str,
+    },
+    InterviewCompleted {
+        interview_id: crate::ids::InterviewId,
+    },
     InterviewCreated {
         interview_id: crate::ids::InterviewId,
     },
@@ -1842,6 +1867,9 @@ impl AuditEvent {
             Self::InterviewCancelled { .. } => AuditAction::InterviewCancelled,
             Self::InterviewOptedOut { .. } => AuditAction::InterviewOptedOut,
             Self::InterviewExpired { .. } => AuditAction::InterviewExpired,
+            Self::InterviewAttemptStarted { .. } => AuditAction::InterviewAttemptStarted,
+            Self::InterviewAttemptEnded { .. } => AuditAction::InterviewAttemptEnded,
+            Self::InterviewCompleted { .. } => AuditAction::InterviewCompleted,
             Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
             Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
             Self::InterviewSynthesisRequested { .. } => AuditAction::InterviewSynthesisRequested,
@@ -2448,12 +2476,37 @@ impl AuditEvent {
             Self::OfferWithdrawn { offer_id, reason } => {
                 json!({ "offer_id": offer_id, "reason": reason })
             }
+            Self::InterviewAttemptStarted {
+                interview_id,
+                attempt_id,
+                mode,
+                number,
+            } => json!({
+                "interview_id": interview_id,
+                "attempt_id": attempt_id,
+                "mode": mode,
+                "number": number,
+            }),
+            Self::InterviewAttemptEnded {
+                interview_id,
+                attempt_id,
+                mode,
+                number,
+                status,
+            } => json!({
+                "interview_id": interview_id,
+                "attempt_id": attempt_id,
+                "mode": mode,
+                "number": number,
+                "status": status,
+            }),
             Self::InterviewCreated { interview_id }
             | Self::InterviewInvited { interview_id }
             | Self::InterviewResent { interview_id }
             | Self::InterviewCancelled { interview_id }
             | Self::InterviewOptedOut { interview_id }
             | Self::InterviewExpired { interview_id }
+            | Self::InterviewCompleted { interview_id }
             | Self::InterviewSpeakersSet { interview_id }
             | Self::InterviewSynthesisRequested { interview_id }
             | Self::InterviewRecordingAdded { interview_id }

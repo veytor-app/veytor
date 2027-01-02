@@ -44,8 +44,10 @@ impl From<Error> for ApiError {
                 purpose: Purpose::InterviewRecording,
             },
             Error::StateConflict => Self::InterviewStateConflict { status: None },
-            Error::AttemptsExhausted => Self::AttemptsExhausted,
-            Error::AttemptInProgress => Self::AttemptInProgress,
+            Error::AttemptsExhausted { mode, limit } => Self::AttemptsExhausted { mode, limit },
+            Error::AttemptInProgress(id) => Self::AttemptInProgress {
+                attempt_id: id.as_uuid(),
+            },
             Error::TimeOver => Self::AttemptTimeOver,
             Error::TurnClaimed(retry_after) => Self::InterviewTurnClaimed { retry_after },
             Error::RetryableUnavailable(retry_after) => {

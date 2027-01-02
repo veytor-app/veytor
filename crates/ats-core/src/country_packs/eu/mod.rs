@@ -332,6 +332,14 @@ impl CountryPack for EuPack {
         }
     }
 
+    fn practice_question(&self, locale: NoticeLocale) -> &'static str {
+        match locale {
+            NoticeLocale::EnUs => include_str!("interviews/practice.en-US.txt"),
+            NoticeLocale::PtBr => include_str!("interviews/practice.pt-BR.txt"),
+        }
+        .trim()
+    }
+
     fn interview_disclosures(&self) -> &'static [Disclosure] {
         static TEXTS: [Disclosure; 2] = disclosure_version!(
             1,
