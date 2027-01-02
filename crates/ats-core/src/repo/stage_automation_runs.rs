@@ -113,6 +113,7 @@ pub(crate) struct Work {
     pub to_stage_id: Uuid,
     pub automation_id: Uuid,
     pub has_recipient: bool,
+    pub assessment: bool,
 }
 
 impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
@@ -127,6 +128,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
             to_stage_id: row.try_get("to_stage_id")?,
             automation_id: row.try_get("automation_id")?,
             has_recipient: row.try_get("has_recipient")?,
+            assessment: row.try_get("assessment")?,
         })
     }
 }
@@ -134,7 +136,8 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for Work {
 pub(crate) async fn work(tx: &mut TenantTx, transition: Uuid) -> Result<Vec<Work>, DbError> {
     const QUERY: &str = "
 SELECT r.id, r.business_unit_id, r.application_id, a.candidate_id, t.job_id,
-       t.to_stage_id, r.automation_id, r.recipient_user_id IS NOT NULL AS has_recipient
+       t.to_stage_id, r.automation_id, r.recipient_user_id IS NOT NULL AS has_recipient,
+       r.automation_json ->> 'type' = 'send_assessment' AS assessment
 FROM stage_automation_runs r
 JOIN stage_transitions t ON (t.organization_id, t.business_unit_id, t.application_id, t.id) =
                             (r.organization_id, r.business_unit_id, r.application_id, r.transition_id)
@@ -170,6 +173,42 @@ FOR UPDATE SKIP LOCKED";
     Ok(sqlx::query_as(&tenant_sql(QUERY))
         .bind(tx.organization_id().as_uuid())
         .bind(id.as_uuid())
+        .fetch_optional(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn unfinished(
+    tx: &mut TenantTx,
+    id: StageAutomationRunId,
+) -> Result<bool, DbError> {
+    const QUERY: &str = "SELECT EXISTS (SELECT 1 FROM stage_automation_runs
+        WHERE /*tenant*/organization_id=$1 AND id=$2 AND status IN ('pending','sending'))";
+    Ok(sqlx::query_scalar(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(tx.conn())
+        .await?)
+}
+
+/// The candidate lock serializes the guard with void, correction and erasure.
+/// A changed recipient leaves the run pending until the result is eligible again.
+pub(crate) async fn source_result(
+    tx: &mut TenantTx,
+    work: &Work,
+    transition: Uuid,
+    email: Option<&str>,
+) -> Result<Option<(bool, bool)>, DbError> {
+    const QUERY: &str = "SELECT voided_at IS NOT NULL,
+        recipient_email_sha256 IS NULL OR recipient_email_sha256 IS NOT DISTINCT FROM $5
+        FROM assessment_submissions
+        WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND application_id=$3
+            AND progression_transition_id=$4";
+    Ok(sqlx::query_as(&tenant_sql(QUERY))
+        .bind(tx.organization_id().as_uuid())
+        .bind(work.business_unit_id.as_uuid())
+        .bind(work.application_id)
+        .bind(transition)
+        .bind(email.map(crate::assessments::runner::recipient_digest))
         .fetch_optional(tx.conn())
         .await?)
 }
@@ -214,7 +253,7 @@ pub(crate) async fn end_locked(
     tx: &mut TenantTx,
     id: StageAutomationRunId,
     status: &str,
-    outcome: &str,
+    outcome: Option<&str>,
     at: Timestamp,
 ) -> Result<(), DbError> {
     const QUERY: &str = "

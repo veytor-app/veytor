@@ -57,7 +57,7 @@ pub enum StageEntryAutomation {
         #[schema(nullable = false, max_length = 1000)]
         message: Option<String>,
     },
-    /// Assessment dispatch is disabled until the stage-entry worker supports it.
+    /// Issue an assessment on entry, with optional forward progression.
     SendAssessment {
         #[schema(value_type = String, format = "uuid")]
         id: Uuid,
@@ -122,7 +122,7 @@ pub enum StageEntryAutomationInput {
         #[schema(nullable = false, max_length = 1000)]
         message: Option<String>,
     },
-    /// Assessment dispatch is disabled until the stage-entry worker supports it.
+    /// Issue an assessment on entry, with optional forward progression.
     SendAssessment {
         #[serde(
             default,

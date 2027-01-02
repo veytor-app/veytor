@@ -347,6 +347,7 @@ impl Journey {
             self.pool.clone(),
             Arc::new(producer),
             mail,
+            None,
             Duration::from_millis(100),
         )
     }
@@ -589,10 +590,176 @@ async fn protected_early_wake_preserves_the_original_cutoff_and_a_submit_wins_on
 }
 
 #[tokio::test]
+async fn protected_startup_advances_due_assessments_through_finalizer_and_lost_job_sweep() {
+    for lost in [false, true] {
+        Box::pin(check_protected_deadline(lost)).await;
+    }
+}
+
+async fn check_protected_deadline(lost: bool) {
+    let j = Box::pin(Journey::new()).await;
+    if !lost {
+        // Consume this sweep window before the attempt exists so only the scheduled job can win.
+        j.tick(OrdinaryQueue::AssessmentSweep, &j.handler(None))
+            .await;
+    }
+    let prepared = Box::pin(PreparedApi::prepare(&j.config)).await.unwrap();
+    let router = prepared.router();
+    let mut tx = j.transaction().await;
+    sqlx::query("UPDATE jobs SET status='open', opened_at=now(), approved_title=title WHERE organization_id=$1 AND business_unit_id=$2")
+        .bind(j.p.org).bind(j.p.unit.as_uuid()).execute(&mut *tx).await.unwrap();
+    let stages: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT a.id,a.job_id,s.id FROM applications a JOIN pipeline_stages s
+         ON s.organization_id=a.organization_id AND s.business_unit_id=a.business_unit_id AND s.job_id=a.job_id
+         WHERE a.organization_id=$1 AND a.business_unit_id=$2 AND s.default_key='interview'"
+    ).bind(j.p.org).bind(j.p.unit.as_uuid()).fetch_all(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let path = &j.paths[0];
+    let (application, job, target) = stages
+        .iter()
+        .find(|(id, _, _)| path.contains(&id.to_string()))
+        .copied()
+        .unwrap();
+    let next = j
+        .staff(
+            &router,
+            "POST",
+            "/assessment-templates",
+            Some(&json!({"kind":"disc","title":"Interview profile"})),
+            201,
+        )
+        .await;
+    j.staff(
+        &router,
+        "PATCH",
+        &format!("/jobs/{job}/stages/{target}"),
+        Some(&json!({
+            "entry_automations":[{"type":"send_assessment","template_id":next["id"]}]
+        })),
+        200,
+    )
+    .await;
+    let mut settings = j.template.clone();
+    settings["passing_score"] = json!(70);
+    settings["advance_to_stage_id"] = json!(target);
+    let sent = j.staff(&router, "POST", path, Some(&settings), 201).await;
+    let id: Uuid = serde_json::from_value(sent["id"].clone()).unwrap();
+    let past = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - 3600).unwrap();
+    at_test_time(past, j.start(&router, id)).await;
+    if lost {
+        // Remove only this submission's finalizer before the serving workers start.
+        let removed = sqlx::query(
+            "DELETE FROM underway.task WHERE task_queue_name='assessments.finalize'
+                AND canonical_organization_id=$1 AND canonical_input->>'submission_id'=$2",
+        )
+        .bind(j.p.org)
+        .bind(id.to_string())
+        .execute(&j.p.owner)
+        .await
+        .unwrap();
+        assert_eq!(removed.rows_affected(), 1);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(prepared.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+    let completed = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let mut tx = j.transaction().await;
+            let transition: Option<Uuid> = sqlx::query_scalar(
+                "SELECT s.progression_transition_id FROM assessment_submissions s
+                 JOIN stage_automation_runs r ON r.organization_id=s.organization_id
+                    AND r.business_unit_id=s.business_unit_id AND r.application_id=s.application_id
+                    AND r.transition_id=s.progression_transition_id
+                 WHERE s.organization_id=$1 AND s.business_unit_id=$2 AND s.id=$3
+                   AND s.progression='advanced' AND r.status='sent' AND r.completed_at IS NOT NULL"
+            ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(id).fetch_optional(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+            if let Some(transition) = transition {
+                let acknowledged: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name='pipeline.stage_entry'
+                       AND canonical_organization_id=$1 AND canonical_input->>'transition_id'=$2 AND state='succeeded')
+                     AND ($4 OR EXISTS (SELECT 1 FROM underway.task WHERE task_queue_name='assessments.finalize'
+                       AND canonical_organization_id=$1 AND canonical_input->>'submission_id'=$3 AND state='succeeded'))"
+                ).bind(j.p.org).bind(transition.to_string()).bind(id.to_string()).bind(lost)
+                .fetch_one(&j.p.owner).await.unwrap();
+                if acknowledged { break; }
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await;
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    completed.expect("the protected deadline and stage workers must acknowledge the move");
+
+    let mut tx = j.transaction().await;
+    let result: (String, bool, Uuid, Uuid, i64, i64) = sqlx::query_as(
+            "SELECT s.status,s.passed,a.current_stage_id,s.progression_transition_id,
+                (SELECT count(*) FROM stage_transitions t WHERE t.organization_id=s.organization_id
+                 AND t.business_unit_id=s.business_unit_id AND t.application_id=s.application_id),
+                (SELECT count(*) FROM stage_automation_runs r WHERE r.organization_id=s.organization_id
+                 AND r.business_unit_id=s.business_unit_id AND r.application_id=s.application_id
+                 AND r.transition_id=s.progression_transition_id)
+             FROM assessment_submissions s JOIN applications a ON a.organization_id=s.organization_id
+              AND a.business_unit_id=s.business_unit_id AND a.id=s.application_id
+             WHERE s.organization_id=$1 AND s.business_unit_id=$2 AND s.id=$3 AND a.id=$4"
+        ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(id).bind(application).fetch_one(&mut *tx).await.unwrap();
+    let follow_ups: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT s.id FROM assessment_submissions s JOIN stage_automation_runs r
+         ON r.organization_id=s.organization_id AND r.business_unit_id=s.business_unit_id
+           AND r.application_id=s.application_id AND r.id=s.automation_run_id
+         WHERE s.organization_id=$1 AND s.business_unit_id=$2 AND s.application_id=$3
+           AND s.template_id=$4 AND s.invited_transition_id=$5 AND r.transition_id=$5
+           AND r.status='sent' AND r.completed_at IS NOT NULL AND r.attempts=0",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .bind(next["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+    .bind(result.3)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(follow_ups.len(), 1);
+    let invitations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task
+        WHERE task_queue_name='assessments.invitation_email' AND canonical_organization_id=$1
+          AND canonical_input->>'submission_id'=$2",
+    )
+    .bind(j.p.org)
+    .bind(follow_ups[0].to_string())
+    .fetch_one(&j.p.owner)
+    .await
+    .unwrap();
+    assert_eq!(invitations, 1);
+    tx.commit().await.unwrap();
+    assert_eq!(result.0, "timed_out");
+    assert!(result.1);
+    assert_eq!(result.2, target);
+    assert_eq!((result.4, result.5), (2, 1));
+    let stage_jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task WHERE task_queue_name='pipeline.stage_entry'
+            AND canonical_organization_id=$1 AND canonical_input->>'transition_id'=$2",
+    )
+    .bind(j.p.org)
+    .bind(result.3.to_string())
+    .fetch_one(&j.p.owner)
+    .await
+    .unwrap();
+    assert_eq!(stage_jobs, 1);
+    let finalizers: i64 = sqlx::query_scalar("SELECT count(*) FROM underway.task WHERE task_queue_name='assessments.finalize'
+            AND canonical_organization_id=$1 AND canonical_input->>'submission_id'=$2 AND state='succeeded'")
+            .bind(j.p.org).bind(id.to_string()).fetch_one(&j.p.owner).await.unwrap();
+    assert_eq!(finalizers, i64::from(!lost));
+}
+
+#[tokio::test]
 async fn protected_stage_work_finishes_with_candidate_links_disabled() {
     use ats_core::email::{EmailBackend, EmailSettings, Mailbox};
     let mut j = Box::pin(Journey::new()).await;
-    j.config.assessment_link_key = None;
+    let key = j.config.assessment_link_key.take().unwrap();
     j.config.email = Some(EmailSettings {
         from: Mailbox::new("sender@example.test").unwrap(),
         backend: EmailBackend::Smtp(testing::mailpit::Mailpit::from_env().smtp_settings()),
@@ -600,6 +767,15 @@ async fn protected_stage_work_finishes_with_candidate_links_disabled() {
     let prepared = Box::pin(PreparedApi::prepare(&j.config)).await.unwrap();
     let router = prepared.router();
     let mut tx = j.transaction().await;
+    sqlx::query(
+        "UPDATE jobs SET status='open', opened_at=now(), approved_title=title
+        WHERE organization_id=$1 AND business_unit_id=$2",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     let (application, job, from, target): (Uuid, Uuid, Uuid, Uuid) = sqlx::query_as(
         "SELECT a.id,a.job_id,a.current_stage_id,s.id FROM applications a JOIN pipeline_stages s
          ON s.organization_id=a.organization_id AND s.business_unit_id=a.business_unit_id AND s.job_id=a.job_id
@@ -609,7 +785,10 @@ async fn protected_stage_work_finishes_with_candidate_links_disabled() {
         .fetch_one(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
     j.staff(&router,"PATCH",&format!("/jobs/{job}/stages/{target}"),Some(&json!({
-        "entry_automations":[{"type":"send_candidate_email","subject":"Interview","body":"Welcome to the interview."}]
+        "entry_automations":[
+            {"type":"send_candidate_email","subject":"Interview","body":"Welcome to the interview."},
+            {"type":"send_assessment","template_id":j.template["template_id"]}
+        ]
     })),200).await;
     j.staff(
         &router,
@@ -621,6 +800,104 @@ async fn protected_stage_work_finishes_with_candidate_links_disabled() {
         200,
     )
     .await;
+    drop(router);
+    let mut tx = j.transaction().await;
+    let transition: Uuid = sqlx::query_scalar(
+        "SELECT DISTINCT transition_id FROM stage_automation_runs WHERE organization_id=$1
+            AND business_unit_id=$2 AND application_id=$3",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    wait_for_stage_lease(&j, prepared, transition, 1).await;
+
+    let mut tx = j.transaction().await;
+    let runs: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT automation_json->>'type', status::text, attempts FROM stage_automation_runs
+          WHERE organization_id=$1 AND business_unit_id=$2 AND application_id=$3
+            AND transition_id=$4 ORDER BY 1",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .bind(transition)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        runs,
+        [
+            ("send_assessment".into(), "pending".into(), 0),
+            ("send_candidate_email".into(), "sent".into(), 1),
+        ]
+    );
+    let pending: Uuid = sqlx::query_scalar(
+        "UPDATE stage_automation_runs SET created_at=now()-interval '16 minutes'
+          WHERE organization_id=$1 AND business_unit_id=$2 AND application_id=$3
+            AND transition_id=$4 AND status='pending' RETURNING id",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .bind(transition)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    let before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM assessment_submissions WHERE organization_id=$1
+          AND business_unit_id=$2 AND application_id=$3",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(before, 0);
+    tx.commit().await.unwrap();
+
+    j.config.assessment_link_key = Some(key);
+    let restarted = Box::pin(PreparedApi::prepare(&j.config)).await.unwrap();
+    wait_for_stage_lease(&j, restarted, transition, 2).await;
+    let mut tx = j.transaction().await;
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM stage_automation_runs WHERE organization_id=$1
+          AND business_unit_id=$2 AND application_id=$3 AND transition_id=$4
+          AND status='sent' AND completed_at IS NOT NULL
+          AND ((id=$5 AND attempts=0) OR (automation_json->>'type'='send_candidate_email' AND attempts=1))",
+    ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(application).bind(transition).bind(pending)
+        .fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(sent, 2);
+    let submissions: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, automation_run_id FROM assessment_submissions WHERE organization_id=$1
+          AND business_unit_id=$2 AND application_id=$3",
+    )
+    .bind(j.p.org)
+    .bind(j.p.unit.as_uuid())
+    .bind(application)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(submissions.len(), 1);
+    assert_eq!(submissions[0].1, Some(pending));
+    let invitations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM underway.task WHERE task_queue_name='assessments.invitation_email'
+            AND canonical_organization_id=$1 AND canonical_input->>'submission_id'=$2",
+    )
+    .bind(j.p.org)
+    .bind(submissions[0].0.to_string())
+    .fetch_one(&j.p.owner)
+    .await
+    .unwrap();
+    assert_eq!(invitations, 1);
+}
+
+async fn wait_for_stage_lease(j: &Journey, prepared: PreparedApi, transition: Uuid, expected: i64) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(prepared.serve(listener, async move {
@@ -628,19 +905,12 @@ async fn protected_stage_work_finishes_with_candidate_links_disabled() {
     }));
     let completed = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            let mut tx = j.transaction().await;
-            let run: Option<Uuid> = sqlx::query_scalar(
-                "SELECT transition_id FROM stage_automation_runs WHERE organization_id=$1
-                 AND business_unit_id=$2 AND application_id=$3 AND status='sent' AND completed_at IS NOT NULL"
-            ).bind(j.p.org).bind(j.p.unit.as_uuid()).bind(application).fetch_optional(&mut *tx).await.unwrap();
-            tx.commit().await.unwrap();
-            if let Some(transition) = run {
-                let done: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM underway.task WHERE canonical_organization_id=$1
-                    AND task_queue_name='pipeline.stage_entry' AND canonical_input->>'transition_id'=$2 AND state='succeeded')"
-                ).bind(j.p.org).bind(transition.to_string()).fetch_one(&j.p.owner).await.unwrap();
-                if done { break; }
-            }
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM underway.task WHERE canonical_organization_id=$1
+                    AND task_queue_name='pipeline.stage_entry' AND canonical_input->>'transition_id'=$2
+                    AND state='succeeded'",
+            ).bind(j.p.org).bind(transition.to_string()).fetch_one(&j.p.owner).await.unwrap();
+            if count == expected { break; }
             tokio::task::yield_now().await;
         }
     }).await;

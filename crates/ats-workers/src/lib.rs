@@ -868,6 +868,9 @@ impl Workers {
             &mut supervisor,
             pool.clone(),
             settings.assessment_mail,
+            stage_entry.clone().map(|queue| {
+                Arc::new(queue) as Arc<dyn ats_core::pipeline::automations::StageEntryDispatch>
+            }),
             settings.assessment_lock_timeout,
         )
         .await?;

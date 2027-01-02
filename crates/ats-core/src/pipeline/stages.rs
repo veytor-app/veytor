@@ -234,8 +234,7 @@ fn automation_error(
     })
 }
 
-/// Called after the job lock and against the proposed board position. The integration
-/// must connect the stage-entry guard and worker before enabling assessment writes.
+/// Validate against the proposed board position under the job lock.
 async fn validate_assessment(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -337,12 +336,7 @@ async fn validate_assessment(
             ));
         }
     }
-    Err(automation_error(
-        index,
-        "/type",
-        "automation.assessment_disabled",
-        "Assessment automations are not available yet.",
-    ))
+    Ok(())
 }
 
 pub async fn update(

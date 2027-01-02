@@ -359,8 +359,8 @@ async fn search_is_unavailable_to_the_client_reviewer_and_never_depends_on_a_val
 
 #[tokio::test]
 async fn assessment_and_api_key_history_share_one_masked_projection() {
-    use ats_core::ids::{ApiKeyId, ApplicationId, AssessmentSubmissionId, JobId, PipelineStageId};
-    use ats_core::pipeline::applications::{Move, MoveItem, MovePrincipal, move_stage};
+    use ats_core::ids::{ApiKeyId, ApplicationId, JobId, PipelineStageId};
+    use ats_core::pipeline::applications::{Move, MoveItem, move_stage};
     use ats_core::pipeline::events::{self, EventKind, Position};
     use ats_core::repo::candidates::CreatedBy;
 
@@ -386,48 +386,123 @@ async fn assessment_and_api_key_history_share_one_masked_projection() {
     )
     .await;
     let queue = testing::pipeline::stage_entry_queue(&app.pool).await;
-    let submission = AssessmentSubmissionId::new();
     let key = ApiKeyId::new();
     let applied = PipelineStageId::from_uuid(fixture.applied_stage_id);
     let interview = PipelineStageId::from_uuid(fixture.interview_stage_id);
+    let template = app
+        .send(
+            "POST",
+            &format!("/v1/business-units/{}/assessment-templates", app.unit),
+            Some(&app.owner_session),
+            json!({
+                "kind":"questionnaire", "title":"Skills",
+                "questions":[{"type":"single_choice","prompt":"Choose one","points":1,
+                   "options":[{"label":"First","correct":true},{"label":"Second"}]}]
+            }),
+        )
+        .await;
+    assert_eq!(template.status, 201, "{}", template.text);
+    let queue_assessment = ats_core::assessments::jobs::Producer::build(app.pool.clone())
+        .await
+        .unwrap();
+    let mut tx = testing::guarded_tenant_tx(
+        &app.pool,
+        app.organization,
+        std::time::Duration::from_secs(5),
+    )
+    .await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE jobs SET status='open',opened_at=now(),approved_title=title WHERE organization_id='{}' AND id='{}'",
+        app.organization, fixture.job_id
+    )).await;
+    let staff = ats_core::assessments::staff::Staff {
+        unit: app.unit,
+        principal: CreatedBy::User(app.owner),
+        trace_id: None,
+        queue: &queue_assessment,
+    };
+    let submission = staff
+        .send(
+            &mut tx,
+            fixture.application_id,
+            ats_core::assessments::staff::SendSettings {
+                template: serde_json::from_value(template.json["id"].clone()).unwrap(),
+                time_limit_minutes: None,
+                passing_score: Some(70),
+                advance_to_stage_id: Some(fixture.interview_stage_id),
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let link =
+        ats_core::assessments::credential::AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY)
+            .unwrap();
+    let token = link.issue(submission.as_uuid(), 1);
+    let runner = ats_core::assessments::runner::Runner {
+        pool: &app.pool,
+        key: &link,
+        token: &token,
+        ip: "203.0.113.1".parse().unwrap(),
+        lock_timeout: std::time::Duration::from_secs(5),
+        origin: "https://example.test",
+        stage_entry: &queue,
+    };
+    let notice = ats_core::assessments::runner::current(
+        runner.pool,
+        runner.key,
+        runner.token,
+        runner.ip,
+        runner.lock_timeout,
+        runner.origin,
+    )
+    .await
+    .unwrap()
+    .notice;
+    let started = runner
+        .start(&queue_assessment, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    let item = &serde_json::to_value(started).unwrap()["items"][0];
+    let answer = json!({(item["id"].as_str().unwrap()): {"revision":1, "option_id":item["options"][0]["id"]}});
     // An earlier writer can hold the live poll's horizon below both committed moves.
     let mut earlier = app.pool.begin().await.unwrap();
     let earlier_id: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint")
         .fetch_one(&mut *earlier)
         .await
         .unwrap();
-    for (from, to, revision, principal) in [
-        (applied, interview, 0, MovePrincipal::Assessment(submission)),
-        (interview, applied, 1, CreatedBy::ApiKey(key).into()),
-    ] {
-        let mut tx = testing::guarded_tenant_tx(
-            &app.pool,
-            app.organization,
-            std::time::Duration::from_secs(5),
-        )
-        .await;
-        move_stage(
-            &mut tx,
-            app.unit,
-            Move {
-                job: None,
-                to_stage: to,
-                items: vec![MoveItem {
-                    application: ApplicationId::from_uuid(fixture.application_id),
-                    from_stage: from,
-                    expected_revision: revision,
-                }],
-                moved_by: principal,
-                trace_id: None,
-                at: app.clock.now(),
-                candidate_message_provenance: None,
-            },
-            &queue,
-        )
+    runner
+        .submit(Some(serde_json::from_value(answer).unwrap()))
         .await
         .unwrap();
-        tx.commit().await.unwrap();
-    }
+    let mut tx = testing::guarded_tenant_tx(
+        &app.pool,
+        app.organization,
+        std::time::Duration::from_secs(5),
+    )
+    .await;
+    move_stage(
+        &mut tx,
+        app.unit,
+        Move {
+            job: None,
+            to_stage: applied,
+            items: vec![MoveItem {
+                application: ApplicationId::from_uuid(fixture.application_id),
+                from_stage: interview,
+                expected_revision: 1,
+            }],
+            moved_by: CreatedBy::ApiKey(key).into(),
+            trace_id: None,
+            at: app.clock.now(),
+            candidate_message_provenance: None,
+        },
+        &queue,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let start = Position::at_horizon(0);
     let poll = events::poll_after(&app.pool, start).await.unwrap();
     assert!(poll.horizon <= earlier_id);

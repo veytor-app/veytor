@@ -337,6 +337,8 @@ pub struct StaleMove {
 }
 
 pub struct Moved {
+    /// One transition per application, in request order, including held applications.
+    pub transitions: Vec<crate::ids::StageTransitionId>,
     pub bulk_move: Option<Uuid>,
     pub applications: Vec<ApplicationId>,
 }
@@ -453,9 +455,10 @@ pub async fn move_stage_with(
         provenance: input.candidate_message_provenance,
         bulk: input.job.is_some(),
     };
-    let bulk_move_ids = bulk::apply(tx, locked, request, queue).await?;
+    let applied = bulk::apply(tx, locked, request, queue).await?;
     Ok(Moved {
-        bulk_move: bulk_move_ids.first().copied(),
+        transitions: applied.transitions,
+        bulk_move: applied.bulk_move_ids.first().copied(),
         applications: input
             .items
             .into_iter()

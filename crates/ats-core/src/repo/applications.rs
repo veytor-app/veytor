@@ -121,16 +121,28 @@ const GET_CARDS: &str = concat!(
      WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.id = ANY($3)"
 );
 const HISTORIES: &str = "
-SELECT application_id, id, from_stage_id, to_stage_id, moved_by, bulk_move_id,
-       (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
-FROM stage_transitions
+SELECT application_id, id, from_stage_id, to_stage_id,
+       CASE WHEN moved_by->>'kind'='assessment' AND NOT EXISTS (
+           SELECT 1 FROM assessment_submissions s
+           WHERE s.organization_id=t.organization_id AND s.business_unit_id=t.business_unit_id
+             AND s.application_id=t.application_id AND s.progression_transition_id=t.id
+             AND s.voided_at IS NULL AND s.results_erased_at IS NULL
+       ) THEN jsonb_build_object('kind','automated','id',NULL) ELSE moved_by END AS moved_by,
+       bulk_move_id, (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
+FROM stage_transitions t
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = ANY($3)
   AND application_id = ANY($4)
 ORDER BY application_id, moved_at DESC, id DESC";
 const HISTORY: &str = "
-SELECT id, from_stage_id, to_stage_id, moved_by, bulk_move_id,
-       (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
-FROM stage_transitions
+SELECT id, from_stage_id, to_stage_id,
+       CASE WHEN moved_by->>'kind'='assessment' AND NOT EXISTS (
+           SELECT 1 FROM assessment_submissions s
+           WHERE s.organization_id=t.organization_id AND s.business_unit_id=t.business_unit_id
+             AND s.application_id=t.application_id AND s.progression_transition_id=t.id
+             AND s.voided_at IS NULL AND s.results_erased_at IS NULL
+       ) THEN jsonb_build_object('kind','automated','id',NULL) ELSE moved_by END AS moved_by,
+       bulk_move_id, (extract(epoch FROM moved_at) * 1000000)::bigint AS moved_at
+FROM stage_transitions t
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = $3 AND application_id = $4
 ORDER BY moved_at DESC, id DESC";
 

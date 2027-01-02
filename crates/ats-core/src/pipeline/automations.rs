@@ -205,15 +205,46 @@ async fn deliver_one(
         // Take it before candidate/run locks, and hold it through the claim commit.
         repo::organizations::lock(&mut tx).await?;
     }
-    let candidate =
-        repo::candidates::get_for_share(&mut tx, work.business_unit_id, work.candidate_id)
-            .await?
-            .ok_or_else(|| DbError::Query("automation candidate missing".into()))?;
+    let candidate = if work.assessment {
+        repo::candidates::get_for_update(&mut tx, work.business_unit_id, work.candidate_id).await?
+    } else {
+        repo::candidates::get_for_share(&mut tx, work.business_unit_id, work.candidate_id).await?
+    }
+    .ok_or_else(|| DbError::Query("automation candidate missing".into()))?;
+    if work.assessment {
+        // Match staff issuance's candidate → application → run order.
+        const APPLICATION: &str = "SELECT id FROM applications WHERE /*tenant*/organization_id=$1
+            AND business_unit_id=$2 AND id=$3 AND candidate_id=$4 FOR SHARE";
+        sqlx::query(&repo::tenant_sql(APPLICATION))
+            .bind(tx.organization_id().as_uuid())
+            .bind(work.business_unit_id.as_uuid())
+            .bind(work.application_id)
+            .bind(work.candidate_id.as_uuid())
+            .fetch_one(tx.conn())
+            .await?;
+    }
+    let source = runs::source_result(&mut tx, work, transition, candidate.email.as_deref()).await?;
     let Some(run) = runs::lock_deliverable(&mut tx, work.id).await? else {
-        return Ok(false);
+        // A void or another delivery can finish the run after the work list was read.
+        return Ok(!runs::unfinished(&mut tx, work.id).await?);
     };
-    if matches!(run.automation_json.0, Automation::SendAssessment { .. }) {
-        return Err(DbError::Query("assessment dispatch is disabled".into()));
+    if source.is_some_and(|(voided, _)| voided) {
+        runs::end_locked(
+            &mut tx,
+            work.id,
+            "skipped",
+            Some("result_voided"),
+            delivery.clock.now(),
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+    if source.is_some_and(|(_, matches)| !matches)
+        || (work.assessment && delivery.assessments.is_none())
+    {
+        tx.commit().await?;
+        return Ok(true);
     }
     let skip = if candidate.anonymized_at.is_some() {
         Some("candidate_erased")
@@ -231,11 +262,64 @@ async fn deliver_one(
                     _ => Some("no_recipient"),
                 }
             }
-            _ => None,
+            Automation::SendAssessment { .. } | Automation::SendCandidateEmail { .. } => None,
         }
     };
     if let Some(reason) = skip {
-        runs::end_locked(&mut tx, work.id, "skipped", reason, delivery.clock.now()).await?;
+        runs::end_locked(
+            &mut tx,
+            work.id,
+            "skipped",
+            Some(reason),
+            delivery.clock.now(),
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+    if let Automation::SendAssessment {
+        template_id,
+        passing_score,
+        advance_to_stage_id,
+        expires_in_days,
+        ..
+    } = run.automation_json.0
+    {
+        use crate::assessments::{
+            staff::{self, AutomationSend, SendSettings, StaffError},
+            templates::TemplateError,
+        };
+        let queue = delivery
+            .assessments
+            .ok_or_else(|| DbError::Query("assessment producer missing".into()))?;
+        let request = AutomationSend {
+            unit: work.business_unit_id,
+            application: work.application_id,
+            run: work.id,
+            transition,
+            settings: SendSettings {
+                template: crate::ids::AssessmentTemplateId::from_uuid(template_id),
+                time_limit_minutes: None,
+                passing_score,
+                advance_to_stage_id,
+                expires_in_days: Some(expires_in_days),
+            },
+        };
+        let outcome = match staff::send_automation(&mut tx, queue, request).await {
+            Ok(_) => None,
+            Err(StaffError::AlreadySent(_)) => Some("already_sent"),
+            Err(StaffError::Template(TemplateError::Archived | TemplateError::NotFound)) => {
+                Some("template_archived")
+            }
+            Err(StaffError::Template(TemplateError::Blocked(_))) => Some("compliance_blocked"),
+            Err(StaffError::Held | StaffError::Invalid(_, _)) => Some("stage_left"),
+            Err(
+                StaffError::Database(error) | StaffError::Template(TemplateError::Database(error)),
+            ) => return Err(error),
+            Err(error) => return Err(DbError::Query(Box::new(error))),
+        };
+        let status = if outcome.is_some() { "skipped" } else { "sent" };
+        runs::end_locked(&mut tx, work.id, status, outcome, delivery.clock.now()).await?;
         tx.commit().await?;
         return Ok(true);
     }
@@ -244,7 +328,7 @@ async fn deliver_one(
             &mut tx,
             work.id,
             "failed",
-            "send_failed",
+            Some("send_failed"),
             delivery.clock.now(),
         )
         .await?;

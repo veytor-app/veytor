@@ -133,13 +133,14 @@ pub async fn submit_status(
     read(state, ip, headers, true).await
 }
 
-fn runner<'a>(
+async fn runner<'a>(
     state: &'a AppState,
     headers: &'a HeaderMap,
     ip: IpAddr,
 ) -> Result<runner::Runner<'a>, ApiError> {
     let (key, token) = credentials(state, headers)?;
     Ok(runner::Runner {
+        stage_entry: state.stage_entry_queue().await?,
         pool: &state.pool,
         key,
         token,
@@ -171,7 +172,7 @@ pub async fn start(
     input: Result<ApiJson<StartAssessment>, ApiError>,
 ) -> Response {
     let result = async {
-        let runner = runner(&state, &headers, ip)?;
+        let runner = runner(&state, &headers, ip).await?;
         let ApiJson(input) = input?;
         let queue = state.assessment_jobs().await?;
         Ok::<_, ApiError>(response(
@@ -207,7 +208,7 @@ pub async fn save(
     input: Result<ApiJson<Answer>, ApiError>,
 ) -> Response {
     let result = async {
-        let runner = runner(&state, &headers, ip)?;
+        let runner = runner(&state, &headers, ip).await?;
         let ApiJson(input) = input?;
 
         Ok::<_, ApiError>(response(&state, runner.save(&item, input).await))
@@ -238,7 +239,7 @@ pub async fn submit(
     input: Result<ApiJson<SubmitAssessment>, ApiError>,
 ) -> Response {
     let result = async {
-        let runner = runner(&state, &headers, ip)?;
+        let runner = runner(&state, &headers, ip).await?;
         let ApiJson(input) = input?;
 
         Ok::<_, ApiError>(response(&state, runner.submit(input.answers).await))

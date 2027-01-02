@@ -13,6 +13,7 @@ use super::paging::{Cursor, Pace, Pass};
 use super::runner::{Due, finalize_due};
 use crate::db::DbError;
 use crate::ids::OrganizationId;
+use crate::pipeline::automations::StageEntryDispatch;
 use crate::queue::{
     AssessmentFinalization, AssessmentInvitation, AssessmentQueue, ProtectedAssessmentQueue,
 };
@@ -136,8 +137,13 @@ pub async fn organizations(pool: &PgPool) -> Result<Vec<OrganizationId>, DbError
 }
 
 /// One pass from the oldest due row.
-pub async fn sweep(pool: &PgPool, org: OrganizationId, timeout: Duration) -> Result<(), DbError> {
-    sweep_from(pool, org, timeout, Pace::default(), &mut None).await
+pub async fn sweep(
+    pool: &PgPool,
+    org: OrganizationId,
+    timeout: Duration,
+    stage_entry: Option<&dyn StageEntryDispatch>,
+) -> Result<(), DbError> {
+    sweep_from(pool, org, timeout, stage_entry, Pace::default(), &mut None).await
 }
 
 /// Closes due attempts and invitations, oldest cutoff first, from where `cursor` stopped.
@@ -145,6 +151,7 @@ pub async fn sweep_from(
     pool: &PgPool,
     org: OrganizationId,
     timeout: Duration,
+    stage_entry: Option<&dyn StageEntryDispatch>,
     pace: Pace,
     cursor: &mut Cursor,
 ) -> Result<(), DbError> {
@@ -184,7 +191,9 @@ pub async fn sweep_from(
             let result = if status == "invited" {
                 expire(pool, &scope, submission_id, timeout).await
             } else {
-                finalize_due(pool, job, timeout).await.map(|_| ())
+                finalize_due(pool, job, timeout, stage_entry)
+                    .await
+                    .map(|_| ())
             };
             match result {
                 Ok(()) | Err(DbError::LockTimeout) => {}
@@ -257,8 +266,9 @@ impl Producer {
         pool: &PgPool,
         job: AssessmentFinalization,
         timeout: Duration,
+        stage_entry: Option<&dyn StageEntryDispatch>,
     ) -> Result<(), DbError> {
-        if let Due::Defer { retry_at, .. } = finalize_due(pool, job, timeout).await? {
+        if let Due::Defer { retry_at, .. } = finalize_due(pool, job, timeout, stage_entry).await? {
             let mut tx = TenantTx::begin_guarded(
                 pool,
                 &TenantScope::new(OrganizationId::from_uuid(job.organization_id)),
@@ -279,8 +289,9 @@ impl ProtectedAssessmentQueue {
         pool: &PgPool,
         job: AssessmentFinalization,
         timeout: Duration,
+        stage_entry: Option<&dyn StageEntryDispatch>,
     ) -> Result<(), DbError> {
-        let Due::Defer { cutoff, .. } = finalize_due(pool, job, timeout).await? else {
+        let Due::Defer { cutoff, .. } = finalize_due(pool, job, timeout, stage_entry).await? else {
             return Ok(());
         };
         let scope = TenantScope::new(OrganizationId::from_uuid(job.organization_id));

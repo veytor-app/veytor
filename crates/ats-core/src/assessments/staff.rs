@@ -431,6 +431,19 @@ impl Staff<'_> {
             .bind(reason.as_str())
             .execute(tx.conn())
             .await?;
+        const SKIP: &str =
+            "UPDATE stage_automation_runs SET status='skipped', outcome_code='result_voided',
+            completed_at=$4::text::timestamptz
+            WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND status='pending'
+              AND transition_id=(SELECT progression_transition_id FROM assessment_submissions
+                WHERE organization_id=$1 AND business_unit_id=$2 AND id=$3)";
+        sqlx::query(&tenant_sql(SKIP))
+            .bind(tx.organization_id().as_uuid())
+            .bind(self.unit.as_uuid())
+            .bind(id.as_uuid())
+            .bind(now.to_string())
+            .execute(tx.conn())
+            .await?;
         self.audit(
             tx,
             submission.candidate.id,

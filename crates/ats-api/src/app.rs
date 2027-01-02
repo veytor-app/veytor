@@ -1894,6 +1894,7 @@ impl PreparedApi {
                 self.state.pool.clone(),
                 producer,
                 self.assessment_mail.take(),
+                self.state.stage_entry.get().cloned(),
                 self.state.lock_timeout,
             );
             let stage_entry = ats_workers::stage_entry::spawn_protected(
@@ -1948,6 +1949,12 @@ impl PreparedApi {
             }
             None => None,
         };
+        let mut stage_entry = self.state.stage_entry_settings();
+        if self.state.assessment_link_key.is_some() {
+            stage_entry.assessments = Some(Arc::new(
+                ats_core::assessments::jobs::Producer::build(self.state.pool.clone()).await?,
+            ));
+        }
         let settings = WorkerSettings {
             resumes,
             talent: self.talent.clone(),
@@ -1958,7 +1965,7 @@ impl PreparedApi {
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
-            stage_entry: Some(self.state.stage_entry_settings()),
+            stage_entry: Some(stage_entry),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
             assessment_mail: self.assessment_mail.take(),

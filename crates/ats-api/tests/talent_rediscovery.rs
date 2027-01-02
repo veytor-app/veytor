@@ -1811,13 +1811,13 @@ async fn an_email_written_after_the_add_is_sent_nothing() {
 
     let sender = RecordingEmailSender::new();
     let delivery = Delivery {
+        assessments: None,
         sender: Some(&sender),
         clock: org.app.clock.as_ref(),
         public_origin: Some("https://ats.example.test"),
         lock_timeout: Duration::from_secs(5),
         send_deadline: Duration::from_secs(30),
         monotonic: &std::time::Instant::now,
-        assessments: None,
     };
     let transitions: Vec<Value> = org
         .scalar(&format!(

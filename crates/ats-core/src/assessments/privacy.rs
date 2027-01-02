@@ -287,6 +287,7 @@ impl CandidateDataProvider for Assessments {
                     earned_points = NULL, total_points = NULL, knockout_flagged = NULL, passed = NULL,
                     disc_d = NULL, disc_i = NULL, disc_s = NULL, disc_c = NULL,
                     progression = CASE WHEN progression IS NOT NULL THEN 'erased' END,
+                    progression_transition_id = NULL,
                     invitation_email = CASE WHEN invitation_email IN ('pending','sending') THEN 'failed' ELSE invitation_email END,
                     claimed_until = NULL, claim_token = NULL, frozen_delivery = NULL
                 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3

@@ -10,7 +10,10 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
+use crate::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId,
+    StageTransitionId,
+};
 use crate::pipeline::applications::{
     ApplicationError, Dispatch, MoveEffects, MovePrincipal, StaleMove, activity_time,
     move_timestamp, record_activities,
@@ -200,8 +203,10 @@ pub async fn move_locked(
         provenance: None,
         bulk: true,
     };
-    let bulk_move_ids = apply(tx, locked, request, queue).await?;
-    Ok(BulkMoveOutcome { bulk_move_ids })
+    let applied = apply(tx, locked, request, queue).await?;
+    Ok(BulkMoveOutcome {
+        bulk_move_ids: applied.bulk_move_ids,
+    })
 }
 
 pub(super) struct Request {
@@ -219,12 +224,17 @@ struct Group<'a> {
     rows: Vec<&'a MoveRow>,
 }
 
+pub(super) struct Applied {
+    pub bulk_move_ids: Vec<Uuid>,
+    pub transitions: Vec<StageTransitionId>,
+}
+
 pub(super) async fn apply(
     tx: &mut TenantTx,
     locked: LockedApplications,
     request: Request,
     queue: &dyn StageEntryDispatch,
-) -> Result<Vec<Uuid>, BulkMoveRefusal> {
+) -> Result<Applied, BulkMoveRefusal> {
     let Request {
         movement,
         effects,
@@ -326,6 +336,7 @@ pub(super) async fn apply(
 
     let principal = movement.moved_by.transition_json();
     let mut bulk_move_ids = Vec::new();
+    let mut by_application = BTreeMap::new();
     let mut activity = BTreeMap::new();
     for Group { job, to, rows } in groups.into_values() {
         // Derive one timestamp under the application locks so each transition follows its
@@ -361,6 +372,8 @@ pub(super) async fn apply(
             },
         )
         .await?;
+        // The insert follows lock order. Keep each ID with its application before filtering held rows.
+        by_application.extend(rows.iter().zip(&transitions).map(|(row, &id)| (row.id, id)));
         let released: Vec<_> = rows
             .iter()
             .zip(&transitions)
@@ -418,7 +431,15 @@ pub(super) async fn apply(
             .map(|(id, at)| (&locked.candidates[&id], at));
         record_activities(tx, unit, updates).await?;
     }
-    Ok(bulk_move_ids)
+    let transitions = movement
+        .items
+        .iter()
+        .map(|item| by_application[&item.application.as_uuid()])
+        .collect();
+    Ok(Applied {
+        bulk_move_ids,
+        transitions,
+    })
 }
 
 fn record_latest(activity: &mut BTreeMap<Uuid, Timestamp>, candidate: Uuid, at: Timestamp) {

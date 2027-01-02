@@ -593,7 +593,6 @@ async fn assessment_stage_validation_uses_the_job_unit_and_final_board_order() {
         ("template_id", archived, "automation.template_unavailable"),
         ("template_id", disc, "automation.no_passing_score"),
         ("template_id", unscored, "automation.no_passing_score"),
-        ("passing_score", json!(0), "automation.assessment_disabled"),
         ("passing_score", json!(-1), "automation.passing_score"),
         ("passing_score", json!(101), "automation.passing_score"),
         ("expires_in_days", json!(0), "automation.expires_in_days"),
@@ -632,21 +631,6 @@ async fn assessment_stage_validation_uses_the_job_unit_and_final_board_order() {
             "advance_to_stage_id",
             json!(uuid::Uuid::new_v4()),
             "automation.target_not_forward",
-        ),
-        (
-            "passing_score",
-            json!(100),
-            "automation.assessment_disabled",
-        ),
-        (
-            "expires_in_days",
-            json!(1),
-            "automation.assessment_disabled",
-        ),
-        (
-            "expires_in_days",
-            json!(30),
-            "automation.assessment_disabled",
         ),
     ] {
         let mut entry = forward.clone();
@@ -698,16 +682,26 @@ async fn assessment_stage_validation_uses_the_job_unit_and_final_board_order() {
         "automation.target_not_forward",
     )
     .await;
-    check(
-        json!({"entry_automations":[base]}),
-        "automation.assessment_disabled",
-    )
-    .await;
-    check(
-        json!({"entry_automations":[forward]}),
-        "automation.assessment_disabled",
-    )
-    .await;
     let saved = pipeline.call("GET", "", None).await.json();
     assert_eq!(saved, before);
+    for entry in [
+        base,
+        forward.clone(),
+        json!({"type":"send_assessment","template_id":template,"passing_score":0,"advance_to_stage_id":id(2),"expires_in_days":1}),
+        json!({"type":"send_assessment","template_id":template,"passing_score":100,"advance_to_stage_id":id(2),"expires_in_days":30}),
+    ] {
+        let response = pipeline
+            .call("PATCH", &path, Some(json!({"entry_automations":[entry]})))
+            .await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let saved = pipeline.call("GET", "", None).await.json();
+        let automation = &saved["items"][1]["entry_automations"][0];
+        assert_eq!(automation["type"], "send_assessment");
+        assert_eq!(automation["template_id"], template);
+        assert_eq!(
+            automation["expires_in_days"],
+            entry.get("expires_in_days").cloned().unwrap_or(json!(7))
+        );
+        assert!(automation["id"].is_string());
+    }
 }

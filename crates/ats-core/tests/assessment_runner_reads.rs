@@ -88,7 +88,9 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     let queue = ats_core::assessments::jobs::Producer::build(pool.clone())
         .await
         .unwrap();
+    let stage_entry = testing::pipeline::stage_entry_queue(&pool).await;
     let runner = runner::Runner {
+        stage_entry: &stage_entry,
         pool: &pool,
         key: &key,
         token: &token,
@@ -151,9 +153,12 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         .unwrap()
     };
     assert_eq!(scheduled(job).await, [cutoff.as_microsecond()]);
-    runner::at_test_time(cutoff, queue.run_finalization(&pool, job, timeout))
-        .await
-        .unwrap();
+    runner::at_test_time(
+        cutoff,
+        queue.run_finalization(&pool, job, timeout, Some(&stage_entry)),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         scheduled(job).await,
         [cutoff.as_microsecond(), cutoff.as_microsecond() + 1_000_000]
@@ -275,7 +280,9 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         organization_id: org.as_uuid(),
         submission_id: submission,
     };
-    let early = runner::finalize_due(&pool, job, timeout).await.unwrap();
+    let early = runner::finalize_due(&pool, job, timeout, Some(&stage_entry))
+        .await
+        .unwrap();
     let cutoff = started["deadline_at"]
         .as_str()
         .unwrap()
@@ -314,9 +321,14 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         "SELECT id FROM assessment_submissions WHERE organization_id='{org}' AND id='{submission}' FOR UPDATE"
     )).await;
     assert!(matches!(
-        runner::finalize_due(&pool, wrong_tenant, Duration::from_millis(50))
-            .await
-            .unwrap(),
+        runner::finalize_due(
+            &pool,
+            wrong_tenant,
+            Duration::from_millis(50),
+            Some(&stage_entry)
+        )
+        .await
+        .unwrap(),
         runner::Due::Done
     ));
     held.rollback().await.unwrap();
@@ -336,9 +348,12 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         .parse::<jiff::Timestamp>()
         .unwrap()
         + jiff::SignedDuration::from_secs(30);
-    let deferred = runner::at_test_time(observed, runner::finalize_due(&pool, job, timeout))
-        .await
-        .unwrap();
+    let deferred = runner::at_test_time(
+        observed,
+        runner::finalize_due(&pool, job, timeout, Some(&stage_entry)),
+    )
+    .await
+    .unwrap();
     let runner::Due::Defer {
         cutoff: stored,
         retry_at,
@@ -350,9 +365,12 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     assert_eq!(retry_at, observed + second);
     let retry = async |at: jiff::Timestamp, timeout| {
         let before = scheduled(job).await;
-        runner::at_test_time(at, queue.run_finalization(&pool, job, timeout))
-            .await
-            .unwrap();
+        runner::at_test_time(
+            at,
+            queue.run_finalization(&pool, job, timeout, Some(&stage_entry)),
+        )
+        .await
+        .unwrap();
         let after = scheduled(job).await;
         let due = at.as_microsecond() + 1_000_000;
         assert_eq!(after.len(), before.len() + 1);
@@ -362,7 +380,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         jiff::Timestamp::from_microsecond(due).unwrap()
     };
     let retry_at = retry(retry_at, timeout).await;
-    ats_core::assessments::jobs::sweep(&pool, org, timeout)
+    ats_core::assessments::jobs::sweep(&pool, org, timeout, Some(&stage_entry))
         .await
         .unwrap();
     assert!(status(&token).await.unwrap().status == Status::Started);
@@ -381,7 +399,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         .fetch_one(&mut *locked).await.unwrap();
     let deferred = runner::at_test_time(
         retry_at,
-        runner::finalize_due(&pool, job, Duration::from_millis(50)),
+        runner::finalize_due(&pool, job, Duration::from_millis(50), Some(&stage_entry)),
     )
     .await
     .unwrap();
@@ -391,11 +409,30 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     ));
     let retry_at = retry(retry_at, Duration::from_millis(50)).await;
     locked.rollback().await.unwrap();
-    runner::at_test_time(retry_at, queue.run_finalization(&pool, job, timeout))
-        .await
-        .unwrap();
+    let candidate_runner = runner::Runner {
+        stage_entry: &stage_entry,
+        pool: &pool,
+        key: &key,
+        token: &token,
+        ip,
+        lock_timeout: timeout,
+        origin: "https://example.test",
+    };
+    let late = serde_json::from_value(json!({"revision":5,"option_id":option})).unwrap();
     assert!(matches!(
-        runner::finalize_due(&pool, job, timeout).await.unwrap(),
+        candidate_runner.save(&question.to_string(), late).await,
+        Err(RunnerError::TimeOver)
+    ));
+    runner::at_test_time(
+        retry_at,
+        queue.run_finalization(&pool, job, timeout, Some(&stage_entry)),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        runner::finalize_due(&pool, job, timeout, Some(&stage_entry))
+            .await
+            .unwrap(),
         runner::Due::Done
     ));
     assert!(status(&token).await.unwrap().status == Status::TimedOut);
@@ -503,6 +540,7 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
     assert!(status(&final_token).await.unwrap().status == Status::Submitted);
     let pending_token = key.issue(pending, 1);
     let pending_runner = runner::Runner {
+        stage_entry: &stage_entry,
         token: &pending_token,
         ..runner
     };
@@ -538,10 +576,10 @@ async fn reads_bind_one_issuance_and_never_project_the_scoring_snapshot() {
         ..job
     };
     queue
-        .run_finalization(&pool, erased_job, timeout)
+        .run_finalization(&pool, erased_job, timeout, Some(&stage_entry))
         .await
         .unwrap();
-    ats_core::assessments::jobs::sweep(&pool, org, timeout)
+    ats_core::assessments::jobs::sweep(&pool, org, timeout, Some(&stage_entry))
         .await
         .unwrap();
     assert_eq!(

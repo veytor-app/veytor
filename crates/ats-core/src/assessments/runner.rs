@@ -20,10 +20,13 @@ use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
 use super::credential::{AssessmentLinkKey, VerifiedCredential};
 use super::deadline::{Deadline, Status};
+use super::progression::{self, LockedPipeline, Progression};
 use super::runner_items::{self, RunnerItem};
 use super::scoring::{Answer, Answers};
 use super::templates::{Content, DISC_INSTRUMENT, TemplateKind};
-use crate::ids::AssessmentSubmissionId;
+use crate::ids::{ApplicationId, AssessmentSubmissionId, PipelineStageId, StageTransitionId};
+use crate::pipeline::applications::{self, ApplicationError, Move, MoveItem, MovePrincipal};
+use crate::pipeline::automations::StageEntryDispatch;
 use crate::privacy::audit::{Actor, AssessmentAction, AuditEvent, NewAuditEntry, Subject};
 use crate::queue::{AssessmentFinalization, AssessmentQueue};
 
@@ -560,6 +563,7 @@ fn notice(
     }
 }
 pub struct Runner<'a> {
+    pub stage_entry: &'a dyn StageEntryDispatch,
     pub pool: &'a PgPool,
     pub key: &'a AssessmentLinkKey,
     pub token: &'a str,
@@ -752,7 +756,7 @@ impl Runner<'_> {
             {
                 return Err(RunnerError::Busy);
             }
-            timeout.finish(None).await?;
+            timeout.finish(None, Some(self.stage_entry)).await?;
             timeout.tx.commit().await?;
             return Err(RunnerError::TimeOver);
         }
@@ -801,7 +805,9 @@ impl Runner<'_> {
     pub async fn submit(&self, answers: Option<Answers>) -> Result<RunnerState, RunnerError> {
         let answers = answers.unwrap_or_default();
         let mut context = self.write(Access::Submit, answers.entries()).await?;
-        context.finish(Some(answers)).await?;
+        context
+            .finish(Some(answers), Some(self.stage_entry))
+            .await?;
         let state = context.state(self.origin).await?;
         context.tx.commit().await?;
         Ok(state)
@@ -837,26 +843,20 @@ impl AssessmentContext {
             .await?)
     }
 
-    // S3 supplies the move here while the finalizer still owns all row locks.
     async fn progression(
         &mut self,
         attempt: &Attempt,
         score: Option<&super::scoring::Score>,
-    ) -> Result<Option<&'static str>, RunnerError> {
+        stage_entry: Option<&dyn StageEntryDispatch>,
+    ) -> Result<(Option<Progression>, Option<Uuid>), RunnerError> {
         let Some(score) = score.filter(|_| attempt.passing_score.is_some()) else {
-            return Ok(None);
+            return Ok((None, None));
         };
-        if score.passed.is_none() {
-            return Ok(Some("incomplete"));
-        }
-        if score.knockout_flagged {
-            return Ok(Some("knockout"));
-        }
-        if score.passed == Some(false) {
-            return Ok(Some("not_passed"));
-        }
-        const JOB: &str = "SELECT j.status, a.automations_held, a.current_stage_id=s.invited_stage_id
-            AND s.invited_transition_id=(SELECT t.id FROM stage_transitions t
+        // The application and submission are already locked. Lock the job before
+        // reading either position so a concurrent board edit cannot reorder them.
+        const JOB: &str = "SELECT j.status, a.id, a.current_stage_id, a.revision, a.automations_held,
+            s.invited_transition_id, s.advance_to_stage_id,
+            (SELECT t.id FROM stage_transitions t
                 WHERE t.organization_id=s.organization_id AND t.business_unit_id=s.business_unit_id
                   AND t.application_id=s.application_id ORDER BY t.moved_at DESC, t.id DESC LIMIT 1)
             FROM assessment_submissions s
@@ -864,35 +864,90 @@ impl AssessmentContext {
             JOIN jobs j ON j.organization_id=s.organization_id AND j.business_unit_id=s.business_unit_id AND j.id=s.job_id
             WHERE /*tenant*/s.organization_id=$1 AND s.business_unit_id=$2 AND s.id=$3 FOR SHARE OF j";
         job_gate::share(self.tx.conn(), JobId::from_uuid(attempt.job_id)).await?;
-        let (status, held, same): (String, bool, bool) = sqlx::query_as(&tenant_sql(JOB))
+        let (status, application, current, revision, held, invited, target, latest): (
+            String,
+            Uuid,
+            Uuid,
+            i64,
+            bool,
+            Uuid,
+            Uuid,
+            Uuid,
+        ) = sqlx::query_as(&tenant_sql(JOB))
             .bind(self.tx.organization_id().as_uuid())
             .bind(self.unit.as_uuid())
             .bind(self.submission)
             .fetch_one(self.tx.conn())
             .await?;
-        if held {
-            return Ok(Some("held"));
-        }
-        if !same {
-            return Ok(Some("stage_left"));
-        }
-        if status != "open" {
-            return Ok(Some("job_not_open"));
-        }
-        const TARGET: &str = "SELECT t.id FROM assessment_submissions s JOIN pipeline_stages t
-            ON t.organization_id=s.organization_id AND t.business_unit_id=s.business_unit_id
-            AND t.job_id=s.job_id AND t.id=s.advance_to_stage_id
-            WHERE /*tenant*/s.organization_id=$1 AND s.business_unit_id=$2 AND s.id=$3 FOR SHARE OF t";
-        sqlx::query(&tenant_sql(TARGET))
+        const TARGET: &str = "SELECT current_stage.position, target.position, target.category, target.archived_at IS NOT NULL
+            FROM pipeline_stages target
+            JOIN pipeline_stages current_stage ON current_stage.organization_id=target.organization_id
+                AND current_stage.business_unit_id=target.business_unit_id AND current_stage.job_id=target.job_id
+            WHERE /*tenant*/target.organization_id=$1 AND target.business_unit_id=$2
+                AND target.id=$3 AND current_stage.id=$4 FOR SHARE OF target";
+        let (current_position, target_position, category, archived): (
+            String,
+            String,
+            String,
+            bool,
+        ) = sqlx::query_as(&tenant_sql(TARGET))
             .bind(self.tx.organization_id().as_uuid())
             .bind(self.unit.as_uuid())
-            .bind(self.submission)
-            .fetch_optional(self.tx.conn())
+            .bind(target)
+            .bind(current)
+            .fetch_one(self.tx.conn())
             .await?;
-        Ok(Some("target_unavailable"))
+        let state = LockedPipeline {
+            invited_transition: StageTransitionId::from_uuid(invited),
+            latest_transition: StageTransitionId::from_uuid(latest),
+            current_position: &current_position,
+            target: PipelineStageId::from_uuid(target),
+            target_position: &target_position,
+            target_category: &category,
+            target_archived: archived,
+            job_status: crate::jobs::JobStatus::parse(&status).ok_or(RunnerError::Invalid)?,
+            held,
+        };
+        let outcome = progression::decide(
+            attempt.kind()?,
+            attempt.passing_score.map(|n| n as u8),
+            score,
+            &state,
+        );
+        let Some(Progression::Advanced(to_stage)) = outcome else {
+            return Ok((outcome, None));
+        };
+        let input = Move {
+            job: None,
+            to_stage,
+            items: vec![MoveItem {
+                application: ApplicationId::from_uuid(application),
+                from_stage: PipelineStageId::from_uuid(current),
+                expected_revision: revision,
+            }],
+            moved_by: MovePrincipal::Assessment(AssessmentSubmissionId::from_uuid(self.submission)),
+            trace_id: None,
+            at: self.now,
+            candidate_message_provenance: None,
+        };
+        let stage_entry =
+            stage_entry.ok_or_else(|| DbError::Query("stage entry producer missing".into()))?;
+        match applications::move_stage(&mut self.tx, self.unit, input, stage_entry).await {
+            Ok(moved) => Ok((outcome, Some(moved.transitions[0].as_uuid()))),
+            Err(ApplicationError::Stale(_)) => Ok((Some(Progression::StageLeft), None)),
+            Err(ApplicationError::ArchivedTarget | ApplicationError::WrongTarget) => {
+                Ok((Some(Progression::TargetUnavailable), None))
+            }
+            Err(ApplicationError::Database(error)) => Err(error.into()),
+            Err(error) => Err(DbError::Query(Box::new(error)).into()),
+        }
     }
 
-    async fn finish(&mut self, submitted: Option<Answers>) -> Result<(), RunnerError> {
+    async fn finish(
+        &mut self,
+        submitted: Option<Answers>,
+        stage_entry: Option<&dyn StageEntryDispatch>,
+    ) -> Result<(), RunnerError> {
         let mut attempt = self.attempt().await?;
         let kind = attempt.kind()?;
         let questions = &attempt.template_snapshot.0.questions;
@@ -918,7 +973,9 @@ impl AssessmentContext {
         } else {
             None
         };
-        let progression = self.progression(&attempt, score.as_ref()).await?;
+        let (progression, transition) = self
+            .progression(&attempt, score.as_ref(), stage_entry)
+            .await?;
         let (status, action, actor) = if explicit {
             (
                 Status::Submitted,
@@ -932,7 +989,7 @@ impl AssessmentContext {
             updated_at=$5::text::timestamptz, answers=$6,
             answers_saved_at=CASE WHEN $7 THEN $5::text::timestamptz ELSE answers_saved_at END,
             earned_points=$8, total_points=$9, knockout_flagged=$10, passed=$11, progression=$12,
-            disc_d=$13, disc_i=$14, disc_s=$15, disc_c=$16,
+            disc_d=$13, disc_i=$14, disc_s=$15, disc_c=$16, progression_transition_id=$17,
             invitation_email=CASE WHEN invitation_email IN ('pending','sending') THEN 'failed' ELSE invitation_email END,
             claimed_until=NULL, claim_token=NULL, frozen_delivery=NULL
             WHERE /*tenant*/organization_id=$1 AND business_unit_id=$2 AND id=$3 AND status='started'";
@@ -948,11 +1005,12 @@ impl AssessmentContext {
             .bind(score.as_ref().map(|s| s.total_points))
             .bind(score.as_ref().map(|s| s.knockout_flagged))
             .bind(score.and_then(|s| s.passed))
-            .bind(progression)
+            .bind(progression.map(Progression::as_str))
             .bind(vector.map(|v| v.d as i16))
             .bind(vector.map(|v| v.i as i16))
             .bind(vector.map(|v| v.s as i16))
             .bind(vector.map(|v| v.c as i16))
+            .bind(transition)
             .execute(self.tx.conn())
             .await?;
         if result.rows_affected() != 1 {
@@ -977,6 +1035,7 @@ pub async fn finalize_due(
     pool: &PgPool,
     job: AssessmentFinalization,
     lock_timeout: Duration,
+    stage_entry: Option<&dyn StageEntryDispatch>,
 ) -> Result<Due, DbError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(job.organization_id));
     let mut tx = begin(pool, &scope, lock_timeout)
@@ -1030,7 +1089,7 @@ pub async fn finalize_due(
         context.tx.commit().await?;
         return Ok(defer(deadline.cutoff(), context.now));
     }
-    if let Err(error) = context.finish(None).await {
+    if let Err(error) = context.finish(None, stage_entry).await {
         context.tx.rollback().await?;
         if matches!(error, RunnerError::Database(DbError::LockTimeout)) {
             return retry_after(pool, job, lock_timeout, cutoff).await;

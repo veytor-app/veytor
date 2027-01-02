@@ -21691,7 +21691,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Assessment dispatch is disabled until the stage-entry worker supports it.",
+            "description": "Issue an assessment on entry, with optional forward progression.",
             "properties": {
               "advance_to_stage_id": {
                 "format": "uuid",
@@ -21803,7 +21803,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Assessment dispatch is disabled until the stage-entry worker supports it.",
+            "description": "Issue an assessment on entry, with optional forward progression.",
             "properties": {
               "advance_to_stage_id": {
                 "format": "uuid",

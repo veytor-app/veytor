@@ -39,6 +39,7 @@ struct Fixture {
     transition: Uuid,
     template: AssessmentTemplateId,
     queue: Producer,
+    stage_entry: testing::pipeline::TestStageEntryQueue,
     database: TestDatabase,
 }
 
@@ -89,6 +90,7 @@ impl Fixture {
         tx.commit().await.unwrap();
         let queue = Producer::build(pool.clone()).await.unwrap();
         Self {
+            stage_entry: testing::pipeline::stage_entry_queue(&pool).await,
             pool,
             org,
             unit,
@@ -715,10 +717,8 @@ async fn automation_rejects_a_stale_transition_and_issues_once_after_return() {
         VALUES ('{id}','{}','{}','{}','{}','{from}','{to}',jsonb_build_object('kind','user','id','{}'::uuid),'2026-01-0{day}T00:00:00Z')",fixture.org,fixture.unit,fixture.job,fixture.application,fixture.actor)).await;
     }
     testing::execute_plain(&mut tx,&format!("UPDATE applications SET stage_entered_at='2026-01-03T00:00:00Z' WHERE organization_id='{}' AND id='{}'",fixture.org,fixture.application)).await;
-    // The current run schema accepts only email and notification rows. S3 owns
-    // the new discriminator. Exercise the composite run reference here.
     testing::execute_plain(&mut tx,&format!("INSERT INTO stage_automation_runs (id,organization_id,business_unit_id,application_id,transition_id,automation_id,automation_json)
-        VALUES ('{run}','{}','{}','{}','{latest}',gen_random_uuid(),jsonb_build_object('type','send_candidate_email'))",fixture.org,fixture.unit,fixture.application)).await;
+        VALUES ('{run}','{}','{}','{}','{latest}',gen_random_uuid(),jsonb_build_object('type','send_assessment','id',gen_random_uuid(),'template_id','{}'))",fixture.org,fixture.unit,fixture.application,template.id)).await;
     tx.commit().await.unwrap();
     let request = |transition| AutomationSend {
         unit: fixture.unit,
@@ -775,6 +775,7 @@ async fn automation_rejects_a_stale_transition_and_issues_once_after_return() {
 
 #[tokio::test]
 async fn send_and_resend_report_the_exact_guardrail_field_in_both_languages() {
+    use ats_core::assessments::staff::{AutomationSend, send_automation};
     let fixture = Fixture::new().await;
     for language in [JobLanguage::EnUs, JobLanguage::PtBr] {
         let mut tx = fixture.transaction().await;
@@ -785,6 +786,13 @@ async fn send_and_resend_report_the_exact_guardrail_field_in_both_languages() {
             passing_score: None,
             advance_to_stage_id: None,
             expires_in_days: None,
+        };
+        let automatic = || AutomationSend {
+            unit: fixture.unit,
+            application: fixture.application,
+            run: ats_core::ids::StageAutomationRunId::new(),
+            transition: fixture.transition,
+            settings: settings(),
         };
         let id = fixture
             .staff()
@@ -820,7 +828,10 @@ async fn send_and_resend_report_the_exact_guardrail_field_in_both_languages() {
                 .await
                 .map(|_| ());
             let resend = fixture.staff().resend(&mut tx, id, None).await.map(|_| ());
-            for result in [send, resend] {
+            let automation = send_automation(&mut tx, &fixture.queue, automatic())
+                .await
+                .map(|_| ());
+            for result in [send, resend, automation] {
                 let Err(StaffError::Template(TemplateError::Blocked(findings))) = result else {
                     panic!("updated rules must block send and resend")
                 };
@@ -884,6 +895,9 @@ async fn send_and_resend_report_the_exact_guardrail_field_in_both_languages() {
                             .await
                             .map(|_| ()),
                         fixture.staff().resend(&mut tx, id, None).await.map(|_| ()),
+                        send_automation(&mut tx, &fixture.queue, automatic())
+                            .await
+                            .map(|_| ()),
                     ] {
                         let Err(StaffError::Template(TemplateError::Blocked(findings))) = result
                         else {
@@ -1387,9 +1401,16 @@ async fn sweep_goes_on_past_the_oldest_row_when_it_fails() {
     let mut cursor = None;
 
     assert!(
-        jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
-            .await
-            .is_err()
+        jobs::sweep_from(
+            &fixture.pool,
+            fixture.org,
+            timeout,
+            Some(&fixture.stage_entry),
+            pace,
+            &mut cursor
+        )
+        .await
+        .is_err()
     );
     assert_eq!(submission_status(&fixture, older).await, "invited");
     assert_eq!(submission_status(&fixture, newer).await, "expired");
@@ -1399,14 +1420,28 @@ async fn sweep_goes_on_past_the_oldest_row_when_it_fails() {
         "DROP FUNCTION public.test_refuse_change() CASCADE",
     )
     .await;
-    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
-        .await
-        .unwrap();
+    jobs::sweep_from(
+        &fixture.pool,
+        fixture.org,
+        timeout,
+        Some(&fixture.stage_entry),
+        pace,
+        &mut cursor,
+    )
+    .await
+    .unwrap();
     assert_eq!(submission_status(&fixture, older).await, "expired");
     let closed = fixture.effects().await;
-    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
-        .await
-        .unwrap();
+    jobs::sweep_from(
+        &fixture.pool,
+        fixture.org,
+        timeout,
+        Some(&fixture.stage_entry),
+        pace,
+        &mut cursor,
+    )
+    .await
+    .unwrap();
     assert_eq!(fixture.effects().await, closed);
 }
 
@@ -1426,14 +1461,28 @@ async fn sweep_out_of_time_continues_with_the_next_row() {
     let mut cursor = None;
 
     assert!(
-        jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
-            .await
-            .is_err()
+        jobs::sweep_from(
+            &fixture.pool,
+            fixture.org,
+            timeout,
+            Some(&fixture.stage_entry),
+            pace,
+            &mut cursor
+        )
+        .await
+        .is_err()
     );
     assert_eq!(submission_status(&fixture, newer).await, "invited");
-    jobs::sweep_from(&fixture.pool, fixture.org, timeout, pace, &mut cursor)
-        .await
-        .unwrap();
+    jobs::sweep_from(
+        &fixture.pool,
+        fixture.org,
+        timeout,
+        Some(&fixture.stage_entry),
+        pace,
+        &mut cursor,
+    )
+    .await
+    .unwrap();
     assert_eq!(submission_status(&fixture, newer).await, "expired");
     assert_eq!(submission_status(&fixture, older).await, "invited");
 }
@@ -2938,6 +2987,7 @@ impl RunnerLink {
 
     fn runner<'a>(&'a self, fixture: &'a Fixture) -> ats_core::assessments::runner::Runner<'a> {
         ats_core::assessments::runner::Runner {
+            stage_entry: &fixture.stage_entry,
             pool: &fixture.pool,
             key: &self.key,
             token: &self.token,
@@ -3061,9 +3111,12 @@ async fn queued_job_writer_precedes_a_later_assessment_finalizer() {
         testing::until_someone_waits_on(pool, reader_pid).await;
         let late = cutoff + SignedDuration::from_micros(1);
         assert!(matches!(
-            runner::at_test_time(late, runner::finalize_due(pool, job, timeout))
-                .await
-                .unwrap(),
+            runner::at_test_time(
+                late,
+                runner::finalize_due(pool, job, timeout, Some(&fixture.stage_entry))
+            )
+            .await
+            .unwrap(),
             Due::Done
         ));
     };
@@ -3164,7 +3217,7 @@ async fn registered_writes_hold_admission_before_tenant_locks() {
             }
             free.rollback().await.unwrap();
             assert!(
-                matches!(runner::at_test_time(late, runner::finalize_due(pool, job, timeout)).await.unwrap(),
+                matches!(runner::at_test_time(late, runner::finalize_due(pool, job, timeout, Some(&fixture.stage_entry))).await.unwrap(),
                 Due::Defer { cutoff: original, .. } if original == cutoff)
             );
             if matches!(race, Race::Retry) {
@@ -3183,9 +3236,14 @@ async fn registered_writes_hold_admission_before_tenant_locks() {
                     .unwrap();
                 let due = at + SignedDuration::from_secs(1);
                 let before = tasks().await;
-                runner::at_test_time(at, fixture.queue.run_finalization(pool, job, timeout))
-                    .await
-                    .unwrap();
+                runner::at_test_time(
+                    at,
+                    fixture
+                        .queue
+                        .run_finalization(pool, job, timeout, Some(&fixture.stage_entry)),
+                )
+                .await
+                .unwrap();
                 let after = tasks().await;
                 assert_eq!(after.len(), before.len() + 1);
                 assert_eq!(after.last(), Some(&due.as_microsecond()));
@@ -3194,7 +3252,9 @@ async fn registered_writes_hold_admission_before_tenant_locks() {
                 return Some(due);
             }
             assert_eq!(jobs::overdue(pool).await.unwrap().1, 1);
-            jobs::sweep(pool, fixture.org, timeout).await.unwrap();
+            jobs::sweep(pool, fixture.org, timeout, Some(&fixture.stage_entry))
+                .await
+                .unwrap();
             let other = async {
                 if bodyless {
                     runner::at_test_time(cutoff, session.submit(None))
@@ -3246,9 +3306,14 @@ async fn registered_writes_hold_admission_before_tenant_locks() {
             .await
             .unwrap();
         if let Some(at) = retry_at {
-            runner::at_test_time(at, fixture.queue.run_finalization(pool, job, timeout))
-                .await
-                .unwrap();
+            runner::at_test_time(
+                at,
+                fixture
+                    .queue
+                    .run_finalization(pool, job, timeout, Some(&fixture.stage_entry)),
+            )
+            .await
+            .unwrap();
         }
         let mut tx = fixture.transaction().await;
         let result = ats_core::assessments::staff::detail(&mut tx, fixture.unit, id)
@@ -3426,11 +3491,18 @@ async fn sweep_expires_only_the_owning_tenants_lost_invitation_and_clears_its_cl
     let row: serde_json::Value = serde_json::from_str(&before.0[0]).unwrap();
     assert_eq!(row["invitation_email"], "sending");
     assert_eq!(row["frozen_delivery"]["message_id"], claim.message_id());
-    jobs::sweep(&fixture.pool, foreign, timeout).await.unwrap();
-    assert_eq!(fixture.effects().await, before);
-    jobs::sweep(&fixture.pool, fixture.org, timeout)
+    jobs::sweep(&fixture.pool, foreign, timeout, Some(&fixture.stage_entry))
         .await
         .unwrap();
+    assert_eq!(fixture.effects().await, before);
+    jobs::sweep(
+        &fixture.pool,
+        fixture.org,
+        timeout,
+        Some(&fixture.stage_entry),
+    )
+    .await
+    .unwrap();
     let row: serde_json::Value = serde_json::from_str(&fixture.effects().await.0[0]).unwrap();
     assert_eq!(row["status"], "expired");
     assert_eq!(row["invitation_email"], "failed");
@@ -3630,6 +3702,14 @@ async fn cutoff_race(scenario: CutoffRace) {
     use serde_json::json;
 
     let fixture = Fixture::new().await;
+    progression::open_job(&fixture).await;
+    progression::configure(
+        &fixture,
+        fixture.target,
+        "Interview",
+        vec![progression::email()],
+    )
+    .await;
     let mut tx = fixture.transaction().await;
     let template = fixture
         .questionnaire(&mut tx, 1, 0, JobLanguage::EnUs)
@@ -3650,8 +3730,8 @@ async fn cutoff_race(scenario: CutoffRace) {
             SendSettings {
                 template: template.id,
                 time_limit_minutes: Some(1),
-                passing_score: None,
-                advance_to_stage_id: None,
+                passing_score: Some(80),
+                advance_to_stage_id: Some(fixture.target),
                 expires_in_days: None,
             },
         )
@@ -3665,6 +3745,7 @@ async fn cutoff_race(scenario: CutoffRace) {
     let ip = "203.0.113.1".parse().unwrap();
     let origin = "https://example.test";
     let session = runner::Runner {
+        stage_entry: &fixture.stage_entry,
         pool,
         key: &key,
         token: &token,
@@ -3695,7 +3776,12 @@ async fn cutoff_race(scenario: CutoffRace) {
         organization_id: fixture.org.as_uuid(),
         submission_id: id.as_uuid(),
     };
-    let finalize = |at| runner::at_test_time(at, runner::finalize_due(pool, job, timeout));
+    let finalize = |at| {
+        runner::at_test_time(
+            at,
+            runner::finalize_due(pool, job, timeout, Some(&fixture.stage_entry)),
+        )
+    };
     let backoff = SignedDuration::from_secs(1);
     assert!(matches!(
         finalize(cutoff).await.unwrap(),
@@ -3811,13 +3897,20 @@ async fn cutoff_race(scenario: CutoffRace) {
             )
             .await;
             for _ in 0..3 {
-                jobs::sweep(pool, fixture.org, Duration::from_millis(50))
-                    .await
-                    .unwrap();
+                jobs::sweep(
+                    pool,
+                    fixture.org,
+                    Duration::from_millis(50),
+                    Some(&fixture.stage_entry),
+                )
+                .await
+                .unwrap();
                 assert_eq!(jobs::overdue(pool).await.unwrap().1, 1);
             }
             held.rollback().await.unwrap();
-            jobs::sweep(pool, fixture.org, timeout).await.unwrap();
+            jobs::sweep(pool, fixture.org, timeout, Some(&fixture.stage_entry))
+                .await
+                .unwrap();
             assert_eq!(jobs::overdue(pool).await.unwrap().1, 0);
         } else if scenario == CutoffRace::OrderingTimeout {
             let mut held = fixture.transaction().await;
@@ -3903,10 +3996,28 @@ async fn cutoff_race(scenario: CutoffRace) {
             "timed_out"
         }
     );
+    assert_eq!(result.progression.as_deref(), Some("advanced"));
+    let transition = result.progression_transition_id.unwrap();
+    assert_eq!(testing::count_rows(&mut tx, "stage_transitions").await, 2);
+    assert_eq!(
+        testing::count_rows(&mut tx, "stage_automation_runs").await,
+        1
+    );
+    assert_eq!(
+        testing::pipeline::queued_stage_entry_jobs(pool).await,
+        vec![transition]
+    );
     assert_eq!(result.earned_points, Some(1));
     assert_eq!(result.answers.0.get(&item).unwrap().revision(), 2);
     tx.commit().await.unwrap();
     let audit = testing::snapshot(pool, "audit_logs").await;
+    let moves: Vec<serde_json::Value> = audit
+        .iter()
+        .filter(|row| row.contains("application.stage_moved"))
+        .map(|row| serde_json::from_str(row).unwrap())
+        .collect();
+    assert_eq!(moves.len(), 1);
+    assert_eq!(moves[0]["actor"], Actor::System.to_json());
     assert_eq!(
         audit
             .iter()
@@ -3918,10 +4029,29 @@ async fn cutoff_race(scenario: CutoffRace) {
 
 #[tokio::test]
 async fn finalization_checks_the_invited_transition_after_return_to_the_same_stage() {
+    ordered_progression(true, false, false).await;
+}
+
+#[tokio::test]
+async fn combined_stage_left_precedes_archived_target_and_hold() {
+    ordered_progression(true, true, true).await;
+    ordered_progression(false, true, true).await;
+    ordered_progression(false, false, true).await;
+}
+
+async fn ordered_progression(returned: bool, archived: bool, held: bool) {
     use ats_core::assessments::{credential::AssessmentLinkKey, runner};
     use serde_json::json;
 
     let fixture = Fixture::new().await;
+    progression::open_job(&fixture).await;
+    progression::configure(
+        &fixture,
+        fixture.target,
+        "Interview",
+        vec![progression::email()],
+    )
+    .await;
     let mut tx = fixture.transaction().await;
     let template = fixture
         .questionnaire(&mut tx, 1, 0, JobLanguage::EnUs)
@@ -3946,6 +4076,7 @@ async fn finalization_checks_the_invited_transition_after_return_to_the_same_sta
     let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
     let token = key.issue(id.as_uuid(), 1);
     let session = runner::Runner {
+        stage_entry: &fixture.stage_entry,
         pool: &fixture.pool,
         key: &key,
         token: &token,
@@ -3970,26 +4101,71 @@ async fn finalization_checks_the_invited_transition_after_return_to_the_same_sta
         .unwrap();
 
     let mut tx = fixture.transaction().await;
-    for (from, to, day) in [
-        (fixture.stage, fixture.target, 2),
-        (fixture.target, fixture.stage, 3),
-    ] {
+    if returned {
+        use ats_core::ids::{ApplicationId, PipelineStageId};
+        use ats_core::pipeline::applications::{self, Move, MoveItem};
+        for (from, to, revision) in [
+            (fixture.stage, fixture.target, 0),
+            (fixture.target, fixture.stage, 1),
+        ] {
+            applications::move_stage(
+                &mut tx,
+                fixture.unit,
+                Move {
+                    job: None,
+                    to_stage: PipelineStageId::from_uuid(to),
+                    items: vec![MoveItem {
+                        application: ApplicationId::from_uuid(fixture.application),
+                        from_stage: PipelineStageId::from_uuid(from),
+                        expected_revision: revision,
+                    }],
+                    moved_by: CreatedBy::User(fixture.actor).into(),
+                    trace_id: None,
+                    at: jiff::Timestamp::now(),
+                    candidate_message_provenance: None,
+                },
+                &fixture.stage_entry,
+            )
+            .await
+            .unwrap();
+        }
+        let history = ats_core::repo::applications::history(
+            &mut tx,
+            fixture.unit,
+            ats_core::ids::JobId::from_uuid(fixture.job),
+            fixture.application,
+        )
+        .await
+        .unwrap();
+        assert_eq!(history[0].to_stage_id, fixture.stage);
+        assert_ne!(history[0].id.as_uuid(), fixture.transition);
+    }
+    if archived {
         testing::execute_plain(&mut tx, &format!(
-            "INSERT INTO stage_transitions (id,organization_id,business_unit_id,job_id,application_id,from_stage_id,to_stage_id,moved_by,moved_at)
-             VALUES (gen_random_uuid(),'{}','{}','{}','{}','{from}','{to}',jsonb_build_object('kind','user','id','{}'::uuid),'2026-01-0{day}T00:00:00Z')",
-            fixture.org, fixture.unit, fixture.job, fixture.application, fixture.actor
+            "UPDATE pipeline_stages SET archived_at=clock_timestamp() WHERE organization_id='{}' AND id='{}'",
+            fixture.org, fixture.target
         )).await;
     }
-    testing::execute_plain(
-        &mut tx,
-        &format!(
-            "UPDATE applications SET stage_entered_at='2026-01-03T00:00:00Z'
-         WHERE organization_id='{}' AND id='{}'",
+    if held {
+        testing::execute_plain(&mut tx, &format!(
+            "UPDATE applications SET automations_held=true WHERE organization_id='{}' AND id='{}'",
             fixture.org, fixture.application
-        ),
-    )
-    .await;
+        )).await;
+        if !archived {
+            testing::execute_plain(
+                &mut tx,
+                &format!(
+                    "UPDATE jobs SET status='closed',closed_at=clock_timestamp() WHERE organization_id='{}' AND id='{}'",
+                    fixture.org, fixture.job
+                ),
+            )
+            .await;
+        }
+    }
+    let transitions = testing::count_rows(&mut tx, "stage_transitions").await;
+    let runs = testing::count_rows(&mut tx, "stage_automation_runs").await;
     tx.commit().await.unwrap();
+    let queued = testing::pipeline::queued_stage_entry_jobs(&fixture.pool).await;
     let answers = serde_json::from_value(json!({
         (question.id.to_string()): {"revision": 1, "option_id": question.options[0].id}
     }))
@@ -4000,7 +4176,1038 @@ async fn finalization_checks_the_invited_transition_after_return_to_the_same_sta
         .await
         .unwrap();
     assert_eq!(result.passed, Some(true));
-    assert_eq!(result.progression.as_deref(), Some("stage_left"));
+    let expected = if returned {
+        "stage_left"
+    } else if archived {
+        "target_unavailable"
+    } else {
+        "job_not_open"
+    };
+    assert_eq!(result.progression.as_deref(), Some(expected));
+    let list =
+        ats_core::assessments::staff::read(&mut tx, fixture.unit, Some(fixture.application), None)
+            .await
+            .unwrap();
+    assert_eq!(list[0].passed, Some(true));
+    assert_eq!(list[0].progression.as_deref(), Some(expected));
+    assert_eq!(list[0].progression_transition_id, None);
+    assert_eq!(
+        testing::count_rows(&mut tx, "stage_transitions").await,
+        transitions
+    );
+    assert_eq!(
+        testing::count_rows(&mut tx, "stage_automation_runs").await,
+        runs
+    );
+    assert_eq!(
+        testing::pipeline::queued_stage_entry_jobs(&fixture.pool).await,
+        queued
+    );
+    let stored = testing::snapshot(&fixture.pool, "assessment_submissions").await;
+    let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
+    assert_eq!(row["progression"], expected);
+    assert_eq!(row["passed"], true);
+    assert!(row["progression_transition_id"].is_null());
     assert_eq!(result.progression_transition_id, None);
     tx.commit().await.unwrap();
+}
+
+mod progression {
+    use super::*;
+    use ats_core::assessments::{credential::AssessmentLinkKey, delivery, runner, staff};
+    use ats_core::email::RecordingEmailSender;
+    use ats_core::ids::{ApplicationId, JobId, PipelineStageId};
+    use ats_core::pipeline::{
+        applications::{self, Move, MoveItem},
+        automations::{self, StageEntryInput},
+        stages::{self, Automation, StagePatch},
+    };
+    use ats_core::repo;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    pub(super) async fn configure(f: &Fixture, stage: Uuid, name: &str, entries: Vec<Automation>) {
+        let mut tx = f.transaction().await;
+        stages::update(
+            &mut tx,
+            f.unit,
+            JobId::from_uuid(f.job),
+            PipelineStageId::from_uuid(stage),
+            StagePatch {
+                name: Some(Some(name.into())),
+                after_stage_id: None,
+                entry_automations: Some(entries),
+                expected_entry_automations: None,
+            },
+            jiff::Timestamp::now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn assessment(template: AssessmentTemplateId, target: Option<Uuid>) -> Automation {
+        Automation::SendAssessment {
+            id: Uuid::new_v4(),
+            template_id: template.as_uuid(),
+            passing_score: target.map(|_| 70),
+            advance_to_stage_id: target,
+            expires_in_days: 7,
+        }
+    }
+
+    pub(super) fn email() -> Automation {
+        Automation::SendCandidateEmail {
+            id: Uuid::new_v4(),
+            subject: "Interview".into(),
+            body: "Welcome to the interview.".into(),
+        }
+    }
+
+    async fn enter(f: &Fixture, application: Uuid, stage: Uuid) -> Uuid {
+        let mut tx = f.transaction().await;
+        let moved = applications::move_stage(
+            &mut tx,
+            f.unit,
+            Move {
+                job: None,
+                to_stage: PipelineStageId::from_uuid(stage),
+                items: vec![MoveItem {
+                    application: ApplicationId::from_uuid(application),
+                    from_stage: PipelineStageId::from_uuid(f.stage),
+                    expected_revision: 0,
+                }],
+                moved_by: CreatedBy::User(f.actor).into(),
+                trace_id: None,
+                at: jiff::Timestamp::now(),
+                candidate_message_provenance: None,
+            },
+            &f.stage_entry,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        moved.transitions[0].as_uuid()
+    }
+
+    async fn dispatch(f: &Fixture, transition: Uuid, sender: &RecordingEmailSender, enabled: bool) {
+        let clock = ats_core::ai::ManualClock::new(jiff::Timestamp::now());
+        let delivery = automations::Delivery {
+            assessments: enabled.then_some(&f.queue as &dyn ats_core::queue::AssessmentQueue),
+            sender: Some(sender),
+            clock: &clock,
+            public_origin: Some("https://example.test"),
+            lock_timeout: Duration::from_secs(10),
+            send_deadline: Duration::from_secs(5),
+            monotonic: &std::time::Instant::now,
+        };
+        let input = StageEntryInput {
+            organization_id: f.org.as_uuid(),
+            transition_id: transition,
+        };
+        automations::run_transition(&f.pool, &delivery, input)
+            .await
+            .unwrap();
+    }
+
+    pub(super) async fn open_job(f: &Fixture) -> Uuid {
+        let mut tx = f.transaction().await;
+        testing::execute_plain(&mut tx, &format!(
+            "UPDATE jobs SET status='open',opened_at=now(),approved_title=title WHERE organization_id='{}' AND id='{}'",
+            f.org, f.job
+        )).await;
+        tx.commit().await.unwrap();
+        let stages = testing::snapshot(&f.pool, "pipeline_stages").await;
+        let stage = stages
+            .iter()
+            .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
+            .find(|row| row["default_key"] == "screening")
+            .unwrap();
+        serde_json::from_value(stage["id"].clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn guard_rechecks_current_rules_in_both_languages_and_the_job_pack() {
+        use ats_core::country_packs::{CountryPackRegistry, job_rules};
+        let baseline = CountryPackRegistry::baseline_job_rules();
+        let us = CountryPackRegistry::for_country(CountryCode::parse("US").unwrap());
+        for language in JobLanguage::ALL {
+            let f = Fixture::new().await;
+            let mut tx = f.transaction().await;
+            let template = f.questionnaire(&mut tx, 1, 0, JobLanguage::EnUs).await;
+            tx.commit().await.unwrap();
+            configure(
+                &f,
+                f.target,
+                "Interview",
+                vec![assessment(template.id, None)],
+            )
+            .await;
+            let transition = enter(&f, f.application, f.target).await;
+            let mut tx = f.transaction().await;
+            testing::execute_plain(&mut tx, &format!(
+                "UPDATE jobs SET location_country_code='US' WHERE organization_id='{}' AND id='{}'", f.org, f.job
+            )).await;
+            tx.commit().await.unwrap();
+            let mut files = *us.job_rule_files();
+            let mut phrases = files.phrases.to_vec();
+            let phrase = phrases
+                .iter_mut()
+                .find(|(lang, _)| lang == language)
+                .unwrap();
+            phrase.1.text = Box::leak(
+                format!("{}\nus.knockout.disability\tSkills\n", phrase.1.text).into_boxed_str(),
+            );
+            files.phrases = Box::leak(phrases.into_boxed_slice());
+            let updated = job_rules::parse(us.id(), &files, Some(baseline));
+            let sender = RecordingEmailSender::new();
+            ats_core::jobs::guardrail::with_additional_text_rules(
+                updated,
+                dispatch(&f, transition, &sender, true),
+            )
+            .await;
+            let mut tx = f.transaction().await;
+            let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, f.application)
+                .await
+                .unwrap();
+            assert_eq!(runs[0].status, "skipped");
+            assert_eq!(runs[0].outcome_code.as_deref(), Some("compliance_blocked"));
+            assert!(
+                templates::get(&mut tx, f.unit, template.id)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(
+                testing::count_rows(&mut tx, "assessment_submissions").await,
+                0
+            );
+            tx.commit().await.unwrap();
+            assert!(sender.sent().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_key_leaves_the_run_uncharged_and_ordinary_mail_still_sends() {
+        let f = Fixture::new().await;
+        let sender = RecordingEmailSender::new();
+        configure(
+            &f,
+            f.target,
+            "Interview",
+            vec![email(), assessment(f.template, None)],
+        )
+        .await;
+        let transition = enter(&f, f.application, f.target).await;
+        dispatch(&f, transition, &sender, false).await;
+        let rows = testing::snapshot(&f.pool, "stage_automation_runs").await;
+        let run = rows
+            .iter()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .find(|v| v["automation_json"]["type"] == "send_assessment")
+            .unwrap();
+        assert_eq!(run["status"], "pending");
+        assert_eq!(run["attempts"], 0);
+        assert!(run["claim_token"].is_null());
+        assert!(
+            testing::snapshot(&f.pool, "assessment_submissions")
+                .await
+                .is_empty()
+        );
+        assert_eq!(sender.sent().len(), 1);
+        dispatch(&f, transition, &sender, true).await;
+        dispatch(&f, transition, &sender, true).await;
+        assert_eq!(
+            testing::snapshot(&f.pool, "assessment_submissions")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(sender.sent().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stage_entry_respects_held_stale_archived_duplicate_and_email_free_cases() {
+        for case in [
+            "held",
+            "stage_left",
+            "template_archived",
+            "already_sent",
+            "no_email",
+        ] {
+            let f = Fixture::new().await;
+            let sender = RecordingEmailSender::new();
+            configure(
+                &f,
+                f.target,
+                "Interview",
+                vec![assessment(f.template, None)],
+            )
+            .await;
+            let mut tx = f.transaction().await;
+            match case {
+                "held" => testing::execute_plain(&mut tx, &format!(
+                    "UPDATE applications SET automations_held=true WHERE organization_id='{}' AND id='{}'", f.org, f.application
+                )).await,
+                "no_email" => testing::execute_plain(&mut tx, &format!(
+                    "UPDATE candidates SET email=NULL, linkedin_url='https://www.linkedin.com/in/example' WHERE organization_id='{}' AND id='{}'", f.org, f.candidate
+                )).await,
+                "already_sent" => { f.send(&mut tx).await.unwrap(); },
+                _ => {}
+            }
+            tx.commit().await.unwrap();
+            let transition = enter(&f, f.application, f.target).await;
+            if case == "held" {
+                assert!(
+                    testing::snapshot(&f.pool, "stage_automation_runs")
+                        .await
+                        .is_empty()
+                );
+                assert!(
+                    testing::pipeline::queued_stage_entry_jobs(&f.pool)
+                        .await
+                        .is_empty()
+                );
+                continue;
+            }
+            let mut tx = f.transaction().await;
+            if case == "template_archived" {
+                templates::archive(&mut tx, f.unit, f.template, jiff::Timestamp::now())
+                    .await
+                    .unwrap();
+            }
+            if case == "stage_left" {
+                applications::move_stage(
+                    &mut tx,
+                    f.unit,
+                    Move {
+                        job: None,
+                        to_stage: PipelineStageId::from_uuid(f.stage),
+                        items: vec![MoveItem {
+                            application: ApplicationId::from_uuid(f.application),
+                            from_stage: PipelineStageId::from_uuid(f.target),
+                            expected_revision: 1,
+                        }],
+                        moved_by: CreatedBy::User(f.actor).into(),
+                        trace_id: None,
+                        at: jiff::Timestamp::now(),
+                        candidate_message_provenance: None,
+                    },
+                    &f.stage_entry,
+                )
+                .await
+                .unwrap();
+            }
+            tx.commit().await.unwrap();
+            dispatch(&f, transition, &sender, true).await;
+            let mut tx = f.transaction().await;
+            let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, f.application)
+                .await
+                .unwrap();
+            assert_eq!(runs.len(), 1);
+            let list = staff::read(&mut tx, f.unit, Some(f.application), None)
+                .await
+                .unwrap();
+            if case == "no_email" {
+                assert_eq!(runs[0].status, "sent");
+                assert_eq!(runs[0].outcome_code, None);
+                assert_eq!(list.len(), 1);
+                assert_eq!(list[0].invitation_email, "no_email");
+                assert!(testing::system_scalar(&f.pool, "SELECT input::text FROM underway.task WHERE task_queue_name='assessments.invitation_email'").await.is_none());
+            } else {
+                assert_eq!(runs[0].status, "skipped");
+                assert_eq!(runs[0].outcome_code.as_deref(), Some(case));
+                assert_eq!(list.len(), usize::from(case == "already_sent"));
+            }
+            tx.commit().await.unwrap();
+            assert!(sender.sent().is_empty());
+        }
+    }
+
+    struct Attempt {
+        key: AssessmentLinkKey,
+        token: String,
+        id: AssessmentSubmissionId,
+        template: templates::Template,
+    }
+
+    impl Attempt {
+        fn runner<'a>(&'a self, f: &'a Fixture) -> runner::Runner<'a> {
+            runner::Runner {
+                pool: &f.pool,
+                key: &self.key,
+                token: &self.token,
+                ip: "203.0.113.1".parse().unwrap(),
+                lock_timeout: Duration::from_secs(10),
+                origin: "https://example.test",
+                stage_entry: &f.stage_entry,
+            }
+        }
+
+        fn answers(
+            &self,
+            correct: bool,
+            knockout: Option<bool>,
+        ) -> ats_core::assessments::scoring::Answers {
+            let mut answers = serde_json::Map::new();
+            for (index, question) in self.template.content.questions.iter().enumerate() {
+                let option = if index == 0 {
+                    !correct
+                } else if let Some(flag) = knockout {
+                    flag
+                } else {
+                    continue;
+                };
+                answers.insert(
+                    question.id.to_string(),
+                    json!({"revision":1,"option_id":question.options[usize::from(option)].id}),
+                );
+            }
+            serde_json::from_value(answers.into()).unwrap()
+        }
+    }
+
+    async fn start(f: &Fixture, threshold: i64, knockouts: usize) -> Attempt {
+        open_job(f).await;
+        configure(
+            f,
+            f.target,
+            "Interview",
+            vec![email(), assessment(f.template, None)],
+        )
+        .await;
+        let mut tx = f.transaction().await;
+        let template = f
+            .questionnaire(&mut tx, 1, knockouts, JobLanguage::EnUs)
+            .await;
+        let id = f
+            .staff()
+            .send(
+                &mut tx,
+                f.application,
+                SendSettings {
+                    template: template.id,
+                    time_limit_minutes: Some(1),
+                    passing_score: Some(threshold),
+                    advance_to_stage_id: Some(f.target),
+                    expires_in_days: None,
+                },
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+        let attempt = Attempt {
+            token: key.issue(id.as_uuid(), 1),
+            id,
+            key,
+            template,
+        };
+        let session = attempt.runner(f);
+        let notice = runner::current(
+            session.pool,
+            session.key,
+            session.token,
+            session.ip,
+            session.lock_timeout,
+            session.origin,
+        )
+        .await
+        .unwrap()
+        .notice;
+        session
+            .start(&f.queue, notice.version, &notice.sha256)
+            .await
+            .unwrap();
+        attempt
+    }
+
+    #[tokio::test]
+    async fn corrected_recipient_parks_both_runs_until_the_original_address_returns() {
+        let f = Fixture::new().await;
+        let attempt = start(&f, 70, 0).await;
+        attempt
+            .runner(&f)
+            .submit(Some(attempt.answers(true, None)))
+            .await
+            .unwrap();
+        let mut tx = f.transaction().await;
+        let advanced = staff::detail(&mut tx, f.unit, attempt.id)
+            .await
+            .unwrap()
+            .progression_transition_id
+            .unwrap();
+        f.correct(&mut tx, "replacement@example.test").await;
+        tx.commit().await.unwrap();
+        let sender = RecordingEmailSender::new();
+        dispatch(&f, advanced, &sender, true).await;
+        assert!(sender.sent().is_empty());
+        assert_eq!(
+            testing::snapshot(&f.pool, "assessment_submissions")
+                .await
+                .len(),
+            1
+        );
+        let mut tx = f.transaction().await;
+        let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, f.application)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.status == "pending"));
+        f.correct(&mut tx, "first@example.test").await;
+        tx.commit().await.unwrap();
+        dispatch(&f, advanced, &sender, true).await;
+        assert_eq!(sender.sent().len(), 1);
+        assert_eq!(
+            testing::snapshot(&f.pool, "assessment_submissions")
+                .await
+                .len(),
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn void_stops_both_runs_even_after_the_worker_reads_the_transition() {
+        for concurrent in [false, true] {
+            let f = Fixture::new().await;
+            let attempt = start(&f, 70, 0).await;
+            attempt
+                .runner(&f)
+                .submit(Some(attempt.answers(true, None)))
+                .await
+                .unwrap();
+            let mut tx = f.transaction().await;
+            let advanced = staff::detail(&mut tx, f.unit, attempt.id)
+                .await
+                .unwrap()
+                .progression_transition_id
+                .unwrap();
+            f.staff()
+                .void(&mut tx, attempt.id, VoidReason::Other)
+                .await
+                .unwrap();
+            let sender = RecordingEmailSender::new();
+            if concurrent {
+                let pid = testing::backend_pid(&mut tx).await;
+                let release = async {
+                    testing::until_waiters_on(&f.pool, pid, 1).await;
+                    tx.commit().await.unwrap();
+                };
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(dispatch(&f, advanced, &sender, true), release);
+                })
+                .await
+                .unwrap();
+            } else {
+                tx.commit().await.unwrap();
+                dispatch(&f, advanced, &sender, true).await;
+            }
+            let mut tx = f.transaction().await;
+            let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, f.application)
+                .await
+                .unwrap();
+            assert_eq!(runs.len(), 2);
+            for run in runs {
+                assert_eq!(run.status, "skipped");
+                assert_eq!(run.outcome_code.as_deref(), Some("result_voided"));
+            }
+            let list = staff::read(&mut tx, f.unit, Some(f.application), None)
+                .await
+                .unwrap();
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].progression.as_deref(), Some("voided"));
+            let detail = staff::detail(&mut tx, f.unit, attempt.id).await.unwrap();
+            assert_eq!(detail.progression.as_deref(), Some("voided"));
+            assert_eq!(detail.progression_transition_id, Some(advanced));
+            let history = repo::applications::history(
+                &mut tx,
+                f.unit,
+                JobId::from_uuid(f.job),
+                f.application,
+            )
+            .await
+            .unwrap();
+            assert_eq!(history[0].to_stage_id, f.target);
+            assert_eq!(history[0].moved_by, json!({"kind":"automated","id":null}));
+            tx.commit().await.unwrap();
+            assert!(sender.sent().is_empty());
+            let stored = testing::snapshot(&f.pool, "assessment_submissions").await;
+            let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
+            assert_eq!(row["progression"], "advanced");
+            assert_eq!(row["progression_transition_id"], advanced.to_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn move_and_archive_serialize_with_finalization_in_both_orders() {
+        for archive in [false, true] {
+            for finish_first in [false, true] {
+                let f = Fixture::new().await;
+                let attempt = start(&f, 70, 0).await;
+                let session = attempt.runner(&f);
+                let mut gate = f.transaction().await;
+                // Queue the contenders on their first shared lock, in a known order.
+                let lock = if archive {
+                    format!(
+                        "SELECT id FROM jobs WHERE organization_id='{}' AND id='{}' FOR UPDATE",
+                        f.org, f.job
+                    )
+                } else {
+                    format!(
+                        "SELECT id FROM candidates WHERE organization_id='{}' AND id='{}' FOR UPDATE",
+                        f.org, f.candidate
+                    )
+                };
+                testing::execute_plain(&mut gate, &lock).await;
+                let pid = testing::backend_pid(&mut gate).await;
+                let finish = async {
+                    if !finish_first {
+                        testing::until_waiters_on(&f.pool, pid, 1).await;
+                    }
+                    session
+                        .submit(Some(attempt.answers(true, None)))
+                        .await
+                        .unwrap();
+                };
+                let change = async {
+                    if finish_first {
+                        testing::until_waiters_on(&f.pool, pid, 1).await;
+                    }
+                    let mut tx = f.transaction().await;
+                    if archive {
+                        let result = stages::archive(
+                            &mut tx,
+                            f.unit,
+                            JobId::from_uuid(f.job),
+                            PipelineStageId::from_uuid(f.target),
+                            jiff::Timestamp::now(),
+                        )
+                        .await;
+                        if finish_first {
+                            assert!(matches!(result, Err(stages::StageError::Conflict(_))));
+                        } else {
+                            result.unwrap();
+                        }
+                    } else {
+                        let result = applications::move_stage(
+                            &mut tx,
+                            f.unit,
+                            Move {
+                                job: None,
+                                to_stage: PipelineStageId::from_uuid(f.target),
+                                items: vec![MoveItem {
+                                    application: ApplicationId::from_uuid(f.application),
+                                    from_stage: PipelineStageId::from_uuid(f.stage),
+                                    expected_revision: 0,
+                                }],
+                                moved_by: CreatedBy::User(f.actor).into(),
+                                trace_id: None,
+                                at: jiff::Timestamp::now(),
+                                candidate_message_provenance: None,
+                            },
+                            &f.stage_entry,
+                        )
+                        .await;
+                        if finish_first {
+                            assert!(matches!(
+                                result,
+                                Err(applications::ApplicationError::Stale(_))
+                            ));
+                        } else {
+                            result.unwrap();
+                        }
+                    }
+                    tx.commit().await.unwrap();
+                };
+                let release = async {
+                    testing::until_waiters_on(&f.pool, pid, 2).await;
+                    gate.commit().await.unwrap();
+                };
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    tokio::join!(finish, change, release);
+                })
+                .await
+                .unwrap();
+                let mut tx = f.transaction().await;
+                let detail = staff::detail(&mut tx, f.unit, attempt.id).await.unwrap();
+                let expected = if finish_first {
+                    "advanced"
+                } else if archive {
+                    "target_unavailable"
+                } else {
+                    "stage_left"
+                };
+                assert_eq!(detail.progression.as_deref(), Some(expected));
+                let history = repo::applications::history(
+                    &mut tx,
+                    f.unit,
+                    JobId::from_uuid(f.job),
+                    f.application,
+                )
+                .await
+                .unwrap();
+                assert_eq!(history.len(), if archive && !finish_first { 1 } else { 2 });
+                assert_eq!(
+                    history[0].to_stage_id,
+                    if archive && !finish_first {
+                        f.stage
+                    } else {
+                        f.target
+                    }
+                );
+                assert_eq!(
+                    testing::count_rows(&mut tx, "stage_automation_runs").await,
+                    if archive && !finish_first { 0 } else { 2 }
+                );
+                tx.commit().await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_enqueue_rolls_back_the_whole_finalization() {
+        let f = Fixture::new().await;
+        let attempt = start(&f, 70, 0).await;
+        testing::system_execute(&f.pool, "ALTER TABLE underway.task ADD CONSTRAINT reject_stage_entry CHECK (task_queue_name <> 'pipeline.stage_entry')").await;
+        let before = f.effects().await;
+        assert!(matches!(
+            attempt
+                .runner(&f)
+                .submit(Some(attempt.answers(true, None)))
+                .await,
+            Err(runner::RunnerError::Database(_))
+        ));
+        assert_eq!(f.effects().await, before);
+        let mut tx = f.transaction().await;
+        assert_eq!(testing::count_rows(&mut tx, "stage_transitions").await, 1);
+        assert_eq!(
+            testing::count_rows(&mut tx, "stage_automation_runs").await,
+            0
+        );
+        assert_eq!(
+            staff::detail(&mut tx, f.unit, attempt.id)
+                .await
+                .unwrap()
+                .status,
+            "started"
+        );
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn ordered_outcomes_survive_staff_reads_and_are_erased_without_audit_disclosure() {
+        for case in [
+            "incomplete",
+            "empty",
+            "knockout",
+            "not_passed",
+            "stage_left",
+            "target_unavailable",
+            "draft",
+            "pending_approval",
+            "closed",
+            "filled",
+            "held",
+            "advanced",
+        ] {
+            let f = Fixture::new().await;
+            let attempt = start(
+                &f,
+                if case == "empty" { 0 } else { 70 },
+                usize::from(matches!(case, "incomplete" | "knockout")),
+            )
+            .await;
+            let mut tx = f.transaction().await;
+            let expected = match case {
+                "draft" | "pending_approval" | "closed" | "filled" => {
+                    testing::execute_plain(&mut tx, &format!(
+                        "UPDATE jobs SET status='{case}', closed_at=CASE WHEN '{case}'='closed' THEN now() END,
+                        filled_at=CASE WHEN '{case}'='filled' THEN now() END WHERE organization_id='{}' AND id='{}'", f.org, f.job
+                    )).await;
+                    "job_not_open"
+                }
+                "held" => {
+                    testing::execute_plain(&mut tx, &format!("UPDATE applications SET automations_held=true WHERE organization_id='{}' AND id='{}'", f.org, f.application)).await;
+                    case
+                }
+                "target_unavailable" => {
+                    stages::archive(
+                        &mut tx,
+                        f.unit,
+                        JobId::from_uuid(f.job),
+                        PipelineStageId::from_uuid(f.target),
+                        jiff::Timestamp::now(),
+                    )
+                    .await
+                    .unwrap();
+                    case
+                }
+                "empty" => "incomplete",
+                _ => case,
+            };
+            tx.commit().await.unwrap();
+            if case == "stage_left" {
+                enter(&f, f.application, f.target).await;
+            }
+            let session = attempt.runner(&f);
+            if case == "empty" {
+                let late = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(120);
+                assert!(matches!(
+                    runner::at_test_time(late, session.submit(None)).await,
+                    Err(runner::RunnerError::TimeOver)
+                ));
+            } else {
+                session
+                    .submit(Some(attempt.answers(
+                        case != "not_passed",
+                        (case == "knockout").then_some(true),
+                    )))
+                    .await
+                    .unwrap();
+            }
+            let mut tx = f.transaction().await;
+            let detail = staff::detail(&mut tx, f.unit, attempt.id).await.unwrap();
+            let list = staff::read(&mut tx, f.unit, Some(f.application), None)
+                .await
+                .unwrap();
+            for result in [&detail, &list[0]] {
+                assert_eq!(result.progression.as_deref(), Some(expected), "{case}");
+                assert_eq!(
+                    result.progression_transition_id.is_some(),
+                    case == "advanced"
+                );
+                if expected == "incomplete" {
+                    assert_eq!(result.passed, None);
+                }
+            }
+            let moved = matches!(case, "advanced" | "stage_left");
+            assert_eq!(
+                testing::count_rows(&mut tx, "stage_transitions").await,
+                1 + i64::from(moved)
+            );
+            assert_eq!(
+                testing::count_rows(&mut tx, "stage_automation_runs").await,
+                2 * i64::from(moved)
+            );
+            tx.commit().await.unwrap();
+            let stored = testing::snapshot(&f.pool, "assessment_submissions").await;
+            let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
+            assert_eq!(row["progression"], expected);
+            let erasure =
+                ats_core::privacy::erasure::Erasure::new(f.pool.clone(), testing::digest_keys());
+            erasure.prepare().await.unwrap();
+            let mut tx = f.transaction().await;
+            erasure
+                .erase(
+                    &mut tx,
+                    &CandidateRef {
+                        business_unit_id: f.unit,
+                        candidate_id: f.candidate,
+                        at: jiff::Timestamp::now(),
+                    },
+                    ats_core::privacy::erasure::Requester::Staff(f.actor),
+                    None,
+                )
+                .await
+                .unwrap();
+            let detail = staff::detail(&mut tx, f.unit, attempt.id).await.unwrap();
+            let list = staff::read(&mut tx, f.unit, Some(f.application), None)
+                .await
+                .unwrap();
+            for result in [&detail, &list[0]] {
+                assert_eq!(result.progression.as_deref(), Some("erased"));
+                assert_eq!(result.progression_transition_id, None);
+                assert_eq!(result.passed, None);
+            }
+            if case == "advanced" {
+                let history = repo::applications::history(
+                    &mut tx,
+                    f.unit,
+                    JobId::from_uuid(f.job),
+                    f.application,
+                )
+                .await
+                .unwrap();
+                assert_eq!(history[0].moved_by, json!({"kind":"automated","id":null}));
+            }
+            tx.commit().await.unwrap();
+            let stored = testing::snapshot(&f.pool, "assessment_submissions").await;
+            let row: serde_json::Value = serde_json::from_str(&stored[0]).unwrap();
+            assert_eq!(row["progression"], "erased");
+            assert!(row["progression_transition_id"].is_null());
+            let audit = testing::snapshot(&f.pool, "audit_logs").await;
+            assert!(
+                audit
+                    .iter()
+                    .filter(|row| row.contains(&attempt.id.to_string()))
+                    .all(|row| !row.contains(expected))
+            );
+        }
+    }
+
+    async fn invite(f: &Fixture, transition: Uuid, key: &AssessmentLinkKey) -> String {
+        let jobs = testing::system_scalar(&f.pool, &format!(
+            "SELECT json_agg(input->'step_input')::text FROM underway.task WHERE task_queue_name='assessments.invitation_email'
+            AND input->'step_input'->>'submission_id' IN (SELECT id::text FROM assessment_submissions WHERE organization_id='{}' AND invited_transition_id='{transition}')", f.org
+        )).await.unwrap();
+        let jobs: Vec<ats_core::queue::AssessmentInvitation> = serde_json::from_str(&jobs).unwrap();
+        assert_eq!(jobs.len(), 1);
+        let sender = Arc::new(RecordingEmailSender::new());
+        let route = delivery::Route::for_test("test", "sender@example.test", sender.clone());
+        let delivery = delivery::Delivery {
+            pool: &f.pool,
+            key: Some(key),
+            origin: "https://example.test",
+            route: &route,
+        };
+        assert_eq!(
+            delivery.deliver(jobs[0]).await.unwrap(),
+            delivery::Outcome::Sent
+        );
+        let messages = sender.sent();
+        assert_eq!(messages.len(), 1);
+        messages[0]
+            .email
+            .text_body()
+            .split_once("#token=")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn two_candidates_open_their_invitation_and_only_eighty_percent_advances() {
+        let f = Fixture::new().await;
+        let test_stage = open_job(&f).await;
+        let other = testing::insert_candidate(
+            &f.pool,
+            f.org,
+            f.unit,
+            f.actor,
+            "Second Candidate",
+            "second@example.test",
+            jiff::Timestamp::now(),
+        )
+        .await;
+        let second = Uuid::new_v4();
+        let mut tx = f.transaction().await;
+        testing::execute_plain(&mut tx, &format!(
+            "INSERT INTO applications (id,organization_id,business_unit_id,job_id,candidate_id,current_stage_id,stage_entered_at,source,created_by,created_at,updated_at)
+             SELECT '{second}',organization_id,business_unit_id,job_id,'{other}',current_stage_id,stage_entered_at,source,created_by,created_at,updated_at
+             FROM applications WHERE organization_id='{}' AND id='{}'", f.org, f.application
+        )).await;
+        testing::execute_plain(&mut tx, &format!(
+            "INSERT INTO stage_transitions (id,organization_id,business_unit_id,job_id,application_id,to_stage_id,moved_by,moved_at)
+             SELECT gen_random_uuid(),organization_id,business_unit_id,job_id,'{second}',to_stage_id,moved_by,moved_at
+             FROM stage_transitions WHERE organization_id='{}' AND id='{}'", f.org, f.transition
+        )).await;
+        let template = f.questionnaire(&mut tx, 5, 0, JobLanguage::EnUs).await;
+        tx.commit().await.unwrap();
+        configure(
+            &f,
+            test_stage,
+            "Technical test",
+            vec![assessment(template.id, Some(f.target))],
+        )
+        .await;
+        configure(&f, f.target, "Interview", vec![email()]).await;
+        let sender = RecordingEmailSender::new();
+        let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+        for (application, correct, expected, stage) in [
+            (f.application, 4, "advanced", f.target),
+            (second, 3, "not_passed", test_stage),
+        ] {
+            let transition = enter(&f, application, test_stage).await;
+            dispatch(&f, transition, &sender, true).await;
+            dispatch(&f, transition, &sender, true).await;
+            let token = invite(&f, transition, &key).await;
+            let runner = runner::Runner {
+                pool: &f.pool,
+                key: &key,
+                token: &token,
+                ip: "203.0.113.1".parse().unwrap(),
+                lock_timeout: Duration::from_secs(10),
+                origin: "https://example.test",
+                stage_entry: &f.stage_entry,
+            };
+            let notice = runner::current(
+                runner.pool,
+                runner.key,
+                runner.token,
+                runner.ip,
+                runner.lock_timeout,
+                runner.origin,
+            )
+            .await
+            .unwrap()
+            .notice;
+            let started = runner
+                .start(&f.queue, notice.version, &notice.sha256)
+                .await
+                .unwrap();
+            let mut answers = serde_json::Map::new();
+            for (index, item) in started.items.unwrap().into_iter().enumerate() {
+                let ats_core::assessments::runner_items::RunnerItem::Question {
+                    id, options, ..
+                } = item
+                else {
+                    panic!("expected question")
+                };
+                answers.insert(
+                    id.to_string(),
+                    json!({"revision":1,"option_id":options[usize::from(index >= correct)].id}),
+                );
+            }
+            runner
+                .submit(Some(serde_json::from_value(answers.into()).unwrap()))
+                .await
+                .unwrap();
+            let mut tx = f.transaction().await;
+            let list = staff::read(&mut tx, f.unit, Some(application), None)
+                .await
+                .unwrap();
+            assert_eq!(list.len(), 1);
+            let result = &list[0];
+            assert_eq!(result.progression.as_deref(), Some(expected));
+            assert_eq!(result.earned_points, Some(correct as i32));
+            assert_eq!(result.total_points, Some(5));
+            let history =
+                repo::applications::history(&mut tx, f.unit, JobId::from_uuid(f.job), application)
+                    .await
+                    .unwrap();
+            assert_eq!(history[0].to_stage_id, stage);
+            let runs = repo::stage_automation_runs::summaries(&mut tx, f.unit, application)
+                .await
+                .unwrap();
+            let issuance = runs
+                .iter()
+                .find(|run| run.transition_id == transition)
+                .unwrap();
+            assert_eq!(issuance.status, "sent");
+            assert_eq!(
+                result.invited_by,
+                json!({"kind":"automation","id":issuance.id})
+            );
+            tx.commit().await.unwrap();
+            if let Some(advanced) = result.progression_transition_id {
+                assert_eq!(advanced, history[0].id.as_uuid());
+                assert_eq!(
+                    history[0].moved_by,
+                    json!({"kind":"assessment","id":result.id})
+                );
+                assert_eq!(history.len(), 3);
+                assert_eq!(runs.len(), 2);
+                dispatch(&f, advanced, &sender, true).await;
+                dispatch(&f, advanced, &sender, true).await;
+            } else {
+                assert_eq!(history.len(), 2);
+                assert_eq!(runs.len(), 1);
+            }
+        }
+        assert_eq!(sender.sent().len(), 1);
+        assert_eq!(sender.sent()[0].email.subject(), "Interview");
+    }
 }

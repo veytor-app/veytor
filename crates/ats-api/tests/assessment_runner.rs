@@ -679,6 +679,306 @@ async fn malformed_and_unknown_credentials_have_one_response() {
 }
 
 #[tokio::test]
+async fn assessment_stage_journey_uses_emailed_links_and_masks_live_history() {
+    use ats_core::assessments::{delivery, jobs::Producer};
+    use ats_core::auth::{OrgRole, permissions::BusinessUnitRole};
+    use ats_core::email::RecordingEmailSender;
+    use ats_core::queue::{AssessmentInvitation, QueueHandler};
+    use ats_workers::stage_entry::{ProtectedStageEntryHandler, StageEntrySettings};
+    use serde_json::{Value, json};
+    use std::{sync::Arc, time::Duration};
+    use uuid::Uuid;
+
+    let (mut app, org, unit, session, first) = fixture().await;
+    enable_links(&mut app);
+    let job = first.job_id;
+    let second = Uuid::new_v4();
+    let actor =
+        testing::insert_user(&app.pool, org, "staff@example.test", OrgRole::Owner, None).await;
+    let candidate = testing::insert_candidate(
+        &app.pool,
+        org,
+        unit,
+        actor,
+        "Second Candidate",
+        "second@example.test",
+        common::start_time(),
+    )
+    .await;
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE jobs SET status='open',opened_at=now(),approved_title=title WHERE organization_id='{org}' AND id='{job}'"
+    )).await;
+    testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO applications (id,organization_id,business_unit_id,job_id,candidate_id,current_stage_id,stage_entered_at,source,created_by,created_at,updated_at)
+         SELECT '{second}',organization_id,business_unit_id,job_id,'{candidate}',current_stage_id,stage_entered_at,source,created_by,created_at,updated_at
+         FROM applications WHERE organization_id='{org}' AND id='{}'", first.application_id
+    )).await;
+    testing::execute_plain(&mut tx, &format!(
+        "INSERT INTO stage_transitions (id,organization_id,business_unit_id,job_id,application_id,to_stage_id,moved_by,moved_at)
+         SELECT gen_random_uuid(),organization_id,business_unit_id,job_id,'{second}',to_stage_id,moved_by,moved_at
+         FROM stage_transitions WHERE organization_id='{org}' AND id='{}'", first.transition_id
+    )).await;
+    tx.commit().await.unwrap();
+
+    let prefix = format!("/v1/business-units/{unit}");
+    let staff = |method: &'static str, path: String, body: Option<Value>| {
+        let request = common::session_request(
+            method,
+            &format!("{prefix}{path}"),
+            Some(&session),
+            body.as_ref(),
+        );
+        send(&app.router, request)
+    };
+    let questions: Vec<_> = (0..5)
+        .map(|i| {
+            json!({
+                "type":"single_choice", "prompt":format!("Question {i}"), "points":1,
+                "options":[{"label":"First","correct":true},{"label":"Second"}]
+            })
+        })
+        .collect();
+    let template = staff("POST", "/assessment-templates".into(), Some(json!({
+        "kind":"technical", "title":"Technical test", "time_limit_minutes":20, "questions":questions
+    }))).await;
+    assert_eq!(template.status, 201, "{}", template.text);
+    let stages = staff("GET", format!("/jobs/{job}/stages"), None)
+        .await
+        .json();
+    let test_stage = &stages["items"][1]["id"];
+    let interview = first.interview_stage_id;
+    let patch = staff(
+        "PATCH",
+        format!("/jobs/{job}/stages/{}", test_stage.as_str().unwrap()),
+        Some(json!({
+            "name":"Technical test", "entry_automations":[{"type":"send_assessment",
+            "template_id":template.json()["id"],"passing_score":70,"advance_to_stage_id":interview}]
+        })),
+    )
+    .await;
+    assert_eq!(patch.status, 200, "{}", patch.text);
+    let patch = staff("PATCH", format!("/jobs/{job}/stages/{interview}"), Some(json!({
+        "entry_automations":[{"type":"send_candidate_email","subject":"Interview","body":"Welcome to the interview."}]
+    }))).await;
+    assert_eq!(patch.status, 200, "{}", patch.text);
+
+    let sender = Arc::new(RecordingEmailSender::new());
+    let worker = ProtectedStageEntryHandler::new(
+        app.pool.clone(),
+        StageEntrySettings {
+            assessments: Some(Arc::new(Producer::build(app.pool.clone()).await.unwrap())),
+            sender: Some(sender.clone()),
+            clock: app.clock.clone(),
+            public_origin: Some(common::ORIGIN.into()),
+            lock_timeout: Duration::from_secs(10),
+            send_deadline: Duration::from_secs(5),
+        },
+    );
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    let route = delivery::Route::for_test("test", "sender@example.test", sender.clone());
+    let invitation = delivery::Delivery {
+        pool: &app.pool,
+        key: Some(&key),
+        origin: common::ORIGIN,
+        route: &route,
+    };
+    for (application, correct, expected, stage) in [
+        (first.application_id, 4, "advanced", json!(interview)),
+        (second, 3, "not_passed", test_stage.clone()),
+    ] {
+        let path = format!("/applications/{application}");
+        let moved = staff("POST", format!("{path}/move-stage"), Some(json!({
+            "from_stage_id":first.applied_stage_id,"to_stage_id":test_stage,"expected_revision":0
+        }))).await;
+        assert_eq!(moved.status, 200, "{}", moved.text);
+        let transition = moved.json()["history"][0]["id"].clone();
+        let entry = json!({"organization_id":org,"transition_id":transition});
+        assert!(worker.handle(&entry).await.unwrap());
+        assert!(worker.handle(&entry).await.unwrap());
+        let list = staff("GET", format!("{path}/assessments"), None)
+            .await
+            .json();
+        let rows = list["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0]["id"].as_str().unwrap();
+        let issuance = &moved.json()["automation_runs"][0];
+        assert_eq!(
+            rows[0]["invited_by"],
+            json!({"kind":"automation","id":issuance["id"]})
+        );
+        let jobs = testing::system_scalar(&app.pool, &format!(
+            "SELECT json_agg(input->'step_input')::text FROM underway.task WHERE task_queue_name='assessments.invitation_email'
+             AND input->'step_input'->>'submission_id'='{id}'"
+        )).await.unwrap();
+        let [job]: [AssessmentInvitation; 1] = serde_json::from_str(&jobs).unwrap();
+        assert_eq!(
+            invitation.deliver(job).await.unwrap(),
+            delivery::Outcome::Sent
+        );
+        let messages = sender.sent();
+        let token = messages
+            .last()
+            .unwrap()
+            .email
+            .text_body()
+            .split_once("#token=")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let current = runner(&app.router, "GET", "", token, None).await;
+        assert_eq!(current.status, 200);
+        let notice = current.json()["notice"].clone();
+        let started = runner(
+            &app.router,
+            "POST",
+            "/start",
+            token,
+            Some(&json!({
+                "notice_version":notice["version"],"notice_sha256":notice["sha256"]
+            })),
+        )
+        .await;
+        assert_eq!(started.status, 200);
+        let mut answers = serde_json::Map::new();
+        for (i, item) in started.json()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            answers.insert(
+                item["id"].as_str().unwrap().to_owned(),
+                json!({
+                    "revision":1,"option_id":item["options"][usize::from(i >= correct)]["id"]
+                }),
+            );
+        }
+        let submitted = runner(
+            &app.router,
+            "POST",
+            "/submit",
+            token,
+            Some(&json!({"answers":answers})),
+        )
+        .await;
+        assert_eq!(submitted.status, 200, "{}", submitted.text);
+        let detail = staff("GET", format!("/assessment-submissions/{id}"), None)
+            .await
+            .json();
+        assert_eq!(detail["score"]["percent_hundredths"], correct * 2000);
+        assert_eq!(detail["progression"]["outcome"], expected);
+        let list = staff("GET", format!("{path}/assessments"), None)
+            .await
+            .json();
+        assert_eq!(list["items"][0]["progression"], detail["progression"]);
+        let response = staff("GET", path.clone(), None).await;
+        assert_eq!(response.status, 200, "{}", response.text);
+        let view = response.json();
+        assert_eq!(view["stage_id"], stage);
+        assert_eq!(
+            view["automation_runs"].as_array().unwrap().len(),
+            if expected == "advanced" { 2 } else { 1 }
+        );
+        assert_eq!(view["automation_runs"][0]["status"], "sent");
+        if expected == "not_passed" {
+            assert_eq!(view["history"][0]["id"], transition);
+            assert!(detail["progression"]["transition_id"].is_null());
+            continue;
+        }
+        let advanced = &view["history"][0];
+        assert_eq!(
+            advanced["id"], detail["progression"]["transition_id"],
+            "{view}"
+        );
+        assert_eq!(advanced["moved_by"], json!({"kind":"assessment","id":id}));
+        let queued = testing::pipeline::queued_stage_entry_jobs(&app.pool).await;
+        let advanced_id: Uuid = serde_json::from_value(advanced["id"].clone()).unwrap();
+        assert_eq!(queued.iter().filter(|&&id| id == advanced_id).count(), 1);
+        let entry = json!({"organization_id":org,"transition_id":advanced["id"]});
+        assert!(worker.handle(&entry).await.unwrap());
+        assert!(worker.handle(&entry).await.unwrap());
+
+        let api_key = common::call(
+            &app.router,
+            "POST",
+            "/v1/api-keys",
+            &session,
+            Some(json!({"name":"Integration","grant":{"role":"admin"}})),
+        )
+        .await;
+        assert_eq!(api_key.status, 201, "{}", api_key.text);
+        let credentials = api_key.json();
+        let mut request = common::session_request(
+            "POST",
+            &format!("{prefix}{path}/move-stage"),
+            None,
+            Some(&json!({
+                "from_stage_id":interview,"to_stage_id":first.applied_stage_id,"expected_revision":view["revision"]
+            })),
+        );
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {}", credentials["key"].as_str().unwrap())
+                .parse()
+                .unwrap(),
+        );
+        let moved = send(&app.router, request).await;
+        assert_eq!(moved.status, 200, "{}", moved.text);
+        for role in [BusinessUnitRole::Recruiter, BusinessUnitRole::Interviewer] {
+            let user = testing::insert_user(
+                &app.pool,
+                org,
+                &format!("{}@example.test", role.as_str()),
+                OrgRole::Member,
+                None,
+            )
+            .await;
+            testing::insert_membership(&app.pool, org, user, unit, role).await;
+            let reader = common::session_for(&app.pool, org, user).await;
+            let response = common::call(
+                &app.router,
+                "GET",
+                &format!("{prefix}{path}"),
+                &reader,
+                None,
+            )
+            .await;
+            if role == BusinessUnitRole::Recruiter {
+                assert_eq!(response.status, 200, "{}", response.text);
+                let history = response.json()["history"].clone();
+                assert_eq!(
+                    history[0]["moved_by"],
+                    json!({"kind":"api_key","id":credentials["api_key"]["id"]})
+                );
+                assert_eq!(history[1]["moved_by"], json!({"kind":"assessment","id":id}));
+            } else {
+                // The pipeline matrix denies an interviewer the application itself.
+                // Exercise the reader projection on the actual pair returned by the move.
+                assert_eq!(response.status, 403);
+                assert!(!response.text.contains(id));
+                let permissions = ats_core::auth::permissions::Permissions::for_user(
+                    OrgRole::Member,
+                    &[(unit, role)].into(),
+                );
+                let history = moved.json()["history"].clone();
+                let project = |index: usize| {
+                    let principal: ats_api::pipeline_contract::PipelinePrincipal =
+                        serde_json::from_value(history[index]["moved_by"].clone()).unwrap();
+                    serde_json::to_vec(&principal.for_reader(&permissions, unit)).unwrap()
+                };
+                assert_eq!(project(0), project(1));
+                assert_eq!(project(0), br#"{"kind":"automated","id":null}"#);
+            }
+        }
+    }
+    assert_eq!(sender.sent().len(), 3);
+    assert_eq!(sender.sent()[1].email.subject(), "Interview");
+}
+
+#[tokio::test]
 async fn sharing_without_the_public_origin_is_refused_and_keeps_the_link() {
     use ats_core::auth::{OrgRole, api_keys::ApiKeyToken, permissions::ApiKeyGrant};
     use ats_core::ids::ApiKeyId;

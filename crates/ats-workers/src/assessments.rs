@@ -15,6 +15,7 @@ use ats_core::assessments::{
 };
 use ats_core::db::DbError;
 use ats_core::ids::OrganizationId;
+use ats_core::pipeline::automations::StageEntryDispatch;
 use ats_core::queue::{
     AssessmentFinalization, AssessmentHandler, AssessmentInvitation, AssessmentWork, OrdinaryQueue,
     ProtectedAssessmentQueue, ProtectedQueueRuntime, run_assessment,
@@ -71,19 +72,22 @@ pub(crate) async fn add(
     supervisor: &mut Supervisor,
     pool: PgPool,
     mail: Option<Mail>,
+    stage_entry: Option<Arc<dyn StageEntryDispatch>>,
     timeout: Duration,
 ) -> Result<watch::Receiver<Option<Observation>>, WorkerError> {
     let producer = Arc::new(Producer::build(pool.clone()).await?);
     let mail = mail.map(Arc::new);
     let worker_pool = pool.clone();
     let queue = producer.clone();
+    let finalize_stage_entry = stage_entry.clone();
     let finalize = Job::builder()
         .step(move |_, input: AssessmentFinalization| {
             let pool = worker_pool.clone();
             let producer = queue.clone();
+            let stage_entry = finalize_stage_entry.clone();
             async move {
                 producer
-                    .run_finalization(&pool, input, timeout)
+                    .run_finalization(&pool, input, timeout, stage_entry.as_deref())
                     .await
                     .map_err(retry)?;
                 To::done()
@@ -126,13 +130,21 @@ pub(crate) async fn add(
         .step(move |_, _: Tick| {
             let pool = worker_pool.clone();
             let producer = producer.clone();
+            let stage_entry = stage_entry.clone();
             let mail = mail.clone();
             let cursors = cursors.clone();
             async move {
                 let mut cursors = cursors.lock().await;
-                sweep(&pool, &*producer, mail.as_deref(), timeout, &mut cursors)
-                    .await
-                    .map_err(retry)?;
+                sweep(
+                    &pool,
+                    &*producer,
+                    mail.as_deref(),
+                    timeout,
+                    stage_entry.as_deref(),
+                    &mut cursors,
+                )
+                .await
+                .map_err(retry)?;
                 To::done()
             }
         })
@@ -178,13 +190,14 @@ async fn sweep(
     producer: &dyn ats_core::queue::AssessmentQueue,
     mail: Option<&Mail>,
     timeout: Duration,
+    stage_entry: Option<&dyn StageEntryDispatch>,
     cursors: &mut Cursors,
 ) -> Result<(), DbError> {
     let pace = Pace::default();
     let mut failed = false;
     for org in jobs::organizations(pool).await? {
         let cursor = cursors.deadlines.entry(org).or_default();
-        failed |= jobs::sweep_from(pool, org, timeout, pace, cursor)
+        failed |= jobs::sweep_from(pool, org, timeout, stage_entry, pace, cursor)
             .await
             .is_err();
         if let Some(mail) = mail {
@@ -229,6 +242,7 @@ pub struct ProtectedHandler {
     pool: PgPool,
     producer: Arc<ProtectedAssessmentQueue>,
     mail: Option<Mail>,
+    stage_entry: Option<Arc<dyn StageEntryDispatch>>,
     timeout: Duration,
     health: watch::Sender<Option<Observation>>,
     cursors: Mutex<Cursors>,
@@ -239,12 +253,14 @@ impl ProtectedHandler {
         pool: PgPool,
         producer: Arc<ProtectedAssessmentQueue>,
         mail: Option<Mail>,
+        stage_entry: Option<Arc<dyn StageEntryDispatch>>,
         timeout: Duration,
     ) -> Self {
         Self {
             pool,
             producer,
             mail,
+            stage_entry,
             timeout,
             health: watch::channel(None).0,
             cursors: Mutex::default(),
@@ -276,7 +292,7 @@ impl AssessmentHandler for ProtectedHandler {
                 }
                 AssessmentWork::Finalize(job) => self
                     .producer
-                    .run_finalization(&self.pool, job, self.timeout)
+                    .run_finalization(&self.pool, job, self.timeout, self.stage_entry.as_deref())
                     .await
                     .map_err(|_| ())?,
                 AssessmentWork::Sweep => sweep(
@@ -284,6 +300,7 @@ impl AssessmentHandler for ProtectedHandler {
                     self.producer.as_ref(),
                     self.mail.as_ref(),
                     self.timeout,
+                    self.stage_entry.as_deref(),
                     &mut *self.cursors.lock().await,
                 )
                 .await

@@ -363,7 +363,9 @@ async fn both_downloads_require_assessments_and_hide_keys_and_single_question_re
     assert_eq!(sent.status, 201, "{}", sent.text);
     let id = serde_json::from_value(sent.json()["id"].clone()).unwrap();
     let token = key.issue(id, 1);
+    let stage_entry = ats_core::testing::pipeline::stage_entry_queue(&world.app.pool).await;
     let runner = Runner {
+        stage_entry: &stage_entry,
         pool: &world.app.pool,
         key: &key,
         token: &token,

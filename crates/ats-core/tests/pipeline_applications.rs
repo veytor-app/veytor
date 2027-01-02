@@ -1638,15 +1638,31 @@ async fn bulk_move_enqueues_only_released_applications_and_release_never_replays
         from_stage: PipelineStageId::from_uuid(world.fixture.applied_stage_id),
         expected_revision: 0,
     });
+    batch
+        .items
+        .sort_by_key(|item| std::cmp::Reverse(item.application.as_uuid()));
+    let requested: Vec<_> = batch.items.iter().map(|item| item.application).collect();
     let mut tx = testing::tenant_tx(&world.pool, world.org).await;
-    applications::move_stage(&mut tx, world.unit, batch, &world.queue)
+    let moved = applications::move_stage(&mut tx, world.unit, batch, &world.queue)
         .await
         .unwrap();
+    assert_eq!(moved.applications, requested);
+    assert_eq!(moved.transitions.len(), requested.len());
+    for (application, transition) in requested.iter().zip(&moved.transitions) {
+        let history =
+            repo::applications::history(&mut tx, world.unit, world.job(), application.as_uuid())
+                .await
+                .unwrap();
+        assert_eq!(history[0].id, *transition);
+        assert_eq!(history[0].bulk_move_id, moved.bulk_move);
+    }
     tx.commit().await.unwrap();
     assert_eq!(world.queue_count().await, 1);
     assert_eq!(world.runs(world.fixture.application_id).await.len(), 2);
     assert!(world.runs(held.as_uuid()).await.is_empty());
     let transition = testing::pipeline::queued_stage_entry_jobs(&world.pool).await[0];
+    let released = requested.iter().position(|id| *id != held).unwrap();
+    assert_eq!(transition, moved.transitions[released].as_uuid());
     let sender = ats_core::email::RecordingEmailSender::new();
     world
         .deliver(
