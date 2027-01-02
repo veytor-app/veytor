@@ -148,6 +148,15 @@ impl World {
         sender: &dyn ats_core::email::EmailSender,
         input: ats_core::pipeline::automations::StageEntryInput,
     ) -> Result<(), ats_core::pipeline::automations::DeliveryError> {
+        self.deliver_with_hook(sender, input, async || {}).await
+    }
+
+    async fn deliver_with_hook(
+        &self,
+        sender: &dyn ats_core::email::EmailSender,
+        input: ats_core::pipeline::automations::StageEntryInput,
+        hook: impl AsyncFn(),
+    ) -> Result<(), ats_core::pipeline::automations::DeliveryError> {
         let clock = ats_core::ai::ManualClock::new(later());
         let delivery = ats_core::pipeline::automations::Delivery {
             keys: &ats_core::testing::digest_keys(),
@@ -158,7 +167,10 @@ impl World {
             send_deadline: std::time::Duration::from_secs(5),
             monotonic: &std::time::Instant::now,
         };
-        ats_core::pipeline::automations::run_transition(&self.pool, &delivery, input).await
+        ats_core::pipeline::automations::run_transition_with_hook(
+            &self.pool, &delivery, input, hook,
+        )
+        .await
     }
 
     fn job(&self) -> JobId {
@@ -1085,10 +1097,18 @@ async fn erasure_waits_for_the_guarded_claim_before_delivery() {
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let mut delivery = tokio::spawn({
+    let erased = Arc::new(tokio::sync::Notify::new());
+    // The future of a hooked delivery is not `Send`, so it runs on a blocking thread.
+    let mut delivery = tokio::task::spawn_blocking({
         let world = world.clone();
         let sender = sender.clone();
-        async move { world.deliver(sender.as_ref(), input).await }
+        let erased = erased.clone();
+        let runtime = tokio::runtime::Handle::current();
+        move || {
+            runtime.block_on(
+                world.deliver_with_hook(sender.as_ref(), input, async || erased.notified().await),
+            )
+        }
     });
     testing::until_waiters_on_or_done(&world.pool, pid, 1, &mut delivery).await;
     let mut erasure = tokio::spawn({
@@ -1097,8 +1117,48 @@ async fn erasure_waits_for_the_guarded_claim_before_delivery() {
     });
     testing::until_waiters_on_or_done(&world.pool, pid, 2, &mut erasure).await;
     barrier.commit().await.unwrap();
-    sender.started.notified().await;
     erasure.await.unwrap();
+    erased.notify_one();
+    // The recheck after the claim sees the erasure, so nothing reaches the sender. A send here
+    // would stay held, so release it in advance and let the assertion report it.
+    sender.release.notify_one();
+    delivery.await.unwrap().unwrap();
+    assert!(sender.sender.sent().is_empty());
+    assert_eq!(
+        world.runs(world.fixture.application_id).await[0].status,
+        "skipped"
+    );
+    let rows = email_audits(&world).await;
+    assert!(
+        rows.iter()
+            .any(|row| row["details"]["outcome"] == "possibly_sent_after_erasure")
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row["details"]["outcome"] == "sent_after_erasure")
+    );
+}
+
+#[tokio::test]
+async fn erasure_during_a_held_send_records_the_delivery() {
+    use std::sync::Arc;
+    let world = Arc::new(World::new().await);
+    world
+        .configure(world.fixture.interview_stage_id, vec![candidate_email()])
+        .await;
+    let input = world.move_application().await;
+    let sender = Arc::new(HeldSender::default());
+    let mut delivery = tokio::spawn({
+        let world = world.clone();
+        let sender = sender.clone();
+        async move { world.deliver(sender.as_ref(), input).await }
+    });
+    tokio::select! {
+        () = sender.started.notified() => {}
+        result = &mut delivery => panic!("delivery finished before the send: {result:?}"),
+    }
+    erase_candidate(&world).await;
     sender.release.notify_one();
     delivery.await.unwrap().unwrap();
     assert_eq!(sender.sender.sent().len(), 1);
