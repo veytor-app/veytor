@@ -15,6 +15,8 @@ pub struct Mail {
     pub locale: NoticeLocale,
     pub organization: String,
     pub title: String,
+    pub job: JobId,
+    pub application: ApplicationId,
     pub interview: InterviewId,
     pub version: i32,
     pub expires_at: Timestamp,
@@ -67,6 +69,8 @@ impl LockedRoom {
             locale,
             organization,
             title,
+            job,
+            application: self.link.application,
             interview: self.link.interview,
             version: self.link.version,
             expires_at: self.expires_at(),
@@ -199,6 +203,8 @@ pub async fn invite(
             locale,
             organization,
             title,
+            job,
+            application,
             interview: id,
             version: 1,
             expires_at,
@@ -316,7 +322,7 @@ impl OptOutNotice {
         let unit = BusinessUnitId::from_uuid(self.business_unit_id);
         let mut tx = TenantTx::begin_read_committed(pool, &scope).await?;
         let row = sqlx::query(&tenant_sql(
-            "SELECT created_by, job_id, locale, link_version,
+            "SELECT created_by, job_id, application_id, locale, link_version,
               (extract(epoch FROM expires_at) * 1000000)::bigint AS expiry,
               opt_out_notice_lease_until > clock_timestamp() AS busy
              FROM interviews WHERE /*tenant*/organization_id = $1
@@ -339,7 +345,8 @@ impl OptOutNotice {
             .await?
             .ok_or(Error::Unavailable)?
             .email;
-        let title = repo::jobs::get(&mut tx, unit, JobId::from_uuid(row.try_get("job_id")?))
+        let job = JobId::from_uuid(row.try_get("job_id")?);
+        let title = repo::jobs::get(&mut tx, unit, job)
             .await?
             .ok_or(Error::Unavailable)?
             .content
@@ -355,6 +362,8 @@ impl OptOutNotice {
             locale,
             organization,
             title,
+            job,
+            application: ApplicationId::from_uuid(row.try_get("application_id")?),
             interview: InterviewId::from_uuid(self.interview_id),
             version: row.try_get("link_version")?,
             expires_at: Timestamp::from_microsecond(row.try_get("expiry")?)

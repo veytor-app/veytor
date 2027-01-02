@@ -147,13 +147,27 @@ impl LockedRoom {
             return Err(Error::StateConflict);
         }
         let interview_id = self.link.interview;
+        // `None` keeps the status: a resend only replaces the link.
         let (status, event) = match change {
-            Change::Resend => ("invited", AuditEvent::InterviewResent { interview_id }),
-            Change::Cancel => ("cancelled", AuditEvent::InterviewCancelled { interview_id }),
-            Change::OptOut => ("opted_out", AuditEvent::InterviewOptedOut { interview_id }),
-            Change::Expire if self.active.is_none() && self.now >= self.expires_at() => {
-                ("expired", AuditEvent::InterviewExpired { interview_id })
+            // A resend ends a running attempt, so with none left it would send a useless link.
+            Change::Resend
+                if self.state.official_attempts_used >= self.state.max_official_attempts =>
+            {
+                return Err(Error::StateConflict);
             }
+            Change::Resend => (None, AuditEvent::InterviewResent { interview_id }),
+            Change::Cancel => (
+                Some("cancelled"),
+                AuditEvent::InterviewCancelled { interview_id },
+            ),
+            Change::OptOut => (
+                Some("opted_out"),
+                AuditEvent::InterviewOptedOut { interview_id },
+            ),
+            Change::Expire if self.active.is_none() && self.now >= self.expires_at() => (
+                Some("expired"),
+                AuditEvent::InterviewExpired { interview_id },
+            ),
             Change::Expire => return Err(Error::StateConflict),
         };
         let opt_out = matches!(change, Change::OptOut);
@@ -168,7 +182,7 @@ impl LockedRoom {
         )
         .await?;
         self.link.version = sqlx::query_scalar(&tenant_sql(
-            "UPDATE interviews SET link_version = link_version + 1, status = $4,
+            "UPDATE interviews SET link_version = link_version + 1, status = COALESCE($4, status),
                opted_out_at = CASE WHEN $4 = 'opted_out' THEN $5::text::timestamptz END
                WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3 RETURNING link_version"))
             .bind(self.link.org.as_uuid()).bind(self.link.unit.as_uuid()).bind(interview_id.as_uuid())
