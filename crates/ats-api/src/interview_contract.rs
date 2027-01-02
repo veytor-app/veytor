@@ -149,3 +149,39 @@ pub struct Transcript {
     /// The `segment_id`s that contain every word of `q`, in transcript order. Empty without `q`.
     pub matches: Vec<u32>,
 }
+
+/// A second invitation for the same application identifies its existing interview.
+#[derive(Serialize, ToSchema)]
+pub struct InterviewAlreadyOpen<'a> {
+    #[serde(flatten)]
+    pub problem: crate::error::ProblemDetails<'a>,
+    #[schema(value_type = String, format = "uuid")]
+    pub interview_id: Uuid,
+}
+
+/// A duplicate names the existing interview. Other conflicts carry ordinary Problem Details.
+pub struct InvitationConflict;
+
+impl utoipa::PartialSchema for InvitationConflict {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        use utoipa::openapi::{Ref, schema::AnyOfBuilder};
+        AnyOfBuilder::new()
+            .item(Ref::from_schema_name("InterviewAlreadyOpen"))
+            .item(Ref::from_schema_name("ProblemDetails"))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for InvitationConflict {
+    fn schemas(
+        schemas: &mut Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) {
+        schemas.push((
+            "InterviewAlreadyOpen".to_owned(),
+            <InterviewAlreadyOpen<'_> as utoipa::PartialSchema>::schema(),
+        ));
+    }
+}

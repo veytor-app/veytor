@@ -393,6 +393,8 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-core/src/interviews/recording.rs",
     "crates/ats-core/src/interviews/room.rs",
     "crates/ats-core/src/interviews/room/link.rs",
+    "crates/ats-core/src/interviews/room/revoke.rs",
+    "crates/ats-core/src/interviews/room/staff.rs",
     "crates/ats-core/src/repo/object_deletions.rs",
     "crates/ats-core/tests/interviews.rs",
     "crates/ats-core/tests/tenancy.rs",
@@ -404,6 +406,7 @@ const INTERVIEW_FILES: &[&str] = &[
     "crates/ats-api/tests/isolation/operations.rs",
     "migrations/20270102001500_interviews.sql",
     "migrations/20270102002500_interview_room.sql",
+    "migrations/20270102002600_interview_opt_out_notice.sql",
 ];
 
 fn interview_table(sql: &str) -> bool {
@@ -454,6 +457,12 @@ impl InterviewCalls<'_> {
                 call.method == "headers"
                     && call.args.is_empty()
                     && matches!(&*call.receiver, Expr::Path(path) if path.path.is_ident("request"))
+            }
+            ("crates/ats-core/src/interviews/room/consent.rs", Expr::Field(field)) => {
+                matches!(field.member, syn::Member::Named(ref name) if name == "notices")
+                    && matches!(&*field.base, Expr::Field(profile)
+                        if matches!(profile.member, syn::Member::Named(ref name) if name == "profile")
+                            && matches!(&*profile.base, Expr::Path(path) if path.path.is_ident("context")))
             }
             ("crates/ats-core/src/interviews/webvtt.rs", Expr::Path(path)) => {
                 path.path.is_ident("entry") || path.path.is_ident("cues")
@@ -523,6 +532,15 @@ impl<'ast> Visit<'ast> for InterviewCalls<'_> {
                     ) | (
                         "crates/ats-core/src/interviews/privacy.rs",
                         "repo::privacy_consents::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/room/consent.rs",
+                        "repo::jobs::get"
+                    ) | (
+                        "crates/ats-core/src/interviews/room/staff.rs",
+                        "repo::business_units::get"
+                            | "repo::users::get"
+                            | "repo::jobs::get"
+                            | "transcripts::get"
                     )
                 );
                 if allowed {
@@ -972,6 +990,8 @@ fn interview_source_guard_rejects_gateway_and_recording_bypasses() {
         "crates/ats-core/src/interviews/search.rs",
         "crates/ats-api/src/routes/interviews.rs",
         "crates/ats-api/src/routes/interviews/room.rs",
+        "crates/ats-core/src/interviews/room/consent.rs",
+        "crates/ats-core/src/interviews/room/staff.rs",
         "crates/ats-core/src/interviews/webvtt.rs",
         "crates/ats-core/src/interviews/export_link.rs",
     ] {

@@ -72,12 +72,19 @@ export function InterviewRoomEntry({ attempt }: { attempt?: (slot: AttemptSlot) 
   const { t } = useTranslation();
   const [decision, setDecision] = useState<"changed" | InterviewRoom["notices"]["interview_recording"]>();
   const [optedOut, setOptedOut] = useState(false);
-  const refresh = () => void query.refetch();
+  // A restart the room asked for replaces it, for a new scope and no stale error. Any other refetch,
+  // failed or not, leaves a loaded room and its attempt alone.
+  const [restart, setRestart] = useState<"pending" | "failed">();
+  const refresh = () => {
+    setRestart("pending");
+    void query.refetch().then((result) => setRestart(result.isError ? "failed" : undefined));
+  };
+  const refused = isApiError(query.error) && (query.error.status === 401 || query.error.status === 403);
 
   let content: ReactNode;
   if (token === null || (isApiError(query.error) && query.error.status === 401)) {
     content = <p data-testid="interview-room-invalid">{t("interviewRoom.invalid")}</p>;
-  } else if (query.isError) {
+  } else if (query.isError && (restart === "failed" || refused || !query.data)) {
     content =
       isApiError(query.error) && query.error.status === 403 ? (
         <p data-testid="interview-room-unavailable">{t("interviewRoom.unavailable")}</p>
@@ -90,7 +97,7 @@ export function InterviewRoomEntry({ attempt }: { attempt?: (slot: AttemptSlot) 
           onRetry={refresh}
         />
       );
-  } else if (query.isFetching || !query.data) {
+  } else if (restart === "pending" || !query.data) {
     content = <QueryLoading testId="interview-room-loading" label={t("interviewRoom.loading")} />;
   } else {
     const room = query.data;
@@ -142,6 +149,8 @@ function Room({
 }) {
   const { t } = useTranslation();
   const [scope, setScope] = useState<ReturnType<typeof createAttemptScope>>();
+  // The attempt ends the interview itself, and its recording is still uploading by then.
+  const [status] = useState(room.status);
   useEffect(() => {
     const current = createAttemptScope();
     setScope(current);
@@ -176,7 +185,7 @@ function Room({
       </p>
     );
   }
-  if (room.status !== "invited" && room.status !== "in_progress") {
+  if (status !== "invited" && status !== "in_progress") {
     return (
       <p role="status" data-testid="interview-room-ended">
         {t("interviewRoom.ended")}
@@ -185,6 +194,10 @@ function Room({
   }
   if (isApiError(choice.error) && choice.error.status === 401) {
     return <p data-testid="interview-room-invalid">{t("interviewRoom.invalid")}</p>;
+  }
+  // A candidate never sees the staff "Access denied" page.
+  if (isApiError(choice.error) && choice.error.status === 403) {
+    return <p data-testid="interview-room-unavailable">{t("interviewRoom.unavailable")}</p>;
   }
   if (!scope) return <QueryLoading testId="interview-room-loading" label={t("interviewRoom.loading")} />;
   const { signal, accept, registerCleanup } = scope;
@@ -211,8 +224,12 @@ function Room({
       ) : (
         <div className="flex flex-col gap-4">
           {active && (
-            <section className="bg-card shadow-card rounded-xl border p-5" data-testid="interview-room-attempt">
-              <p role="status">{t("interviewRoom.active")}</p>
+            // The attempt screens draw their own cards.
+            <section
+              className={attempt ? undefined : "bg-card shadow-card rounded-xl border p-5"}
+              data-testid="interview-room-attempt"
+            >
+              {!attempt && <p role="status">{t("interviewRoom.active")}</p>}
               {attempt?.({
                 room,
                 signal,

@@ -79,6 +79,15 @@ export function enterpriseAccountFor(projectName: string): BootstrapAccount {
 }
 
 /**
+ * The owner of the Enterprise organization of the AI interview journey (`…-ee-interview`). Only it
+ * gets the fake AI provider (`global-setup.ts`): the other Enterprise organizations stay "not
+ * configured".
+ */
+export function interviewAccountFor(projectName: string): BootstrapAccount {
+  return licenseStateAccountFor(projectName, "interview", "Soylent Hiring");
+}
+
+/**
  * The owner of the organization whose single sign-on configuration the SSO scenarios change
  * (`e2e-pt-br-dark-sso`), served by the Enterprise API. It has its own organization because the
  * configuration belongs to the organization, and the SSO scenarios of a project run one after another.

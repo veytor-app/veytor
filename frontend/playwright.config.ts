@@ -80,6 +80,7 @@ function apiEnvironment(
     // A fixed test-only cursor key (32 bytes of 0x11, base64url), shared by all API
     // servers so a cursor sealed by one opens on the other (ADR 0009 §5).
     PIPELINE_CURSOR_KEY: process.env.PIPELINE_CURSOR_KEY ?? Buffer.alloc(32, 0x11).toString("base64url"),
+    INTERVIEW_LINK_KEY: process.env.INTERVIEW_LINK_KEY ?? Buffer.alloc(32, 0x66).toString("base64url"),
     OFFER_LINK_KEY: process.env.OFFER_LINK_KEY ?? Buffer.alloc(32, 0x22).toString("base64url"),
     SPAM_NETWORK_KEY: process.env.SPAM_NETWORK_KEY ?? Buffer.alloc(32, 0x55).toString("base64"),
     SCHEDULING_LINK_KEY: process.env.SCHEDULING_LINK_KEY ?? Buffer.alloc(32, 0x44).toString("base64url"),

@@ -56,6 +56,19 @@ async function recordSpeech(page: Page) {
 }
 const spoken = (page: Page) => page.evaluate(() => (window as unknown as { speech: string[] }).speech.splice(0));
 
+/** Records every text an element has had, from the moment it is added to the page. */
+async function recordTexts(page: Page, id: string) {
+  await page.evaluate((testId) => {
+    const texts: string[] = [];
+    Object.assign(window, { texts });
+    new MutationObserver(() => {
+      const text = document.querySelector(`[data-testid="${testId}"]`)?.textContent;
+      if (text !== undefined && text !== null && text !== texts.at(-1)) texts.push(text);
+    }).observe(document.body, { childList: true, characterData: true, subtree: true });
+  }, id);
+}
+const texts = (page: Page) => page.evaluate(() => (window as unknown as { texts: string[] }).texts);
+
 async function press(page: Page, id: string) {
   const button = page.getByTestId(id);
   await button.focus();
@@ -75,10 +88,14 @@ test("microphone retry and independent limits", async ({ page, open, appLocale }
   await show(page, { screen: "setup", check: "failed" });
   await expect(check).toHaveText(translate(appLocale, "roomAttempt.retryCheck"));
   await press(page, "room-check");
+  await show(page, { screen: "setup", check: "passed", startFailed: true });
+  await expect(page.getByTestId("room-check-status")).toHaveText(translate(appLocale, "roomAttempt.startFailed"));
   await show(page, { screen: "setup", check: "passed" });
   await expect(page.getByTestId("room-practice")).toBeHidden();
   await expect(page.getByTestId("room-official")).toBeEnabled();
-  await expect(page.getByTestId("room-official-count")).toContainText("1");
+  await expect(page.getByTestId("room-official-count")).toHaveText(
+    translate(appLocale, "roomAttempt.official.used", { used: "1", max: "2" }),
+  );
   await press(page, "room-official");
   await expect(page.getByTestId("room-clock")).toHaveText("10:00");
   await open("practice");
@@ -88,7 +105,7 @@ test("microphone retry and independent limits", async ({ page, open, appLocale }
   await expect(page.getByTestId("room-clock")).toHaveText("02:00");
 });
 
-test("countdown follows the server and waits at zero", async ({ page, open }) => {
+test("countdown follows the server and waits at zero", async ({ page, open, appLocale }) => {
   await page.clock.install();
   await open("practice");
   await press(page, "room-practice");
@@ -96,11 +113,14 @@ test("countdown follows the server and waits at zero", async ({ page, open }) =>
   await expect(clock).toHaveText("02:00");
   await page.clock.runFor(30_000);
   await expect(clock).toHaveText("01:30");
+  // The live region is there, empty, before the time is over.
+  await expect(page.getByTestId("room-time-over")).toBeAttached();
+  await expect(page.getByTestId("room-time-over")).toHaveText("");
   await snapshot(page, running("ready", { server_now: "2040-01-01T12:00:00Z", deadline_at: "2040-01-01T12:00:05Z" }));
   await expect(clock).toHaveText("00:05");
   await page.clock.runFor(10_000);
   await expect(clock).toHaveText("00:00");
-  await expect(page.getByTestId("room-time-over")).toBeVisible();
+  await expect(page.getByTestId("room-time-over")).toHaveText(translate(appLocale, "roomAttempt.timeOver"));
   await expect(page.getByTestId("room-attempt")).toBeVisible();
   expect(await calls(page)).toEqual(["start:practice"]);
   await snapshot(page, running("ready"));
@@ -115,6 +135,9 @@ test("each question is spoken once and speech stops", async ({ page, open, appLo
   await snapshot(page, running("ready"));
   await expect(page.getByTestId("room-question")).toHaveText("What did you do?");
   expect(await spoken(page)).toEqual([`speak:${appLocale}:What did you do?`]);
+  // Speech is the one announcement: nothing around the question is a live region.
+  await expect(page.locator('[aria-live] [data-testid="room-question"]')).toHaveCount(0);
+  await expect(page.getByTestId("room-prompt")).not.toHaveAttribute("aria-live");
   await page.clock.runFor(5_000);
   await snapshot(page, running("ready"));
   expect(await spoken(page)).toEqual([]);
@@ -146,9 +169,13 @@ test("the text stays usable without speech", async ({ page, open, appLocale }) =
     delete (Window.prototype as { speechSynthesis?: unknown }).speechSynthesis;
   });
   await open();
+  await recordTexts(page, "room-prompt");
   await snapshot(page, running("ready"));
   await expect(page.getByTestId("room-question")).toHaveText("What did you do?");
   await expect(page.getByText(translate(appLocale, "roomAttempt.noSpeech"))).toBeVisible();
+  // One live region, on the page before its text, which arrives once.
+  await expect(page.getByTestId("room-prompt")).toHaveAttribute("aria-live", "polite");
+  expect(await texts(page)).toEqual(["", `What did you do?${translate(appLocale, "roomAttempt.noSpeech")}`]);
   await expect(page.getByTestId("room-answer")).toBeEnabled();
 });
 
@@ -234,12 +261,34 @@ test("the keyboard focus follows the attempt", async ({ page, open }) => {
   await expect(page.getByTestId("room-end-cancel")).toHaveAccessibleDescription(/.+/);
   await page.keyboard.press("Enter");
   await focused("room-end");
-  await show(page, {
+  const done = {
     screen: "done",
     attempt: { ...running("ready").attempt, status: "ended_by_candidate" },
     final: false,
-  });
+  } as const;
+  await show(page, { ...done, upload: { status: "failed", indexed: true } });
   await focused("room-ending");
+  await page.keyboard.press("Tab");
+  await focused("room-upload-retry");
+  await page.keyboard.press("Enter");
+  await show(page, { ...done, upload: { status: "uploading", indexed: true } });
+  await expect(page.getByTestId("room-back")).toBeDisabled();
+  await focused("room-ending");
+  await show(page, { ...done, upload: { status: "uploaded", indexed: true } });
+  await page.keyboard.press("Tab");
+  await focused("room-back");
+});
+
+test("the done screen's status lines are there before their text", async ({ page, open, appLocale }) => {
+  await open();
+  const done = { screen: "done", attempt: { ...running("ready").attempt, status: "completed" }, final: true } as const;
+  await recordTexts(page, "room-upload");
+  await show(page, { ...done, upload: { status: "uploading", indexed: true } });
+  const uploading = translate(appLocale, "roomAttempt.upload.uploading");
+  await expect(page.getByTestId("room-upload")).toHaveText(uploading);
+  expect(await texts(page)).toEqual(["", uploading]);
+  await expect(page.getByTestId("room-finished")).toBeAttached();
+  await expect(page.getByTestId("room-finished")).toHaveText("");
 });
 
 test("a refused answer is recorded again", async ({ page, open, appLocale }) => {
@@ -259,7 +308,7 @@ test("a finished interview and a closed upload", async ({ page, open, appLocale 
   for (const status of ["uploading", "failed"] as const) {
     await show(page, { ...done, final: true, upload: { status, indexed: true } });
     await expect(page.getByTestId("room-upload")).toHaveText(translate(appLocale, `roomAttempt.upload.${status}`));
-    await expect(finished).toBeHidden();
+    await expect(finished).toHaveText("");
     await expect(back).toBeHidden();
   }
   await show(page, { ...done, final: true, upload: { status: "uploaded", indexed: true } });

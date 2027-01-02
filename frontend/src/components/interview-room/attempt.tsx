@@ -15,6 +15,16 @@ type Act = (name: string, action: () => void) => void;
 /** True when the focused control was removed or disabled and nothing else took the focus. */
 const focusLost = () => !document.activeElement || document.activeElement === document.body;
 
+/** False at first, so a live region is on the page, empty, before its text: only then is the text announced. */
+function useAfterMount() {
+  const [after, setAfter] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAfter(true), 100);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return after;
+}
+
 /** The attempt screens of the interview room. The host owns the network, the media and the human choice. */
 export function AttemptViews(props: AttemptViewsProps) {
   const { signal, state } = props;
@@ -111,6 +121,7 @@ function Setup({ attempts, state, act, heading, onCheck, onStart }: ScreenProps<
       <div className="grid gap-4 sm:grid-cols-2">
         {modes.map(({ mode, used, max }) => {
           const left = Math.max(0, max - used);
+          const count = { used: Math.min(used, max), max };
           return (
             <section key={mode} className="bg-card shadow-card flex flex-col gap-2 rounded-xl border p-5">
               <h2
@@ -120,9 +131,8 @@ function Setup({ attempts, state, act, heading, onCheck, onStart }: ScreenProps<
               >
                 {t(`roomAttempt.${mode}.title`)}
               </h2>
-              <p data-testid={`room-${mode}-count`}>
-                <span className="font-display text-4xl tabular-nums">{left}</span>{" "}
-                <span className="text-muted-foreground text-sm">{t("roomAttempt.left", { max })}</span>
+              <p className="font-medium tabular-nums" data-testid={`room-${mode}-count`}>
+                {t(`roomAttempt.${mode}.used`, count)}
               </p>
               <p className="text-sm">{t(left ? `roomAttempt.${mode}.about` : `roomAttempt.${mode}.exhausted`)}</p>
               {left > 0 && (
@@ -180,12 +190,25 @@ const ANSWER_ACTIONS = {
   ending: "record",
 } as const;
 
-function InProgress({ locale, state, act, heading, onRecord, onStop, onSend, onEnd }: ScreenProps<"attempt">) {
+function InProgress({
+  attempts,
+  locale,
+  state,
+  act,
+  heading,
+  onRecord,
+  onStop,
+  onSend,
+  onEnd,
+}: ScreenProps<"attempt">) {
   const { t } = useTranslation();
   const { attempt, answer, heard } = state;
   const { question } = attempt;
   const [confirming, setConfirming] = useState(false);
   useSpeech(question, locale, answer !== "ready");
+  // Speech reads the question itself: a live region would have a screen reader say it over the speech.
+  const speaks = canSpeak();
+  const afterMount = useAfterMount();
   const busy = answer === "sending" || answer === "ending";
   const onAnswer = answer === "ready" || answer === "rejected" ? onRecord : answer === "recording" ? onStop : onSend;
   // A follow-up belongs to the question already counted as answered.
@@ -217,7 +240,10 @@ function InProgress({ locale, state, act, heading, onRecord, onStop, onSend, onE
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 ref={heading} tabIndex={-1} className="font-semibold outline-hidden">
-            {t(`roomAttempt.${attempt.mode}.attempt`, { number: attempt.number })}
+            {t(`roomAttempt.${attempt.mode}.attempt`, {
+              number: attempt.number,
+              max: attempt.mode === "practice" ? attempts.max_practice : attempts.max_official,
+            })}
           </h2>
           <p className="text-muted-foreground text-sm" data-testid="room-progress">
             {t("roomAttempt.progress", { current, total: attempt.total })}
@@ -226,14 +252,18 @@ function InProgress({ locale, state, act, heading, onRecord, onStop, onSend, onE
         <Countdown attempt={attempt} receivedAt={state.receivedAt} />
       </div>
       <div className={heard ? "grid gap-4 md:grid-cols-3" : "grid gap-4"}>
-        <div className="min-w-0 md:col-span-2" aria-live="polite">
-          {question?.kind === "follow_up" && (
-            <p className="text-muted-foreground text-sm">{t("roomAttempt.followUp")}</p>
+        <div className="min-w-0 md:col-span-2" aria-live={speaks ? undefined : "polite"} data-testid="room-prompt">
+          {(speaks || afterMount) && (
+            <>
+              {question?.kind === "follow_up" && (
+                <p className="text-muted-foreground text-sm">{t("roomAttempt.followUp")}</p>
+              )}
+              <p lang={locale} className="text-xl break-words" data-testid="room-question" data-user-content="">
+                {question?.text}
+              </p>
+              {!speaks && <p className="text-muted-foreground text-sm">{t("roomAttempt.noSpeech")}</p>}
+            </>
           )}
-          <p lang={locale} className="text-xl break-words" data-testid="room-question" data-user-content="">
-            {question?.text}
-          </p>
-          {!canSpeak() && <p className="text-muted-foreground text-sm">{t("roomAttempt.noSpeech")}</p>}
         </div>
         {heard && <Heard text={heard} locale={locale} />}
       </div>
@@ -297,6 +327,7 @@ const ENDINGS = {
 function Done({ locale, state, act, heading, onRetryUpload, onBack }: ScreenProps<"done">) {
   const { t } = useTranslation();
   const { attempt, final, heard, upload } = state;
+  const afterMount = useAfterMount();
   const unfinished = upload?.status === "uploading" || upload?.status === "failed";
   // A change of upload status replaces or disables the button that had the focus.
   const previousUpload = useRef(upload?.status);
@@ -311,27 +342,30 @@ function Done({ locale, state, act, heading, onRetryUpload, onBack }: ScreenProp
       </h2>
       {attempt.mode === "practice" && <p>{t("roomAttempt.done.practice")}</p>}
       {heard && <Heard text={heard} locale={locale} />}
-      {upload && (
-        <p role="status" data-testid="room-upload">
-          {t(`roomAttempt.upload.${upload.status}`)}
-        </p>
-      )}
+      {/* Both status lines stay mounted. Empty, they take no room but stay in the accessibility tree. */}
+      <p role="status" className="empty:sr-only" data-testid="room-upload">
+        {afterMount && upload ? t(`roomAttempt.upload.${upload.status}`) : null}
+      </p>
       {upload && upload.status !== "closed" && !upload.indexed && (
         <p className="bg-warning-subtle text-warning rounded-md p-3 text-sm" data-testid="room-limited-seeking">
           {t("roomAttempt.upload.limitedSeeking")}
         </p>
       )}
-      {final && !unfinished && (
-        <p role="status" data-testid="room-finished">
-          {t("roomAttempt.done.finished")}
-        </p>
-      )}
+      <p role="status" className="empty:sr-only" data-testid="room-finished">
+        {afterMount && final && !unfinished ? t("roomAttempt.done.finished") : null}
+      </p>
       {upload?.status === "failed" ? (
-        <Button className="self-start" data-testid="room-upload-retry" onClick={() => act("upload", onRetryUpload)}>
+        <Button
+          key="retry"
+          className="self-start"
+          data-testid="room-upload-retry"
+          onClick={() => act("upload", onRetryUpload)}
+        >
           {t("roomAttempt.upload.retry")}
         </Button>
       ) : final ? null : (
         <Button
+          key="back"
           className="self-start"
           variant="outline"
           data-testid="room-back"

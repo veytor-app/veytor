@@ -60,7 +60,14 @@ impl PortalContext {
         let Some(candidate) = candidate else {
             return Ok(None);
         };
-        let Some(unit) = repo::business_units::get(tx, principal.business_unit_id).await? else {
+        Self::for_candidate(tx, candidate).await
+    }
+
+    pub(crate) async fn for_candidate(
+        tx: &mut TenantTx,
+        candidate: Candidate,
+    ) -> Result<Option<Self>, DbError> {
+        let Some(unit) = repo::business_units::get(tx, candidate.business_unit_id).await? else {
             return Ok(None);
         };
         let Some(organization) = repo::organizations::current(tx).await? else {
