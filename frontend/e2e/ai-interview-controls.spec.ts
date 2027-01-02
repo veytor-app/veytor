@@ -2,9 +2,10 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
 
-import en from "../src/locales/en-US.json";
-import pt from "../src/locales/pt-BR.json";
+import en from "../src/locales/en-US.json" with { type: "json" };
+import pt from "../src/locales/pt-BR.json" with { type: "json" };
 import { expect, test } from "./support/app-test";
+import { findContrastFailures } from "./support/audits";
 
 // Bundle the isolated fixture in memory. The production router never exposes a test page.
 let script: string;
@@ -188,6 +189,7 @@ test("invitation and attempt layouts fit the drawer", async ({ page }) => {
       const visible = page.getByTestId(state === "form" ? "ai-send" : "ai-attempt-practice");
       await expect(visible).toBeVisible();
       await expect(visible).toBeInViewport();
+      expect(await findContrastFailures(page)).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await page.screenshot({ path: test.info().outputPath(`${state}-${width}.png`) });
     }
