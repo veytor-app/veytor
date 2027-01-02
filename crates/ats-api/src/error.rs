@@ -261,6 +261,8 @@ pub enum ApiError {
     },
     #[error("scheduling change closed")]
     SchedulingChangeClosed,
+    #[error("synthesis unavailable")]
+    SynthesisUnavailable(&'static str),
     #[error("invalid interview link")]
     InvalidInterviewLink,
     #[error("interview already open")]
@@ -621,6 +623,7 @@ impl ApiError {
             Self::TemplateArchived => &TEMPLATE_ARCHIVED,
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
+            Self::SynthesisUnavailable(_) => &SYNTHESIS_UNAVAILABLE,
             Self::InterviewAlreadyOpen => &INTERVIEW_ALREADY_OPEN,
             Self::AttemptsExhausted => &ATTEMPTS_EXHAUSTED,
             Self::AttemptInProgress => &ATTEMPT_IN_PROGRESS,
@@ -668,6 +671,7 @@ impl ApiError {
     /// The `detail` member: the problem type's fixed text, or the variant's own.
     fn detail(&self) -> &'static str {
         match self {
+            Self::SynthesisUnavailable(detail) => detail,
             Self::InterviewStateConflict {
                 status: Some(status),
             } => {
@@ -978,6 +982,8 @@ kinds! {
         "No interviewer of this link can be booked. Each one needs a connected calendar and working hours.";
     SCHEDULING_CHANGE_CLOSED: "scheduling-change-closed", CONFLICT, "Scheduling Change Closed",
         "The link or its interview can no longer change.";
+    SYNTHESIS_UNAVAILABLE: "synthesis-unavailable", CONFLICT, "Synthesis Unavailable",
+        "The interview needs a scorecard template and a candidate segment.";
     INTERVIEW_ALREADY_OPEN: "interview-already-open", CONFLICT, "Interview Already Open",
         "An interview is already open for this application and stage.";
     ATTEMPTS_EXHAUSTED: "attempts-exhausted", CONFLICT, "Attempts Exhausted",

@@ -47,7 +47,9 @@ macro_rules! before_withdrawal {
 pub(super) use before_withdrawal;
 
 const EXPORT: &str = concat!(before_withdrawal!("
-SELECT jsonb_build_object(
+SELECT i.application_id, i.stage_id, i.interviewer_user_id, s.id AS synthesis_id,
+       jsonb_build_object(
+    'synthesis', CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id',s.id,'status',s.status) END,
     'id', i.id, 'kind', i.kind, 'status', i.status, 'created_at', i.created_at,
     'completed_at', i.completed_at, 'transcript', i.transcript_segments_json,
     'recording', CASE WHEN i.recording_object_key IS NOT NULL THEN
@@ -59,8 +61,10 @@ SELECT jsonb_build_object(
         FROM interview_attempts a
         WHERE a.organization_id = i.organization_id AND a.business_unit_id = i.business_unit_id
           AND a.interview_id = i.id
-    ), '[]'::jsonb))
+    ), '[]'::jsonb)) AS entry
 FROM interviews i
+LEFT JOIN interview_syntheses s ON s.organization_id = i.organization_id
+  AND s.business_unit_id = i.business_unit_id AND s.interview_id = i.id
 WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.candidate_id = $3
 "), " ORDER BY i.created_at, i.id");
 
@@ -235,6 +239,73 @@ pub async fn purge_consent_job(
         .await
 }
 
+#[derive(sqlx::FromRow)]
+struct ExportRow {
+    entry: Value,
+    application_id: Uuid,
+    stage_id: Uuid,
+    interviewer_user_id: Option<Uuid>,
+    synthesis_id: Option<Uuid>,
+}
+
+async fn export_syntheses(
+    tx: &mut TenantTx,
+    candidate: &CandidateRef,
+    audience: &ExportAudience,
+    entries: &mut [ExportRow],
+) -> Result<(), PrivacyError> {
+    use super::access::{Access, Visibility, own_panel, visible_for};
+    use crate::auth::permissions::UnitPermission;
+    let unit = candidate.business_unit_id;
+    let staff = match audience {
+        ExportAudience::Candidate(_) => None,
+        ExportAudience::Staff(principal) => {
+            if principal.organization_id() != tx.organization_id() {
+                return Err(PrivacyError::NotFound);
+            }
+            let permissions = crate::scorecards::user_permissions(tx, principal.user_id()).await?;
+            let read = permissions.is_some_and(|p| p.has_in(unit, UnitPermission::InterviewsRead));
+            Some(Access {
+                unit,
+                user: principal.user_id(),
+                read,
+                manage: false,
+            })
+        }
+    };
+    for row in entries {
+        let Some(id) = row.synthesis_id else { continue };
+        let full = match staff {
+            None => true,
+            Some(access) if access.read => {
+                let panel = own_panel(tx, access, row.application_id)
+                    .await
+                    .map_err(|e| DbError::Query(Box::new(e)))?;
+                let status = panel.into_iter().find_map(|(stage, status)| {
+                    (stage.as_uuid() == row.stage_id).then_some(status)
+                });
+                visible_for(access, row.interviewer_user_id, status) == Visibility::Full
+            }
+            Some(_) => false,
+        };
+        if full {
+            let items: Option<Value> = sqlx::query_scalar(&tenant_sql(
+                "
+                SELECT items FROM interview_syntheses WHERE /*tenant*/organization_id = $1
+                AND business_unit_id = $2 AND id = $3",
+            ))
+            .bind(tx.organization_id().as_uuid())
+            .bind(unit.as_uuid())
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(DbError::from)?;
+            row.entry["synthesis"]["items"] = items.unwrap_or(Value::Null);
+        }
+    }
+    Ok(())
+}
+
 impl CandidateDataProvider for RecordedInterviews {
     fn tables(&self) -> &'static [&'static str] {
         &[
@@ -242,6 +313,7 @@ impl CandidateDataProvider for RecordedInterviews {
             "interview_transcript_segments",
             "interview_attempts",
             "interview_turns",
+            "interview_syntheses",
         ]
     }
 
@@ -249,20 +321,21 @@ impl CandidateDataProvider for RecordedInterviews {
         &'a self,
         tx: &'a mut TenantTx,
         candidate: &'a CandidateRef,
-        _audience: &'a ExportAudience,
+        audience: &'a ExportAudience,
         _current: &'a CurrentKeys,
     ) -> BoxFuture<'a, Result<ExportSection, PrivacyError>> {
         Box::pin(async move {
-            let entries: Vec<Value> = sqlx::query_scalar(&tenant_sql(EXPORT))
+            let mut entries: Vec<ExportRow> = sqlx::query_as(&tenant_sql(EXPORT))
                 .bind(tx.organization_id().as_uuid())
                 .bind(candidate.business_unit_id.as_uuid())
                 .bind(candidate.candidate_id.as_uuid())
                 .fetch_all(tx.conn())
                 .await
                 .map_err(DbError::from)?;
+            export_syntheses(tx, candidate, audience, &mut entries).await?;
             Ok(ExportSection::from_iter([(
                 "recorded_interviews".into(),
-                Value::Array(entries),
+                Value::Array(entries.into_iter().map(|row| row.entry).collect()),
             )]))
         })
     }

@@ -1467,12 +1467,14 @@ fn recorded_interview_plans(
             "applications/{application_id}/recorded-interviews/copilot"
             | "applications/{application_id}/recorded-interviews/ai"
             | "recorded-interviews/{interview_id}/resend"
-            | "recorded-interviews/{interview_id}/cancel",
+            | "recorded-interviews/{interview_id}/cancel"
+            | "recorded-interviews/{interview_id}/synthesis",
         ) => "POST",
         (
             "get",
             "applications/{application_id}/recorded-interviews"
             | "recorded-interviews/{interview_id}"
+            | "recorded-interviews/{interview_id}/synthesis"
             | "recorded-interviews/{interview_id}/attempts"
             | "recorded-interviews/{interview_id}/transcript"
             | "recorded-interviews/{interview_id}/recording",
@@ -3328,6 +3330,7 @@ async fn populated_foreign_interviews_are_invisible_and_unchanged() {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
     ] {
@@ -3424,6 +3427,21 @@ async fn seed_recorded_interviews(pool: &sqlx::PgPool, tenant: &mut Tenant) {
         cues: webvtt::parse(b"WEBVTT\n\n00:00.000 --> 00:01.000\nAlex: Private response\n")
             .unwrap(),
     };
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        unit,
+        ats_core::ids::JobId::from_uuid(pipeline.job_id),
+        upload.stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: None,
+            name: "Design".into(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        now,
+    )
+    .await
+    .unwrap();
     let id = transcripts::create(&mut tx, access, &upload, &|| now)
         .await
         .unwrap();
@@ -3840,7 +3858,7 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
 /// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 34] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 36] = [
     (
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
@@ -3892,6 +3910,14 @@ const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 34] = [
     (
         "get",
         "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis",
     ),
     ("delete", "/v1/webhook-endpoints/{endpoint_id}"),
     ("get", "/v1/webhook-endpoints"),
@@ -4526,6 +4552,7 @@ fn check(seed: u64, cases: u32) {
         "interviews",
         "interview_transcript_segments",
         "interview_pending_uploads",
+        "interview_syntheses",
         "interview_attempts",
         "interview_turns",
         "jobs",
