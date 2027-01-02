@@ -1922,18 +1922,28 @@ async fn assessment_producers_and_workers_share_the_fenced_runtime() {
 
 #[tokio::test]
 async fn assessment_upgrade_keeps_existing_approvals_and_work() {
-    let (old, upgrade) = PROTECTED_QUEUE_SQL
-        .split_once("-- Assessment queue upgrade")
-        .unwrap();
-    let p = provision_with(old).await;
+    let p = provision_with(BEFORE_ASSESSMENTS_SQL).await;
     let runtime = assessment_runtime(&p).await;
     runtime.register(OrdinaryQueue::StageEntry).await.unwrap();
     let id = insert_task(&p.owner, p.org, p.transition).await;
     let before = digest_of(&p.owner, &p.login.name).await;
     let mut tx = p.owner.begin().await.unwrap();
-    sqlx::raw_sql(upgrade).execute(&mut *tx).await.unwrap();
+    sqlx::raw_sql(assessment_upgrade())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(before, digest_of(&p.owner, &p.login.name).await);
+    // An upgraded installation runs the same routines as a new one.
+    let fresh = TestDatabase::create().await;
+    let fresh_owner = db::connect(&fresh.settings()).await.unwrap();
+    db::migrate(&fresh_owner).await.unwrap();
+    sqlx::raw_sql(PROTECTED_QUEUE_SQL)
+        .execute(&fresh_owner)
+        .await
+        .unwrap();
+    assert_eq!(routines(&p.owner).await, routines(&fresh_owner).await);
+    fresh_owner.close().await;
     assert!(ready(&p).await.unwrap());
     assert!(runtime.register_assessments().await.is_err());
     assert_eq!(
@@ -1945,6 +1955,75 @@ async fn assessment_upgrade_keeps_existing_approvals_and_work() {
             .task_id(),
         id
     );
+}
+
+/// The protected schema as it was installed before the assessment queues existed.
+const BEFORE_ASSESSMENTS_SQL: &str =
+    include_str!("fixtures/protected_queue_before_assessments.sql");
+
+fn assessment_upgrade() -> &'static str {
+    PROTECTED_QUEUE_SQL
+        .split_once("-- Assessment queue upgrade")
+        .unwrap()
+        .1
+}
+
+async fn routines(owner: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT pg_get_functiondef(oid) FROM pg_proc
+        WHERE pronamespace = 'queue_runtime'::regnamespace ORDER BY oid::regprocedure::text",
+    )
+    .fetch_all(owner)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn assessment_upgrade_during_cutover_quarantines_legacy_assessment_tasks() {
+    use ats_core::queue::cutover::reconcile_legacy;
+    let p = provision_with(BEFORE_ASSESSMENTS_SQL).await;
+    sqlx::query("UPDATE queue_runtime.installation SET complete = false")
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    let submission = Uuid::new_v4();
+    for (queue, step) in [
+        (
+            "assessments.invitation_email",
+            json!({"organization_id": p.org, "submission_id": submission,
+                "signing_generation": 1, "link_version": 2}),
+        ),
+        (
+            "assessments.finalize",
+            json!({"organization_id": p.org, "submission_id": submission}),
+        ),
+        ("assessments.sweep", json!({})),
+        ("assessments.overdue", json!({})),
+    ] {
+        sqlx::query("INSERT INTO underway.task_queue(name) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(queue)
+            .execute(&p.owner)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO underway.task (id, task_queue_name, input)
+            VALUES ($1, $2, jsonb_build_object('job_id', $1::uuid, 'step_index', 0, 'step_input', $3::jsonb))",
+        )
+        .bind(Uuid::new_v4())
+        .bind(queue)
+        .bind(step)
+        .execute(&p.owner)
+        .await
+        .unwrap();
+    }
+    let mut tx = p.owner.begin().await.unwrap();
+    sqlx::raw_sql(assessment_upgrade())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let report = reconcile_legacy(&p.owner, p.installation).await.unwrap();
+    assert_eq!((report.promoted, report.quarantined), (0, 4));
 }
 
 #[tokio::test]

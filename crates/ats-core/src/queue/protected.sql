@@ -895,15 +895,6 @@ BEGIN
             CONTINUE;
         END IF;
         BEGIN
-            -- An assessment envelope cannot prove the individual dispatch, scope,
-            -- due time or retry history. Retire it and regenerate authorized work.
-            IF legacy.task_queue_name IN ('assessments.invitation_email', 'assessments.finalize',
-                'assessments.sweep', 'assessments.overdue') THEN
-                INSERT INTO queue_runtime.quarantine(task_id, reason)
-                    VALUES (legacy.id, 'legacy assessment dispatch lacks independent evidence');
-                quarantined := quarantined + 1;
-                CONTINUE;
-            END IF;
             IF NOT queue_runtime.is_known_queue(legacy.task_queue_name)
                OR jsonb_typeof(legacy.input -> 'step_input') IS DISTINCT FROM 'object' THEN
                 RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
@@ -1037,6 +1028,67 @@ LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
         'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
         'privacy.retention_sweep', 'storage.enqueue_due_deletions', 'screening.expire_sweep',
         'webhooks.recovery', 'webhooks.retention', 'assessments.sweep', 'assessments.overdue')
+$$;
+
+-- Without this replacement an open cutover would promote legacy assessment tasks, because the
+-- queues are now known and their envelopes are canonical.
+CREATE OR REPLACE FUNCTION queue_runtime.reconcile_legacy(expected_installation uuid)
+RETURNS TABLE (promoted bigint, quarantined bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+    legacy underway.task%ROWTYPE;
+    step jsonb;
+    org uuid;
+BEGIN
+    promoted := 0;
+    quarantined := 0;
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation OR installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is not open for reconciliation' USING ERRCODE = '42501';
+    END IF;
+    FOR legacy IN SELECT t.* FROM underway.task t
+        WHERE t.canonical_input IS NULL AND t.state IN ('pending', 'in_progress')
+        AND NOT EXISTS (SELECT 1 FROM queue_runtime.quarantine q WHERE q.task_id = t.id)
+        ORDER BY t.created_at, t.id FOR UPDATE
+    LOOP
+        IF legacy.state = 'in_progress' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason) VALUES (legacy.id, 'running legacy task');
+            quarantined := quarantined + 1;
+            CONTINUE;
+        END IF;
+        BEGIN
+            -- An assessment envelope cannot prove the individual dispatch, scope,
+            -- due time or retry history. Retire it and regenerate authorized work.
+            IF legacy.task_queue_name IN ('assessments.invitation_email', 'assessments.finalize',
+                'assessments.sweep', 'assessments.overdue') THEN
+                INSERT INTO queue_runtime.quarantine(task_id, reason)
+                    VALUES (legacy.id, 'legacy assessment dispatch lacks independent evidence');
+                quarantined := quarantined + 1;
+                CONTINUE;
+            END IF;
+            IF NOT queue_runtime.is_known_queue(legacy.task_queue_name)
+               OR jsonb_typeof(legacy.input -> 'step_input') IS DISTINCT FROM 'object' THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            step := legacy.input -> 'step_input';
+            org := CASE WHEN queue_runtime.is_tenant_queue(legacy.task_queue_name)
+                AND queue_runtime.is_canonical_uuid(step ->> 'organization_id')
+                THEN (step ->> 'organization_id')::uuid END;
+            UPDATE underway.task SET canonical_input = step, canonical_organization_id = org
+                WHERE id = legacy.id;
+            IF NOT queue_runtime.canonical((SELECT t FROM underway.task t WHERE t.id = legacy.id)) THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            promoted := promoted + 1;
+        EXCEPTION WHEN SQLSTATE 'P0001' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason)
+                VALUES (legacy.id, 'identity, input or queue cannot be verified');
+            quarantined := quarantined + 1;
+        END;
+    END LOOP;
+    RETURN NEXT;
+END
 $$;
 
 CREATE OR REPLACE FUNCTION queue_runtime.canonical(task underway.task) RETURNS boolean
