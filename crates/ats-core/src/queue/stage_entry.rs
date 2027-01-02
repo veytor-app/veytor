@@ -144,6 +144,7 @@ fn sign_fields(key: &[u8; 32], fields: &[&str]) -> [u8; 32] {
 
 /// Trusted producer for the originating assessment transaction. The MAC is consumed
 /// by the fixed enqueue statement itself, so no authorization survives that statement.
+#[derive(Debug)]
 pub struct ProtectedAssessmentQueue(StageEntryProducer);
 
 impl ProtectedAssessmentQueue {
@@ -244,6 +245,14 @@ impl ProtectedAssessmentQueue {
 }
 
 impl AssessmentQueue for ProtectedAssessmentQueue {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        ProtectedAssessmentQueue::recovery_eligible(self, connection, input)
+    }
+
     fn invite<'a>(
         &'a self,
         connection: &'a mut PgConnection,

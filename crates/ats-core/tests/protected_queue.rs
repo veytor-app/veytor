@@ -2004,6 +2004,7 @@ async fn enable_assessments(p: &Provisioned) {
 
 #[tokio::test]
 async fn assessment_recovery_matches_only_the_exact_live_issuance() {
+    use ats_core::assessments::jobs::AssessmentQueue;
     use ats_core::queue::{AssessmentInvitation, ProtectedAssessmentQueue};
     let p = provision().await;
     enable_assessments(&p).await;
@@ -2022,7 +2023,8 @@ async fn assessment_recovery_matches_only_the_exact_live_issuance() {
         retry_policy) VALUES ($1, 'assessments.invitation_email', jsonb_build_object('job_id',$1::uuid,'step_index',0,'step_input',$3::jsonb),
         $2, $3, ROW(1,30000,900000,2.0)::underway.task_retry_policy)")
         .bind(id).bind(p.org).bind(json!(job)).execute(&p.owner).await.unwrap();
-    let adapter = ProtectedAssessmentQueue::new(p.installation, p.generation, p.key);
+    let producer = ProtectedAssessmentQueue::new(p.installation, p.generation, p.key);
+    let adapter: &dyn AssessmentQueue = &producer;
     assert!(!adapter.recovery_eligible(&mut serving, job).await.unwrap());
     let lease = runtime.claim(queue, Some(p.org)).await.unwrap().unwrap();
     assert_eq!(lease.input(), &json!(job));
