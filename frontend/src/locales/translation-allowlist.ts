@@ -16,6 +16,9 @@ export const IDENTICAL_TRANSLATION_ALLOWLIST: readonly string[] = [
   "settings.businessUnits.taxIdKinds.cnpj",
   // Messaging brand name.
   "bookingPage.channels.whatsapp",
+  // A brand name and an acronym.
+  "settings.messaging.kinds.whatsapp",
+  "settings.messaging.kinds.sms",
   // LLM provider brand names.
   "settings.ai.providers.anthropic",
   "settings.ai.providers.gemini",

@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   LockKeyhole,
   LogIn,
+  MessagesSquare,
   PanelsTopLeft,
   ScanSearch,
   Settings,
@@ -48,6 +49,7 @@ type NavLabelKey = `nav.${
   | "settingsInterviewerPools"
   | "settingsAssessments"
   | "settingsMcp"
+  | "settingsMessaging"
   | "settingsAi"
   | "settingsSso"
   | "settingsPrivacy"
@@ -180,6 +182,13 @@ export const SETTINGS_SUB_NAV: readonly NavItem[] = [
     testId: "nav-settings-mcp",
     icon: Webhook,
     access: { anyOrg: ["mcp_keys.manage_own", "webhooks.manage"] },
+  },
+  {
+    labelKey: "nav.settingsMessaging",
+    to: "/settings/messaging",
+    testId: "nav-settings-messaging",
+    icon: MessagesSquare,
+    access: { org: "messaging.manage" },
   },
   {
     labelKey: "nav.settingsAi",

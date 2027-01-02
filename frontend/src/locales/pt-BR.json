@@ -284,7 +284,8 @@
     "offers": "Ofertas",
     "settingsCalendar": "Calendário",
     "settingsInterviewerPools": "Grupos de entrevistadores",
-    "settingsAssessments": "Avaliações"
+    "settingsAssessments": "Avaliações",
+    "settingsMessaging": "Mensagens"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -1355,6 +1356,62 @@
         "unavailable": "Seus dados não foram enviados. Tente novamente em alguns minutos.",
         "offline": "Você está sem conexão, por isso seus dados não foram enviados. Envie-os novamente quando a conexão voltar.",
         "unknownOutcome": "Não sabemos se seus dados foram enviados. Procure a mensagem de confirmação antes de enviar novamente."
+      }
+    },
+    "screening": {
+      "title": "Perguntas de triagem",
+      "hint": "Os candidatos respondem por mensagem. Uma mudança vale somente para novas triagens.",
+      "loading": "Carregando perguntas de triagem",
+      "loadFailed": "Não foi possível carregar as perguntas de triagem.",
+      "empty": "Ainda não há perguntas de triagem. Adicione uma para fazer a triagem de candidatos desta vaga.",
+      "question": "Pergunta {{number}}",
+      "text": "Pergunta",
+      "criterion": "Critério {{number}}: o que uma boa resposta contém",
+      "followUp": "Pergunta complementar",
+      "followUpHint": "Enviada quando a resposta é vaga. Sem ela, usamos uma pergunta complementar padrão.",
+      "addQuestion": "Adicionar pergunta",
+      "addCriterion": "Adicionar critério",
+      "addFollowUp": "Adicionar pergunta complementar",
+      "moveQuestionUp": "Mover a pergunta {{number}} para cima",
+      "moveQuestionDown": "Mover a pergunta {{number}} para baixo",
+      "removeQuestion": "Remover a pergunta {{number}}",
+      "moveCriterionUp": "Mover o critério {{number}} da pergunta {{question}} para cima",
+      "moveCriterionDown": "Mover o critério {{number}} da pergunta {{question}} para baixo",
+      "removeCriterion": "Remover o critério {{number}} da pergunta {{question}}",
+      "removeFollowUp": "Remover a pergunta complementar da pergunta {{number}}",
+      "save": "Salvar perguntas",
+      "saved": "Perguntas salvas.",
+      "errors": {
+        "required": "Este campo é obrigatório.",
+        "refused": "A verificação legal recusa este texto.",
+        "jobClosed": "Esta vaga está encerrada ou preenchida, então as perguntas não podem mudar.",
+        "forbidden": "Você não tem permissão para alterar estas perguntas.",
+        "notFound": "Esta vaga não existe mais.",
+        "invalid": "Nada foi salvo. Confira os textos marcados.",
+        "unconfirmed": "Não foi possível confirmar que as perguntas foram salvas. Confira antes de salvar de novo.",
+        "failed": "As perguntas não foram salvas. Tente novamente."
+      },
+      "fieldErrors": {
+        "questions": {
+          "count": "Uma vaga tem de 1 a 10 perguntas."
+        },
+        "question": {
+          "invalid_length": "Informe uma pergunta de 1 a 500 caracteres.",
+          "duplicate_id": "Esta pergunta aparece duas vezes. Recarregue a página."
+        },
+        "criteria": {
+          "count": "Uma pergunta tem de 1 a 5 critérios."
+        },
+        "criterion": {
+          "invalid_length": "Informe um critério de 1 a 200 caracteres.",
+          "duplicate_id": "Este critério aparece duas vezes. Recarregue a página."
+        },
+        "follow_up": {
+          "invalid_length": "Informe uma pergunta complementar de 1 a 300 caracteres."
+        },
+        "text": {
+          "control_characters": "Remova os caracteres especiais."
+        }
       }
     }
   },
@@ -3272,6 +3329,123 @@
         "emptyDescription": "Tente uma entrevista mais curta ou a próxima semana.",
         "slots_one": "{{count}} horário livre",
         "slots_other": "{{count}} horários livres"
+      }
+    },
+    "messaging": {
+      "description": "Conecte as contas de WhatsApp e SMS que enviam as mensagens de triagem.",
+      "add": "Adicionar conta",
+      "loading": "Carregando contas",
+      "loadFailed": "Não foi possível carregar as contas.",
+      "retry": "Tentar novamente",
+      "empty": {
+        "title": "Nenhuma conta de mensagens",
+        "description": "Adicione uma conta de WhatsApp ou SMS para fazer a triagem de candidatos por mensagem."
+      },
+      "columns": {
+        "name": "Nome",
+        "channel": "Canal",
+        "sender": "Remetente",
+        "status": "Situação",
+        "actions": "Ações"
+      },
+      "kinds": {
+        "whatsapp": "WhatsApp",
+        "sms": "SMS"
+      },
+      "status": {
+        "active": "Ativa",
+        "disabled": "Desativada"
+      },
+      "edit": "Editar",
+      "editNamed": "Editar {{name}}",
+      "disable": "Desativar",
+      "disableNamed": "Desativar {{name}}",
+      "form": {
+        "addTitle": "Adicionar uma conta de mensagens",
+        "editTitle": "Editar a conta",
+        "description": "Copie estes valores do seu provedor. Tokens e segredos são guardados criptografados e nunca são exibidos novamente.",
+        "kind": "Canal",
+        "displayName": "Nome de exibição",
+        "senderId": {
+          "whatsapp": "ID do número de telefone",
+          "sms": "Número de envio, como +5511912345678"
+        },
+        "providerAccountId": {
+          "whatsapp": "ID da conta do WhatsApp Business",
+          "sms": "SID da conta Twilio"
+        },
+        "accessSecret": {
+          "whatsapp": "Token de acesso",
+          "sms": "Token de autenticação"
+        },
+        "appSecret": "Chave secreta do app",
+        "keepSecret": "Deixe em branco para manter o valor guardado.",
+        "templates": {
+          "opening": "Modelo da mensagem de abertura",
+          "resume": "Modelo da mensagem de retomada",
+          "name": "Nome do modelo",
+          "en_us": "Código de idioma para inglês (EUA), como en_US",
+          "pt_br": "Código de idioma para português (Brasil), como pt_BR"
+        },
+        "cancel": "Cancelar",
+        "create": "Adicionar conta",
+        "save": "Salvar alterações"
+      },
+      "created": {
+        "title": "Conta adicionada",
+        "description": {
+          "whatsapp": "Informe os dois valores agora nas configurações do seu app do WhatsApp. O token de verificação não é exibido novamente.",
+          "sms": "Informe esta URL de webhook nas configurações do seu provedor de SMS."
+        },
+        "webhookUrl": "URL do webhook",
+        "verifyToken": "Token de verificação",
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "done": "Concluir"
+      },
+      "disableDialog": {
+        "title": "Desativar {{name}}?",
+        "description": "Ela deixa de enviar mensagens e recusa as recebidas. As triagens abertas nela são encerradas. Não é possível ativá-la novamente.",
+        "cancel": "Cancelar",
+        "confirm": "Desativar conta"
+      },
+      "errors": {
+        "encryption": "O servidor ainda não pode guardar segredos. Peça ao administrador do sistema para configurar as chaves de criptografia.",
+        "forbidden": "Você não tem permissão para gerenciar contas de mensagens.",
+        "notFound": "Esta conta não existe mais.",
+        "activeExists": "Já existe uma conta ativa para este canal. Desative-a primeiro.",
+        "invalid": "Confira os campos marcados.",
+        "unconfirmed": "Não foi possível confirmar que a alteração foi salva. Confira a lista antes de tentar de novo. Uma conta nova cujo token de verificação você não viu deve ser desativada e adicionada novamente.",
+        "failed": "A alteração não foi salva. Tente novamente."
+      },
+      "fieldErrors": {
+        "display_name": {
+          "invalid_length": "Informe um nome de 1 a 80 caracteres.",
+          "control_characters": "Remova os caracteres especiais."
+        },
+        "sender_id": {
+          "invalid": "Confira o formato deste valor."
+        },
+        "provider_account_id": {
+          "invalid": "Confira o formato deste valor.",
+          "unavailable": "Esta conta do provedor não pode ser usada."
+        },
+        "access_secret": {
+          "invalid": "Informe o token do seu provedor."
+        },
+        "webhook_secret": {
+          "required": "Informe a chave secreta do app.",
+          "invalid": "Informe a chave secreta do app do seu provedor.",
+          "unavailable": "Esta chave secreta do app não pode ser usada.",
+          "not_allowed": "Somente uma conta de WhatsApp tem chave secreta do app."
+        },
+        "templates": {
+          "name_invalid": "Use letras minúsculas, números e sublinhados.",
+          "language_invalid": "Informe o código de idioma do provedor, como pt_BR.",
+          "opening_mismatch": "O provedor não tem um modelo de abertura aprovado com este nome e idioma que tenha o texto e os botões exigidos.",
+          "not_allowed": "Somente uma conta de WhatsApp tem modelos."
+        },
+        "session_open": "Isto não pode mudar enquanto houver uma triagem aberta na conta."
       }
     }
   },

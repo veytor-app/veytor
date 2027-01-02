@@ -284,7 +284,8 @@
     "offers": "Offers",
     "settingsCalendar": "Calendar",
     "settingsInterviewerPools": "Interviewer pools",
-    "settingsAssessments": "Assessments"
+    "settingsAssessments": "Assessments",
+    "settingsMessaging": "Messaging"
   },
   "shell": {
     "home": "Veytor home",
@@ -1355,6 +1356,62 @@
         "unavailable": "Your details were not sent. Try again in a few minutes.",
         "offline": "You are offline, so your details were not sent. Send them again when you are back online.",
         "unknownOutcome": "We do not know whether your details were sent. Check for the confirmation message before you send them again."
+      }
+    },
+    "screening": {
+      "title": "Screening questions",
+      "hint": "Candidates answer these by message. A change applies to new screening sessions only.",
+      "loading": "Loading screening questions",
+      "loadFailed": "Could not load the screening questions.",
+      "empty": "No screening questions yet. Add one to screen candidates for this job.",
+      "question": "Question {{number}}",
+      "text": "Question",
+      "criterion": "Criterion {{number}}: what a good answer contains",
+      "followUp": "Follow-up",
+      "followUpHint": "Sent when the answer is vague. Without one, a standard follow-up is used.",
+      "addQuestion": "Add question",
+      "addCriterion": "Add criterion",
+      "addFollowUp": "Add follow-up",
+      "moveQuestionUp": "Move question {{number}} up",
+      "moveQuestionDown": "Move question {{number}} down",
+      "removeQuestion": "Remove question {{number}}",
+      "moveCriterionUp": "Move criterion {{number}} of question {{question}} up",
+      "moveCriterionDown": "Move criterion {{number}} of question {{question}} down",
+      "removeCriterion": "Remove criterion {{number}} of question {{question}}",
+      "removeFollowUp": "Remove the follow-up of question {{number}}",
+      "save": "Save questions",
+      "saved": "Questions saved.",
+      "errors": {
+        "required": "This field is required.",
+        "refused": "The legal check refuses this text.",
+        "jobClosed": "This job is closed or filled, so its questions cannot change.",
+        "forbidden": "You do not have permission to change these questions.",
+        "notFound": "This job no longer exists.",
+        "invalid": "Nothing was saved. Check the marked texts.",
+        "unconfirmed": "We could not confirm that the questions were saved. Check them before you save again.",
+        "failed": "The questions were not saved. Try again."
+      },
+      "fieldErrors": {
+        "questions": {
+          "count": "A job has 1 to 10 questions."
+        },
+        "question": {
+          "invalid_length": "Enter a question of 1 to 500 characters.",
+          "duplicate_id": "This question is listed twice. Reload the page."
+        },
+        "criteria": {
+          "count": "A question has 1 to 5 criteria."
+        },
+        "criterion": {
+          "invalid_length": "Enter a criterion of 1 to 200 characters.",
+          "duplicate_id": "This criterion is listed twice. Reload the page."
+        },
+        "follow_up": {
+          "invalid_length": "Enter a follow-up of 1 to 300 characters."
+        },
+        "text": {
+          "control_characters": "Remove the special characters."
+        }
       }
     }
   },
@@ -3272,6 +3329,123 @@
         "emptyDescription": "Try a shorter interview or the next week.",
         "slots_one": "{{count}} free time",
         "slots_other": "{{count}} free times"
+      }
+    },
+    "messaging": {
+      "description": "Connect the WhatsApp and SMS accounts that send screening messages.",
+      "add": "Add account",
+      "loading": "Loading accounts",
+      "loadFailed": "Could not load the accounts.",
+      "retry": "Try again",
+      "empty": {
+        "title": "No messaging accounts",
+        "description": "Add a WhatsApp or SMS account to screen candidates by message."
+      },
+      "columns": {
+        "name": "Name",
+        "channel": "Channel",
+        "sender": "Sender",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "kinds": {
+        "whatsapp": "WhatsApp",
+        "sms": "SMS"
+      },
+      "status": {
+        "active": "Active",
+        "disabled": "Disabled"
+      },
+      "edit": "Edit",
+      "editNamed": "Edit {{name}}",
+      "disable": "Disable",
+      "disableNamed": "Disable {{name}}",
+      "form": {
+        "addTitle": "Add a messaging account",
+        "editTitle": "Edit the account",
+        "description": "Copy these values from your provider. Tokens and secrets are stored encrypted and never shown again.",
+        "kind": "Channel",
+        "displayName": "Display name",
+        "senderId": {
+          "whatsapp": "Phone number ID",
+          "sms": "Sending number, such as +15551230000"
+        },
+        "providerAccountId": {
+          "whatsapp": "WhatsApp Business Account ID",
+          "sms": "Twilio account SID"
+        },
+        "accessSecret": {
+          "whatsapp": "Access token",
+          "sms": "Auth token"
+        },
+        "appSecret": "App secret",
+        "keepSecret": "Leave empty to keep the stored value.",
+        "templates": {
+          "opening": "Opening message template",
+          "resume": "Resume message template",
+          "name": "Template name",
+          "en_us": "Language code for English (US), such as en_US",
+          "pt_br": "Language code for Portuguese (Brazil), such as pt_BR"
+        },
+        "cancel": "Cancel",
+        "create": "Add account",
+        "save": "Save changes"
+      },
+      "created": {
+        "title": "Account added",
+        "description": {
+          "whatsapp": "Enter both values in your WhatsApp app settings now. The verify token is not shown again.",
+          "sms": "Enter this webhook URL in your SMS provider settings."
+        },
+        "webhookUrl": "Webhook URL",
+        "verifyToken": "Verify token",
+        "copy": "Copy",
+        "copied": "Copied",
+        "done": "Done"
+      },
+      "disableDialog": {
+        "title": "Disable {{name}}?",
+        "description": "It stops sending messages and refuses incoming ones. Open screening sessions on it end. You cannot turn it on again.",
+        "cancel": "Cancel",
+        "confirm": "Disable account"
+      },
+      "errors": {
+        "encryption": "The server cannot store secrets yet. Ask your system administrator to set the encryption keys.",
+        "forbidden": "You do not have permission to manage messaging accounts.",
+        "notFound": "This account no longer exists.",
+        "activeExists": "There is already an active account for this channel. Disable it first.",
+        "invalid": "Check the marked fields.",
+        "unconfirmed": "We could not confirm that the change was saved. Check the list before you try again. A new account whose verify token you did not see must be disabled and added again.",
+        "failed": "The change was not saved. Try again."
+      },
+      "fieldErrors": {
+        "display_name": {
+          "invalid_length": "Enter a name of 1 to 80 characters.",
+          "control_characters": "Remove the special characters."
+        },
+        "sender_id": {
+          "invalid": "Check the format of this value."
+        },
+        "provider_account_id": {
+          "invalid": "Check the format of this value.",
+          "unavailable": "This provider account cannot be used."
+        },
+        "access_secret": {
+          "invalid": "Enter the token from your provider."
+        },
+        "webhook_secret": {
+          "required": "Enter the app secret.",
+          "invalid": "Enter the app secret from your provider.",
+          "unavailable": "This app secret cannot be used.",
+          "not_allowed": "Only a WhatsApp account has an app secret."
+        },
+        "templates": {
+          "name_invalid": "Use lowercase letters, digits and underscores.",
+          "language_invalid": "Enter the provider's language code, such as en_US.",
+          "opening_mismatch": "The provider has no approved opening template with this name and language that matches the required text and buttons.",
+          "not_allowed": "Only a WhatsApp account has templates."
+        },
+        "session_open": "This cannot change while a screening session is open on the account."
       }
     }
   },

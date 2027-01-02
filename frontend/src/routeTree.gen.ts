@@ -45,6 +45,7 @@ import { Route as AppSettingsCareerSiteRouteImport } from './routes/_app/setting
 import { Route as AppSettingsInterviewerPoolsRouteImport } from './routes/_app/settings/interviewer-pools'
 import { Route as AppSettingsLicenseRouteImport } from './routes/_app/settings/license'
 import { Route as AppSettingsMcpAndWebhooksRouteImport } from './routes/_app/settings/mcp-and-webhooks'
+import { Route as AppSettingsMessagingRouteImport } from './routes/_app/settings/messaging'
 import { Route as AppSettingsPrivacyRouteImport } from './routes/_app/settings/privacy'
 import { Route as AppSettingsRolesRouteImport } from './routes/_app/settings/roles'
 import { Route as AppSettingsSsoRouteImport } from './routes/_app/settings/sso'
@@ -255,6 +256,11 @@ const AppSettingsMcpAndWebhooksRoute =
     path: '/mcp-and-webhooks',
     getParentRoute: () => AppSettingsRouteRoute,
   } as any)
+const AppSettingsMessagingRoute = AppSettingsMessagingRouteImport.update({
+  id: '/messaging',
+  path: '/messaging',
+  getParentRoute: () => AppSettingsRouteRoute,
+} as any)
 const AppSettingsPrivacyRoute = AppSettingsPrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -430,6 +436,7 @@ export interface FileRoutesByFullPath {
   '/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
+  '/settings/messaging': typeof AppSettingsMessagingRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
@@ -488,6 +495,7 @@ export interface FileRoutesByTo {
   '/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/settings/license': typeof AppSettingsLicenseRoute
   '/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
+  '/settings/messaging': typeof AppSettingsMessagingRoute
   '/settings/privacy': typeof AppSettingsPrivacyRoute
   '/settings/roles': typeof AppSettingsRolesRoute
   '/settings/sso': typeof AppSettingsSsoRoute
@@ -552,6 +560,7 @@ export interface FileRoutesById {
   '/_app/settings/interviewer-pools': typeof AppSettingsInterviewerPoolsRoute
   '/_app/settings/license': typeof AppSettingsLicenseRoute
   '/_app/settings/mcp-and-webhooks': typeof AppSettingsMcpAndWebhooksRoute
+  '/_app/settings/messaging': typeof AppSettingsMessagingRoute
   '/_app/settings/privacy': typeof AppSettingsPrivacyRoute
   '/_app/settings/roles': typeof AppSettingsRolesRoute
   '/_app/settings/sso': typeof AppSettingsSsoRoute
@@ -616,6 +625,7 @@ export interface FileRouteTypes {
     | '/settings/interviewer-pools'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
+    | '/settings/messaging'
     | '/settings/privacy'
     | '/settings/roles'
     | '/settings/sso'
@@ -674,6 +684,7 @@ export interface FileRouteTypes {
     | '/settings/interviewer-pools'
     | '/settings/license'
     | '/settings/mcp-and-webhooks'
+    | '/settings/messaging'
     | '/settings/privacy'
     | '/settings/roles'
     | '/settings/sso'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/_app/settings/interviewer-pools'
     | '/_app/settings/license'
     | '/_app/settings/mcp-and-webhooks'
+    | '/_app/settings/messaging'
     | '/_app/settings/privacy'
     | '/_app/settings/roles'
     | '/_app/settings/sso'
@@ -1031,6 +1043,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsMcpAndWebhooksRouteImport
       parentRoute: typeof AppSettingsRouteRoute
     }
+    '/_app/settings/messaging': {
+      id: '/_app/settings/messaging'
+      path: '/messaging'
+      fullPath: '/settings/messaging'
+      preLoaderRoute: typeof AppSettingsMessagingRouteImport
+      parentRoute: typeof AppSettingsRouteRoute
+    }
     '/_app/settings/privacy': {
       id: '/_app/settings/privacy'
       path: '/privacy'
@@ -1219,6 +1238,7 @@ interface AppSettingsRouteRouteChildren {
   AppSettingsInterviewerPoolsRoute: typeof AppSettingsInterviewerPoolsRoute
   AppSettingsLicenseRoute: typeof AppSettingsLicenseRoute
   AppSettingsMcpAndWebhooksRoute: typeof AppSettingsMcpAndWebhooksRoute
+  AppSettingsMessagingRoute: typeof AppSettingsMessagingRoute
   AppSettingsPrivacyRoute: typeof AppSettingsPrivacyRoute
   AppSettingsRolesRoute: typeof AppSettingsRolesRoute
   AppSettingsSsoRoute: typeof AppSettingsSsoRoute
@@ -1236,6 +1256,7 @@ const AppSettingsRouteRouteChildren: AppSettingsRouteRouteChildren = {
   AppSettingsInterviewerPoolsRoute: AppSettingsInterviewerPoolsRoute,
   AppSettingsLicenseRoute: AppSettingsLicenseRoute,
   AppSettingsMcpAndWebhooksRoute: AppSettingsMcpAndWebhooksRoute,
+  AppSettingsMessagingRoute: AppSettingsMessagingRoute,
   AppSettingsPrivacyRoute: AppSettingsPrivacyRoute,
   AppSettingsRolesRoute: AppSettingsRolesRoute,
   AppSettingsSsoRoute: AppSettingsSsoRoute,

@@ -19,12 +19,14 @@ import { isApiError, isWriteOutcomeUnknown } from "@/lib/api-client";
 import { jobQueryOptions } from "@/lib/jobs/api";
 import { type JobTransition, transitionJob } from "@/lib/jobs/workflow";
 import { onlineWrites } from "@/lib/not-sent";
+import { canEditScreening } from "@/lib/screening-questions";
 
 import { JobDetails } from "./job-details";
 import { JobEditor } from "./job-editor";
 import { JobStatusBadge } from "./job-status-badge";
 import { JobValidThrough } from "./job-valid-through";
 import { JobWorkflow, type WorkflowActions } from "./job-workflow";
+import { ScreeningSection } from "./screening/screening-section";
 import { USER_CONTENT } from "./user-content";
 
 /**
@@ -68,6 +70,15 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
       return write(() => transitionJob(queryClient, unit.id, jobId, transition));
     },
   });
+
+  // The page's editors report apart: one that turns clean must not clear what another still holds.
+  const [editorUnsaved, setEditorUnsaved] = useState<UnsavedInUnit | null>(null);
+  const [screeningUnsaved, setScreeningUnsaved] = useState<UnsavedInUnit | null>(null);
+  const unsaved = editorUnsaved ?? screeningUnsaved;
+  useEffect(() => {
+    onUnsavedChange(unsaved);
+    return () => onUnsavedChange(null);
+  }, [unsaved, onUnsavedChange]);
 
   const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;
   const refetchJob = job.refetch;
@@ -184,7 +195,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
           unitCurrency={unit.currency_code}
           transitioning={actions.busy}
           workflow={workflow}
-          onUnsavedChange={onUnsavedChange}
+          onUnsavedChange={setEditorUnsaved}
           unitSwitch={unitSwitch}
         />
       ) : (
@@ -196,7 +207,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
               job={job.data}
               open={extendable}
               onRefused={() => setDateRefused(true)}
-              onUnsavedChange={onUnsavedChange}
+              onUnsavedChange={setEditorUnsaved}
               unitSwitch={unitSwitch}
             />
           ) : null}
@@ -204,6 +215,17 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
             job={job.data}
             showValidThrough={!extendable}
             {...(canManage ? { openingActions: actions } : {})}
+          />
+        </div>
+      )}
+      {canEditScreening(me, unit.id, job.data.status) && (
+        <div className="mt-6">
+          <ScreeningSection
+            unitId={unit.id}
+            job={job.data}
+            onUnsavedChange={setScreeningUnsaved}
+            // One question at a time: the editor above asks about a unit switch when it holds edits.
+            unitSwitch={editorUnsaved ? null : unitSwitch}
           />
         </div>
       )}
