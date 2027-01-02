@@ -46,8 +46,9 @@ the submission state decide it, under row locks in PostgreSQL.
    A1 and change nothing. Templates, staff reads, cancellation, and voiding keep
    working. A `send_assessment` run and a queued invitation stay pending and are
    charged no attempt; the existing sweeps offer them again.
-3. **Any role layout.** The runner works with one role, with two roles, and in
-   the protected layout. It needs no role or grant of its own.
+3. **One or two database roles.** The runner works with one role and with two,
+   and needs no role or grant of its own. Version 1.1.0 does not support serving
+   the protected layout, with or without assessments.
 4. **The credential.** The token keeps the format of A1. `signing_generation`
    stays in the table and in the MAC and is always 1, so a later registry can
    start from it without a new token format. Links use the public origin of the

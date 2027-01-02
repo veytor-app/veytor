@@ -15,6 +15,14 @@ records), and decision B5 of the consent and privacy spec (`docs/specs/consent-p
    - an **API role** (below, `talvoro_api`) that the API and the job workers connect as. It
      owns nothing and holds only `SELECT` and `INSERT` on the append-only tables.
    Protected deployments also need the registry and gate roles described below, even while the assessment runner is off.
+   Version 1.1.0 does not ship the registry, gate or release parts. They are for a later release,
+   as [ADR 0013](../adr/0013-assessment-runner-and-finalization.md#scope-in-110) states.
+
+   > **Version 1.1.0 does not support serving the protected layout.** The server cannot run all of its
+   > background jobs there. Use one database role, or the owner and API roles with the
+   > [job queue grants](#job-queue-grants-tenant-schema-only-layout-only). Keep those grants, and do not
+   > apply `crates/ats-core/src/queue/protected.sql`.
+
 3. **The append-only tables accept `INSERT` and `SELECT` only.** They are:
    - `privacy_consents`, the consent ledger;
    - `audit_logs`, the compliance audit trail;
@@ -541,6 +549,11 @@ or runtime role bindings change.
 
 #### Provision the ordinary queue authority, admission, and producer keys
 
+> **Version 1.1.0 does not support serving the protected layout.** The server cannot run all of its
+> background jobs there. Use one database role, or the owner and API roles with the
+> [job queue grants](#job-queue-grants-tenant-schema-only-layout-only). Keep those grants, and do not
+> apply `crates/ats-core/src/queue/protected.sql`.
+
 The ordinary queue uses three separately administered capabilities. Provision them
 before the protected API or worker starts, and keep the fleet fenced until they agree.
 
@@ -636,6 +649,15 @@ append-only tables: they write `withdrawn` and `expired` consent rows and audit 
 change or delete one. They need no privilege beyond the ones above.
 
 ### Assessment signing registry and maintenance gate
+
+> **Not in version 1.1.0.** The signing registry, the maintenance gate and the release parts, with
+> their roles and the `ats-api provision-assessment` command, are for a later release. See
+> [Scope in 1.1.0](../adr/0013-assessment-runner-and-finalization.md#scope-in-110).
+>
+> **Version 1.1.0 does not support serving the protected layout.** The server cannot run all of its
+> background jobs there. Use one database role, or the owner and API roles with the
+> [job queue grants](#job-queue-grants-tenant-schema-only-layout-only). Keep those grants, and do not
+> apply `crates/ats-core/src/queue/protected.sql`.
 
 When the assessment runner is enabled, provision the signing registry as specified in
 [ADR 0013 §A1](../adr/0013-assessment-runner-and-finalization.md#a1-a-credential-for-one-submission).
@@ -1369,6 +1391,9 @@ privileges, the exact executable signatures, and the queue-operation grants
 before commit in protected-roles mode. Missing or inconsistent provisioning fails the installer.
 Check relation and column grants, default privileges, role membership and
 grants reachable through `SET ROLE`, in addition to direct privileges.
+
+Version 1.1.0 does not read `VEYTOR_DATABASE_LAYOUT`. This paragraph describes a later release.
+
 Set `VEYTOR_DATABASE_LAYOUT` explicitly to `protected` or `single-role`
 in every serving deployment. In protected mode, provide an expected
 installation ID from deployment configuration and compare it with the
