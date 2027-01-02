@@ -20,7 +20,7 @@ required-features = ["bin"]
 [dependencies]
 # Already in the tree through ats-core.
 axum = { workspace = true, features = ["form"] }
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 jiff = { version = "0.1", features = ["serde"] }
 reqwest = { workspace = true }
