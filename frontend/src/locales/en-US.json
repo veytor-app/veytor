@@ -2016,6 +2016,25 @@
   },
   "interviews": {
     "recorded": {
+      "synthesis": {
+        "title": "Interview synthesis",
+        "request": "Request synthesis",
+        "locked": "Submit your scorecard to see another interviewer’s synthesis.",
+        "pending": "Preparing the synthesis…",
+        "empty": "Request a synthesis to review evidence from the transcript.",
+        "failed": "We could not prepare the synthesis. Request it again.",
+        "skipped_no_consent": "The candidate has not granted recording consent.",
+        "discarded_consent_changed": "The candidate’s consent changed. Check consent before requesting a new synthesis.",
+        "disclaimer": "This AI draft uses the candidate’s words. You decide the rating.",
+        "truncated": "The draft covers only part of the transcript.",
+        "draft": "Use as my draft",
+        "rating": "Suggested rating",
+        "unrated": "No suggestion",
+        "supporting": "Supporting evidence",
+        "contradicting": "Contradicting evidence",
+        "longNote": "Shorten this note to {{limit}} characters before submitting.",
+        "unavailable": "Check the speaker roles and the stage’s scorecard template before requesting a synthesis."
+      },
       "page": "Interview",
       "title": "Recorded interviews",
       "upload": "Upload interview",
