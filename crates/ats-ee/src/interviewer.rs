@@ -1,4 +1,6 @@
 //! Enterprise invitation and access service. The final room slice installs it.
+pub mod question_plan;
+
 pub use ats_core::interviews::room::{LockedRoom, RoomKey, RoomLink, authenticate, expire};
 use ats_core::{
     ai::Clock,
