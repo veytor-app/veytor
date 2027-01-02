@@ -6986,6 +6986,28 @@
         ],
         "type": "string"
       },
+      "Evidence": {
+        "properties": {
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/InterviewCitation"
+            },
+            "type": "array"
+          },
+          "polarity": {
+            "$ref": "#/components/schemas/Polarity"
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement",
+          "polarity",
+          "citations"
+        ],
+        "type": "object"
+      },
       "ExpiredOfferState": {
         "additionalProperties": false,
         "description": "An offer past its expiry discloses no offer content.",
@@ -7734,6 +7756,32 @@
         ],
         "type": "object"
       },
+      "ExportInterviewSynthesis": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "description": "Omitted when the reader cannot see the draft. Null when it has no items yet.",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "type": "object"
+      },
       "ExportMetadata": {
         "properties": {
           "format_version": {
@@ -7909,6 +7957,16 @@
           "status": {
             "$ref": "#/components/schemas/InterviewStatus"
           },
+          "synthesis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExportInterviewSynthesis"
+              }
+            ]
+          },
           "transcript": {
             "items": {
               "$ref": "#/components/schemas/Segment"
@@ -7927,7 +7985,8 @@
           "completed_at",
           "transcript",
           "recording",
-          "attempts"
+          "attempts",
+          "synthesis"
         ],
         "type": "object"
       },
@@ -10712,6 +10771,35 @@
         ],
         "type": "object"
       },
+      "InterviewCitation": {
+        "properties": {
+          "end_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "segment_id": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_ms": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "segment_id",
+          "start_ms",
+          "end_ms",
+          "quote"
+        ],
+        "type": "object"
+      },
       "InterviewJob": {
         "properties": {
           "id": {
@@ -10925,6 +11013,76 @@
           "has_recording",
           "created_at",
           "completed_at"
+        ],
+        "type": "object"
+      },
+      "InterviewSynthesis": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "disclaimer": {
+            "type": "string"
+          },
+          "dropped_items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prompt_version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SynthesisStatus"
+          },
+          "template": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateAttribute"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "template",
+          "items",
+          "dropped_items",
+          "model",
+          "prompt_version",
+          "created_at",
+          "completed_at",
+          "truncated",
+          "disclaimer"
         ],
         "type": "object"
       },
@@ -11251,6 +11409,36 @@
           "organization_name",
           "organization_slug",
           "email"
+        ],
+        "type": "object"
+      },
+      "Item": {
+        "properties": {
+          "attribute_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array"
+          },
+          "suggested_rating": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScorecardRecommendation"
+              }
+            ]
+          }
+        },
+        "required": [
+          "attribute_id",
+          "evidence",
+          "suggested_rating"
         ],
         "type": "object"
       },
@@ -12115,6 +12303,18 @@
         },
         "required": [
           "country_code"
+        ],
+        "type": "object"
+      },
+      "LockedSynthesis": {
+        "properties": {
+          "locked": {
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "locked"
         ],
         "type": "object"
       },
@@ -15140,6 +15340,13 @@
           "bulk_move_id"
         ],
         "type": "object"
+      },
+      "Polarity": {
+        "enum": [
+          "supporting",
+          "contradicting"
+        ],
+        "type": "string"
       },
       "PoolAllocation": {
         "enum": [
@@ -21660,6 +21867,16 @@
         ],
         "type": "object"
       },
+      "SynthesisResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/InterviewSynthesis"
+          },
+          {
+            "$ref": "#/components/schemas/LockedSynthesis"
+          }
+        ]
+      },
       "SynthesisStatus": {
         "enum": [
           "pending",
@@ -22357,6 +22574,26 @@
         "required": [
           "kind",
           "value"
+        ],
+        "type": "object"
+      },
+      "TemplateAttribute": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
         ],
         "type": "object"
       },
@@ -41510,6 +41747,194 @@
           }
         },
         "summary": "Set the role of every speaker label.",
+        "tags": [
+          "recorded-interviews"
+        ]
+      }
+    },
+    "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/synthesis": {
+      "get": {
+        "operationId": "getInterviewSynthesis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SynthesisResponse"
+                }
+              }
+            },
+            "description": "The current draft or the blind review lock."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No visible draft."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          }
+        },
+        "tags": [
+          "recorded-interviews"
+        ]
+      },
+      "post": {
+        "operationId": "requestInterviewSynthesis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_unit_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SynthesisRef"
+                }
+              }
+            },
+            "description": "The pending draft, reused if one exists."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthenticated."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "No transcript, no candidate segment, no template or consent required."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Candidate Anonymized."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unavailable, or a lock wait timed out. Retry the request."
+          }
+        },
         "tags": [
           "recorded-interviews"
         ]

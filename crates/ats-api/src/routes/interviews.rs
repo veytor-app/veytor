@@ -3,6 +3,7 @@
 
 pub(crate) mod media;
 pub mod room;
+pub(crate) mod synthesis;
 
 use crate::app::AppState;
 use crate::error::{ApiJson, FieldError};
@@ -64,6 +65,7 @@ fn interview_error(error: transcripts::Error, state: &AppState) -> ApiError {
             ApiError::NotFound
         }
         transcripts::Error::Forbidden => ApiError::Forbidden,
+        transcripts::Error::SynthesisUnavailable(detail) => ApiError::SynthesisUnavailable(detail),
         transcripts::Error::State => ApiError::InterviewStateConflict { status: None },
         transcripts::Error::NoTranscript(status) => ApiError::InterviewStateConflict {
             status: Some(status),
@@ -289,7 +291,7 @@ fn detail(row: transcripts::Metadata) -> Interview {
         opted_out_at: row.opted_out_at,
         created_at: row.created_at,
         completed_at: row.completed_at,
-        synthesis: None,
+        synthesis: row.synthesis.map(|value| value.0),
     }
 }
 

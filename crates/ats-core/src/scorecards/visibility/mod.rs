@@ -149,7 +149,7 @@ async fn content(
     rows.into_iter().map(VisibleSubmission::try_from).collect()
 }
 
-pub(super) async fn user_permissions(
+pub(crate) async fn user_permissions(
     tx: &mut TenantTx,
     user: UserId,
 ) -> Result<Option<Permissions>, DbError> {

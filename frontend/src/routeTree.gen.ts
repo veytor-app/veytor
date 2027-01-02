@@ -26,6 +26,7 @@ import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-pas
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as CareersOrganizationSlugRouteImport } from './routes/careers/$organizationSlug'
+import { Route as InterviewRoomOpenRouteImport } from './routes/interview-room/open'
 import { Route as OfferOpenRouteImport } from './routes/offer/open'
 import { Route as PrivacyOrganizationSlugRouteImport } from './routes/privacy/$organizationSlug'
 import { Route as ScheduleOpenRouteImport } from './routes/schedule/open'
@@ -154,6 +155,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
 const CareersOrganizationSlugRoute = CareersOrganizationSlugRouteImport.update({
   id: '/careers/$organizationSlug',
   path: '/careers/$organizationSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InterviewRoomOpenRoute = InterviewRoomOpenRouteImport.update({
+  id: '/interview-room/open',
+  path: '/interview-room/open',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OfferOpenRoute = OfferOpenRouteImport.update({
@@ -420,6 +426,7 @@ export interface FileRoutesByFullPath {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/interview-room/open': typeof InterviewRoomOpenRoute
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/schedule/open': typeof ScheduleOpenRoute
@@ -479,6 +486,7 @@ export interface FileRoutesByTo {
   '/auth/forgot-password': typeof AuthForgotPasswordRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
+  '/interview-room/open': typeof InterviewRoomOpenRoute
   '/offer/open': typeof OfferOpenRoute
   '/schedule/open': typeof ScheduleOpenRoute
   '/screening/open': typeof ScreeningOpenRoute
@@ -543,6 +551,7 @@ export interface FileRoutesById {
   '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/careers/$organizationSlug': typeof CareersOrganizationSlugRouteWithChildren
+  '/interview-room/open': typeof InterviewRoomOpenRoute
   '/offer/open': typeof OfferOpenRoute
   '/privacy/$organizationSlug': typeof PrivacyOrganizationSlugRouteWithChildren
   '/schedule/open': typeof ScheduleOpenRoute
@@ -609,6 +618,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/interview-room/open'
     | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/schedule/open'
@@ -668,6 +678,7 @@ export interface FileRouteTypes {
     | '/auth/forgot-password'
     | '/auth/reset-password'
     | '/auth/sign-in'
+    | '/interview-room/open'
     | '/offer/open'
     | '/schedule/open'
     | '/screening/open'
@@ -731,6 +742,7 @@ export interface FileRouteTypes {
     | '/auth/reset-password'
     | '/auth/sign-in'
     | '/careers/$organizationSlug'
+    | '/interview-room/open'
     | '/offer/open'
     | '/privacy/$organizationSlug'
     | '/schedule/open'
@@ -784,6 +796,7 @@ export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   CareersOrganizationSlugRoute: typeof CareersOrganizationSlugRouteWithChildren
+  InterviewRoomOpenRoute: typeof InterviewRoomOpenRoute
   OfferOpenRoute: typeof OfferOpenRoute
   PrivacyOrganizationSlugRoute: typeof PrivacyOrganizationSlugRouteWithChildren
   ScheduleOpenRoute: typeof ScheduleOpenRoute
@@ -909,6 +922,13 @@ declare module '@tanstack/react-router' {
       path: '/careers/$organizationSlug'
       fullPath: '/careers/$organizationSlug'
       preLoaderRoute: typeof CareersOrganizationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/interview-room/open': {
+      id: '/interview-room/open'
+      path: '/interview-room/open'
+      fullPath: '/interview-room/open'
+      preLoaderRoute: typeof InterviewRoomOpenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/offer/open': {
@@ -1399,6 +1419,7 @@ const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   CareersOrganizationSlugRoute: CareersOrganizationSlugRouteWithChildren,
+  InterviewRoomOpenRoute: InterviewRoomOpenRoute,
   OfferOpenRoute: OfferOpenRoute,
   PrivacyOrganizationSlugRoute: PrivacyOrganizationSlugRouteWithChildren,
   ScheduleOpenRoute: ScheduleOpenRoute,

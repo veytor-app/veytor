@@ -24,6 +24,8 @@ pub enum Error {
     NotFound,
     #[error("forbidden")]
     Forbidden,
+    #[error("synthesis-unavailable")]
+    SynthesisUnavailable(&'static str),
     #[error("interview-state-conflict")]
     State,
     #[error("interview-state-conflict")]
@@ -187,6 +189,7 @@ WHERE /*tenant*/i.organization_id = $1 AND i.business_unit_id = $2 AND i.id = $3
 );
 
 pub(super) struct AuthorizedInterview {
+    pub(super) visibility: Visibility,
     pub(super) row: InterviewRow,
     id: InterviewId,
     access: Access,
@@ -205,7 +208,7 @@ pub(super) async fn load(
         .fetch_optional(tx.conn())
         .await?
         .ok_or(Error::NotFound)?;
-    authorize(
+    let visibility = authorize(
         tx,
         access,
         row.application_id,
@@ -214,7 +217,12 @@ pub(super) async fn load(
         write,
     )
     .await?;
-    Ok(AuthorizedInterview { row, id, access })
+    Ok(AuthorizedInterview {
+        row,
+        id,
+        access,
+        visibility,
+    })
 }
 
 /// Check the target before returning any error about the submitted speaker map.
@@ -256,6 +264,7 @@ pub struct Metadata {
     pub created_at: String,
     pub completed_at: Option<String>,
     pub speaker_labels: Json<Vec<Label>>,
+    pub synthesis: Option<Json<super::synthesis::SynthesisRef>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -274,6 +283,8 @@ SELECT i.id, i.application_id, i.stage_id, to_jsonb(i.kind) AS kind, to_jsonb(i.
        i.max_practice_attempts, i.max_official_attempts, to_jsonb(i.expires_at) #>> '{}' AS expires_at,
        to_jsonb(i.opted_out_at) #>> '{}' AS opted_out_at, to_jsonb(i.created_at) #>> '{}' AS created_at,
        to_jsonb(i.completed_at) #>> '{}' AS completed_at,
+       (SELECT jsonb_build_object('id',s.id,'status',s.status) FROM interview_syntheses s
+        WHERE s.organization_id = i.organization_id AND s.business_unit_id = i.business_unit_id AND s.interview_id = i.id) AS synthesis,
        CASE WHEN $3::uuid IS NULL THEN '[]'::jsonb ELSE COALESCE(i.speaker_roles, (
            SELECT jsonb_agg(jsonb_build_object('label', label) ORDER BY first_cue)
            FROM (
@@ -407,6 +418,7 @@ pub async fn set_roles(
             .await?
             .ok_or(Error::State)?;
     let segments = speakers::assign(&super::webvtt::decode(cues)?, roles)?;
+    super::synthesis::invalidate(tx, access.unit.as_uuid(), id.as_uuid()).await?;
     let assignments: Vec<_> = roles
         .iter()
         .map(|&(label, role)| Assignment { label, role })
@@ -421,6 +433,7 @@ pub async fn set_roles(
         .await?;
     // The original cues are immutable. A correction rewrites exactly the same segment IDs.
     index_segments(tx, access.unit, id, &segments).await?;
+    super::synthesis::enqueue(tx, access.unit, id, clock).await?;
     audit(
         tx,
         access,
@@ -460,6 +473,7 @@ pub(super) async fn remove_children(
     interview: Uuid,
 ) -> Result<Vec<Option<String>>, DbError> {
     let org = tx.organization_id().as_uuid();
+    super::synthesis::invalidate(tx, unit, interview).await?;
     for sql in [DELETE_TURNS, DELETE_SEGMENTS] {
         sqlx::query(&tenant_sql(sql))
             .bind(org)

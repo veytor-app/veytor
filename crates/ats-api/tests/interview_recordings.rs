@@ -49,6 +49,182 @@ async fn staff_recordings_and_portal_exports_use_the_same_ranges_on_s3() {
     .await;
 }
 
+/// Synchronous and separate: these locals would otherwise widen the scenario's poll frame past
+/// a test thread's stack.
+fn assert_synthesis_matches_contract(
+    staff_json: &serde_json::Value,
+    json: &serde_json::Value,
+    completed: &serde_json::Value,
+    text: &str,
+) {
+    let schemas =
+        serde_json::to_value(ats_api::openapi::document()).unwrap()["components"]["schemas"]
+            .clone();
+    let schema = |name: &str| {
+        let mut root = schemas[name].clone();
+        root["components"] = serde_json::json!({"schemas": schemas});
+        ats_core::ai::JsonSchema::new(root).unwrap()
+    };
+    assert!(schemas["ExportRecordedInterview"]["properties"]["synthesis"].is_object());
+    let recorded = schema("ExportRecordedInterview");
+    for document in [staff_json, json] {
+        let entry = &document["recorded_interviews"][0];
+        assert!(recorded.is_valid(entry), "{:?}", recorded.violations(entry));
+    }
+    let evidence = &completed["items"][0]["evidence"][0];
+    assert_eq!(
+        evidence["citations"][0],
+        serde_json::json!({"segment_id":1,"start_ms":0,"end_ms":1000,"quote":text})
+    );
+    assert!(schema("Evidence").is_valid(evidence));
+    assert!(schema("InterviewSynthesis").is_valid(completed));
+    assert_eq!(
+        json["recorded_interviews"][0]["synthesis"]["items"],
+        completed["items"]
+    );
+}
+
+/// A helper's future, built in the helper's own frame: the scenario holds only the pointer.
+type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
+
+struct Requests<'a> {
+    router: &'a axum::Router,
+    pool: &'a sqlx::PgPool,
+    session: &'a str,
+    org: OrganizationId,
+    access: Access,
+    interview: ats_core::ids::InterviewId,
+    job: ats_core::ids::JobId,
+    stage: PipelineStageId,
+    now: jiff::Timestamp,
+    label: &'a str,
+    text: &'a str,
+}
+
+/// Requests a draft as staff: refused until the roles and a template exist, then pending once.
+fn request_draft(requests: Requests<'_>) -> BoxFuture<'_, ()> {
+    Box::pin(async move {
+        let Requests {
+            router,
+            pool,
+            session,
+            org,
+            access,
+            interview,
+            job,
+            stage,
+            now,
+            label,
+            text,
+        } = requests;
+        let unit = access.unit;
+        let synthesis =
+            format!("/v1/business-units/{unit}/recorded-interviews/{interview}/synthesis");
+        let synthesis_request = |method| {
+            common::send(
+                router,
+                common::session_request(method, &synthesis, Some(session), None),
+            )
+        };
+        assert_eq!(synthesis_request("GET").await.status, StatusCode::NOT_FOUND);
+        assert_eq!(synthesis_request("POST").await.status, StatusCode::CONFLICT);
+        let mut tx = testing::tenant_tx(pool, org).await;
+        let roles = [
+            (label, ats_core::interviews::SpeakerRole::Candidate),
+            ("Lee", ats_core::interviews::SpeakerRole::Interviewer),
+        ];
+        transcripts::set_roles(&mut tx, access, interview, &roles, &|| now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let missing = synthesis_request("POST").await;
+        assert_eq!(missing.status, StatusCode::CONFLICT);
+        assert!(
+            missing.json()["type"]
+                .as_str()
+                .unwrap()
+                .ends_with("synthesis-unavailable")
+        );
+        let mut tx = testing::tenant_tx(pool, org).await;
+        ats_core::scorecards::templates::put(
+            &mut tx,
+            unit,
+            job,
+            stage,
+            vec![ats_core::jobs::drafts::AttributeInput {
+                id: None,
+                name: "Design".into(),
+                description: "Reason about tradeoffs".into(),
+                criterion_id: None,
+            }],
+            now,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let pending = synthesis_request("POST").await;
+        assert_eq!(pending.status, StatusCode::ACCEPTED);
+        assert_eq!(pending.json()["status"], "pending");
+        assert_eq!(synthesis_request("POST").await.json(), pending.json());
+        let response = synthesis_request("GET").await;
+        assert_eq!(response.status, StatusCode::OK);
+        let draft = response.json();
+        assert_eq!(draft["id"], pending.json()["id"]);
+        assert_eq!(draft["template"][0]["name"], "Design");
+        assert!(draft["template"][0].get("criterion_id").is_none());
+        assert_eq!(draft["items"], serde_json::Value::Null);
+        assert_eq!(draft["dropped_items"], 0);
+        assert_eq!(draft["truncated"], false);
+        assert!(!draft.to_string().contains(text));
+        assert!(!draft.to_string().contains(label));
+    })
+}
+
+/// Runs the pending draft's job with a scripted answer citing the candidate, and reads it back.
+fn complete_draft<'a>(
+    app: &'a AuthApp,
+    router: &'a axum::Router,
+    session: &'a str,
+    org: OrganizationId,
+    unit: ats_core::ids::BusinessUnitId,
+    interview: ats_core::ids::InterviewId,
+    text: &'a str,
+) -> BoxFuture<'a, serde_json::Value> {
+    Box::pin(async move {
+        let pool = app.pool.clone();
+        let synthesis =
+            format!("/v1/business-units/{unit}/recorded-interviews/{interview}/synthesis");
+        let read = || {
+            common::send(
+                router,
+                common::session_request("GET", &synthesis, Some(session), None),
+            )
+        };
+        let current = read().await.json();
+        let fake = Arc::new(ats_core::ai::fake::FakeProvider::new());
+        fake.respond_for(ats_core::interviews::synthesis::PURPOSE, serde_json::json!({"attributes":[{
+        "attribute_id":current["template"][0]["id"], "suggested_rating":"yes",
+        "evidence":[{"statement":"Design","polarity":"supporting","citations":[{"segment_id":1,"quote":text}]}]
+    }]}));
+        let gateway = testing::ai_feature::fake_gateway(fake, app.clock.clone())
+            .with_authorization_pool(pool.clone());
+        ats_core::interviews::synthesis::run(
+            &pool,
+            &gateway,
+            app.clock.as_ref(),
+            ats_core::interviews::synthesis::Input {
+                organization_id: org.as_uuid(),
+                business_unit_id: unit.as_uuid(),
+                interview_id: interview.as_uuid(),
+                synthesis_id: serde_json::from_value(current["id"].clone()).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        read().await.json()
+    })
+}
+
 async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStore) {
     let logs = common::CapturedLogs::default();
     let _capture = logs.install();
@@ -149,6 +325,21 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await;
     assert_eq!(waiting.status, StatusCode::CONFLICT);
     assert_eq!(waiting.json()["detail"], "awaiting_speakers");
+    // Boxed, here and below: inline, these steps overflow a test thread's stack.
+    request_draft(Requests {
+        router: &router,
+        pool: &pool,
+        session: &session,
+        org,
+        access,
+        interview: id,
+        job: ats_core::ids::JobId::from_uuid(fixture.job_id),
+        stage: upload.stage,
+        now,
+        label: &label,
+        text: &text,
+    })
+    .await;
     let put = |media: &'static str| {
         let mut request = common::session_request("PUT", &path, Some(&session), None);
         request
@@ -282,6 +473,7 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    let completed = complete_draft(&app, &router, &session, org, unit, id, &text).await;
     let staff = common::call(
         &router,
         "POST",
@@ -320,6 +512,15 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
         assert!(!response.text.contains(&label));
     }
     let staff_json = staff.json();
+    assert_eq!(
+        staff_json["recorded_interviews"][0]["synthesis"]["status"],
+        "completed"
+    );
+    assert_eq!(
+        json["recorded_interviews"][0]["synthesis"]["status"],
+        "completed"
+    );
+    assert_synthesis_matches_contract(&staff_json, &json, &completed, &text);
     let metadata = &staff_json["recorded_interviews"][0]["recording"];
     assert_eq!(metadata["content_type"], "video/mp4");
     assert_eq!(metadata["size_bytes"], MP4.len());
@@ -625,6 +826,7 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     for table in [
         "interviews",
         "interview_transcript_segments",
+        "interview_syntheses",
         "audit_logs",
         "ai_scoring_audit_logs",
     ] {
