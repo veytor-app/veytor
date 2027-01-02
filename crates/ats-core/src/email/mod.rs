@@ -7,7 +7,7 @@
 //! free text; they never become headers.
 //!
 //! The sender address comes only from configuration (`EMAIL_FROM`), never from the caller.
-//! Every message carries a `Message-ID` and the [`IDEMPOTENCY_HEADER`]. Unless the caller sets
+//! Every message carries a `Message-ID`. Ordinary mail also carries [`IDEMPOTENCY_HEADER`]. Unless the caller sets
 //! one, the `Message-ID` is derived from the idempotency key, so every attempt of one message
 //! sends the same bytes: a provider refuses a reused key that comes with another payload.
 //!
@@ -35,9 +35,9 @@ pub use smtp::{SmtpCredentials, SmtpSender, SmtpSettings, SmtpTls};
 /// A boxed, sendable future, so [`EmailSender`] can be used as `dyn EmailSender`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The header that carries [`OutboundEmail::idempotency_key`] on every message.
+/// The header that carries [`OutboundEmail::idempotency_key`] on ordinary mail.
 pub const IDEMPOTENCY_HEADER: &str = "X-Veytor-Idempotency-Key";
-/// The name of [`IDEMPOTENCY_HEADER`] in 1.0.0. Every message carries it too, with the same
+/// The name of [`IDEMPOTENCY_HEADER`] in 1.0.0. Ordinary mail carries it too, with the same
 /// value, until 2.0.
 pub const OLD_IDEMPOTENCY_HEADER: &str = "X-Talvoro-Idempotency-Key";
 /// The most recipients one message may have.
@@ -266,6 +266,8 @@ pub struct OutboundEmail {
     idempotency_key: IdempotencyKey,
     tags: Vec<EmailTag>,
     message_id: Option<String>,
+    frozen_date: Option<jiff::Timestamp>,
+    provider_only_key: bool,
     log_delivery_ids: bool,
 }
 
@@ -295,6 +297,8 @@ impl OutboundEmail {
             idempotency_key,
             tags: Vec::new(),
             message_id: None,
+            frozen_date: None,
+            provider_only_key: false,
             log_delivery_ids: true,
         })
     }
@@ -316,6 +320,17 @@ impl OutboundEmail {
     /// Keeps the delivery identifiers out of send logs and debug output.
     pub(crate) fn without_delivery_id_logs(mut self) -> Self {
         self.log_delivery_ids = false;
+        self
+    }
+
+    pub(crate) fn with_frozen_date(mut self, date: jiff::Timestamp) -> Self {
+        self.frozen_date = Some(date);
+        self
+    }
+
+    /// Use only a provider's request metadata. SMTP has no such channel.
+    pub(crate) fn with_provider_only_key(mut self) -> Self {
+        self.provider_only_key = true;
         self
     }
 

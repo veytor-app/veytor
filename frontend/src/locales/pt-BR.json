@@ -5500,5 +5500,170 @@
         "b24s4": "Aponta problemas na hora"
       }
     }
+  },
+  "spam": {
+    "title": "Análise de spam",
+    "loading": "Carregando suspeitas de spam…",
+    "retry": "Tentar novamente",
+    "applications_one": "{{count}} candidatura",
+    "applications_other": "{{count}} candidaturas",
+    "candidates_one": "{{count}} candidato",
+    "candidates_other": "{{count}} candidatos",
+    "banner": {
+      "message_one": "{{count}} candidatura em {{clusters}} precisa de análise.",
+      "message_other": "{{count}} candidaturas em {{clusters}} precisam de análise.",
+      "clusters_one": "{{count}} grupo com suspeita de spam",
+      "clusters_other": "{{count}} grupos com suspeita de spam",
+      "review": "Analisar",
+      "ask": "Peça a um recrutador que as analise."
+    },
+    "reasons": {
+      "near_duplicate_resume": "Currículo quase idêntico",
+      "network_burst": "Mesma rede, em poucos minutos",
+      "application_burst": "Muitas candidaturas de uma vez",
+      "matches_confirmed_spam": "Igual a spam confirmado"
+    },
+    "statuses": {
+      "open": "Abertos",
+      "confirmed_spam": "Spam confirmado",
+      "dismissed": "Não é spam",
+      "merged": "Unificado"
+    },
+    "outcomes": {
+      "rejected": "Rejeitada",
+      "kept": "Mantida"
+    },
+    "columns": {
+      "select": "Selecionar",
+      "candidate": "Candidato",
+      "job": "Vaga",
+      "stage": "Etapa",
+      "applied": "Candidatura em",
+      "reasons": "Motivos",
+      "similarity": "Semelhança",
+      "outcome": "Resultado"
+    },
+    "list": {
+      "description": "Candidaturas parecidas ou que chegaram juntas. Uma pessoa decide; nada é rejeitado sozinho.",
+      "group": "Grupo",
+      "jobs": "Vagas",
+      "latest": "Candidatura mais recente",
+      "status": "Situação",
+      "more": "Carregar mais",
+      "moreJobs_one": "e mais {{count}} vaga",
+      "moreJobs_other": "e mais {{count}} vagas",
+      "oneJob": "Mostrando grupos com candidaturas a uma vaga.",
+      "allJobs": "Mostrar todas as vagas",
+      "empty": {
+        "open": "Nada para analisar",
+        "confirmed_spam": "Nenhum spam confirmado",
+        "dismissed": "Nada marcado como não spam"
+      },
+      "emptyDescription": "Os grupos com suspeita de spam aparecem aqui quando candidaturas são parecidas ou chegam juntas."
+    },
+    "cluster": {
+      "title": "Grupo com suspeita de spam",
+      "description": "Leia as candidaturas e selecione as que são spam.",
+      "back": "Todos os grupos",
+      "dismiss": "Não é spam",
+      "reject": "Rejeitar selecionadas como spam",
+      "selected": "{{selected}} de {{count}} selecionadas",
+      "selectAll": "Selecionar todas as exibidas",
+      "selectNone": "Limpar seleção",
+      "select": "Selecionar a candidatura de {{name}}",
+      "more": "Carregar mais candidaturas",
+      "noSimilarity": "Não comparada",
+      "tooMany": "Uma análise rejeita no máximo {{max}} candidaturas. Selecione menos.",
+      "gone": {
+        "title": "Este grupo não existe mais",
+        "description": "Ele foi unificado a outro grupo, ou os candidatos dele foram apagados."
+      }
+    },
+    "confirm": {
+      "rejectTitle_one": "Rejeitar {{count}} candidatura como spam?",
+      "rejectTitle_other": "Rejeitar {{count}} candidaturas como spam?",
+      "rejectDescription": "Cada candidatura selecionada vai para a etapa de rejeição da vaga dela, e os e-mails de rejeição da sua equipe são enviados. Todas as outras candidaturas do grupo são mantidas, e o grupo é encerrado.",
+      "dismissTitle": "Marcar este grupo como não spam?",
+      "dismissDescription": "Todas as candidaturas ficam onde estão, e o grupo é encerrado.",
+      "cancel": "Cancelar"
+    },
+    "done": {
+      "rejected_one": "{{count}} candidatura rejeitada.",
+      "rejected_other": "{{count}} candidaturas rejeitadas.",
+      "kept_one": "{{count}} mantida.",
+      "kept_other": "{{count}} mantidas."
+    },
+    "errors": {
+      "load": "Não foi possível carregar as suspeitas de spam.",
+      "review": "A decisão não foi salva. Tente novamente.",
+      "unconfirmed": "Não foi possível confirmar a decisão. Confira o grupo abaixo antes de tentar de novo.",
+      "changed": "Candidaturas entraram ou saíram deste grupo. Nada foi rejeitado. Leia de novo e selecione outra vez.",
+      "reviewed": "Alguém já analisou este grupo.",
+      "stageConflict": "Nada foi rejeitado, porque estas candidaturas mudaram desde que você as abriu:",
+      "offerLive": "Nada foi rejeitado, porque estas candidaturas têm uma proposta em andamento:",
+      "anonymized": "Um candidato deste grupo foi apagado. Nada foi rejeitado. Selecione outra vez.",
+      "forbidden": "Você não tem permissão para tomar esta decisão."
+    }
+  },
+  "roomAttempt": {
+    "human": "Falar com uma pessoa",
+    "check": "Testar microfone",
+    "checking": "Testando o microfone…",
+    "retryCheck": "Testar de novo",
+    "checkPassed": "Seu microfone está funcionando.",
+    "checkFailed": "Não conseguimos ouvir seu microfone. Permita o acesso no navegador e teste de novo.",
+    "left": "de {{max}} restantes",
+    "starting": "Iniciando…",
+    "practice": {
+      "title": "Tentativas de treino",
+      "about": "2 minutos. Não fica guardada e a equipe de recrutamento não pode ler.",
+      "exhausted": "Não há mais tentativas de treino.",
+      "start": "Iniciar treino",
+      "attempt": "Tentativa de treino {{number}}",
+      "endWarning": "Encerrar este treino? Ele continua contando."
+    },
+    "official": {
+      "title": "Tentativas oficiais",
+      "about": "Esta é a sua entrevista. A tentativa conta assim que começa.",
+      "exhausted": "Não há mais tentativas oficiais.",
+      "start": "Iniciar tentativa oficial",
+      "attempt": "Tentativa oficial {{number}}",
+      "endWarning": "Encerrar esta tentativa oficial? Ela continua contando."
+    },
+    "timeLeft": "Tempo restante",
+    "timeOver": "O tempo acabou. Aguardando a confirmação do servidor.",
+    "progress": "Pergunta {{current}} de {{total}}",
+    "followUp": "Pergunta complementar",
+    "noSpeech": "Este navegador não consegue ler a pergunta em voz alta. Leia aqui.",
+    "record": "Gravar resposta",
+    "stop": "Parar gravação",
+    "send": "Enviar resposta",
+    "sending": "Enviando…",
+    "resend": "Enviar de novo",
+    "recording": "Gravando sua resposta.",
+    "recorded": "Resposta gravada. Ela ainda não foi enviada.",
+    "sendFailed": "Sua resposta não foi enviada. Envie de novo.",
+    "answerRejected": "Não foi possível usar sua resposta. Grave uma nova.",
+    "ending": "Encerrando a tentativa…",
+    "heard": "O que ouvimos",
+    "end": "Encerrar tentativa",
+    "keepGoing": "Continuar",
+    "endConfirm": "Sim, encerrar",
+    "done": {
+      "completed": "Tentativa concluída",
+      "ended": "Você encerrou a tentativa",
+      "timedOut": "O tempo da tentativa acabou",
+      "practice": "O treino não fica guardado.",
+      "back": "Voltar às tentativas",
+      "finished": "Sua entrevista terminou. Você pode fechar esta página."
+    },
+    "upload": {
+      "uploading": "Enviando sua gravação. Mantenha esta página aberta.",
+      "uploaded": "Sua gravação foi enviada.",
+      "failed": "Sua gravação não foi enviada. Mantenha esta página aberta e tente de novo.",
+      "closed": "Não é mais possível enviar esta gravação.",
+      "limitedSeeking": "Não conseguimos indexar esta gravação. A reprodução talvez só avance dentro da parte já carregada.",
+      "retry": "Enviar gravação de novo"
+    }
   }
 }

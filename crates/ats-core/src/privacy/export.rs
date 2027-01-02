@@ -154,9 +154,14 @@ async fn hold_portal(
         return Err(ExportError::SessionEnded);
     }
     let current = keys_of(tx, context, candidate);
-    let proven =
-        repo::portal::session_proof(tx, unit, id, principal.session_id, context.clock.now())
-            .await?;
+    let proven = repo::portal::session_proof(
+        tx,
+        unit,
+        id,
+        principal.session_id,
+        context.clock.database_time_override(),
+    )
+    .await?;
     if !proven.is_some_and(|(kind, digest)| {
         current
             .of_kind(kind)
@@ -480,7 +485,7 @@ pub async fn page(
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
-    let hidden = super::ai_audit::hidden_transcriptions(
+    let hidden = super::ai_audit::hidden_screening_entries(
         tx,
         reference.business_unit_id,
         reference.candidate_id,

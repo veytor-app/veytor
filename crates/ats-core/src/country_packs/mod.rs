@@ -216,6 +216,13 @@ pub trait CountryPack: Send + Sync {
         generic::assessment_timing(locale, minutes)
     }
 
+    fn assessment_invitation(&self, locale: NoticeLocale) -> &'static str {
+        match locale {
+            NoticeLocale::EnUs => include_str!("generic/assessments/invitation.en-US.txt"),
+            NoticeLocale::PtBr => include_str!("generic/assessments/invitation.pt-BR.txt"),
+        }
+    }
+
     /// The countries this pack covers. Every assigned code is covered by exactly one pack.
     fn countries(&self) -> &'static [CountryCode];
 

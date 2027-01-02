@@ -160,7 +160,7 @@ impl SmtpSender {
             &self.from,
             email,
             message_id,
-            self.clock.now(),
+            email.frozen_date.unwrap_or_else(|| self.clock.now()),
             &new_boundary(),
         )?;
         let deadline = Instant::now()

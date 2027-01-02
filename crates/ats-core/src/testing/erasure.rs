@@ -21,6 +21,30 @@ use crate::storage::{
 };
 use crate::tenancy::TenantTx;
 
+type AssessmentUpdate = (String, [uuid::Uuid; 3]);
+
+tokio::task_local! {
+    static ASSESSMENT_UPDATES: std::cell::RefCell<Vec<AssessmentUpdate>>;
+}
+
+/// Observe the actual assessment erasure statement and ordered UUID parameters
+/// in this task only, without relaxing tenant filters or recording candidate data.
+pub async fn trace_assessment_update<T>(
+    operation: impl Future<Output = T>,
+) -> (T, Vec<AssessmentUpdate>) {
+    ASSESSMENT_UPDATES
+        .scope(std::cell::RefCell::default(), async {
+            let result = operation.await;
+            (result, ASSESSMENT_UPDATES.with(|updates| updates.take()))
+        })
+        .await
+}
+
+pub(crate) fn record_assessment_update(sql: &str, bindings: [uuid::Uuid; 3]) {
+    let _ = ASSESSMENT_UPDATES
+        .try_with(|updates| updates.borrow_mut().push((sql.to_owned(), bindings)));
+}
+
 /// The namespace of [`CandidateFiles`]' objects.
 pub const FILES_NAMESPACE: &str = "candidate-files";
 

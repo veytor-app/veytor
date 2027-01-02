@@ -31,7 +31,7 @@ use std::pin::Pin;
 use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
-pub use audio::{AudioInput, AudioMediaType, Transcript};
+pub use audio::{AudioInput, AudioMediaType, AudioSubject, Transcript};
 pub use candidate::{
     AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
     CandidateImage, CandidateRequest, NoFurtherCheck, RefusalReason,

@@ -186,14 +186,12 @@ fn request_body(from: &Mailbox, email: &OutboundEmail, message_id: &str) -> Valu
     if let Some(html) = email.html_body() {
         body.insert("html".into(), html.into());
     }
-    body.insert(
-        "headers".into(),
-        json!({
-            "Message-ID": format!("<{message_id}>"),
-            (IDEMPOTENCY_HEADER): email.idempotency_key().as_str(),
-            (OLD_IDEMPOTENCY_HEADER): email.idempotency_key().as_str(),
-        }),
-    );
+    let mut headers = json!({"Message-ID": format!("<{message_id}>")});
+    if !email.provider_only_key {
+        headers[IDEMPOTENCY_HEADER] = email.idempotency_key().as_str().into();
+        headers[OLD_IDEMPOTENCY_HEADER] = email.idempotency_key().as_str().into();
+    }
+    body.insert("headers".into(), headers);
     if !email.tags().is_empty() {
         let tags: Vec<Value> = email
             .tags()

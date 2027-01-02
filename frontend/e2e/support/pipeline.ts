@@ -466,6 +466,14 @@ const unscoredFit: Schema["FitEvaluation"] = {
 export async function installPipelineFixture(page: Page, fetchPipeline = pipelineFixture()) {
   const matcher =
     /^\/v1\/business-units\/[^/]+\/(?:jobs\/[^/]+\/(?:pipeline|stages|applications|intake-drops)(?:\/.*)?|applications\/[^/]+(?:\/move-stage|\/scorecards)?|candidates\/[^/]+\/applications)$/;
+  // The board reads the spam summary with the same mocked session as the pipeline.
+  await page.route(
+    (url) => /^\/v1\/business-units\/[^/]+\/jobs\/[^/]+\/spam-summary$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: { open_clusters: 0, applications_in_open_clusters: 0, can_review: false } satisfies Schema["SpamSummary"],
+      }),
+  );
   // The application drawer also reads the resume parses: answer that none exist.
   await page.route(
     (url) => /^\/v1\/business-units\/[^/]+\/candidates\/[^/]+\/resume-parses$/.test(url.pathname),
