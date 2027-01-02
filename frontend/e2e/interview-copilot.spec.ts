@@ -180,6 +180,36 @@ test("a recruiter and a panelist review the same interview stage with and withou
     .toEqual({ time: 3, frameReady: true });
   await page.getByTestId("transcript-previous").press("Enter");
   await expect(page.getByTestId("segment-2")).toHaveAttribute("aria-current", "true");
+
+  // A failed search keeps the transcript; a refusal that can mean lost access replaces it.
+  const searchUrl = /\/transcript\?q=/;
+  const refuseSearch = async (status: number, word: string) => {
+    app.monitor.expectErrorResponse({ url: searchUrl, status });
+    await page.route(
+      searchUrl,
+      (route) =>
+        route.fulfill({
+          status,
+          contentType: "application/problem+json",
+          json: { status, title: "Refused", type: "about:blank" },
+        }),
+      { times: 1 },
+    );
+    await search.fill(word);
+    await search.press("Enter");
+  };
+  await refuseSearch(503, "Cafe");
+  await expect(page.getByTestId("transcript-search-error")).toBeVisible();
+  await expect(page.getByTestId("interview-transcript")).toBeVisible();
+  await expect(player).toBeVisible();
+  await page.getByTestId("transcript-search-error-retry").click();
+  await expect(page.getByTestId("transcript-count")).toContainText("2");
+  await expect(page.getByTestId("transcript-search-error")).toHaveCount(0);
+  await refuseSearch(403, "cafe");
+  await expect(page.getByTestId("forbidden-page")).toBeVisible();
+  await expect(page.getByTestId("interview-transcript")).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
   const citation = page.getByTestId(`interview-citation-${attribute}-1-0-0`);
   await expect(citation).toContainText("First point", { timeout: 30_000 });
   await expect(page.getByTestId("interview-synthesis-disclaimer")).toContainText(

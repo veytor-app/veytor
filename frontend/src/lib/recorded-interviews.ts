@@ -172,9 +172,11 @@ export function createInterview(
 }
 
 export function attachRecording(unit: string, id: string, file: File) {
+  // Some systems give no type for a video file. The extension then names its container.
+  const container = /\.(mp4|webm)$/i.exec(file.name)?.[1]?.toLowerCase();
   return apiClient.PUT(recording, {
     params: { path: path(unit, id) },
-    headers: { "Content-Type": file.type },
+    headers: { "Content-Type": file.type || (container ? `video/${container}` : "") },
     body: file.name,
     bodySerializer: () => file,
   });
@@ -194,6 +196,11 @@ export function saveSpeakers(unit: string, id: string, roles: Schema["SpeakerAss
 // Creating an interview twice duplicates it. Sending its recording again cannot: the server takes only one.
 export function isResubmitUnsafe(error: unknown, created: string | undefined) {
   return !created && isWriteOutcomeUnknown(error);
+}
+
+// These refusals can mean that the reader lost access to the transcript.
+export function deniesTranscript(error: unknown) {
+  return isApiError(error) && [401, 403, 404, 410].includes(error.status);
 }
 
 export function interviewError(t: TFunction, error: unknown, upload?: "transcript" | "recording") {

@@ -5,8 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "./api-client";
 import { createI18n } from "./i18n";
 import {
+  attachRecording,
   createInterview,
   currentRead,
+  deniesTranscript,
   interviewError,
   interviewQuery,
   isPanelInterviewer,
@@ -272,4 +274,27 @@ it("sends the user to the interview when a retried recording is refused", () => 
   const error = new ApiError({ status: 409, title: "Conflict", type: "urn:talvoro:problem:interview-state-conflict" });
   const { t } = createI18n("en-US");
   expect(interviewError(t, error, "recording")).toBe(t("interviews.recorded.errors.checkInterview"));
+});
+
+it.each([
+  ["talk.mp4", "", "video/mp4"],
+  ["TALK.WEBM", "", "video/webm"],
+  ["talk.mov", "", ""],
+  ["talk.mp4", "video/webm", "video/webm"],
+])("sends the recording %s with type “%s” as “%s”", async (name, type, sent) => {
+  const fetch = vi.fn(async (request: Request) => {
+    expect(request.headers.get("content-type") ?? "").toBe(sent);
+    return Response.json({});
+  });
+  vi.stubGlobal("window", { location: { origin: "http://localhost" } });
+  vi.stubGlobal("fetch", fetch);
+  await attachRecording("unit", "interview", new File(["media"], name, { type }));
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("hides the transcript only for a search refusal that can mean lost access", () => {
+  const refusal = (status: number) => new ApiError({ status, title: "Refused", type: "about:blank" });
+  for (const status of [401, 403, 404, 410]) expect(deniesTranscript(refusal(status))).toBe(true);
+  for (const status of [0, 422, 429, 500, 503]) expect(deniesTranscript(refusal(status))).toBe(false);
+  expect(deniesTranscript(null)).toBe(false);
 });
