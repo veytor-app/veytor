@@ -120,6 +120,27 @@ test("a recruiter and a panelist review the same interview stage with and withou
   await expect(error).toContainText(app.t("interviews.recorded.errors.format"));
   await expect(vtt).toBeDisabled();
   await file.setInputFiles(fixture("sample.webm"));
+  // A dropped connection leaves the outcome unknown: the recording can still be sent again.
+  app.monitor.expectFailedRequest(failedUrl);
+  await page.route(failedUrl, (route) => route.abort(), { times: 1 });
+  await upload.click();
+  await expect(error).toContainText(app.t("interviews.recorded.errors.unknownRecording"));
+  await expect(upload).toBeEnabled();
+  // The refusal the server gives when that lost attempt had attached the recording after all.
+  app.monitor.expectErrorResponse({ url: failedUrl, status: 409 });
+  await page.route(
+    failedUrl,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: { status: 409, title: "Interview State Conflict", type: "urn:talvoro:problem:interview-state-conflict" },
+      }),
+    { times: 1 },
+  );
+  await upload.click();
+  await expect(error).toContainText(app.t("interviews.recorded.errors.checkInterview"));
+  await expect(page.getByTestId("interview-continue")).toBeEnabled();
   const retry = page.waitForResponse(
     (response) => response.url() === failedUrl && response.request().method() === "PUT",
   );

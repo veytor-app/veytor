@@ -10,6 +10,7 @@ import {
   interviewError,
   interviewQuery,
   isPanelInterviewer,
+  isResubmitUnsafe,
   transcriptQuery,
 } from "./recorded-interviews";
 
@@ -85,4 +86,18 @@ it("sends a typeless file as WebVTT and distinguishes transcript and recording e
     expect(interviewError(t, error, "transcript")).toContain("WebVTT");
     expect(interviewError(t, error, "recording")).toContain("WebM");
   }
+});
+
+it.each([0, 408, 500])("keeps the recording retry after an unknown outcome (%i)", async (status) => {
+  const error = new ApiError({ status, title: "Unknown", type: "about:blank" });
+  expect(isResubmitUnsafe(error, undefined)).toBe(true);
+  expect(isResubmitUnsafe(error, "interview")).toBe(false);
+  const { t } = createI18n("en-US");
+  expect(interviewError(t, error, "recording")).toBe(t("interviews.recorded.errors.unknownRecording"));
+});
+
+it("sends the user to the interview when a retried recording is refused", () => {
+  const error = new ApiError({ status: 409, title: "Conflict", type: "urn:talvoro:problem:interview-state-conflict" });
+  const { t } = createI18n("en-US");
+  expect(interviewError(t, error, "recording")).toBe(t("interviews.recorded.errors.checkInterview"));
 });
