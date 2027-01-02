@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { useTranslation } from "react-i18next";
 
 import { Input } from "@/components/ui/input";
@@ -17,7 +19,7 @@ export function Choice({
   id: string;
   label: string;
   placeholder: string;
-  options: readonly { id: string; label: string }[];
+  options: readonly { id: string; label: ReactNode }[];
   value: string;
   onChange: (id: string) => void;
 }) {

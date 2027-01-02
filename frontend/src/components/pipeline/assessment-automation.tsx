@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Manage } from "@/components/assessments/contract";
 import { Choice, ExpiryField, ProgressionFields } from "@/components/assessments/fields";
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import type { components } from "@/lib/api-types.gen";
 
 type AssessmentAutomation = Extract<components["schemas"]["StageEntryAutomationInput"], { type: "send_assessment" }>;
@@ -53,7 +54,10 @@ export function AssessmentAutomationFields({
         id="assessment-template"
         label={t("assessments.staff.template")}
         placeholder={t("assessments.staff.choose")}
-        options={options.templates.map(({ id, title }) => ({ id, label: title }))}
+        options={options.templates.map(({ id, title }) => ({
+          id,
+          label: <bdi {...USER_CONTENT}>{title}</bdi>,
+        }))}
         value={value.template_id}
         onChange={(template_id) =>
           change({
@@ -64,6 +68,11 @@ export function AssessmentAutomationFields({
           })
         }
       />
+      {value.template_id && !template && (
+        <p className="text-destructive text-sm" data-testid="assessment-template-unavailable">
+          {t("assessments.staff.templateUnavailable")}
+        </p>
+      )}
       <ProgressionFields
         stages={options.stages}
         currentStageId={options.currentStageId}

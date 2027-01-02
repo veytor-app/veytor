@@ -270,13 +270,26 @@ function UnitStageSettings({ unit, job, createKey }: { unit: string; job: string
           unit={unit}
           stage={editor.stage}
           assessment={
-            canConfigure && templates.isSuccess
+            canConfigure && templates.data
               ? {
                   templates: templates.data,
                   currentStageId: editor.stage.id,
                   stages: items.map((stage) => ({ ...stage, label: stageName(t, stage) })),
                 }
               : undefined
+          }
+          assessmentStatus={
+            !canConfigure || templates.data ? undefined : templates.isError ? (
+              <QueryError
+                error={templates.error}
+                testId="assessment-templates-error"
+                message={t("assessments.staff.templatesError")}
+                retryLabel={t("assessments.staff.retry")}
+                onRetry={() => void templates.refetch()}
+              />
+            ) : (
+              <QueryLoading testId="assessment-templates-loading" label={t("assessments.staff.loading")} />
+            )
           }
           busy={mutation.isPending || reloading}
           error={error}

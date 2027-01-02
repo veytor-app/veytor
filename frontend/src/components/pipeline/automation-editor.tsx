@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 
@@ -34,6 +34,7 @@ export function AutomationEditor({
   unit,
   stage,
   assessment,
+  assessmentStatus,
   busy,
   error,
   reload,
@@ -49,6 +50,8 @@ export function AutomationEditor({
   close: () => void;
   stage: Stage;
   assessment?: Options;
+  /** Shown while the templates of `assessment` are not there yet. */
+  assessmentStatus?: ReactNode;
   save: (automations: Automation[]) => void;
 }) {
   const { t } = useTranslation();
@@ -97,6 +100,7 @@ export function AutomationEditor({
           <DialogDescription>
             {t("pipeline.settings.automationDescription", { stage: stageName(t, stage) })}
           </DialogDescription>
+          {assessmentStatus}
           {drafts.length === 0 && (
             <p className="text-muted-foreground text-sm">{t("pipeline.settings.noAutomations")}</p>
           )}
@@ -135,7 +139,7 @@ export function AutomationEditor({
                       <SelectItem value={USERS} data-testid={`pipeline-automation-users-${index}`}>
                         {t("pipeline.settings.notifyUsers")}
                       </SelectItem>
-                      {assessment && (
+                      {(assessment || value.type === "send_assessment") && (
                         <SelectItem
                           value="send_assessment"
                           disabled={hasAssessment && value.type !== "send_assessment"}

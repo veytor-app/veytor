@@ -1,8 +1,9 @@
-// The application drawer's offer section over board reloads. The HTTP responses are synthetic:
+// The application drawer's offer and assessment sections over board reloads. The HTTP responses are synthetic:
 // the test decides when a reload answers, and with what.
 
 import { expect, type Page, test } from "@playwright/test";
 
+import type { components as Preview } from "../../openapi/assessment-contract.gen";
 import type { components } from "../src/lib/api-types.gen";
 import { type AppLocale, translate } from "./support/locale-bundles";
 import { pipelineFixtureIds as ids, installPipelineFixture, pipelineFixture } from "./support/pipeline";
@@ -20,6 +21,43 @@ const link = "https://careers.example.test/offer#token=synthetic";
 const at = "2026-01-01T00:00:00Z";
 /** A read of the application that fails is made this often: once, then its two retries. */
 const failedReadAttempts = 3;
+
+type Submission = Preview["schemas"]["AssessmentSubmission"];
+const assessmentLink = "https://careers.example.test/assessment#token=synthetic";
+
+function submission(id: string, changes: Partial<Submission>): Submission {
+  return {
+    id,
+    application_id: ids.application,
+    candidate: { id: ids.candidate, full_name: "Example Candidate" },
+    template: { id: "template", title: "Synthetic assessment", kind: "technical" },
+    status: "invited",
+    invited_by: {},
+    invited_at: at,
+    expires_at: "2026-01-08T00:00:00Z",
+    invited_stage_id: ids.applied,
+    invitation_email: "sent",
+    link_version: 1,
+    time_limit_minutes: 20,
+    started_at: null,
+    deadline_at: null,
+    finalized_at: null,
+    cancel_reason: null,
+    advance_to_stage_id: null,
+    passing_score: null,
+    score: null,
+    passed: null,
+    knockout_flagged: null,
+    progression: null,
+    results_erased: false,
+    results_voided: false,
+    disc: null,
+    disc_incomplete: false,
+    ideal_disc: null,
+    disc_distance: null,
+    ...changes,
+  };
+}
 
 function offer(status: Offer["status"]): Offer {
   return {
@@ -65,7 +103,9 @@ function offer(status: Offer["status"]): Offer {
   };
 }
 
-async function openDrawer(page: Page, status: Offer["status"]) {
+async function openDrawer(page: Page, status: Offer["status"], failTemplates = false) {
+  // What the API answers for the assessment templates and writes.
+  const assessments = { failTemplates, templateReads: 0, cancelled: 0 };
   const state: { reload: Reload; held: (() => void)[]; reads: number; unanswered: number; failures: number } = {
     reload: "current",
     held: [],
@@ -99,7 +139,17 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     enterprise_modules: [],
     permissions: {
       organization: ["organization.read"],
-      business_units: { [unit]: ["applications.read", "jobs.read", "offers.read", "offers.manage", "offers.approve"] },
+      business_units: {
+        [unit]: [
+          "applications.read",
+          "jobs.read",
+          "offers.read",
+          "offers.manage",
+          "offers.approve",
+          "assessments.read",
+          "assessments.manage",
+        ],
+      },
     },
     user: { id: user, org_role: "owner", display_name: "Example Recruiter", email: "recruiter@example.test" },
   };
@@ -160,6 +210,27 @@ async function openDrawer(page: Page, status: Offer["status"]) {
           },
         });
   });
+  await page.route(`**/applications/${ids.application}/assessments`, (route) => {
+    const erased = state.reload === "erased";
+    const result = submission("result", {
+      status: "submitted",
+      template: { id: "disc", title: "Synthetic DISC", kind: "disc" },
+      disc: erased ? null : { d: 2500, i: 2500, s: 2500, c: 2500 },
+      results_erased: erased,
+    });
+    return route.fulfill({ json: { items: [submission("open", {}), result] } });
+  });
+  await page.route("**/assessment-templates?*", (route) => {
+    assessments.templateReads += 1;
+    return assessments.failTemplates
+      ? route.fulfill({ status: 500, json: { status: 500 } })
+      : route.fulfill({ json: { items: [], next_cursor: null } });
+  });
+  await page.route("**/assessment-submissions/open/share", (route) => route.fulfill({ json: { url: assessmentLink } }));
+  await page.route("**/assessment-submissions/open/cancel", (route) => {
+    assessments.cancelled += 1;
+    return route.fulfill({ json: submission("open", { status: "cancelled" }) });
+  });
   await page.route(`**/offers/${offerId}/share`, (route) => route.fulfill({ json: { url: link } }));
   const locale: AppLocale = test.info().project.name.startsWith("pt-BR") ? "pt-BR" : "en-US";
   await page.addInitScript((value) => localStorage.setItem("veytor.locale", value), locale);
@@ -219,7 +290,7 @@ async function openDrawer(page: Page, status: Offer["status"]) {
     await check();
   }
 
-  return { poll, failReload, surviveReload, server, locale };
+  return { poll, failReload, surviveReload, server, assessments, locale };
 }
 
 test("a reload of the application keeps the confirm dialog", async ({ page }) => {
@@ -511,3 +582,60 @@ for (const reload of ["erased", "gone"] as const) {
     await expect(page.getByTestId("offer-summary")).toHaveCount(0);
   });
 }
+
+async function shareAssessment(page: Page) {
+  await page.getByTestId("share-open").click();
+  await page.getByTestId("assessment-confirm").click();
+  await expect(page.getByTestId("assessment-url")).toHaveText(assessmentLink);
+}
+
+test("a reload of the application keeps the assessment share link", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await shareAssessment(page);
+  await drawer.surviveReload(() => expect(page.getByTestId("assessment-url")).toHaveText(assessmentLink));
+});
+
+test("a reload that finds the candidate erased drops the assessment link and results", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await expect(page.getByTestId("result-result")).toHaveCount(1);
+  await shareAssessment(page);
+  await drawer.poll("erased");
+  await expect(page.getByTestId("assessment-url")).toHaveCount(0);
+  await expect(page.getByTestId("result-result")).toHaveCount(0);
+});
+
+/** Moves the clock over the retries of a failing template read. */
+async function failedTemplateReads(page: Page, reads: () => number, from: number) {
+  await expect
+    .poll(async () => {
+      await page.clock.fastForward(1_000);
+      return reads() - from;
+    })
+    .toBeGreaterThanOrEqual(failedReadAttempts);
+}
+
+test("a failed template refresh keeps the assessment share link", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate");
+  await shareAssessment(page);
+  await expect.poll(() => drawer.assessments.templateReads).toBeGreaterThan(0);
+  const before = drawer.assessments.templateReads;
+  drawer.assessments.failTemplates = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await failedTemplateReads(page, () => drawer.assessments.templateReads, before);
+  await expect(page.getByTestId("assessment-url")).toHaveText(assessmentLink);
+});
+
+test("without the templates, staff still share and cancel but cannot send", async ({ page }) => {
+  const drawer = await openDrawer(page, "sent_to_candidate", true);
+  await failedTemplateReads(page, () => drawer.assessments.templateReads, 0);
+  await expect(page.getByTestId("assessment-templates-error")).toBeVisible();
+  await expect(page.getByTestId("assessment-send")).toBeDisabled();
+  await shareAssessment(page);
+  await page.getByTestId("assessment-close").click();
+  await page.getByTestId("cancel-open").click();
+  await page.getByTestId("assessment-confirm").click();
+  await expect.poll(() => drawer.assessments.cancelled).toBe(1);
+  drawer.assessments.failTemplates = false;
+  await page.getByTestId("assessment-templates-error-retry").click();
+  await expect(page.getByTestId("assessment-send")).toBeEnabled();
+});

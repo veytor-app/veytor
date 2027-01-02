@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryError, QueryLoading } from "@/components/shell/query-status";
 import { Badge } from "@/components/ui/badge";
@@ -80,7 +81,9 @@ function Row({
       className="bg-card shadow-card grid min-w-0 gap-3 rounded-xl border p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold wrap-anywhere">{item.template.title}</h3>
+        <h3 className="font-semibold wrap-anywhere">
+          <bdi {...USER_CONTENT}>{item.template.title}</bdi>
+        </h3>
         {isTranslationKey(i18n, status) && <Badge variant="secondary">{t(status)}</Badge>}
       </div>
       <p className="text-muted-foreground" data-testid={`delivery-${item.id}`}>
@@ -151,11 +154,17 @@ export function StaffAssessments({ read, readDetail, manage, history }: StaffAss
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display font-semibold">{t("assessments.staff.title")}</h2>
           {manage && (
-            <Button size="sm" data-testid="assessment-send" onClick={() => setAction({ kind: "send" })}>
+            <Button
+              size="sm"
+              data-testid="assessment-send"
+              disabled={Boolean(manage.sendStatus)}
+              onClick={() => setAction({ kind: "send" })}
+            >
               {t("assessments.staff.send")}
             </Button>
           )}
         </div>
+        {manage?.sendStatus}
         {error ? (
           <QueryError
             error={error}

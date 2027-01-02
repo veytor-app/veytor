@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 import { useTranslation } from "react-i18next";
 
+import { USER_CONTENT } from "@/components/jobs/user-content";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -45,7 +46,10 @@ function SendFields({ manage, input, update }: { manage: Manage; input: Send; up
         placeholder={t("assessments.staff.choose")}
         value={input.template_id}
         onChange={(template_id) => update({ template_id, expires_in_days: input.expires_in_days })}
-        options={manage.templates.map((item) => ({ id: item.id, label: item.title }))}
+        options={manage.templates.map((item) => ({
+          id: item.id,
+          label: <bdi {...USER_CONTENT}>{item.title}</bdi>,
+        }))}
       />
       {template && (
         <div className="grid gap-2">

@@ -23,6 +23,8 @@ export type Manage = {
     label: string;
   })[];
   currentStageId: string;
+  /** Shown while the templates are not there yet; a new send waits for them. */
+  sendStatus?: ReactNode;
   send: (input: Send) => Promise<Submission>;
   resend: (id: string, input: Schema["ResendAssessment"]) => Promise<Submission>;
   cancel: (id: string) => Promise<Submission>;
