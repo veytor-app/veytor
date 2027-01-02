@@ -1,0 +1,1 @@
+{organization_name} está recrutando para {job_title}. Fonte: {source_label}. Contato de privacidade: {privacy_contact}. Aviso de privacidade: {notice_link}. Para não receber mais mensagens: {opt_out_link}.

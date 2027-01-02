@@ -598,6 +598,15 @@ const exportMembers = {
   inbound_email_receipts: rows,
   application_fit_evaluations: rows,
   fit_explanations: rows,
+  outreach: z.object({
+    sourcing_profile: z.record(z.string(), z.unknown()).nullable(),
+    lawful_basis: z.record(z.string(), z.unknown()).nullable(),
+    privacy_notice_due_at: timestamp.nullable(),
+    privacy_notice_given_at: timestamp.nullable(),
+    privacy_notice_via: z.string().nullable(),
+    privacy_notice_version: z.number().int().nullable(),
+    prospects: rows,
+  }),
   talent_pool: z.object({
     in_talent_pool: z.boolean(),
     desired_pay: z.record(z.string(), z.unknown()).nullable(),

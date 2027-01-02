@@ -44,6 +44,7 @@ pub(crate) mod messaging_sessions;
 pub mod number_locks;
 pub mod object_deletions;
 pub mod organizations;
+pub mod outreach;
 pub mod password_resets;
 pub(crate) mod phone_state;
 pub mod pipeline;

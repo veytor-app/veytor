@@ -22,6 +22,7 @@ use underway::{Job, To};
 #[derive(Clone)]
 pub struct StageEntrySettings {
     pub assessments: Option<Arc<dyn ats_core::queue::AssessmentQueue>>,
+    pub keys: ats_core::candidates::identity::DigestKeys,
     pub sender: Option<Arc<dyn EmailSender>>,
     pub clock: Arc<dyn Clock>,
     pub public_origin: Option<String>,
@@ -109,6 +110,7 @@ impl StageEntryJob {
                     async move {
                         let delivery = Delivery {
                             assessments: settings.assessments.as_deref(),
+                            keys: &settings.keys,
                             sender: settings.sender.as_deref(),
                             clock: settings.clock.as_ref(),
                             public_origin: settings.public_origin.as_deref(),
@@ -271,6 +273,7 @@ impl QueueHandler for ProtectedStageEntryHandler {
             let settings = &self.settings;
             let delivery = Delivery {
                 assessments: settings.assessments.as_deref(),
+                keys: &settings.keys,
                 sender: settings.sender.as_deref(),
                 clock: settings.clock.as_ref(),
                 public_origin: settings.public_origin.as_deref(),

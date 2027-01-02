@@ -1,0 +1,1 @@
+{organization_name} está recrutando para {job_title}. Fonte: {source_label}. Privacidade: {privacy_contact} {notice_link}. Responda STOP para cancelar.

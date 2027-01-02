@@ -128,8 +128,20 @@ async fn the_message_id_follows_the_key_unless_the_caller_set_one() {
 async fn recorded_failures_map_by_status() {
     for (fixture, expected) in [
         ("invalid_key", EmailError::NotConfigured),
-        ("rate_limited", EmailError::Rejected { permanent: false }),
-        ("validation_error", EmailError::Rejected { permanent: true }),
+        (
+            "rate_limited",
+            EmailError::Rejected {
+                permanent: false,
+                cause: ats_core::email::RejectionCause::Other,
+            },
+        ),
+        (
+            "validation_error",
+            EmailError::Rejected {
+                permanent: true,
+                cause: ats_core::email::RejectionCause::Other,
+            },
+        ),
     ] {
         let mock = MockResend::start(Fixture::load(fixture)).await;
         let err = sender(&mock).send(email()).await.unwrap_err();
@@ -145,10 +157,28 @@ async fn recorded_failures_map_by_status() {
 #[tokio::test]
 async fn other_statuses_map_by_class() {
     for (status, expected) in [
-        (400, EmailError::Rejected { permanent: true }),
+        (
+            400,
+            EmailError::Rejected {
+                permanent: true,
+                cause: ats_core::email::RejectionCause::Other,
+            },
+        ),
         (401, EmailError::NotConfigured),
-        (409, EmailError::Rejected { permanent: false }),
-        (451, EmailError::Rejected { permanent: true }),
+        (
+            409,
+            EmailError::Rejected {
+                permanent: false,
+                cause: ats_core::email::RejectionCause::Other,
+            },
+        ),
+        (
+            451,
+            EmailError::Rejected {
+                permanent: true,
+                cause: ats_core::email::RejectionCause::Other,
+            },
+        ),
         (500, EmailError::Unavailable),
         (503, EmailError::Unavailable),
     ] {
@@ -176,7 +206,35 @@ async fn an_unreachable_api_definitively_rejects_the_send() {
     let sender = ResendSender::direct(&settings(format!("http://127.0.0.1:{port}")), from).unwrap();
     assert_eq!(
         sender.send(email()).await.unwrap_err(),
-        EmailError::Rejected { permanent: false }
+        EmailError::Rejected {
+            permanent: false,
+            cause: ats_core::email::RejectionCause::Other
+        }
     );
     drop(reserved);
+}
+
+#[tokio::test]
+async fn outreach_resend_validation_does_not_establish_a_bounce() {
+    use ats_core::email::RejectionCause;
+    for (name, cause) in [
+        ("invalid_parameter", RejectionCause::Other),
+        ("validation_error", RejectionCause::Other),
+        ("invalid_sender", RejectionCause::Other),
+    ] {
+        let mock = MockResend::start(Fixture {
+            status: 422,
+            headers: BTreeMap::new(),
+            body: serde_json::json!({"name": name, "message": "PROVIDER-MESSAGE"}),
+        })
+        .await;
+        let error = sender(&mock).send(email()).await.unwrap_err();
+        assert_eq!(
+            error,
+            EmailError::Rejected {
+                permanent: true,
+                cause
+            }
+        );
+    }
 }

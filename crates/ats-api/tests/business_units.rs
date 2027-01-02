@@ -710,7 +710,40 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 43);
+    assert_eq!(permissions.len(), 45);
+    for (id, roles, grants) in [
+        (
+            "outreach.manage",
+            json!(["recruiter"]),
+            json!(["admin", "recruiter"]),
+        ),
+        (
+            "outreach.read",
+            json!(["recruiter", "hiring_manager"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
+        ),
+    ] {
+        let permission = permissions.iter().find(|p| p["id"] == id).unwrap();
+        assert_eq!(
+            permission,
+            &json!({
+                "id": id, "scope": "business_unit",
+                "organization_roles": ["owner", "admin"],
+                "business_unit_roles": roles, "api_key_grants": grants,
+            })
+        );
+    }
+    assert_eq!(
+        permissions
+            .iter()
+            .find(|p| p["id"] == "spam.review")
+            .unwrap(),
+        &json!({
+            "id": "spam.review", "scope": "business_unit",
+            "organization_roles": ["owner", "admin"],
+            "business_unit_roles": ["recruiter"], "api_key_grants": [],
+        })
+    );
     for (id, roles) in [
         ("interviews.read", json!(["recruiter", "hiring_manager"])),
         ("interviews.manage", json!(["recruiter"])),

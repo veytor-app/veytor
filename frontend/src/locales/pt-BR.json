@@ -1886,6 +1886,7 @@
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",
         "no_recipient": "O destinatário não pode mais ler esta candidatura.",
+        "notice_not_given": "O aviso de privacidade não chegou à pessoa candidata.",
         "shared_record": "Não enviado: a proposta foi assinada por um link compartilhado.",
         "send_failed": "Não foi possível enviar o e-mail."
       }
@@ -2427,6 +2428,10 @@
         },
         "analytics": {
           "read": "Ver painéis de recrutamento"
+        },
+        "outreach": {
+          "read": "Ver candidatos em potencial e sequências de contato",
+          "manage": "Gerenciar candidatos em potencial e sequências de contato"
         },
         "screening": {
           "read": "Ver sessões de triagem",

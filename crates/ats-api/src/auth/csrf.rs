@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 139] = [
+const KEY_ROUTES: [(&str, &str); 148] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
@@ -66,6 +66,42 @@ const KEY_ROUTES: [(&str, &str); 139] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/crm/import-profile",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences",
+    ),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview",
     ),
     (
         "POST",
@@ -472,10 +508,11 @@ const KEY_ROUTES: [(&str, &str); 139] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 32] = [
+const NON_KEY_ROUTES: [(&str, &str); 33] = [
     ("POST", "/v1/assessments/current/start"),
     ("PUT", "/v1/assessments/current/answers/{item_id}"),
     ("POST", "/v1/assessments/current/submit"),
+    ("POST", "/v1/webhooks/email/inbound/{adapter}"),
     ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
     ("POST", "/v1/scheduling/current/book"),
     ("POST", "/v1/scheduling/current/reschedule"),
@@ -522,8 +559,10 @@ const NON_KEY_ROUTES: [(&str, &str); 32] = [
 /// The closed list of public unsafe routes that need no `Origin` (ADR 0003 §3): a messaging
 /// provider cannot send one. Each verifies a signature over the raw body before any effect,
 /// accepts no cookie or key, and changes only what that signature names.
-const ORIGIN_EXEMPT: [(&str, &str); 1] =
-    [("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")];
+const ORIGIN_EXEMPT: [(&str, &str); 2] = [
+    ("POST", "/v1/webhooks/email/inbound/{adapter}"),
+    ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}"),
+];
 
 fn exempt_from_origin(request: &Request) -> bool {
     matched_path(request)
@@ -750,10 +789,13 @@ mod tests {
     /// The routes that need no `Origin` are a closed list of documented public routes
     /// (ADR 0003 §3): none accepts a key.
     #[test]
-    fn the_origin_exemptions_are_the_messaging_webhooks() {
+    fn the_origin_exemptions_are_the_signed_webhooks() {
         assert_eq!(
             ORIGIN_EXEMPT,
-            [("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")]
+            [
+                ("POST", "/v1/webhooks/email/inbound/{adapter}"),
+                ("POST", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
+            ]
         );
         for route in ORIGIN_EXEMPT {
             assert!(NON_KEY_ROUTES.contains(&route), "{route:?}");

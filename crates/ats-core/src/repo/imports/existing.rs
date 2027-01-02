@@ -53,6 +53,7 @@ struct CandidateRecord {
     country_code: Option<String>,
     locale: String,
     privacy_notice_status: Option<String>,
+    deferred_notice_due_at: Option<i64>,
 }
 
 impl TryFrom<CandidateRecord> for ExistingCandidate {
@@ -81,8 +82,7 @@ impl TryFrom<CandidateRecord> for ExistingCandidate {
                 .privacy_notice_status
                 .map(|status| NoticeStatus::parse(&status).ok_or_else(|| unknown("notice")))
                 .transpose()?,
-            // No schema holds an outreach import's deferred notice yet.
-            deferred_notice_due_at: None,
+            deferred_notice_due_at: r.deferred_notice_due_at.map(crate::repo::from_micros),
             applications: BTreeMap::new(),
         })
     }
@@ -128,11 +128,14 @@ async fn candidates(
     unit: BusinessUnitId,
     rows: &[CheckedRow],
 ) -> Result<Vec<ExistingCandidate>, DbError> {
-    const CANDIDATES: &str = "SELECT id, full_name, email, phone, linkedin_url, tax_id_kind,
-    tax_id_digest, country_code, locale, privacy_notice_status
-FROM candidates
-WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND anonymized_at IS NULL
-    AND id = ANY($3)";
+    const CANDIDATES: &str = "SELECT c.id, c.full_name, c.email, c.phone, c.linkedin_url,
+    c.tax_id_kind, c.tax_id_digest, c.country_code, c.locale, c.privacy_notice_status,
+    (extract(epoch FROM p.privacy_notice_due_at) * 1000000)::bigint AS deferred_notice_due_at
+FROM candidates c
+LEFT JOIN candidate_sourcing_profiles p ON p.organization_id = c.organization_id
+    AND p.business_unit_id = c.business_unit_id AND p.candidate_id = c.id
+WHERE /*tenant*/c.organization_id = $1 AND c.business_unit_id = $2 AND c.anonymized_at IS NULL
+    AND c.id = ANY($3)";
     const APPLICATIONS: &str = "SELECT candidate_id, job_id, current_stage_id
 FROM applications
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND job_id = ANY($3)

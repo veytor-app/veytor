@@ -62,12 +62,15 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         recovery_origin: Default::default(),
     });
     settings.phone_notices = Some(NoticeLane {
+        outreach_hash: None,
         channel: Arc::new(RecordingCodeChannel::new()),
         clock: clock.clone(),
         origin: ORIGIN.to_owned(),
+        stages: std::sync::Arc::new(ats_core::queue::NoStageEntry),
     });
     settings.stage_entry = Some(StageEntrySettings {
         assessments: None,
+        keys: ats_core::testing::digest_keys(),
         sender: Some(email.clone()),
         clock: clock.clone(),
         public_origin: Some(ORIGIN.to_owned()),

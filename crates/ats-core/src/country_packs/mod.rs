@@ -28,6 +28,7 @@ mod eu;
 mod generic;
 pub mod job_rules;
 pub mod messaging;
+pub mod outreach;
 mod phone;
 #[cfg(test)]
 mod postal_tests;

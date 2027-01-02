@@ -1,0 +1,1 @@
+{organization_name} is recruiting for {job_title}. Source: {source_label}. Privacy: {privacy_contact} {notice_link}. Reply STOP to opt out.

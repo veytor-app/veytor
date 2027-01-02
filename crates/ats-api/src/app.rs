@@ -157,6 +157,10 @@ pub struct ApiConfig {
     pub webhooks: WebhookSettings,
     /// `GOOGLE_INDEXING_ENABLED` and the service account it needs.
     pub google_indexing: GoogleIndexingSettings,
+    /// Current outreach link key and up to three retained keys (ADR 0017 B7).
+    pub outreach_domain: Option<String>,
+    pub outreach_inbound: ats_core::outreach::inbound_email::GenericJson,
+    pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// `SCREENING_PAGE_TOKEN_KEY` and the turn settings; `None` while the key is unset.
@@ -421,6 +425,14 @@ impl ApiConfig {
                 .collect(),
             webhooks: WebhookSettings::from_lookup(&lookup)?,
             google_indexing: GoogleIndexingSettings::from_lookup(&lookup)?,
+            outreach_domain: lookup_var(&lookup, "OUTREACH_REPLY_DOMAIN").or_else(|| {
+                EmailSettings::from_lookup(&lookup)
+                    .ok()
+                    .flatten()
+                    .map(|e| e.from.domain().to_owned())
+            }),
+            outreach_inbound: ats_core::outreach::inbound_email::GenericJson::from_lookup(&lookup)?,
+            outreach_keys: ats_core::outreach::keys::LinkKeys::from_lookup(&lookup)?,
             screening_hash_key: HashKey::from_lookup(&lookup)?,
             screening: ScreeningConfig::from_lookup(&lookup)?,
             assessment_link_key: {
@@ -743,6 +755,10 @@ pub struct AppState {
     /// Encrypts stored third-party secrets (`SECRETS_ENCRYPTION_KEYS`). `None` when unset: then
     /// no BYOK key can be stored (`503 encryption-not-configured`).
     pub secrets: Option<Arc<SecretKeys>>,
+    /// The outreach link keys validated at startup, if configured.
+    pub outreach_domain: Option<String>,
+    pub outreach_inbound: ats_core::outreach::inbound_email::GenericJson,
+    pub outreach_keys: Option<ats_core::outreach::keys::LinkKeys>,
     /// Stable independent screening hash key (ADR 0018 A6). Without it, account-secret writes are disabled.
     pub screening_hash_key: Option<HashKey>,
     /// What screening sends with; `None` while screening messaging is not configured.
@@ -877,6 +893,9 @@ impl AppState {
             indexing: Arc::default(),
             google_indexing: GoogleIndexingSettings::default(),
             secrets: None,
+            outreach_domain: None,
+            outreach_inbound: Default::default(),
+            outreach_keys: None,
             screening_hash_key: None,
             talent_search: SearchSettings::ephemeral(),
             talent_ai: None,
@@ -921,6 +940,7 @@ impl AppState {
     fn stage_entry_settings(&self) -> StageEntrySettings {
         StageEntrySettings {
             assessments: None,
+            keys: self.digest_keys.clone(),
             sender: self.email.clone(),
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone(),
@@ -932,6 +952,11 @@ impl AppState {
     /// Production initializes the queue from its running worker. A directly composed router
     /// registers its producer on first use, without starting background workers.
     pub(crate) async fn stage_entry_queue(&self) -> Result<&dyn StageEntryDispatch, ApiError> {
+        Ok(self.stage_entry_cell().await?.as_ref())
+    }
+
+    /// [`Self::stage_entry_queue`], for a task that outlives the request.
+    pub(crate) async fn stage_entry_cell(&self) -> Result<&Arc<dyn StageEntryDispatch>, ApiError> {
         let queue = self
             .stage_entry
             .get_or_try_init(|| async {
@@ -941,7 +966,7 @@ impl AppState {
                     .map_err(ApiError::internal)
             })
             .await?;
-        Ok(queue.as_ref())
+        Ok(queue)
     }
 
     /// The screening producers. Production takes them from its running workers; a directly
@@ -1168,9 +1193,12 @@ impl AppState {
     /// organization has a messaging account is the channel's own answer, per organization.
     pub fn phone_notice_lane(&self) -> Option<ats_core::identity::notice::NoticeLane> {
         Some(ats_core::identity::notice::NoticeLane {
+            outreach_hash: self.screening_hash_key.clone(),
             channel: std::sync::Arc::clone(&self.extensions.code_channel),
             clock: self.clock.clone(),
             origin: self.auth.public_origin.clone()?,
+            // The workers put their stage-entry queue here when they start.
+            stages: Arc::new(ats_core::queue::NoStageEntry),
         })
     }
 
@@ -1754,6 +1782,9 @@ impl PreparedApi {
         }
         state.webhooks = Arc::new(config.webhooks.clone());
         state.google_indexing = config.google_indexing.clone();
+        state.outreach_domain = config.outreach_domain.clone();
+        state.outreach_inbound = config.outreach_inbound.clone();
+        state.outreach_keys = config.outreach_keys.clone();
         state.screening_hash_key = config.screening_hash_key.clone();
         state.screening = config.screening.clone();
         state.assessment_link_key = config.assessment_link_key.clone();
@@ -1958,6 +1989,13 @@ impl PreparedApi {
             deletions_due: ats_core::repo::object_deletions::DueClock::Database,
             notice_dispatcher: self.state.notice_dispatcher(),
             phone_notices: self.state.phone_notice_lane(),
+            outreach_keys: self
+                .state
+                .outreach_keys
+                .clone()
+                .filter(|_| self.state.outreach_inbound.configured()),
+            outreach_hash: self.state.screening_hash_key.clone(),
+            outreach_domain: self.state.outreach_domain.clone(),
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),

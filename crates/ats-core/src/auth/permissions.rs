@@ -91,6 +91,10 @@ pub enum UnitPermission {
     CareerSiteManage,
     /// Reads the recruiting dashboards of the unit (analytics spec §7.1).
     AnalyticsRead,
+    /// Import prospects and manage outreach sequences.
+    OutreachManage,
+    /// Read the unit's prospects and sequences.
+    OutreachRead,
     /// Lists, reads and reviews the unit's suspected spam clusters (analytics and spam spec
     /// §7.1). Users only, never an API key: a person always decides.
     SpamReview,
@@ -180,7 +184,7 @@ impl OrgPermission {
 }
 
 impl UnitPermission {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 29] = [
         Self::BusinessUnitRead,
         Self::JobsRead,
         Self::JobsManage,
@@ -199,6 +203,8 @@ impl UnitPermission {
         Self::ScreeningManage,
         Self::CareerSiteManage,
         Self::AnalyticsRead,
+        Self::OutreachManage,
+        Self::OutreachRead,
         Self::SpamReview,
         Self::ReferralsCreate,
         Self::SchedulingRead,
@@ -230,6 +236,8 @@ impl UnitPermission {
             Self::ScreeningManage => "screening.manage",
             Self::CareerSiteManage => "career_site.manage",
             Self::AnalyticsRead => "analytics.read",
+            Self::OutreachManage => "outreach.manage",
+            Self::OutreachRead => "outreach.read",
             Self::SpamReview => "spam.review",
             Self::ReferralsCreate => "referrals.create",
             Self::SchedulingRead => "scheduling.read",
@@ -404,7 +412,7 @@ const fn unit(
 }
 
 /// The role matrix of spec §6.2, one row per permission, in the spec's order.
-pub const MATRIX: [MatrixRow; 43] = [
+pub const MATRIX: [MatrixRow; 45] = [
     org(
         OrgPermission::OrganizationRead,
         &[Owner, Admin, Member],
@@ -481,6 +489,8 @@ pub const MATRIX: [MatrixRow; 43] = [
     unit(UnitPermission::ScreeningManage, &[]),
     unit(UnitPermission::CareerSiteManage, &[Recruiter]),
     unit(UnitPermission::AnalyticsRead, &[Recruiter, HiringManager]),
+    unit(UnitPermission::OutreachManage, &[Recruiter]),
+    unit(UnitPermission::OutreachRead, &[Recruiter, HiringManager]),
     unit(UnitPermission::SpamReview, &[Recruiter]),
     unit(
         UnitPermission::ReferralsCreate,

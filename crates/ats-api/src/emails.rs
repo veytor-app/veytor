@@ -282,7 +282,11 @@ mod tests {
         assert_eq!(send_error(EmailError::NotConfigured).status(), 503);
         assert_eq!(send_error(EmailError::Unavailable).status(), 502);
         assert_eq!(
-            send_error(EmailError::Rejected { permanent: true }).status(),
+            send_error(EmailError::Rejected {
+                permanent: true,
+                cause: ats_core::email::RejectionCause::Other
+            })
+            .status(),
             502
         );
         assert_eq!(send_error(EmailError::InvalidAddress).status(), 500);

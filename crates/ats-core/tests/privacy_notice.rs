@@ -400,7 +400,10 @@ async fn a_sweep_interrupted_by_a_worker_deadline_does_not_restart_at_rejected_n
         fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
             Box::pin(async move {
                 if email.to()[0].address() == "first@example.com" {
-                    return Err(EmailError::Rejected { permanent: false });
+                    return Err(EmailError::Rejected {
+                        permanent: false,
+                        cause: ats_core::email::RejectionCause::Other,
+                    });
                 }
                 self.0.notify_one();
                 std::future::pending().await
@@ -650,6 +653,7 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
         start(),
         &audit_context(),
         start(),
+        &ats_core::queue::NoStageEntry,
     )
     .await
     .unwrap();
@@ -669,6 +673,7 @@ async fn an_acceptance_with_a_lost_reply_is_ambiguous_and_is_never_sent_again() 
         start(),
         &audit_context(),
         start(),
+        &ats_core::queue::NoStageEntry,
     )
     .await;
     assert!(matches!(again, Err(RecordError::AlreadyGiven)));
@@ -679,7 +684,10 @@ async fn a_failing_provider_leaves_the_notice_pending_and_the_next_sweep_sends_t
     let w = world().await;
     let (id, attempt) = create(&w, Some("ana@example.com"), None).await;
     let sender = Arc::new(RecordingEmailSender::new());
-    sender.fail_next(EmailError::Rejected { permanent: false });
+    sender.fail_next(EmailError::Rejected {
+        permanent: false,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     let d = dispatcher(&w, sender.clone());
     assert_eq!(
         d.dispatch(w.org, w.unit, id, attempt, None).await.unwrap(),
@@ -841,6 +849,7 @@ async fn staff_recording_or_erasure_prevents_an_in_flight_acceptance_from_bindin
                 start(),
                 &audit_context(),
                 start(),
+                &ats_core::queue::NoStageEntry,
             )
             .await
             .unwrap();
@@ -1026,7 +1035,10 @@ async fn a_notice_sent_on_day_one_and_corrected_on_day_forty_reads_overdue_until
     let now = ats_core::ai::Clock::now(w.clock.as_ref());
     assert!(reopened.is_overdue(now), "overdue at once");
     // A failing sender keeps it pending, and overdue.
-    sender.fail_next(EmailError::Rejected { permanent: false });
+    sender.fail_next(EmailError::Rejected {
+        permanent: false,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     assert_eq!(
         d.dispatch(w.org, w.unit, id, replacement, None)
             .await
@@ -1172,7 +1184,12 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
     impl EmailSender for SelectiveSender {
         fn send(&self, email: OutboundEmail) -> BoxFuture<'_, Result<SentEmail, EmailError>> {
             if email.to()[0].address().starts_with("reject-") {
-                return Box::pin(async { Err(EmailError::Rejected { permanent: true }) });
+                return Box::pin(async {
+                    Err(EmailError::Rejected {
+                        permanent: true,
+                        cause: ats_core::email::RejectionCause::Other,
+                    })
+                });
             }
             self.0.send(email)
         }
@@ -1184,7 +1201,10 @@ async fn the_upgrade_sweep_redelivers_to_the_corrected_address_with_the_pinned_o
     }
     first.sender = Arc::new(SelectiveSender(sender.clone()));
     first.trusted_origins.push(RECOVERY_ORIGIN.to_owned());
-    sender.fail_next(EmailError::Rejected { permanent: false });
+    sender.fail_next(EmailError::Rejected {
+        permanent: false,
+        cause: ats_core::email::RejectionCause::Other,
+    });
     let report = notice::sweep(&first, org).await.unwrap();
     assert_eq!(report.retry, 101, "{report:?}");
     let pending = state(&w, id).await;

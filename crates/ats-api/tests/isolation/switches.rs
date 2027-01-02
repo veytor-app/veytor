@@ -61,7 +61,7 @@ use crate::common::{self, AuthApp, TestResponse};
 
 /// The steps of the pass, in order: one documented operation each, its path as documented. A
 /// step's request fills the path's parameters from what the caller's earlier steps created.
-pub const SWITCH_STEPS: [(&str, &str); 135] = [
+pub const SWITCH_STEPS: [(&str, &str); 144] = [
     ("get", "/v1/organization"),
     ("patch", "/v1/organization"),
     ("get", "/v1/me"),
@@ -191,6 +191,15 @@ pub const SWITCH_STEPS: [(&str, &str); 135] = [
         "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
     ),
     // While the job is open.
+    ("post", IMPORT_PROFILE),
+    ("put", UPDATE_PROFILE),
+    ("post", ADD_PROSPECT),
+    ("post", CREATE_SEQUENCE),
+    ("patch", EDIT_SEQUENCE),
+    ("post", PREVIEW_SEQUENCE),
+    ("post", ACTIVATE_SEQUENCE),
+    ("post", ARCHIVE_SEQUENCE),
+    ("post", DISMISS_PROSPECT),
     (
         "post",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
@@ -577,6 +586,11 @@ pub const SWITCH_EXCLUSIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "post",
+        "/v1/webhooks/email/inbound/{adapter}",
+        "Public and signed: the outreach notice tests cover its tenant rows.",
+    ),
+    (
+        "post",
         "/v1/webhooks/messaging/whatsapp_cloud/{account_id}",
         "Public and signed: the screening_whatsapp tests cover its tenant rows.",
     ),
@@ -701,6 +715,8 @@ struct Caller {
     token: String,
     unit: Option<String>,
     candidate: Option<String>,
+    prospect: Option<String>,
+    sequence: Option<String>,
     candidate_email: String,
     job: Option<String>,
     application: Option<String>,
@@ -1124,6 +1140,8 @@ impl Caller {
         let values = [
             ("{business_unit_id}", &self.unit, "unit"),
             ("{candidate_id}", &self.candidate, "candidate"),
+            ("{prospect_id}", &self.prospect, "prospect"),
+            ("{sequence_id}", &self.sequence, "sequence"),
             (
                 "{template_id}",
                 &self.assessment_template,
@@ -1265,6 +1283,8 @@ async fn run_switch_pass(
             token,
             unit: None,
             candidate: None,
+            prospect: None,
+            sequence: None,
             candidate_email: format!("switch-candidate-{n}-{index}@example.com"),
             job: None,
             application: None,
@@ -1353,6 +1373,9 @@ async fn run_switch_pass(
                 tenants[caller.index].id
             );
             assert_others_unchanged(&before, &after_digest, &tenants[caller.index], &what);
+            if path == PREVIEW_SEQUENCE {
+                assert_eq!(after_digest, before, "preview changed a row: {what}");
+            }
             assert_eq!(after, settings, "stored organization settings: {what}");
             before = after_digest;
             switches += 1;
@@ -1371,6 +1394,22 @@ async fn run_switch_pass(
 
 const ASSESSMENTS: &str =
     "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments";
+const IMPORT_PROFILE: &str = "/v1/business-units/{business_unit_id}/crm/import-profile";
+const UPDATE_PROFILE: &str =
+    "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/sourcing-profile";
+const ADD_PROSPECT: &str = "/v1/business-units/{business_unit_id}/jobs/{job_id}/prospects";
+const CREATE_SEQUENCE: &str =
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/outreach-sequences";
+const EDIT_SEQUENCE: &str =
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}";
+const PREVIEW_SEQUENCE: &str =
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/preview";
+const ACTIVATE_SEQUENCE: &str =
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/activate";
+const ARCHIVE_SEQUENCE: &str =
+    "/v1/business-units/{business_unit_id}/outreach-sequences/{sequence_id}/archive";
+const DISMISS_PROSPECT: &str =
+    "/v1/business-units/{business_unit_id}/prospects/{prospect_id}/dismiss";
 const SCHEDULING_LINKS: &str =
     "/v1/business-units/{business_unit_id}/applications/{application_id}/scheduling-links";
 const COPILOT: &str = "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot";
@@ -1433,6 +1472,42 @@ async fn switch(
             "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share"
             | "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
         ) => (Auth::Staff, None, 200),
+        ("post", IMPORT_PROFILE) => (
+            Auth::Staff,
+            Some(json!({
+                "job_id": Caller::id(&caller.job, "job"),
+                "full_name": "Imported Prospect",
+                "email": format!("switch-sourcing-{n}-{}@example.com", caller.index),
+            })),
+            201,
+        ),
+        ("put", UPDATE_PROFILE) => (Auth::Staff, Some(json!({"headline":"Engineer"})), 200),
+        ("post", ADD_PROSPECT) => (
+            Auth::Staff,
+            Some(json!({"candidate_id":Caller::id(&caller.candidate,"candidate")})),
+            201,
+        ),
+        ("post", CREATE_SEQUENCE) => (
+            Auth::Staff,
+            Some(json!({
+                "name":"Introduction", "locale":"en-US",
+                "steps":[{"channel":"email","subject":"Hello {first_name}","body":"An opening for {job_title}","wait_days":0}]
+            })),
+            201,
+        ),
+        ("patch", EDIT_SEQUENCE) => (
+            Auth::Staff,
+            Some(json!({"name":"Updated introduction"})),
+            200,
+        ),
+        ("post", PREVIEW_SEQUENCE) => (
+            Auth::Staff,
+            Some(json!({"prospect_id": Caller::id(&caller.prospect, "prospect")})),
+            200,
+        ),
+        ("post", ACTIVATE_SEQUENCE | ARCHIVE_SEQUENCE | DISMISS_PROSPECT) => {
+            (Auth::Staff, None, 200)
+        }
         ("post", COPILOT) => (Auth::Staff, None, 201),
         ("put", SPEAKERS) => (
             Auth::Staff,
@@ -2268,6 +2343,69 @@ async fn switch(
             }
             stored = Some(("assessment_submissions", "id", id));
         }
+        ("post", IMPORT_PROFILE) => {
+            let candidate = json["candidate_id"].as_str().expect("imported candidate");
+            let prospect = json["prospect"]["id"].as_str().expect("imported prospect");
+            caller
+                .created
+                .extend([candidate.to_owned(), prospect.to_owned()]);
+            stored = Some(("job_prospects", "id", prospect.to_owned()));
+        }
+        ("put", UPDATE_PROFILE) => {
+            assert_eq!(json["headline"], "Engineer", "{what}");
+            stored = Some((
+                "candidate_sourcing_profiles",
+                "candidate_id",
+                Caller::id(&caller.candidate, "candidate"),
+            ));
+        }
+        ("post", ADD_PROSPECT) => {
+            let id = json["id"].as_str().expect("prospect ID").to_owned();
+            assert_eq!(
+                json["candidate"]["id"],
+                Caller::id(&caller.candidate, "candidate"),
+                "{what}"
+            );
+            caller.created.insert(id.clone());
+            caller.prospect = Some(id.clone());
+            stored = Some(("job_prospects", "id", id));
+        }
+        ("post", CREATE_SEQUENCE) => {
+            let id = json["id"].as_str().expect("sequence ID").to_owned();
+            caller.created.insert(id.clone());
+            caller
+                .created
+                .insert(json["steps"][0]["id"].as_str().expect("step ID").to_owned());
+            caller.sequence = Some(id.clone());
+            stored = Some(("outreach_sequences", "id", id));
+        }
+        ("patch", EDIT_SEQUENCE) | ("post", ACTIVATE_SEQUENCE | ARCHIVE_SEQUENCE) => {
+            let id = Caller::id(&caller.sequence, "sequence");
+            assert_eq!(json["id"], id, "{what}");
+            if path == EDIT_SEQUENCE {
+                assert_eq!(json["name"], "Updated introduction", "{what}");
+            } else {
+                assert_eq!(
+                    json["status"],
+                    if path == ACTIVATE_SEQUENCE {
+                        "active"
+                    } else {
+                        "archived"
+                    },
+                    "{what}"
+                );
+            }
+            stored = Some(("outreach_sequences", "id", id));
+        }
+        ("post", PREVIEW_SEQUENCE) => {
+            assert_eq!(json["steps"][0]["footer_included"], true, "{what}");
+        }
+        ("post", DISMISS_PROSPECT) => {
+            let id = Caller::id(&caller.prospect, "prospect");
+            assert_eq!(json["id"], id, "{what}");
+            assert_eq!(json["status"], "dismissed", "{what}");
+            stored = Some(("job_prospects", "id", id));
+        }
         ("post", COPILOT) => {
             let id = json["id"].as_str().unwrap().to_owned();
             assert_eq!(json["status"], "awaiting_speakers", "{what}");
@@ -3020,6 +3158,53 @@ async fn switch(
     // deletion or revocation, the new message and its stored token, or the ended session no
     // longer authenticating. A step that only returned the right status fails here.
     match (method, path) {
+        ("post", IMPORT_PROFILE) | ("put", UPDATE_PROFILE) => {
+            let candidate = if path == IMPORT_PROFILE {
+                json["candidate_id"].as_str().unwrap().to_owned()
+            } else {
+                Caller::id(&caller.candidate, "candidate")
+            };
+            let profile = one_row(
+                &app.pool,
+                "candidate_sourcing_profiles",
+                "candidate_id",
+                &candidate,
+                &what,
+            )
+            .await;
+            assert_eq!(profile["organization_id"], own_id, "{what}");
+            if path == IMPORT_PROFILE {
+                assert!(!profile["privacy_notice_due_at"].is_null(), "{what}");
+            } else {
+                assert_eq!(profile["headline"], "Engineer", "{what}");
+            }
+        }
+        ("post", ADD_PROSPECT | DISMISS_PROSPECT) => {
+            let id = Caller::id(&caller.prospect, "prospect");
+            let row = one_row(&app.pool, "job_prospects", "id", &id, &what).await;
+            assert_eq!(
+                row["candidate_id"],
+                Caller::id(&caller.candidate, "candidate"),
+                "{what}"
+            );
+            assert_eq!(
+                row["status"],
+                if path == ADD_PROSPECT {
+                    "sourced"
+                } else {
+                    "dismissed"
+                },
+                "{what}"
+            );
+        }
+        ("post", CREATE_SEQUENCE | ACTIVATE_SEQUENCE | ARCHIVE_SEQUENCE)
+        | ("patch", EDIT_SEQUENCE) => {
+            let id = Caller::id(&caller.sequence, "sequence");
+            let row = one_row(&app.pool, "outreach_sequences", "id", &id, &what).await;
+            assert_eq!(row["job_id"], Caller::id(&caller.job, "job"), "{what}");
+            assert_eq!(row["name"], json["name"], "{what}");
+            assert_eq!(row["status"], json["status"], "{what}");
+        }
         ("post", "/v1/business-units/{business_unit_id}/talent-pool/lookup") => {
             let unit = caller.unit();
             let looked_up: Vec<Value> =

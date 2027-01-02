@@ -491,6 +491,7 @@ async fn every_started_job_is_supervised_with_its_scheduler() {
     )));
     settings.stage_entry = Some(StageEntrySettings {
         assessments: None,
+        keys: ats_core::testing::digest_keys(),
         sender: Some(sender.clone()),
         clock: fixture.clock.clone(),
         public_origin: None,

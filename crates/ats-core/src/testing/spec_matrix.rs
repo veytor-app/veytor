@@ -94,6 +94,8 @@ pub fn unit_role_holds(role: BusinessUnitRole, permission: UnitPermission) -> bo
         UnitPermission::InterviewsRead => &[Recruiter, HiringManager],
         UnitPermission::InterviewsManage => &[Recruiter],
         UnitPermission::AnalyticsRead => &[Recruiter, HiringManager],
+        UnitPermission::OutreachManage => &[Recruiter],
+        UnitPermission::OutreachRead => &[Recruiter, HiringManager],
         // Analytics and spam spec §7.1.
         UnitPermission::SpamReview => &[Recruiter],
         UnitPermission::ReferralsCreate => &[Recruiter, HiringManager, Interviewer],

@@ -33,6 +33,14 @@ use crate::scheduling::calendar::ReconnectReason;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuditAction {
     CandidateCreated,
+    OutreachLinkKeyRevoked,
+    OutreachProfileImported,
+    OutreachProspectAdded,
+    OutreachProspectDismissed,
+    OutreachSequenceCreated,
+    OutreachSequenceUpdated,
+    OutreachSequenceActivated,
+    OutreachSequenceArchived,
     CandidateUpdated,
     /// A write added, changed or cleared a candidate's email or phone (ADR 0010 section 5): the
     /// key kind and the change, never a value.
@@ -272,6 +280,14 @@ impl AuditAction {
         Self::ScreeningRecipientConfirmed,
         Self::ScreeningAudioAccessed,
         Self::CandidateCreated,
+        Self::OutreachLinkKeyRevoked,
+        Self::OutreachProfileImported,
+        Self::OutreachProspectAdded,
+        Self::OutreachProspectDismissed,
+        Self::OutreachSequenceCreated,
+        Self::OutreachSequenceUpdated,
+        Self::OutreachSequenceActivated,
+        Self::OutreachSequenceArchived,
         Self::CandidateUpdated,
         Self::CandidateContactKeyChanged,
         Self::PrivacyNoticeSent,
@@ -436,6 +452,14 @@ impl AuditAction {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CandidateCreated => "candidate.created",
+            Self::OutreachLinkKeyRevoked => "outreach.link_key_revoked",
+            Self::OutreachProfileImported => "outreach.profile_imported",
+            Self::OutreachProspectAdded => "outreach.prospect_added",
+            Self::OutreachProspectDismissed => "outreach.prospect_dismissed",
+            Self::OutreachSequenceCreated => "outreach.sequence_created",
+            Self::OutreachSequenceUpdated => "outreach.sequence_updated",
+            Self::OutreachSequenceActivated => "outreach.sequence_activated",
+            Self::OutreachSequenceArchived => "outreach.sequence_archived",
             Self::CandidateUpdated => "candidate.updated",
             Self::CandidateContactKeyChanged => "candidate.contact_key_changed",
             Self::PrivacyNoticeSent => "privacy_notice.sent",
@@ -1293,7 +1317,50 @@ pub enum AuditEvent {
         link_version: i32,
         answer_proof: &'static str,
     },
+    /// The public key ID and the number of reconciled backstops.
+    OutreachLinkKeyRevoked {
+        key_id: String,
+        backstops: u64,
+    },
     /// The names of the fields that changed, never their values.
+    OutreachProfileImported {
+        job_id: crate::ids::JobId,
+        prospect_id: crate::ids::JobProspectId,
+        candidate_created: bool,
+        basis: &'static str,
+        citation: &'static str,
+        pack: &'static str,
+        version: u32,
+        fields: Vec<&'static str>,
+    },
+    OutreachProspectAdded {
+        prospect_id: crate::ids::JobProspectId,
+        job_id: crate::ids::JobId,
+    },
+    OutreachProspectDismissed {
+        prospect_id: crate::ids::JobProspectId,
+        job_id: crate::ids::JobId,
+    },
+    OutreachSequenceCreated {
+        sequence_id: crate::ids::OutreachSequenceId,
+        job_id: crate::ids::JobId,
+        fields: Vec<&'static str>,
+    },
+    OutreachSequenceUpdated {
+        sequence_id: crate::ids::OutreachSequenceId,
+        job_id: crate::ids::JobId,
+        fields: Vec<&'static str>,
+    },
+    OutreachSequenceActivated {
+        sequence_id: crate::ids::OutreachSequenceId,
+        job_id: crate::ids::JobId,
+        fields: Vec<&'static str>,
+    },
+    OutreachSequenceArchived {
+        sequence_id: crate::ids::OutreachSequenceId,
+        job_id: crate::ids::JobId,
+        fields: Vec<&'static str>,
+    },
     CandidateUpdated {
         fields: Vec<CandidateField>,
     },
@@ -1908,6 +1975,14 @@ impl AuditEvent {
             Self::OfferViewed { .. } => AuditAction::OfferViewed,
             Self::OfferAccepted { .. } => AuditAction::OfferAccepted,
             Self::OfferDeclined { .. } => AuditAction::OfferDeclined,
+            Self::OutreachLinkKeyRevoked { .. } => AuditAction::OutreachLinkKeyRevoked,
+            Self::OutreachProfileImported { .. } => AuditAction::OutreachProfileImported,
+            Self::OutreachProspectAdded { .. } => AuditAction::OutreachProspectAdded,
+            Self::OutreachProspectDismissed { .. } => AuditAction::OutreachProspectDismissed,
+            Self::OutreachSequenceCreated { .. } => AuditAction::OutreachSequenceCreated,
+            Self::OutreachSequenceUpdated { .. } => AuditAction::OutreachSequenceUpdated,
+            Self::OutreachSequenceActivated { .. } => AuditAction::OutreachSequenceActivated,
+            Self::OutreachSequenceArchived { .. } => AuditAction::OutreachSequenceArchived,
             Self::CandidateUpdated { .. } => AuditAction::CandidateUpdated,
             Self::CandidateContactKeyChanged { .. } => AuditAction::CandidateContactKeyChanged,
             Self::PrivacyNoticeSent { .. } => AuditAction::PrivacyNoticeSent,
@@ -2481,6 +2556,49 @@ impl AuditEvent {
             } => json!({
                 "offer_id": offer_id, "link_version": link_version, "answer_proof": answer_proof
             }),
+            Self::OutreachLinkKeyRevoked { key_id, backstops } => {
+                json!({"key_id":key_id,"backstops":backstops})
+            }
+            Self::OutreachProfileImported {
+                job_id,
+                prospect_id,
+                candidate_created,
+                basis,
+                citation,
+                pack,
+                version,
+                fields,
+            } => {
+                json!({"job_id":job_id,"prospect_id":prospect_id,"candidate_created":candidate_created,"lawful_basis":{"basis":basis,"citation":citation,"pack":pack,"version":version},"fields":fields})
+            }
+            Self::OutreachProspectAdded {
+                prospect_id,
+                job_id,
+            } => json!({"job_id":job_id,"prospect_id":prospect_id}),
+            Self::OutreachProspectDismissed {
+                prospect_id,
+                job_id,
+            } => json!({"job_id":job_id,"prospect_id":prospect_id}),
+            Self::OutreachSequenceCreated {
+                sequence_id,
+                job_id,
+                fields,
+            } => json!({"job_id":job_id,"sequence_id":sequence_id,"fields":fields}),
+            Self::OutreachSequenceUpdated {
+                sequence_id,
+                job_id,
+                fields,
+            } => json!({"job_id":job_id,"sequence_id":sequence_id,"fields":fields}),
+            Self::OutreachSequenceActivated {
+                sequence_id,
+                job_id,
+                fields,
+            } => json!({"job_id":job_id,"sequence_id":sequence_id,"fields":fields}),
+            Self::OutreachSequenceArchived {
+                sequence_id,
+                job_id,
+                fields,
+            } => json!({"job_id":job_id,"sequence_id":sequence_id,"fields":fields}),
             Self::CandidateUpdated { fields } => {
                 let mut detail =
                     json!({ "fields": fields.iter().map(|f| f.as_str()).collect::<Vec<_>>() });

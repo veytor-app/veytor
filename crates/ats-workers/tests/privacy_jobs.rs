@@ -766,9 +766,11 @@ impl SkipWorld {
                 recovery_origin: None,
             }),
             Some(NoticeLane {
+                outreach_hash: None,
                 channel: phone.clone(),
                 clock: clock.clone(),
                 origin: ORIGIN.to_owned(),
+                stages: std::sync::Arc::new(ats_core::queue::NoStageEntry),
             }),
         )
         .await
