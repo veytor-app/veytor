@@ -239,6 +239,7 @@ const USER_CONTENT_FILES = [
   "src/components/imports/value-mapping.tsx",
   "src/components/interview-room/attempt.tsx",
   "src/components/interview-room/entry.tsx",
+  "src/components/interviews/ai-interview-controls.tsx",
   "src/components/jobs/careers-pages.tsx",
   "src/components/jobs/job-architect-panel.tsx",
   "src/components/jobs/job-compliance.tsx",
