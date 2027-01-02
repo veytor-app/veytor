@@ -55,8 +55,11 @@ test("keyboard invitation, counters, history and link revocation", async ({ page
   await page.keyboard.press("Tab");
   await expect(control("stage")).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(control("stage-screen")).toBeFocused();
   await page.keyboard.press("End");
+  await expect(control("stage-panel")).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(control("stage")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(control("questions")).toBeFocused();
   await page.keyboard.press("ArrowUp");
