@@ -1367,7 +1367,7 @@ async fn stage_for_candidate(
                 from_stage: PipelineStageId::from_uuid(fixture.applied_stage_id),
                 expected_revision: 0,
             }],
-            moved_by: CreatedBy::User(actor),
+            moved_by: CreatedBy::User(actor).into(),
             trace_id: None,
             at: common::start_time(),
             candidate_message_provenance: None,
