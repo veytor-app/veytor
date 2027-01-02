@@ -20,7 +20,7 @@ const MP4: &[u8] = b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00";
 
 #[tokio::test]
 async fn staff_recordings_check_type_and_serve_private_ranges() {
-    let app = Box::pin(AuthApp::new()).await;
+    let app = AuthApp::new().await;
     let files = tempfile::tempdir().unwrap();
     let store = LocalFsObjectStore::new(
         files.path().to_path_buf(),
@@ -28,24 +28,24 @@ async fn staff_recordings_check_type_and_serve_private_ranges() {
         1024,
         app.clock.clone(),
     );
-    Box::pin(check_playback(
+    check_playback(
         app,
         OrganizationId::new(),
         ConfiguredStore::Local(Arc::new(store)),
-    ))
+    )
     .await;
 }
 
 #[tokio::test]
 async fn staff_recordings_and_portal_exports_use_the_same_ranges_on_s3() {
-    let app = Box::pin(AuthApp::new()).await;
+    let app = AuthApp::new().await;
     let prefix = testing::s3::S3TestPrefix::new();
     let store = S3ObjectStore::new(prefix.settings(), 1024, app.clock.clone()).unwrap();
-    Box::pin(check_playback(
+    check_playback(
         app,
         OrganizationId::from_uuid(prefix.organization_id()),
         ConfiguredStore::S3(Arc::new(store)),
-    ))
+    )
     .await;
 }
 
