@@ -49,7 +49,6 @@ impl QueueBackend for ProtectedQueueRuntime {
     }
 }
 
-/// What a handler decided about its attempt.
 /// The same protected lease lifecycle with a tenant scope for both new and expired work.
 pub struct OrganizationQueue<'a> {
     runtime: &'a ProtectedQueueRuntime,
