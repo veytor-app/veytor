@@ -21,6 +21,7 @@ const NAMESPACES = [
   "offerPage",
   "bookingPage",
   "screeningPage",
+  "interviewRoom",
   "errors",
   "offers",
   "locale",
