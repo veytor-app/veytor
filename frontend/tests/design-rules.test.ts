@@ -283,8 +283,10 @@ const USER_CONTENT_FILES = [
   "src/components/pipeline/board.tsx",
   "src/components/pipeline/intake-drops.tsx",
   "src/components/pipeline/intake.tsx",
+  "src/components/pipeline/interview-synthesis.tsx",
   "src/components/pipeline/interviews-list.tsx",
   "src/components/pipeline/pipeline-index.tsx",
+  "src/components/pipeline/recorded-interviews.tsx",
   "src/components/pipeline/rediscovery-column.tsx",
   "src/components/pipeline/rediscovery-sheet.tsx",
   "src/components/pipeline/scorecard-sheet.tsx",
@@ -332,6 +334,7 @@ const USER_CONTENT_FILES = [
   "src/components/talent-pool/search-problem.tsx",
   "src/components/team/memberships-editor.tsx",
   "src/components/team/team-page.tsx",
+  "src/routes/_app/recorded-interviews/$interviewId.tsx",
 ];
 
 const IMPORT_PATTERNS = [/\bfrom\s*["']([^"']+)["']/g, /\bimport\s*\(?\s*["']([^"']+)["']/g];
