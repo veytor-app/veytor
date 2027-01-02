@@ -1007,3 +1007,179 @@ async fn privacy_unit(
     .unwrap();
     ats_core::ids::BusinessUnitId::from_uuid(id.parse().unwrap())
 }
+
+/// Spec §6.7 steps 1 and 7: a refused recipient takes the phone path at once; any other
+/// permanent rejection takes it when no email retry is left.
+#[tokio::test]
+async fn a_notice_the_email_cannot_carry_goes_by_phone_once() {
+    use ats_core::candidates::identity::ProofKind;
+    use ats_core::{
+        ai::clock::ManualClock,
+        email::{EmailError, RecordingEmailSender, RejectionCause},
+        identity::{RecordingCodeChannel, notice::NoticeLane},
+        privacy::notice::{Dispatcher, NoticeOutcome},
+    };
+    use std::sync::Arc;
+    const REFUSED: EmailError = EmailError::Rejected {
+        permanent: true,
+        cause: RejectionCause::Recipient,
+    };
+    const PERMANENT: EmailError = EmailError::Rejected {
+        permanent: true,
+        cause: RejectionCause::Other,
+    };
+    const TRANSIENT: EmailError = EmailError::Rejected {
+        permanent: false,
+        cause: RejectionCause::Other,
+    };
+    #[derive(Clone, Copy, PartialEq)]
+    enum When {
+        /// Four days before the due date: every retry fits.
+        Early,
+        /// The next retry would fall on the due date.
+        LastRetry,
+        /// The due date passes while the provider answers.
+        DuePasses,
+    }
+    use When::{DuePasses, Early, LastRetry};
+    let db = TestDatabase::create().await;
+    let pool = db::connect(&db.settings()).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    // The slug, the answer to each email attempt, when, a phone, a code channel, and whether
+    // the phone message goes out.
+    let cases = [
+        ("refused", vec![REFUSED], Early, true, true, true),
+        ("used-up", vec![PERMANENT; 6], Early, true, true, true),
+        ("last-retry", vec![PERMANENT], LastRetry, true, true, true),
+        ("no-phone", vec![PERMANENT], LastRetry, false, true, false),
+        ("no-channel", vec![PERMANENT], LastRetry, true, false, false),
+        ("refused-no-phone", vec![REFUSED], Early, false, true, false),
+        ("transient", vec![TRANSIENT], LastRetry, true, true, false),
+        (
+            "unavailable",
+            vec![EmailError::Unavailable],
+            LastRetry,
+            true,
+            true,
+            false,
+        ),
+        ("past-due", vec![PERMANENT], DuePasses, true, true, false),
+        (
+            "refused-past-due",
+            vec![REFUSED],
+            DuePasses,
+            true,
+            true,
+            false,
+        ),
+    ];
+    for (slug, answers, when, phone, code_channel, by_phone) in cases {
+        let created = Timestamp::now()
+            .checked_sub(jiff::SignedDuration::from_hours(26 * 24))
+            .unwrap();
+        let due = ats_core::outreach::notice_deadline(created);
+        let (org, candidate) = import_at(&pool, slug, created).await;
+        if phone {
+            let number = "+5511987654321";
+            let digest = testing::digest_keys().proof_key_digest(org, ProofKind::Phone, number);
+            let hex: String = digest
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            testing::system_execute(
+                &pool,
+                &format!(
+                    "UPDATE candidates SET phone='{number}', phone_digest=decode('{hex}','hex')
+                     WHERE organization_id='{org}'"
+                ),
+            )
+            .await;
+        }
+        let clock = Arc::new(ManualClock::new(if when == LastRetry {
+            due.checked_sub(jiff::SignedDuration::from_secs(30))
+                .unwrap()
+        } else {
+            Timestamp::now()
+        }));
+        let sender = Arc::new(RecordingEmailSender::new());
+        let channel = Arc::new(RecordingCodeChannel::new());
+        let worker = notice::Backstop {
+            pool: pool.clone(),
+            clock: clock.clone(),
+            email: Some(Dispatcher {
+                pool: pool.clone(),
+                clock: clock.clone(),
+                sender: sender.clone(),
+                keys: testing::digest_keys(),
+                public_origin: "https://ats.example.org".into(),
+                trusted_origins: vec![],
+                recovery_origin: None,
+            }),
+            hash: Some(testing::screening_hash_key()),
+            links: Some(keys("k1")),
+            domain: Some("example.org".into()),
+            phone: code_channel.then(|| NoticeLane {
+                outreach_hash: Some(testing::screening_hash_key()),
+                channel: channel.clone(),
+                clock: clock.clone(),
+                origin: "https://ats.example.org".into(),
+                stages: Arc::new(NoStageEntry),
+            }),
+            stages: Arc::new(NoStageEntry),
+        };
+        let input = notice::Input {
+            organization_id: org.as_uuid(),
+            candidate_id: candidate.as_uuid(),
+        };
+        // One more answer than the attempts, so that no attempt ever reaches Mailpit or
+        // succeeds by running out of script.
+        for answer in answers.iter().chain(answers.last()) {
+            sender.fail_next(*answer);
+        }
+        let attempts = answers.len();
+        for attempt in 1..=attempts {
+            worker
+                .deliver_with_hook(input, async |boundary| {
+                    if when == DuePasses && boundary == notice::DeliveryBoundary::ProviderResult {
+                        clock.set(due);
+                    }
+                })
+                .await
+                .unwrap();
+            if attempt < attempts {
+                assert!(channel.sent().is_empty(), "{slug}: attempt {attempt}");
+                clock.advance(std::time::Duration::from_secs(1000));
+            }
+        }
+        assert_eq!(channel.sent().len(), usize::from(by_phone), "{slug}");
+        // The task runs again.
+        worker.deliver(input).await.unwrap();
+        assert_eq!(channel.sent().len(), usize::from(by_phone), "{slug}");
+        assert!(sender.sent().is_empty(), "{slug}");
+        let mut tx = testing::tenant_tx(&pool, org).await;
+        let unit = privacy_unit(&pool, org).await;
+        let state = privacy_notice::get(&mut tx, unit, candidate)
+            .await
+            .unwrap()
+            .unwrap();
+        let via = outreach::profile(&mut tx, unit, candidate)
+            .await
+            .unwrap()
+            .unwrap()
+            .via;
+        tx.commit().await.unwrap();
+        if by_phone {
+            assert_eq!(via.as_deref(), Some("notice_phone"), "{slug}");
+        } else {
+            let expected = if slug == "unavailable" {
+                assert_eq!(state.status, Some(NoticeStatus::Ambiguous), "{slug}");
+                NoticeOutcome::Email
+            } else {
+                NoticeOutcome::ChannelUnavailable
+            };
+            assert_eq!(state.outcome, Some(expected), "{slug}");
+            assert_eq!(via, None, "{slug}");
+        }
+    }
+}

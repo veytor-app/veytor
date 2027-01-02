@@ -767,6 +767,18 @@ impl Backstop {
             .checked_add(jiff::SignedDuration::from_secs(30 << retries.min(5)))
             .unwrap_or(Timestamp::MAX);
         if retries > 5 || (!profile.redelivery && state.due_at.is_none_or(|due| retry_at >= due)) {
+            // No email retry is left. An address that refuses for good leaves the phone
+            // (spec 6.7 step 7); `fallback` still sends nothing once the due date has passed.
+            if matches!(
+                result,
+                Err(crate::email::EmailError::Rejected {
+                    permanent: true,
+                    ..
+                })
+            ) {
+                expedite_at(&mut tx, candidate, now).await?;
+                return self.fallback(tx, candidate).await;
+            }
             return self
                 .finish_unavailable(tx, row, NoticeOutcome::ChannelUnavailable)
                 .await;
