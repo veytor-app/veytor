@@ -12,15 +12,15 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
 use crate::pipeline::applications::{
-    ApplicationError, Dispatch, MoveEffects, StaleMove, activity_time, move_timestamp,
-    record_activities,
+    ApplicationError, Dispatch, MoveEffects, MovePrincipal, StaleMove, activity_time,
+    move_timestamp, record_activities,
 };
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
 use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
 use crate::repo::applications::{MoveRow, Transitions};
-use crate::repo::candidates::{Candidate, CreatedBy};
+use crate::repo::candidates::Candidate;
 use crate::tenancy::TenantTx;
 
 /// The most items one call of [`move_locked`] takes.
@@ -75,7 +75,7 @@ pub struct BulkItem {
 
 pub struct BulkMove {
     pub items: Vec<BulkItem>,
-    pub moved_by: CreatedBy,
+    pub moved_by: MovePrincipal,
     pub audit_actor: Actor,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
@@ -324,8 +324,7 @@ pub(super) async fn apply(
             .push(row);
     }
 
-    let actor = movement.moved_by.actor();
-    let principal = actor.to_json();
+    let principal = movement.moved_by.transition_json();
     let mut bulk_move_ids = Vec::new();
     let mut activity = BTreeMap::new();
     for Group { job, to, rows } in groups.into_values() {

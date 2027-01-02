@@ -1521,7 +1521,7 @@ impl Race {
                 from_stage: PipelineStageId::from_uuid(id(&self.rejected["from_stage_id"])),
                 expected_revision: self.rejected["expected_revision"].as_i64().unwrap(),
             }],
-            moved_by: CreatedBy::User(world.owner.id),
+            moved_by: CreatedBy::User(world.owner.id).into(),
             trace_id: None,
             at: common::start_time(),
             candidate_message_provenance: None,

@@ -852,7 +852,7 @@ async fn add_application(
                 from_stage: PipelineStageId::from_uuid(first),
                 expected_revision: revision,
             }],
-            moved_by: CreatedBy::User(by),
+            moved_by: CreatedBy::User(by).into(),
             trace_id: None,
             at: now,
             candidate_message_provenance: None,

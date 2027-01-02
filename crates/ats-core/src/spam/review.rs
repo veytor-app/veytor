@@ -179,7 +179,7 @@ pub async fn review(
             .collect::<Result<_, ApplicationError>>()?;
         let movement = BulkMove {
             items,
-            moved_by: CreatedBy::User(input.reviewed_by),
+            moved_by: CreatedBy::User(input.reviewed_by).into(),
             audit_actor: Actor::User(input.reviewed_by),
             trace_id: input.trace_id.clone(),
             at: input.at,
