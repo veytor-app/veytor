@@ -294,6 +294,24 @@ describe("attempt host", () => {
     expect(view(harness)).toMatchObject({ upload: { status: "uploaded" } });
   });
 
+  it("asks for the microphone once while an answer waits for it", async () => {
+    const harness = setup({ currentAttempt: attempt() });
+    const first = harness.host.record();
+    const second = harness.host.record();
+    await Promise.all([first, second]);
+    expect(harness.capture).toHaveBeenCalledTimes(1);
+    expect(view(harness)).toMatchObject({ screen: "attempt", answer: "recording" });
+  });
+
+  it("re-reads at the usual pace when the deadline cannot be read", async () => {
+    const harness = setup({ currentAttempt: attempt({ deadline_at: "soon" }) });
+    harness.port.read.mockResolvedValue(room({ current_attempt: attempt({ deadline_at: "soon" }) }));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(harness.port.read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(harness.port.read).toHaveBeenCalledTimes(1);
+  });
+
   it("goes back to the answer when ending fails", async () => {
     const harness = setup();
     harness.port.end.mockRejectedValueOnce(problem(503));
