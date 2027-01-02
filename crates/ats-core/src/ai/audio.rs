@@ -94,6 +94,11 @@ impl fmt::Debug for Transcript {
     }
 }
 
+/// Whether a stored transcript keeps `c`.
+pub(crate) fn is_transcript_char(c: char) -> bool {
+    !c.is_control() || matches!(c, '\n' | '\t')
+}
+
 impl Transcript {
     /// A provider's answer made safe to store: no control character but tabs and line breaks,
     /// and a language that cannot carry text of the answer into an audit payload.
@@ -101,7 +106,7 @@ impl Transcript {
         Self {
             text: text
                 .chars()
-                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                .filter(|c| is_transcript_char(*c))
                 .collect::<String>()
                 .trim()
                 .to_owned(),

@@ -3,7 +3,8 @@
 //! Both are pure functions. [`sanitize`] is idempotent: sanitizing its output again changes
 //! nothing.
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::canonical_combining_class;
+use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 use crate::ai::UntrustedInput;
 
@@ -65,6 +66,88 @@ pub fn sanitize(text: &str, max_chars: usize) -> Sanitized {
         text: neutralized,
         truncated,
     }
+}
+
+/// Writes a mark that follows an escaped line break or tab in serialized JSON as a `\u` escape.
+/// NFC would otherwise join it to the letter of the escape, and the JSON would no longer parse.
+pub(crate) fn guard_json_escapes(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut after_escape = false;
+    let mut chars = json.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let escaped = chars.next();
+            after_escape = matches!(escaped, Some('n' | 'r' | 't' | 'b' | 'f'));
+            out.push(c);
+            out.extend(escaped);
+            continue;
+        }
+        if after_escape && !c.is_ascii() {
+            if is_removed(c) {
+                continue;
+            }
+            if canonical_combining_class(c) != 0
+                || is_nfc_quick(std::iter::once(c)) != IsNormalized::Yes
+            {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+                continue;
+            }
+        }
+        after_escape = false;
+        out.push(c);
+    }
+    out
+}
+
+/// Finds `quote` in `text` as [`sanitize`] shows both to a provider, and returns the character
+/// range of `text` that cleans to exactly the cleaned quote. Characters that cleaning removes stay
+/// inside the range, never at its edges. `None` when the cleaned quote is empty or absent, or when
+/// it splits characters that normalization joins.
+pub fn find_cleaned(text: &str, quote: &str) -> Option<(usize, usize)> {
+    let clean = |text: &str| sanitize(text, usize::MAX).text;
+    let quote = clean(quote);
+    if quote.is_empty() {
+        return None;
+    }
+    let cleaned = clean(text);
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let lengths = cleaned_lengths(&chars);
+    let byte = |index: usize| chars.get(index).map_or(text.len(), |(at, _)| *at);
+    cleaned.match_indices(&quote).find_map(|(at, _)| {
+        let first = cleaned[..at].chars().count();
+        let last = first + quote.chars().count();
+        let starts = (0..chars.len())
+            .rev()
+            .filter(|&start| lengths[start] == first && !is_removed(chars[start].1));
+        starts
+            .flat_map(|start| (start + 1..=chars.len()).map(move |end| (start, end)))
+            .filter(|&(_, end)| lengths[end] == last && !is_removed(chars[end - 1].1))
+            .find(|&(start, end)| clean(&text[byte(start)..byte(end)]) == quote)
+    })
+}
+
+/// The number of cleaned characters of every character prefix of a text, the empty one included.
+/// Normalization never crosses a starter that stays as it is, so each such segment counts alone.
+fn cleaned_lengths(chars: &[(usize, char)]) -> Vec<usize> {
+    let mut lengths = vec![0];
+    let (mut before, mut length) = (0, 0);
+    let mut segment = String::new();
+    for &(_, c) in chars {
+        if !is_removed(c) {
+            if canonical_combining_class(c) == 0
+                && is_nfc_quick(std::iter::once(c)) == IsNormalized::Yes
+            {
+                before = length;
+                segment.clear();
+            }
+            segment.push(c);
+            length = before + segment.nfc().count();
+        }
+        lengths.push(length);
+    }
+    lengths
 }
 
 /// Characters [`sanitize`] removes.
