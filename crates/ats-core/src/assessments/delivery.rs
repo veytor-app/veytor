@@ -266,6 +266,7 @@ impl Delivery<'_> {
             .await?;
         tx.commit().await?;
         let mut count = 0;
+        let mut failed = false;
         for (submission_id, signing_generation, link_version) in due {
             let job = AssessmentInvitation {
                 organization_id: organization.as_uuid(),
@@ -273,28 +274,45 @@ impl Delivery<'_> {
                 signing_generation,
                 link_version,
             };
-            let Some(mut locked) = lock(self.pool, job).await? else {
-                continue;
-            };
-            if !locked.eligible() || (!locked.state.live && locked.state.attempts >= MAX_ATTEMPTS) {
-                locked.end(job, "failed").await?;
-                continue;
+            // One row that fails must not keep the later ones waiting on every
+            // sweep. A row that is locked now is taken by the next sweep.
+            match self.recover_one(job, queue).await {
+                Ok(requeued) => count += usize::from(requeued),
+                Err(DbError::LockTimeout) => {}
+                Err(_) => failed = true,
             }
-            if !locked.recipient_matches() {
-                locked.end(job, "recipient_changed").await?;
-                continue;
-            }
-            if self.key.is_none() || locked.state.live {
-                continue;
-            }
-            let available = queue.recovery_eligible(locked.tx.conn(), job).await?;
-            if available {
-                queue.invite(locked.tx.conn(), job).await?;
-                count += 1;
-            }
-            locked.tx.commit().await?;
+        }
+        if failed {
+            return Err(DbError::Query("assessment recovery needs retry".into()));
         }
         Ok(count)
+    }
+
+    async fn recover_one(
+        &self,
+        job: AssessmentInvitation,
+        queue: &dyn crate::queue::AssessmentQueue,
+    ) -> Result<bool, DbError> {
+        let Some(mut locked) = lock(self.pool, job).await? else {
+            return Ok(false);
+        };
+        if !locked.eligible() || (!locked.state.live && locked.state.attempts >= MAX_ATTEMPTS) {
+            locked.end(job, "failed").await?;
+            return Ok(false);
+        }
+        if !locked.recipient_matches() {
+            locked.end(job, "recipient_changed").await?;
+            return Ok(false);
+        }
+        if self.key.is_none() || locked.state.live {
+            return Ok(false);
+        }
+        let available = queue.recovery_eligible(locked.tx.conn(), job).await?;
+        if available {
+            queue.invite(locked.tx.conn(), job).await?;
+        }
+        locked.tx.commit().await?;
+        Ok(available)
     }
 
     pub async fn deliver(&self, job: AssessmentInvitation) -> Result<Outcome, DbError> {

@@ -1156,6 +1156,140 @@ async fn recovery_requeues_the_original_issuance_only_after_its_job_is_lost() {
 }
 
 #[tokio::test]
+async fn recovery_goes_on_past_a_row_whose_queue_fails() {
+    use ats_core::assessments::delivery::{Delivery, Route};
+    use ats_core::queue::{AssessmentFinalization, AssessmentInvitation, AssessmentQueue};
+    use std::{future::Future, pin::Pin};
+    type ResultFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, db::DbError>> + Send + 'a>>;
+    /// Enqueues and then fails for one submission, so its task must roll back.
+    struct Failing<'q> {
+        inner: &'q dyn AssessmentQueue,
+        submission: Uuid,
+    }
+    impl AssessmentQueue for Failing<'_> {
+        fn recovery_eligible<'a>(
+            &'a self,
+            connection: &'a mut sqlx::PgConnection,
+            job: AssessmentInvitation,
+        ) -> ResultFuture<'a, bool> {
+            self.inner.recovery_eligible(connection, job)
+        }
+        fn invite<'a>(
+            &'a self,
+            connection: &'a mut sqlx::PgConnection,
+            job: AssessmentInvitation,
+        ) -> ResultFuture<'a, ()> {
+            Box::pin(async move {
+                self.inner.invite(connection, job).await?;
+                if job.submission_id == self.submission {
+                    return Err(db::DbError::Query("queue refused".into()));
+                }
+                Ok(())
+            })
+        }
+        fn finalize<'a>(
+            &'a self,
+            _: &'a mut sqlx::PgConnection,
+            _: AssessmentFinalization,
+            _: jiff::Timestamp,
+        ) -> ResultFuture<'a, ()> {
+            unreachable!("invitation recovery cannot enqueue finalization")
+        }
+    }
+    let fixture = Fixture::new().await;
+    let (_, other) = fixture.other_application(jiff::Timestamp::now()).await;
+    let mut tx = fixture.transaction().await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE jobs SET location_country_code = 'BR' WHERE organization_id = '{}' AND id = '{}'",
+            fixture.org, other.job_id
+        ),
+    )
+    .await;
+    let first = fixture.send(&mut tx).await.unwrap();
+    let second = fixture
+        .staff()
+        .send(
+            &mut tx,
+            other.application_id,
+            SendSettings {
+                template: fixture.template,
+                time_limit_minutes: None,
+                passing_score: None,
+                advance_to_stage_id: None,
+                expires_in_days: None,
+            },
+        )
+        .await
+        .unwrap();
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE assessment_submissions SET updated_at = now() - interval '20 minutes'
+         WHERE organization_id = '{}'",
+            fixture.org
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    testing::system_execute(
+        &fixture.pool,
+        "DELETE FROM underway.task WHERE task_queue_name = 'assessments.invitation_email'",
+    )
+    .await;
+    let mut issued = [first.as_uuid(), second.as_uuid()];
+    issued.sort();
+    let [lower, later] = issued;
+    let key = ats_core::assessments::credential::AssessmentLinkKey::parse(&"A".repeat(43)).unwrap();
+    let route = Route::for_test(
+        "test-account",
+        "sender@example.test",
+        std::sync::Arc::new(ats_core::email::RecordingEmailSender::new()),
+    );
+    let delivery = Delivery {
+        pool: &fixture.pool,
+        key: Some(&key),
+        origin: "https://example.test",
+        route: &route,
+    };
+    let queued = async || {
+        testing::system_scalar(
+            &fixture.pool,
+            "SELECT coalesce(string_agg(input->'step_input'->>'submission_id', ','), '')
+             FROM underway.task WHERE task_queue_name = 'assessments.invitation_email'",
+        )
+        .await
+        .unwrap()
+    };
+    let untouched = format!(
+        "SELECT concat_ws('|', invitation_email, attempts, link_version, updated_at)
+         FROM assessment_submissions WHERE organization_id = '{}' AND id = '{lower}'",
+        fixture.org
+    );
+    let before = testing::system_scalar(&fixture.pool, &untouched).await;
+    let failing = Failing {
+        inner: &fixture.queue,
+        submission: lower,
+    };
+
+    assert!(delivery.recover(fixture.org, &failing).await.is_err());
+    assert_eq!(queued().await, later.to_string());
+    assert_eq!(
+        testing::system_scalar(&fixture.pool, &untouched).await,
+        before
+    );
+
+    assert_eq!(
+        delivery.recover(fixture.org, &fixture.queue).await.unwrap(),
+        1
+    );
+    let mut all: Vec<_> = queued().await.split(',').map(str::to_owned).collect();
+    all.sort();
+    assert_eq!(all, [lower.to_string(), later.to_string()]);
+}
+
+#[tokio::test]
 async fn erasure_scrubs_a_claimed_attempt_and_leaves_another_candidates_delivery_untouched() {
     use ats_core::privacy::erasure::{Erasure, ErasureStatus, Requester};
     let fixture = Fixture::new().await;
