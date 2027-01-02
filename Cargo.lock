@@ -276,6 +276,7 @@ dependencies = [
  "ats-api",
  "ats-core",
  "ats-diff-oracle",
+ "ats-workers",
  "axum",
  "base64 0.22.1",
  "chrono",

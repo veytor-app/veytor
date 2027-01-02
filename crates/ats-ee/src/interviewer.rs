@@ -87,12 +87,6 @@ impl Interviewer {
         }
     }
 
-    /// The final S3 worker retries delivery errors using the persisted notice input.
-    pub async fn deliver_opt_out(&self, input: room::OptOutNotice) -> Result<(), Error> {
-        let org = OrganizationId::from_uuid(input.organization_id);
-        input.deliver(&self.pool, |mail| self.send(org, mail)).await
-    }
-
     async fn send(&self, org: OrganizationId, mail: Mail) -> Result<(), Error> {
         let link = if mail.opt_out {
             String::new()
@@ -226,6 +220,18 @@ impl AiInterviewer for Interviewer {
                 }
                 _ => Err(Error::Disabled),
             }
+        })
+    }
+
+    fn deliver_opt_out<'a>(
+        &'a self,
+        notice: room::OptOutNotice,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let org = OrganizationId::from_uuid(notice.organization_id);
+            notice
+                .deliver(&self.pool, |mail| self.send(org, mail))
+                .await
         })
     }
 }

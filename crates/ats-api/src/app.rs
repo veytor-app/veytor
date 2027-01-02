@@ -1804,6 +1804,7 @@ impl PreparedApi {
             phone_notices: self.state.phone_notice_lane(),
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
+            interviewer: self.state.extensions.interviewer.clone(),
             confirmation_mail: self.state.confirmation_mail(),
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),

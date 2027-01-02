@@ -12,6 +12,7 @@ pub mod extraction;
 pub mod fast_apply_jobs;
 mod import_commit_job;
 pub mod import_jobs;
+pub mod interviews;
 pub mod jobs;
 pub mod offers;
 pub mod queue_upkeep;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 
 use ats_core::ai::{Clock, PgUsageStore, SystemClock};
 use ats_core::candidates::identity::{DigestKeys, KeyError};
+use ats_core::extensions::interviewer::{AiInterviewer, CommunityInterviewer};
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::imports::commit::CommitSettings;
 use ats_core::imports::jobs::DryRun;
@@ -422,6 +424,8 @@ pub struct WorkerSettings {
     pub google_indexing: Option<Arc<dyn IndexingClient>>,
     /// The resume parse and purge jobs. `None` without an LLM gateway: their tasks stay queued.
     pub resumes: Option<resume_jobs::ResumeSettings>,
+    /// The installed interviewer. The interview jobs run only while it is available.
+    pub interviewer: Arc<dyn AiInterviewer>,
     /// The talent index jobs.
     pub talent: talent_jobs::TalentSettings,
     /// When a worker or scheduler that ended starts again.
@@ -460,6 +464,7 @@ impl WorkerSettings {
             webhooks: None,
             google_indexing: None,
             resumes: None,
+            interviewer: Arc::new(CommunityInterviewer),
             talent: talent_jobs::TalentSettings::default(),
             restart: RestartPolicy::default(),
             retention_sweep: retention_sweep_schedule(DEFAULT_RETENTION_SWEEP_SCHEDULE)
@@ -472,10 +477,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 57;
+pub const JOB_WORKERS: u32 = 60;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 22;
+pub const SCHEDULERS: u32 = 23;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -543,6 +548,7 @@ pub struct Workers {
     deliver_notice: Option<privacy_jobs::DeliverNoticeJob>,
     stage_entry: Option<stage_entry::StageEntryJob>,
     screening: Option<screening::ScreeningJobs>,
+    interviews: Option<interviews::InterviewJobs>,
     webhook_queue: webhooks::DispatchQueue,
     supervisor: Supervisor,
     resumes: Option<resume_jobs::ResumeWorkers>,
@@ -777,6 +783,14 @@ impl Workers {
             }
             None => None,
         };
+        let interviews = if settings.interviewer.available() {
+            let jobs = interviews::InterviewJobs::build(workers_pool.clone(), settings.interviewer)
+                .await?;
+            jobs.supervise(&mut supervisor);
+            Some(jobs)
+        } else {
+            None
+        };
         let resumes = match settings.resumes {
             Some(resumes) => {
                 let keys = settings.digest_keys.clone();
@@ -945,6 +959,7 @@ impl Workers {
             deliver_notice,
             stage_entry,
             screening,
+            interviews,
             webhook_queue,
             supervisor,
             resumes,
@@ -1012,6 +1027,11 @@ impl Workers {
 
     pub fn screening(&self) -> Option<&screening::ScreeningJobs> {
         self.screening.as_ref()
+    }
+
+    /// `None` while the installed interviewer is not available.
+    pub fn interviews(&self) -> Option<&interviews::InterviewJobs> {
+        self.interviews.as_ref()
     }
 
     pub fn resumes(&self) -> Option<&resume_jobs::ResumeWorkers> {

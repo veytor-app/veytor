@@ -8,14 +8,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ats_core::ai::{FakeProvider, ManualClock};
+use ats_core::auth::sessions::StaffPrincipal;
 use ats_core::email::RecordingEmailSender;
+use ats_core::extensions::interviewer::{
+    AiInterviewer, Error, RoomOperation, RoomResult, StaffOperation, StaffResult,
+};
 use ats_core::fast_apply::delivery::ConfirmationMail;
 use ats_core::identity::channel::RecordingCodeChannel;
 use ats_core::identity::notice::NoticeLane;
+use ats_core::ids::BusinessUnitId;
+use ats_core::interviews::room::{
+    ATTEMPT_DEADLINE_JOB, EXPIRE_SWEEP_JOB as INTERVIEW_SWEEP_JOB, OPT_OUT_NOTICE_JOB,
+};
+use ats_core::interviews::room::{OptOutNotice, RoomLink};
 use ats_core::messaging::ChannelKind;
 use ats_core::offers::links::OfferLinkKey;
 use ats_core::privacy::notice::Dispatcher;
 use ats_core::secret::Secret;
+use ats_core::storage::BoxFuture;
 use ats_core::storage::LocalFsObjectStore;
 use ats_core::testing;
 use ats_core::testing::ai_feature::fake_gateway;
@@ -36,6 +46,37 @@ use sqlx::postgres::PgPoolOptions;
 const WAIT: Duration = Duration::from_secs(60);
 const ORIGIN: &str = "https://jobs.example.test";
 const WORKERS_APPLICATION: &str = "workers-under-test";
+
+/// An interviewer that is available, so that the workers register its jobs.
+#[derive(Debug)]
+struct AvailableInterviewer;
+
+impl AiInterviewer for AvailableInterviewer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn staff<'a>(
+        &'a self,
+        _: &'a StaffPrincipal,
+        _: BusinessUnitId,
+        _: StaffOperation,
+    ) -> BoxFuture<'a, Result<StaffResult, Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+
+    fn room<'a>(
+        &'a self,
+        _: RoomLink,
+        _: RoomOperation,
+    ) -> BoxFuture<'a, Result<RoomResult, Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+
+    fn deliver_opt_out<'a>(&'a self, _: OptOutNotice) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async { Err(Error::Disabled) })
+    }
+}
 
 /// Settings with which every job starts.
 fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
@@ -157,6 +198,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         images: Arc::new(SandboxExtractor::of_server("unused")),
         lock_timeout,
     });
+    settings.interviewer = Arc::new(AvailableInterviewer);
     settings.talent.inprocess_index_poll_seconds = Some(DEFAULT_INDEX_POLL_SECONDS);
     settings
 }
@@ -231,5 +273,41 @@ async fn idle_workers_hold_the_connections_that_idle_connections_states() {
         last.workers + last.schedulers + last.locks
     );
 
+    for job in [
+        (ATTEMPT_DEADLINE_JOB, false),
+        (INTERVIEW_SWEEP_JOB, true),
+        (OPT_OUT_NOTICE_JOB, false),
+    ] {
+        assert!(workers.jobs().contains(&job), "{job:?}");
+    }
+
+    workers.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn the_community_interviewer_registers_no_interview_job() {
+    let fixture = Fixture::new().await;
+    let workers = Workers::start(fixture.pool.clone(), fixture.digest_keys.clone())
+        .await
+        .expect("start workers");
+    assert!(workers.interviews().is_none());
+    assert!(
+        !workers
+            .jobs()
+            .iter()
+            .any(|(name, _)| name.starts_with("interviews.attempt")
+                || [INTERVIEW_SWEEP_JOB, OPT_OUT_NOTICE_JOB].contains(name))
+    );
+    let queues: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM underway.task_queue WHERE name = ANY($1)")
+            .bind(vec![
+                ATTEMPT_DEADLINE_JOB,
+                INTERVIEW_SWEEP_JOB,
+                OPT_OUT_NOTICE_JOB,
+            ])
+            .fetch_one(&fixture.pool)
+            .await
+            .expect("queues");
+    assert_eq!(queues, 0);
     workers.shutdown().await.expect("shutdown");
 }
