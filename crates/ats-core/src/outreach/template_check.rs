@@ -99,8 +99,9 @@ impl TemplateCheck {
                 template::compare(found, &reference.language, reference.parameters).is_ok();
             checks
                 .entry((reference.template_name.clone(), reference.language.clone()))
-                // Steps that disagree on the parameters fail the template.
-                .and_modify(|check| check.passed &= passed)
+                // One matching step passes the template: the claim compares the parameter
+                // count with its own step, so the others are still refused.
+                .and_modify(|check| check.passed |= passed)
                 .or_insert_with(|| Check {
                     template_name: reference.template_name.clone(),
                     language: reference.language.clone(),

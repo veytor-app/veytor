@@ -25,7 +25,7 @@ The stored template check is shared by every job that names the template, so it 
 - `passed` covers the template's status, language, number of body parameters and stop button only.
 - Activation, and an edit of an active sequence's steps, judge the template's fixed text (header, body, footer and buttons) with the legal guardrail under that sequence's job. A block refuses the request and stores nothing.
 - The row also keeps the number of body parameters and the fixed text it read. The claim compares the number with its step, and runs the guardrail on the full text rendered for the recipient.
-- A failed activation or edit writes no result: a step that maps another number of parameters must not make another sequence's check fail.
+- A failed activation or edit writes no result: a step that maps another number of parameters must not make another sequence's check fail. The job follows the same rule: its result passes when at least one active step that names the template matches it.
 
 Every update of an active WhatsApp account advances its `updated_at`, by at least one microsecond, and enqueues the check, also when only the display name or the webhook secret changed. The account revision of a result is that timestamp, so no update may leave results stale without a task to refresh them. A task that exhausts its retries leaves the templates unchecked until the next account write, activation or step edit.
 

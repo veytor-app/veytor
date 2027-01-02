@@ -330,6 +330,60 @@ async fn an_account_change_during_the_read_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_sequence_change_during_the_read_writes_nothing() {
+    let world = World::new("template-sequence-race").await;
+    world.account("15550000014").await;
+    let sequence = world.new_sequence().await;
+    let (router, token) = (world.router.clone(), world.opened.owner.clone());
+    let path = world.path(&sequence);
+    world.channel.on_next_template_read(Box::new(move || {
+        Box::pin(async move {
+            let body = json!({"name":"Renamed meanwhile"});
+            let changed = call(&router, "PATCH", &path, &token, Some(body)).await;
+            assert_eq!(changed.status, 200, "{}", changed.text);
+        })
+    }));
+    let response = world.activate(&sequence).await;
+    assert_eq!(response.status, 503, "{}", response.text);
+    let (sequences, checks) = world.state().await;
+    let stored: Value = serde_json::from_str(&sequences[0]).unwrap();
+    assert_eq!(stored["name"], "Renamed meanwhile");
+    assert_eq!(stored["status"], "draft");
+    assert!(checks.is_empty());
+}
+
+#[tokio::test]
+async fn the_check_passes_a_template_that_one_active_step_still_matches() {
+    let world = World::new("template-two-counts").await;
+    let account = world.account("15550000015").await;
+    let old = world.new_sequence().await;
+    assert_eq!(world.activate(&old).await.status, 200);
+
+    // The provider's template now takes two parameters, and a second sequence maps both.
+    let mut two = definition("en_US");
+    two.body_parameters = 2;
+    two.text.body = "Hello {{1}}, we are hiring a {{2}}.".to_owned();
+    world.channel.set_template("intro", vec![two]);
+    let job = publish_job(&world.app, world.opened.unit, &world.opened.owner).await;
+    let new = world.sequence(&job).await;
+    let steps = json!({"steps":World::steps(&["{first_name}", "{job_title}"])});
+    let edited = world.call("PATCH", &world.path(&new), Some(steps)).await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    assert_eq!(world.activate(&new).await.status, 200);
+
+    world.job().run(world.input(&account)).await.unwrap();
+    assert!(world.passes(&account).await);
+    assert_eq!(world.checks().await[0]["body_parameters"], 2);
+
+    let archived = world
+        .call("POST", &format!("{}/archive", world.path(&new)), None)
+        .await;
+    assert_eq!(archived.status, 200, "{}", archived.text);
+    world.job().run(world.input(&account)).await.unwrap();
+    assert!(!world.passes(&account).await);
+}
+
+#[tokio::test]
 async fn each_account_write_enqueues_a_check_that_replaces_the_stale_result() {
     let world = World::new("template-recheck").await;
     let account = world.account("15550000005").await;
