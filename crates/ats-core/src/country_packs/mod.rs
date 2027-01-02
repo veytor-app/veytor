@@ -588,6 +588,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_interview_email_has_a_subject_and_only_known_placeholders() {
+        for pack in CountryPackRegistry::packs() {
+            for locale in [NoticeLocale::EnUs, NoticeLocale::PtBr] {
+                for opt_out in [false, true] {
+                    let template = pack.interview_mail(locale, opt_out);
+                    let (subject, body) = template.split_once("\n---\n").expect(template);
+                    assert!(!subject.trim().is_empty() && !body.trim().is_empty());
+                    assert!(body.contains("{link}"), "{template}");
+                    for part in template.split('{').skip(1) {
+                        let name = part.split('}').next().unwrap_or_default();
+                        assert!(
+                            ["organization", "job", "expiry", "link"].contains(&name),
+                            "{name}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn known_currencies_are_the_table_currencies() {
         for code in ["USD", "EUR", "BRL", "PLN", "GBP", "JPY"] {
             assert!(is_known_currency(code), "{code}");

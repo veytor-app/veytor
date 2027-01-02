@@ -373,7 +373,7 @@ async fn room_invite_consent_and_opt_out() {
     }
     let notice = &room.json["notices"]["interview_recording"];
     let version = notice["version"].as_u64().unwrap();
-    for (version, expected) in [(version + 1, 409), (version, 200)] {
+    for (version, expected) in [(version + 1, 409), (version, 200), (version, 200)] {
         let response = app
             .send_with_auth(
                 "POST",
@@ -389,6 +389,20 @@ async fn room_invite_consent_and_opt_out() {
     let locked = link.lock(&app.pool, None).await.unwrap();
     locked.require_consent().unwrap();
     locked.commit().await.unwrap();
+    for table in ["privacy_consents", "audit_logs"] {
+        let filter = if table == "audit_logs" {
+            "WHERE action LIKE 'consent.%'"
+        } else {
+            ""
+        };
+        let rows = testing::system_scalar(
+            &app.pool,
+            &format!("SELECT count(*)::text FROM {table} {filter}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows, "1", "{table}");
+    }
     assert_eq!(digest.read(&app.pool).await, before);
     app.email
         .fail_next(ats_core::email::EmailError::Unavailable);
@@ -415,6 +429,12 @@ async fn room_invite_consent_and_opt_out() {
         app.email.sent()[1].email.to()[0].address(),
         "owner@example.com"
     );
+    assert!(app.email.sent()[1].email.text_body().contains(&format!(
+        "{}/jobs/{}/pipeline?application={}",
+        common::ORIGIN,
+        fixture.job_id,
+        fixture.application_id
+    )));
     assert!(matches!(
         link.lock(&app.pool, None).await,
         Err(Error::InvalidToken)
@@ -505,6 +525,115 @@ fn room_disclosure_is_published_in_every_pack_and_locale() {
             assert_eq!(disclosure.sha256_hex(), expected);
         }
     }
+}
+
+#[tokio::test]
+async fn room_resend_keeps_the_status_and_keeps_the_last_official_attempt() {
+    let app = common::EnterpriseApp::new().await;
+    let (staff, fixture) = staff_application(&app).await;
+    let key = RoomKey::new([7; 32]);
+    let provider = service(&app, Some(key.clone()));
+    let operation = StaffOperation::Invite(
+        ApplicationId::from_uuid(fixture.application_id),
+        Invitation {
+            stage_id: fixture.interview_stage_id,
+            question_count: 5,
+            expires_in_days: 7,
+            locale: None,
+        },
+    );
+    let StaffResult::Interview(meta) = provider.staff(&staff, app.unit, operation).await.unwrap()
+    else {
+        panic!()
+    };
+    let id = InterviewId::from_uuid(meta.id);
+    let (org, unit) = (app.organization, app.unit);
+    let attempt = Uuid::new_v4();
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE interviews SET status = 'in_progress', official_attempts_used = 1 WHERE id = '{id}'")).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "INSERT INTO interview_attempts (id, organization_id,business_unit_id,interview_id,
+            mode,number,status,started_at,deadline_at)
+         VALUES ('{attempt}','{org}','{unit}','{id}','official',1,'in_progress',clock_timestamp(),
+            clock_timestamp() + interval '1 minute')"
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let state = || {
+        testing::system_scalar(
+            &app.pool,
+            "SELECT concat_ws(' ', status, official_attempts_used, link_version,
+                (SELECT status FROM interview_attempts WHERE interview_id = interviews.id))
+             FROM interviews",
+        )
+    };
+    let ip = "192.0.2.9".parse().unwrap();
+    let auth = |version| key.token(org, id, version);
+
+    provider
+        .staff(&staff, unit, StaffOperation::Resend(id))
+        .await
+        .unwrap();
+    assert_eq!(state().await.unwrap(), "in_progress 1 2 timed_out");
+    assert!(matches!(
+        room_request(&app, &provider, &auth(1), ip, RoomOperation::Open).await,
+        Err(Error::InvalidToken)
+    ));
+    assert!(matches!(
+        room_request(&app, &provider, &auth(2), ip, RoomOperation::Open).await,
+        Ok(RoomResult::Open(_))
+    ));
+
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!("UPDATE interviews SET official_attempts_used = 2 WHERE id = '{id}'"),
+    )
+    .await;
+    testing::execute_plain(&mut tx, &format!(
+        "UPDATE interview_attempts SET status = 'in_progress', ended_at = NULL WHERE id = '{attempt}'")).await;
+    tx.commit().await.unwrap();
+    let emails = app.email.sent().len();
+    assert!(matches!(
+        provider
+            .staff(&staff, unit, StaffOperation::Resend(id))
+            .await,
+        Err(Error::StateConflict)
+    ));
+    assert_eq!(state().await.unwrap(), "in_progress 2 2 in_progress");
+    assert_eq!(app.email.sent().len(), emails);
+}
+
+#[tokio::test]
+async fn room_invitation_uses_the_localized_subject_and_a_readable_expiry() {
+    let app = common::EnterpriseApp::new().await;
+    let (staff, fixture) = staff_application(&app).await;
+    let provider = service(&app, Some(RoomKey::new([7; 32])));
+    let operation = StaffOperation::Invite(
+        ApplicationId::from_uuid(fixture.application_id),
+        Invitation {
+            stage_id: fixture.interview_stage_id,
+            question_count: 5,
+            expires_in_days: 7,
+            locale: Some("pt-BR".into()),
+        },
+    );
+    provider.staff(&staff, app.unit, operation).await.unwrap();
+    let sent = app.email.sent();
+    assert_eq!(sent[0].email.subject(), "Convite para entrevista");
+    let expiry = testing::system_scalar(
+        &app.pool,
+        "SELECT to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') FROM interviews",
+    )
+    .await
+    .unwrap();
+    let body = sent[0].email.text_body();
+    assert!(body.contains(&expiry), "{body}");
+    assert!(!body.contains("---"), "{body}");
 }
 
 async fn staff_application(

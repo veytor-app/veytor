@@ -41309,7 +41309,7 @@
                 }
               }
             },
-            "description": "Resend."
+            "description": "Resend. The status stays and link_version goes up by 1, so earlier links stop working."
           },
           "401": {
             "content": {
@@ -41349,7 +41349,7 @@
                 }
               }
             },
-            "description": "interview-state-conflict"
+            "description": "interview-state-conflict, also when no official attempt is left."
           },
           "500": {
             "content": {
@@ -45274,7 +45274,7 @@
                 }
               }
             },
-            "description": "Opt out."
+            "description": "Opt out. link_version goes up by 1, as it does when an invitation expires, so the link stops working."
           },
           "401": {
             "content": {

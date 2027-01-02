@@ -102,6 +102,17 @@ impl LockedRoom {
             return Err(Error::NoticeChanged);
         }
         let latest = repo::privacy_consents::latest(&mut self.tx, unit, candidate, purpose).await?;
+        // A retry of the grant already on the ledger writes nothing.
+        let repeated = self.consent.is_some()
+            && latest.as_ref().is_some_and(|row| {
+                row.action == ConsentAction::Granted
+                    && row.source == ConsentSource::InterviewRoom
+                    && row.notice.version == notice.version()
+                    && row.notice.sha256 == notice.sha256_hex()
+            });
+        if repeated {
+            return self.commit().await;
+        }
         let record = ConsentRecord {
             id: ConsentId::new(),
             business_unit_id: unit,

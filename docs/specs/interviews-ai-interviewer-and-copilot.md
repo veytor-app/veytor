@@ -101,7 +101,7 @@ One row per interview of an application: one uploaded human interview, or one AI
 | `official_attempts_used` | smallint | Default 0. At most `max_official_attempts`. |
 | `max_practice_attempts` | smallint | 3 (a `CHECK` on the value). |
 | `max_official_attempts` | smallint | 2 (a `CHECK` on the value). |
-| `link_version` | integer | AI: incremented by a resend, a cancel, or a correction of the candidate's email address, each of which revokes earlier links (§6.4). |
+| `link_version` | integer | AI: incremented by a resend, a cancel, an opt-out, an expiry, or a correction of the candidate's email address, each of which revokes earlier links (§6.4). |
 | `expires_at` | timestamptz, nullable | AI: the invitation's end. |
 | `opted_out_at` | timestamptz, nullable | AI: set with `status = opted_out`. |
 | `creation_grant_at` | timestamptz, nullable | Required for human uploads. The recording grant’s ledger timestamp, used to exclude earlier interviews after withdrawal even when the application clock is held. An invitation can precede consent. |
@@ -169,7 +169,7 @@ At most one per interview: a new synthesis replaces the previous one.
 ### 6.1 Interview lifecycle (CE, S1; AI states S3)
 
 - **`human_with_ai_copilot`:** `awaiting_speakers` (transcript uploaded, speaker roles not set) → `ready` (roles set; `transcript_segments_json` written). `purged` from either.
-- **`ai_autonomous_voice`:** `invited` → `in_progress` (an official attempt started) → `completed` (an official attempt completed). From `invited` or `in_progress`: `incomplete` (no official attempt completed and none left), `opted_out`, `expired` (`expires_at` passed with no attempt in progress), `cancelled` (staff). `purged` from any. A cancel ends an attempt in progress (`timed_out`), deletes its turns, and queues its recording for deletion; the expiry sweep only sets `expired` while no attempt is in progress (§6.4).
+- **`ai_autonomous_voice`:** `invited` → `in_progress` (an official attempt started) → `completed` (an official attempt completed). From `invited` or `in_progress`: `incomplete` (no official attempt completed and none left), `opted_out`, `expired` (`expires_at` passed with no attempt in progress), `cancelled` (staff). `purged` from any. A cancel ends an attempt in progress (`timed_out`), deletes its turns, and queues its recording for deletion; the expiry sweep only sets `expired` while no attempt is in progress (§6.4). A resend keeps the status (`invited` or `in_progress`) and the attempt counters, revokes earlier links and ends an attempt in progress. It is refused with `409 interview-state-conflict`, with nothing changed, once no official attempt is left to start; staff can cancel and invite again. The invitation email is sent after the change commits: if the mail server fails during a resend, the old link has already ended, and staff must resend.
 - `purged` means the content is gone (consent withdrawal or erasure, §7.8); the row stays for counts.
 - **Final states write the transcript once.** `completed` copies the completed attempt's turns into `transcript_segments_json` (§6.5). `incomplete` copies the official attempt with the most answers, if it has at least one. Every other attempt's turns are deleted then.
 
@@ -202,8 +202,8 @@ At most one per interview: a new synthesis replaces the previous one.
 - **Official attempts.** A second official attempt is possible only while the interview has not `completed`, so a candidate gets a second try after a dropped connection or an early end, never a "best of two".
 - **Server-side timers.** The database clock sets `deadline_at` at start: practice 2 minutes; official `question_count × 4 minutes + 2 minutes`. An answer received after `deadline_at + 30 seconds` gets `409 attempt-time-over`. The attempt ends `timed_out` at the first such request, or when the job `interviews.attempt_deadline`, enqueued at start for `deadline_at + 30 seconds`, finds it still `in_progress`; a 15-minute sweep finds any it missed. The room's countdown only displays the server's `deadline_at`.
 - **Ends.** `completed`: every planned question has an answer (and its follow-up, if one was asked). `ended_by_candidate`: the candidate ended it. `timed_out`: as above. When an official attempt ends, and no official attempt remains or one completed, the interview reaches its final state (§6.1).
-- **Expiry.** The invitation's `expires_at` is 1 to 14 days after sending (default 7). An expired invitation starts nothing (`409 interview-state-conflict`); an attempt in progress runs to its own deadline. `interviews.expire_sweep` sets `expired`.
-- **Contact correction ends the link.** The invitation link is bound to the email address it was sent to through `link_version` (§7.6): the candidate update that changes the candidate's email address increments `link_version` by one under the candidate lock, in its own transaction, and ends an attempt in progress (`timed_out`, its turns deleted, its recording queued for deletion). Every token minted for an earlier version then fails `401 invalid-token`, including after a change back to the first address, because the version never decreases. The interview's own status does not change; staff resend or cancel it.
+- **Expiry.** The invitation's `expires_at` is 1 to 14 days after sending (default 7). An expired invitation starts nothing (`409 interview-state-conflict`); an attempt in progress runs to its own deadline. `interviews.expire_sweep` sets `expired` and adds 1 to `link_version`.
+- **Contact correction ends the link.** The invitation link is bound to the email address it was sent to through `link_version` (§7.6): the candidate update that changes the candidate's email address increments `link_version` by one under the candidate lock, in its own transaction, and ends an attempt in progress (`timed_out`, its turns deleted, its recording queued for deletion). Every token minted for an earlier version then fails `401 invalid-token`, including after a change back to the first address, because the version never decreases. The interview's own status does not change; staff resend it while an official attempt is left, or cancel it.
 
 ### 6.5 The room's turn loop (EE, S3)
 
@@ -286,12 +286,12 @@ A source test (A3) fails when any module of this epic names a pipeline move func
 | Operation | Permission | Request | Response | Errors |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST …/applications/{application_id}/recorded-interviews/ai` | `interviews.manage` | `{ stage_id, question_count (3–8, default 5), expires_in_days (1–14, default 7), locale? }` | `201 Interview` (`invited`); the email is sent | `403 enterprise-feature` (CE), `409 interview-already-open`, `410 candidate-anonymized`, `422 candidate.no_email` |
-| `POST …/recorded-interviews/{interview_id}/resend` | `interviews.manage` | | `200 Interview`; `link_version` + 1, new email | `409 interview-state-conflict` |
-| `POST …/recorded-interviews/{interview_id}/cancel` | `interviews.manage` | | `200 Interview` (`cancelled`); links revoked | `409 interview-state-conflict` |
+| `POST …/recorded-interviews/{interview_id}/resend` | `interviews.manage` | | `200 Interview`; status kept, `link_version` + 1, new email | `409 interview-state-conflict` |
+| `POST …/recorded-interviews/{interview_id}/cancel` | `interviews.manage` | | `200 Interview` (`cancelled`); `link_version` + 1, links revoked | `409 interview-state-conflict` |
 | `GET …/recorded-interviews/{interview_id}/attempts` | `interviews.read` | | `200 { items: [ { id, mode, number, status, started_at, deadline_at, ended_at } ] }` (no content) | |
 
 - An AI interview needs no consent to be sent: the candidate grants `interview_recording` in the room or opts out.
-- Emails (pack templates, the candidate's locale): the invitation (organization, job title, the link, the expiry, that a human interview can be chosen instead), and to the user who sent it, a notice when the candidate opts out.
+- Emails (pack templates, the candidate's locale): the invitation (organization, job title, the link, the expiry, that a human interview can be chosen instead), and to the user who sent it, a notice with a link to the application when the candidate opts out.
 - `audit_logs`: `interview.invited`, `interview.resent`, `interview.cancelled`, `interview.opted_out`, `interview.attempt_started`, `interview.attempt_ended`, `interview.expired`, `interview.completed`.
 
 ### 7.6 The public room (EE, S3)
@@ -302,7 +302,7 @@ The link is `/interview-room/open#token=…`: `base64url(interview_id ‖ link_v
 | :--- | :--- | :--- | :--- |
 | `GET /v1/interview-room` | | `200 { organization_name, job_title, locale, status, notices: { privacy, interview_recording, ai_disclosure } (each `{ version, sha256, text }`), consent: "active" \| "none", attempts: { practice_used, official_used, max_practice, max_official }, current_attempt: Attempt \| null, expires_at }` | `401` |
 | `POST /v1/interview-room/consent` | `{ notice_version, notice_sha256 }` | `200`: a `granted` ledger row for `interview_recording`, `source = 'interview_room'` | `409 notice-changed`, `409 interview-state-conflict` |
-| `POST /v1/interview-room/opt-out` | | `200 { status: "opted_out" }`; any attempt in progress ends `ended_by_candidate`; every attempt's turns and recordings are deleted | `409 interview-state-conflict` |
+| `POST /v1/interview-room/opt-out` | | `200 { status: "opted_out" }`; `link_version` + 1; any attempt in progress ends `ended_by_candidate`; every attempt's turns and recordings are deleted | `409 interview-state-conflict` |
 | `POST /v1/interview-room/attempts` | `{ mode: "practice" \| "official" }` | `201 Attempt` with the first question | `409 consent-required`, `attempts-exhausted`, `attempt-in-progress`, `interview-state-conflict` |
 | `POST /v1/interview-room/attempts/{attempt_id}/answers` | multipart: `client_turn_id`, `question_id`, `start_ms`, `end_ms`, `audio` | `200 { heard: text, next: Question \| null, attempt: Attempt }` | `409 attempt-time-over`, `409 interview-state-conflict`, `413`, `415`, `422 media.*`, `503` |
 | `POST /v1/interview-room/attempts/{attempt_id}/end` | | `200 Attempt` (`ended_by_candidate`) | `409 interview-state-conflict` |
