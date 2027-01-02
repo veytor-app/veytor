@@ -9,6 +9,7 @@ pub mod ideal;
 pub mod jobs;
 pub(crate) mod privacy;
 pub use privacy::ExportAssessment;
+pub mod progression;
 pub mod runner;
 pub mod runner_items;
 pub mod scoring;

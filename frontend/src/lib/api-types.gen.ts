@@ -9939,11 +9939,11 @@ export interface components {
         };
         PipelinePrincipal: {
             /** Format: uuid */
-            id: string;
+            id: string | null;
             kind: components["schemas"]["PipelinePrincipalKind"];
         };
         /** @enum {string} */
-        PipelinePrincipalKind: "user" | "api_key" | "candidate";
+        PipelinePrincipalKind: "user" | "api_key" | "assessment" | "automated" | "candidate";
         PipelineScorecardCounts: {
             /** Format: int32 */
             requested: number;
