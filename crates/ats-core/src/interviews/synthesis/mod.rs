@@ -47,7 +47,7 @@ fn fixture_answer(content: &str) -> serde_json::Value {
 fn first_candidate_quote(content: &str) -> Option<(u64, String)> {
     let input = content.lines().find_map(|line| {
         let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        value.get("segments")?.as_array().cloned()
+        value["segments"].as_array().cloned()
     })?;
     let segment = input.iter().find(|s| s["speaker"] == "candidate")?;
     let segment_id = segment["segment_id"].as_u64().filter(|id| *id != 1)?;
