@@ -114,7 +114,7 @@ pub struct ScreeningScore {
     pub reason: Option<String>,
     pub score: Option<i32>,
     #[schema(value_type = Vec<Object>)]
-    pub criteria_results: Vec<Value>,
+    pub criteria_results: Vec<ats_core::repo::screening_answer_scores::CriterionResult>,
     pub vague: bool,
     pub sender_unverified: bool,
 }

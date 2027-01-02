@@ -455,7 +455,7 @@ async fn hire(
                 from_stage: PipelineStageId::from_uuid(stage),
                 expected_revision: revision,
             }],
-            moved_by: CreatedBy::Candidate(offer.candidate.id),
+            moved_by: CreatedBy::Candidate(offer.candidate.id).into(),
             trace_id: deps.trace_id.clone(),
             at: now,
             candidate_message_provenance: Some(provenance.to_owned()),
