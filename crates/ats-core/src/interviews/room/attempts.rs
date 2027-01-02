@@ -29,10 +29,18 @@ impl LockedRoom {
             .now
             .checked_add(duration)
             .map_err(|_| Error::Unavailable)?;
+        let locale = crate::country_packs::NoticeLocale::parse(&self.state.locale)
+            .ok_or(Error::Unavailable)?;
+        let unit_record = repo::business_units::get(&mut self.tx, self.link.unit)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let country = crate::country_packs::CountryCode::parse(&unit_record.country_code)
+            .ok_or(Error::Unavailable)?;
+        let pack = crate::country_packs::CountryPackRegistry::for_country(country);
         let question = Question {
             question_id: Uuid::new_v4(),
             kind: QuestionKind::Question,
-            text: "Tell me about a time you solved a problem. What did you do and what was the result?".to_owned(),
+            text: pack.practice_question(locale).to_owned(),
         };
         sqlx::query(&tenant_sql(
             "UPDATE interviews SET practice_attempts_used = $4

@@ -484,6 +484,7 @@ fn room_disclosure_is_published_in_every_pack_and_locale() {
                 }
             };
             assert_eq!(disclosure.sha256_hex(), expected);
+            assert!(!pack.practice_question(locale).is_empty());
         }
     }
 }

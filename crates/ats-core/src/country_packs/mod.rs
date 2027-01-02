@@ -299,6 +299,7 @@ pub trait CountryPack: Send + Sync {
     /// `offers` directory.
     fn interview_mail(&self, locale: NoticeLocale, opt_out: bool) -> &'static str;
     fn interview_disclosures(&self) -> &'static [Disclosure];
+    fn practice_question(&self, locale: NoticeLocale) -> &'static str;
 
     fn offer_disclosures(&self) -> &'static [Disclosure];
 
