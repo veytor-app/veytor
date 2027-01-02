@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 
 import { apiClient, buildUrl, isApiError, isWriteOutcomeUnknown } from "./api-client";
 import type { components, paths } from "./api-types.gen";
+import { backgroundHeaders, liveReads } from "./background-reads";
 import type { ApplicationScorecards } from "./pipeline/scorecards";
 
 type Schema = components["schemas"];
@@ -39,12 +40,14 @@ export function isPanelInterviewer(
 
 export function interviewsQuery(unit: string, application: string) {
   return queryOptions({
+    ...liveReads,
     refetchOnMount: "always",
     queryKey: listKey(unit, application),
-    queryFn: ({ signal }) =>
+    queryFn: (context) =>
       apiClient.GET(list, {
         params: { path: { business_unit_id: unit, application_id: application } },
-        signal,
+        signal: context.signal,
+        ...backgroundHeaders(context),
       }),
   });
 }

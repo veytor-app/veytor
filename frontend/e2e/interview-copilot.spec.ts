@@ -94,6 +94,15 @@ test("a recruiter and a panelist review the same interview stage with and withou
   }
   await openSheet();
   await expect(page.getByTestId("interview-consent")).toHaveAttribute("data-status", "active");
+  // A rename made elsewhere reloads the application under the open dialog, which keeps its file.
+  await vtt.setInputFiles(fixture("sample.vtt"));
+  const renamed = await page.request.patch(`/v1/business-units/${unit}/candidates/${candidate}`, {
+    headers,
+    data: { full_name: "Jordan Renamed" },
+  });
+  expect(renamed.status()).toBe(200);
+  await expect(page.getByTestId("pipeline-application-sheet")).toContainText("Jordan Renamed");
+  expect(await vtt.evaluate((input: HTMLInputElement) => input.files?.[0]?.name)).toBe("sample.vtt");
   await vtt.setInputFiles({ name: "invalid.vtt", mimeType: "text/vtt", buffer: Buffer.from("invalid") });
   app.monitor.expectErrorResponse({ url: endpoint, status: 422 });
   await upload.click();

@@ -67,6 +67,8 @@ function Detail({ unit, id }: { unit: string; id: string }) {
   const panel = useQuery({
     ...scorecardsQuery(unit, interview?.application_id ?? ""),
     enabled: !manage && !!me?.user && interview?.interviewer?.id === me.user.id,
+    // Enabled after the interview loads, past the mount: only stale data is read again then.
+    staleTime: 0,
     refetchOnMount: "always",
   });
   if (query.isError)
