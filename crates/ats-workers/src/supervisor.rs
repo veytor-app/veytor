@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use tokio::sync::watch;
-use tokio::task::{JoinError, JoinHandle};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::Instant;
 use underway::Job;
 use underway::job::Error;
@@ -66,6 +66,35 @@ fn jittered(delay: Duration) -> Duration {
     let share = u16::from_le_bytes([random[0], random[1]]);
     let half = delay / 2;
     half + half.mul_f64(f64::from(share) / f64::from(u16::MAX))
+}
+
+/// Runs the loop `run` builds in a task of its own, and starts it again when it panics or ends.
+/// For the protected lanes, which are not Underway jobs. Dropping the future aborts the task.
+pub(crate) async fn restarted<F>(name: &'static str, run: impl Fn() -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let policy = RestartPolicy::default();
+    let mut failures = 0;
+    loop {
+        let started = Instant::now();
+        let mut task = JoinSet::new();
+        task.spawn(run());
+        let ended = task.join_next().await;
+        if started.elapsed() >= policy.max {
+            failures = 0;
+        }
+        failures += 1;
+        let delay = jittered(policy.backoff(failures));
+        let error = ended.and_then(|ended| failure(ended.map(Ok)));
+        tracing::error!(
+            lane = name,
+            ?error,
+            ?delay,
+            "worker ended; starting it again"
+        );
+        tokio::time::sleep(delay).await;
+    }
 }
 
 /// The half of a job a supervised task runs.

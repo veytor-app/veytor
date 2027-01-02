@@ -158,6 +158,7 @@ pub struct StartAttempt {
 }
 
 #[derive(Serialize, ToSchema)]
+#[schema(as = InterviewAnswer)]
 pub struct Answer {
     pub heard: String,
     #[schema(required = true)]

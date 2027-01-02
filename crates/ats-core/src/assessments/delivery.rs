@@ -12,7 +12,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, types::Json};
 use uuid::Uuid;
 
-use super::{credential::AssessmentLinkKey, runner::recipient_digest};
+use super::{
+    credential::AssessmentLinkKey,
+    paging::{Cursor, Pace, Pass},
+    runner::recipient_digest,
+};
 use crate::{
     country_packs::{CountryCode, CountryPackRegistry},
     db::DbError,
@@ -41,9 +45,13 @@ pub struct Route {
 
 impl Route {
     pub fn new(account: &str, settings: &EmailSettings) -> Result<Self, EmailError> {
-        if account.is_empty() || settings.from.display_name().is_some() {
+        if account.is_empty() {
             return Err(EmailError::NotConfigured);
         }
+        // Assessment invitations expose only the routing address, even when the
+        // installation uses a branded display name for other messages.
+        let mut settings = settings.clone();
+        settings.from = Mailbox::new(settings.from.address())?;
         let endpoint = match &settings.backend {
             EmailBackend::Smtp(smtp) => format!("smtp:{}:{}:{:?}", smtp.host, smtp.port, smtp.tls),
             EmailBackend::Resend(api) => format!("resend:{}", api.base_url),
@@ -239,58 +247,108 @@ impl Locked {
 }
 
 impl Delivery<'_> {
-    /// Reoffer work whose task is missing or exhausted. The claim fence handles
-    /// concurrent sweeps. Terminal deliveries are scrubbed even with no task.
+    /// One pass from the oldest due row.
     pub async fn recover(
         &self,
         organization: OrganizationId,
         queue: &dyn crate::queue::AssessmentQueue,
     ) -> Result<usize, DbError> {
+        self.recover_from(organization, queue, Pace::default(), &mut None)
+            .await
+    }
+
+    /// Reoffer work whose task is missing or exhausted, least recently changed first,
+    /// from where `cursor` stopped. The claim fence handles concurrent sweeps.
+    /// Terminal deliveries are scrubbed even with no task.
+    pub async fn recover_from(
+        &self,
+        organization: OrganizationId,
+        queue: &dyn crate::queue::AssessmentQueue,
+        pace: Pace,
+        cursor: &mut Cursor,
+    ) -> Result<usize, DbError> {
         let scope = TenantScope::new(organization);
-        let mut tx = TenantTx::begin_guarded(self.pool, &scope, Duration::from_secs(10)).await?;
-        const DUE: &str = "SELECT id, signing_generation, link_version FROM assessment_submissions
+        const DUE: &str = "SELECT id, signing_generation, link_version,
+            (extract(epoch FROM updated_at)*1000000)::bigint FROM assessment_submissions
             WHERE /*tenant*/organization_id = $1 AND invitation_email IN ('pending','sending')
             AND (status NOT IN ('invited','started') OR results_erased_at IS NOT NULL
                  OR (status = 'invited' AND expires_at <= clock_timestamp())
                  OR (status = 'started' AND deadline_at < clock_timestamp())
                  OR (updated_at <= clock_timestamp() - interval '15 minutes'
                     AND (invitation_email = 'pending' OR claimed_until <= clock_timestamp())))
-            ORDER BY id";
-        let due: Vec<(Uuid, i64, i32)> = sqlx::query_as(&tenant_sql(DUE))
-            .bind(organization.as_uuid())
-            .fetch_all(tx.conn())
-            .await?;
-        tx.commit().await?;
+            AND ($2::bigint IS NULL
+                 OR ((extract(epoch FROM updated_at)*1000000)::bigint, id) > ($2, $3::uuid))
+            ORDER BY updated_at, id LIMIT $4";
+        let mut pass = Pass::new(cursor, pace);
         let mut count = 0;
-        for (submission_id, signing_generation, link_version) in due {
-            let job = AssessmentInvitation {
-                organization_id: organization.as_uuid(),
-                submission_id,
-                signing_generation,
-                link_version,
-            };
-            let Some(mut locked) = lock(self.pool, job).await? else {
-                continue;
-            };
-            if !locked.eligible() || (!locked.state.live && locked.state.attempts >= MAX_ATTEMPTS) {
-                locked.end(job, "failed").await?;
-                continue;
+        let mut failed = false;
+        'pages: loop {
+            let (at, id) = pass.after();
+            let mut tx =
+                TenantTx::begin_guarded(self.pool, &scope, Duration::from_secs(10)).await?;
+            let due: Vec<(Uuid, i64, i32, i64)> = sqlx::query_as(&tenant_sql(DUE))
+                .bind(organization.as_uuid())
+                .bind(at)
+                .bind(id)
+                .bind(pass.limit())
+                .fetch_all(tx.conn())
+                .await?;
+            tx.commit().await?;
+            let read = due.len();
+            for (submission_id, signing_generation, link_version, at) in due {
+                if pass.spent() {
+                    break 'pages;
+                }
+                pass.advance(at, submission_id);
+                let job = AssessmentInvitation {
+                    organization_id: organization.as_uuid(),
+                    submission_id,
+                    signing_generation,
+                    link_version,
+                };
+                // One row that fails must not keep the later ones waiting on every
+                // sweep. A row that is locked now is taken by a later pass.
+                match self.recover_one(job, queue).await {
+                    Ok(requeued) => count += usize::from(requeued),
+                    Err(DbError::LockTimeout) => {}
+                    Err(_) => failed = true,
+                }
             }
-            if !locked.recipient_matches() {
-                locked.end(job, "recipient_changed").await?;
-                continue;
+            if !pass.turn(read) {
+                break;
             }
-            if self.key.is_none() || locked.state.live {
-                continue;
-            }
-            let available = queue.recovery_eligible(locked.tx.conn(), job).await?;
-            if available {
-                queue.invite(locked.tx.conn(), job).await?;
-                count += 1;
-            }
-            locked.tx.commit().await?;
+        }
+        if failed {
+            return Err(DbError::Query("assessment recovery needs retry".into()));
         }
         Ok(count)
+    }
+
+    async fn recover_one(
+        &self,
+        job: AssessmentInvitation,
+        queue: &dyn crate::queue::AssessmentQueue,
+    ) -> Result<bool, DbError> {
+        let Some(mut locked) = lock(self.pool, job).await? else {
+            return Ok(false);
+        };
+        if !locked.eligible() || (!locked.state.live && locked.state.attempts >= MAX_ATTEMPTS) {
+            locked.end(job, "failed").await?;
+            return Ok(false);
+        }
+        if !locked.recipient_matches() {
+            locked.end(job, "recipient_changed").await?;
+            return Ok(false);
+        }
+        if self.key.is_none() || locked.state.live {
+            return Ok(false);
+        }
+        let available = queue.recovery_eligible(locked.tx.conn(), job).await?;
+        if available {
+            queue.invite(locked.tx.conn(), job).await?;
+        }
+        locked.tx.commit().await?;
+        Ok(available)
     }
 
     pub async fn deliver(&self, job: AssessmentInvitation) -> Result<Outcome, DbError> {

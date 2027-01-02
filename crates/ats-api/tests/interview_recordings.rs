@@ -4,12 +4,16 @@ mod common;
 use ats_api::app::{AuthConfig, LayerConfig};
 use ats_core::auth::OrgRole;
 use ats_core::country_packs::{NoticeLocale, Purpose};
-use ats_core::ids::{ApplicationId, ConsentId, OrganizationId, PipelineStageId};
+use ats_core::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, ConsentId, InterviewId, OrganizationId,
+    PipelineStageId, UserId,
+};
 use ats_core::interviews::transcripts::{self, Access, Upload};
 use ats_core::interviews::webvtt;
 use ats_core::privacy::consents::{ConsentAction, ConsentRecord, ConsentSource, NoticeIdentity};
-use ats_core::storage::{ConfiguredStore, LocalFsObjectStore, S3ObjectStore};
+use ats_core::storage::{ConfiguredStore, LocalFsObjectStore, ObjectStore, S3ObjectStore};
 use ats_core::{repo, testing};
+use axum::Router;
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::AuthApp;
@@ -47,6 +51,226 @@ async fn staff_recordings_and_portal_exports_use_the_same_ranges_on_s3() {
         ConfiguredStore::S3(Arc::new(store)),
     )
     .await;
+}
+
+/// The router with the store, one with a small upload limit, and the store itself. A function
+/// of its own, so that the copies of `AppState` stay out of the playback test's stack frame.
+fn routers(app: &AuthApp, store: ConfiguredStore) -> (Router, Router, Arc<dyn ObjectStore>) {
+    let state = common::state(app.pool.clone())
+        .with_clock(app.clock.clone())
+        .with_auth(AuthConfig {
+            public_origin: Some(common::ORIGIN.to_owned()),
+            ..AuthConfig::default()
+        })
+        .with_storage(store);
+    let objects = state.storage.as_ref().unwrap().store();
+    let mut limited = state.clone();
+    limited.interview_recording_max_bytes = 64;
+    (
+        ats_api::app::router(state, LayerConfig::default()),
+        ats_api::app::router(limited, LayerConfig::default()),
+        objects,
+    )
+}
+
+struct FailedUploads<'a> {
+    app: &'a AuthApp,
+    router: &'a Router,
+    limited: &'a Router,
+    objects: &'a Arc<dyn ObjectStore>,
+    org: OrganizationId,
+    session: &'a str,
+    path: &'a str,
+    now: jiff::Timestamp,
+}
+
+/// Uploads that are too large, interrupted or stalled past their deadlines leave nothing
+/// behind. Returns the answer to the interrupted one.
+async fn check_failed_uploads(uploads: FailedUploads<'_>) -> String {
+    let FailedUploads {
+        app,
+        router,
+        limited,
+        objects,
+        org,
+        session,
+        path,
+        now,
+    } = uploads;
+    let pool = app.pool.clone();
+    let mut request = common::session_request("PUT", path, Some(session), None);
+    request
+        .headers_mut()
+        .insert("content-type", "video/mp4".parse().unwrap());
+    *request.body_mut() = Body::from_stream(futures_util::stream::iter([
+        Ok::<_, std::io::Error>(MP4),
+        Ok(&[0; 49][..]),
+    ]));
+    assert_eq!(
+        common::send(limited, request).await.status,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let mut request = common::session_request("PUT", path, Some(session), None);
+    request
+        .headers_mut()
+        .insert("content-type", "video/mp4".parse().unwrap());
+    let mut prefix = MP4.to_vec();
+    prefix.resize(4096, 0);
+    *request.body_mut() = Body::from_stream(futures_util::stream::iter([
+        Ok(prefix),
+        Err(std::io::Error::other("interrupted upload")),
+    ]));
+    // Use the normal limit to let the store start its write before the stream fails.
+    let interrupted = common::send(router, request).await;
+    assert!(!interrupted.status.is_success());
+    let pending = testing::system_scalar(
+        &pool,
+        "SELECT count(*)::text FROM interview_pending_uploads",
+    )
+    .await
+    .unwrap();
+    assert_eq!(pending, "3");
+    let deadlines = testing::system_scalar(&pool, "SELECT count(*)::text FROM object_deletions d
+        JOIN interview_pending_uploads p ON p.organization_id = d.organization_id AND p.object_key = d.object_key
+        WHERE d.due_at - p.created_at IN (interval '24 hours', interval '25 hours')").await.unwrap();
+    assert_eq!(deadlines, "6");
+    // Advance both sweep deadlines while the client has yet to send its first bytes.
+    let mut stalled = common::session_request("PUT", path, Some(session), None);
+    stalled
+        .headers_mut()
+        .insert("content-type", "video/mp4".parse().unwrap());
+    let clock = app.clock.clone();
+    let sweep_pool = pool.clone();
+    let sweep_store = objects.clone();
+    *stalled.body_mut() = Body::from_stream(futures_util::stream::once(async move {
+        for hours in [24, 25] {
+            clock.set(
+                now.checked_add(jiff::SignedDuration::from_hours(hours))
+                    .unwrap(),
+            );
+            ats_core::privacy::jobs::delete_due_objects(
+                &sweep_pool,
+                Some(sweep_store.as_ref()),
+                &ats_core::repo::object_deletions::DueClock::Injected(clock.clone()),
+                ats_core::privacy::jobs::DeleteDueObjects {
+                    organization_id: org.as_uuid(),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        Ok::<_, std::io::Error>(MP4)
+    }));
+    assert!(!common::send(router, stalled).await.status.is_success());
+    assert_eq!(
+        testing::system_scalar(
+            &pool,
+            "SELECT count(*)::text FROM interview_pending_uploads"
+        )
+        .await
+        .unwrap(),
+        "0"
+    );
+    let late = testing::system_scalar(
+        &pool,
+        "SELECT object_key FROM object_deletions WHERE reason = 'disposed'",
+    )
+    .await
+    .unwrap();
+    let late_key = ats_core::storage::ObjectKey::parse_stored(&late).unwrap();
+    assert_eq!(objects.get_range(&late_key, 0, 15).await.unwrap(), MP4);
+    interrupted.text
+}
+
+struct Erased<'a> {
+    app: &'a AuthApp,
+    router: &'a Router,
+    objects: &'a Arc<dyn ObjectStore>,
+    org: OrganizationId,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    owner: UserId,
+    interview: InterviewId,
+    session: &'a str,
+    path: &'a str,
+    link: &'a str,
+    bytes: &'a [u8],
+    now: jiff::Timestamp,
+}
+
+/// Erasure ends every way to the recording and deletes its object. Returns the two refusals.
+async fn check_erasure(erased: Erased<'_>) -> [String; 2] {
+    use ats_core::privacy::jobs::{DeleteDueObjects, delete_due_objects};
+    use ats_core::repo::object_deletions::DueClock;
+    let Erased {
+        app,
+        router,
+        objects,
+        org,
+        unit,
+        candidate,
+        owner,
+        interview: next,
+        session,
+        path: next_path,
+        link: live,
+        bytes,
+        now,
+    } = erased;
+    let pool = app.pool.clone();
+    let key = testing::system_scalar(&pool, &format!("SELECT recording_object_key FROM interviews WHERE organization_id = '{org}' AND id = '{next}'")).await.unwrap();
+    let erasure = ats_core::privacy::erasure::Erasure::new(pool.clone(), testing::digest_keys());
+    erasure.prepare().await.unwrap();
+    let mut tx = testing::tenant_tx(&pool, org).await;
+    // Keep the full erasure workflow off the playback test's stack.
+    let receipt = Box::pin(
+        erasure.erase(
+            &mut tx,
+            &ats_core::privacy::registry::CandidateRef {
+                business_unit_id: unit,
+                candidate_id: candidate,
+                at: now
+                    .checked_add(jiff::SignedDuration::from_hours(366 * 24))
+                    .unwrap(),
+            },
+            ats_core::privacy::erasure::Requester::Staff(owner),
+            None,
+        ),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        receipt.status,
+        ats_core::privacy::erasure::ErasureStatus::Completed
+    );
+    assert_eq!(
+        common::get(router, live).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let queued = testing::system_scalar(&pool, &format!("SELECT object_key FROM object_deletions WHERE organization_id = '{org}' AND erasure_request_id = '{}'", receipt.request_id)).await.unwrap();
+    assert_eq!(queued, key);
+    let denied = common::call(router, "GET", next_path, session, None).await;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    let portal_denied = common::get(router, live).await;
+    assert_eq!(portal_denied.status, StatusCode::NOT_FOUND);
+    let object = ats_core::storage::ObjectKey::parse_stored(&key).unwrap();
+    assert_eq!(
+        objects
+            .get_range(&object, 0, bytes.len() as u64 - 1)
+            .await
+            .unwrap(),
+        bytes
+    );
+    let job = DeleteDueObjects {
+        organization_id: org.as_uuid(),
+    };
+    let drained = delete_due_objects(&pool, Some(objects.as_ref()), &DueClock::Database, job)
+        .await
+        .unwrap();
+    assert!(drained >= 1);
+    assert!(objects.get_range(&object, 0, 15).await.is_err());
+    [denied.text, portal_denied.text]
 }
 
 /// Synchronous and separate: these locals would otherwise widen the scenario's poll frame past
@@ -291,18 +515,7 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
         .unwrap();
     tx.commit().await.unwrap();
     let session = common::session_for(&pool, org, owner).await;
-    let state = common::state(pool.clone())
-        .with_clock(app.clock.clone())
-        .with_auth(AuthConfig {
-            public_origin: Some(common::ORIGIN.to_owned()),
-            ..AuthConfig::default()
-        })
-        .with_storage(store);
-    let objects = state.storage.as_ref().unwrap().store();
-    let mut limited = state.clone();
-    limited.interview_recording_max_bytes = 64;
-    let limited = ats_api::app::router(limited, LayerConfig::default());
-    let router = ats_api::app::router(state, LayerConfig::default());
+    let (router, limited, objects) = routers(&app, store);
     let path = format!("/v1/business-units/{unit}/recorded-interviews/{id}/recording");
     // The default router has no store. A missing media type must fail before
     // storage is needed and leave no upload or cleanup intent behind.
@@ -352,87 +565,17 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
         put("video/webm").await.status,
         StatusCode::UNSUPPORTED_MEDIA_TYPE
     );
-    let mut request = common::session_request("PUT", &path, Some(&session), None);
-    request
-        .headers_mut()
-        .insert("content-type", "video/mp4".parse().unwrap());
-    *request.body_mut() = Body::from_stream(futures_util::stream::iter([
-        Ok::<_, std::io::Error>(MP4),
-        Ok(&[0; 49][..]),
-    ]));
-    assert_eq!(
-        common::send(&limited, request).await.status,
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
-    let mut request = common::session_request("PUT", &path, Some(&session), None);
-    request
-        .headers_mut()
-        .insert("content-type", "video/mp4".parse().unwrap());
-    let mut prefix = MP4.to_vec();
-    prefix.resize(4096, 0);
-    *request.body_mut() = Body::from_stream(futures_util::stream::iter([
-        Ok(prefix),
-        Err(std::io::Error::other("interrupted upload")),
-    ]));
-    // Use the normal limit to let the store start its write before the stream fails.
-    let interrupted = common::send(&router, request).await;
-    assert!(!interrupted.status.is_success());
-    let pending = testing::system_scalar(
-        &pool,
-        "SELECT count(*)::text FROM interview_pending_uploads",
-    )
-    .await
-    .unwrap();
-    assert_eq!(pending, "3");
-    let deadlines = testing::system_scalar(&pool, "SELECT count(*)::text FROM object_deletions d
-        JOIN interview_pending_uploads p ON p.organization_id = d.organization_id AND p.object_key = d.object_key
-        WHERE d.due_at - p.created_at IN (interval '24 hours', interval '25 hours')").await.unwrap();
-    assert_eq!(deadlines, "6");
-    // Advance both sweep deadlines while the client has yet to send its first bytes.
-    let mut stalled = common::session_request("PUT", &path, Some(&session), None);
-    stalled
-        .headers_mut()
-        .insert("content-type", "video/mp4".parse().unwrap());
-    let clock = app.clock.clone();
-    let sweep_pool = pool.clone();
-    let sweep_store = objects.clone();
-    *stalled.body_mut() = Body::from_stream(futures_util::stream::once(async move {
-        for hours in [24, 25] {
-            clock.set(
-                now.checked_add(jiff::SignedDuration::from_hours(hours))
-                    .unwrap(),
-            );
-            ats_core::privacy::jobs::delete_due_objects(
-                &sweep_pool,
-                Some(sweep_store.as_ref()),
-                &ats_core::repo::object_deletions::DueClock::Injected(clock.clone()),
-                ats_core::privacy::jobs::DeleteDueObjects {
-                    organization_id: org.as_uuid(),
-                },
-            )
-            .await
-            .unwrap();
-        }
-        Ok::<_, std::io::Error>(MP4)
-    }));
-    assert!(!common::send(&router, stalled).await.status.is_success());
-    assert_eq!(
-        testing::system_scalar(
-            &pool,
-            "SELECT count(*)::text FROM interview_pending_uploads"
-        )
-        .await
-        .unwrap(),
-        "0"
-    );
-    let late = testing::system_scalar(
-        &pool,
-        "SELECT object_key FROM object_deletions WHERE reason = 'disposed'",
-    )
-    .await
-    .unwrap();
-    let late_key = ats_core::storage::ObjectKey::parse_stored(&late).unwrap();
-    assert_eq!(objects.get_range(&late_key, 0, 15).await.unwrap(), MP4);
+    let interrupted = Box::pin(check_failed_uploads(FailedUploads {
+        app: &app,
+        router: &router,
+        limited: &limited,
+        objects: &objects,
+        org,
+        session: &session,
+        path: &path,
+        now,
+    }))
+    .await;
     app.clock.set(now);
     let attached = put("video/mp4").await;
     assert_eq!(attached.status, StatusCode::OK);
@@ -770,58 +913,28 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     .await;
     tx.commit().await.unwrap();
     assert_eq!(common::get(&router, live).await.status, StatusCode::OK);
-    let key = testing::system_scalar(&pool, &format!("SELECT recording_object_key FROM interviews WHERE organization_id = '{org}' AND id = '{next}'")).await.unwrap();
-    let erasure = ats_core::privacy::erasure::Erasure::new(pool.clone(), testing::digest_keys());
-    erasure.prepare().await.unwrap();
-    let mut tx = testing::tenant_tx(&pool, org).await;
-    // Keep the full erasure workflow off the playback test's stack.
-    let receipt = Box::pin(
-        erasure.erase(
-            &mut tx,
-            &ats_core::privacy::registry::CandidateRef {
-                business_unit_id: unit,
-                candidate_id: candidate,
-                at: now
-                    .checked_add(jiff::SignedDuration::from_hours(366 * 24))
-                    .unwrap(),
-            },
-            ats_core::privacy::erasure::Requester::Staff(owner),
-            None,
-        ),
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(
-        receipt.status,
-        ats_core::privacy::erasure::ErasureStatus::Completed
-    );
-    assert_eq!(
-        common::get(&router, live).await.status,
-        StatusCode::NOT_FOUND
-    );
-    let queued = testing::system_scalar(&pool, &format!("SELECT object_key FROM object_deletions WHERE organization_id = '{org}' AND erasure_request_id = '{}'", receipt.request_id)).await.unwrap();
-    assert_eq!(queued, key);
-    let denied = common::call(&router, "GET", &next_path, &session, None).await;
-    assert_eq!(denied.status, StatusCode::NOT_FOUND);
-    let portal_denied = common::get(&router, live).await;
-    assert_eq!(portal_denied.status, StatusCode::NOT_FOUND);
-    let object = ats_core::storage::ObjectKey::parse_stored(&key).unwrap();
-    assert_eq!(
-        objects
-            .get_range(&object, 0, bytes.len() as u64 - 1)
-            .await
-            .unwrap(),
-        bytes
-    );
-    assert!(drain().await.unwrap() >= 1);
-    assert!(objects.get_range(&object, 0, 15).await.is_err());
+    let [denied, portal_denied] = Box::pin(check_erasure(Erased {
+        app: &app,
+        router: &router,
+        objects: &objects,
+        org,
+        unit,
+        candidate,
+        owner,
+        interview: next,
+        session: &session,
+        path: &next_path,
+        link: live,
+        bytes: &bytes,
+        now,
+    }))
+    .await;
     let mut checked = vec![
         logs.contents(),
-        denied.text,
-        portal_denied.text,
+        denied,
+        portal_denied,
         waiting.text,
-        interrupted.text,
+        interrupted,
     ];
     for table in [
         "interviews",

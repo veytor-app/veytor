@@ -17,6 +17,17 @@ pub enum ConfigError {
     Missing { name: &'static str },
     #[error("{name} has an invalid value")]
     Invalid { name: &'static str },
+    #[error(
+        "{name} is set, and this version does not support serving the protected queue layout: \
+         remove VEYTOR_QUEUE_INSTALLATION_ID, VEYTOR_QUEUE_PRODUCER_GENERATION and \
+         VEYTOR_QUEUE_PRODUCER_KEY"
+    )]
+    ProtectedLayoutSetting { name: &'static str },
+    #[error(
+        "the database has the queue_runtime schema, and this version does not support serving \
+         the protected queue layout: use one or two database roles"
+    )]
+    ProtectedLayoutDatabase,
 }
 
 /// Reads a variable from the process environment.

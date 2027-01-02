@@ -9,10 +9,13 @@ use sqlx::{PgConnection, PgPool};
 use underway::{Job, To, task::RetryPolicy};
 use uuid::Uuid;
 
+use super::paging::{Cursor, Pace, Pass};
 use super::runner::{Due, finalize_due};
 use crate::db::DbError;
 use crate::ids::OrganizationId;
-use crate::queue::{AssessmentFinalization, AssessmentInvitation, AssessmentQueue};
+use crate::queue::{
+    AssessmentFinalization, AssessmentInvitation, AssessmentQueue, ProtectedAssessmentQueue,
+};
 use crate::repo::tenant_sql;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
@@ -132,33 +135,64 @@ pub async fn organizations(pool: &PgPool) -> Result<Vec<OrganizationId>, DbError
     Ok(ids.into_iter().map(OrganizationId::from_uuid).collect())
 }
 
+/// One pass from the oldest due row.
 pub async fn sweep(pool: &PgPool, org: OrganizationId, timeout: Duration) -> Result<(), DbError> {
-    let scope = TenantScope::new(org);
-    let mut tx = TenantTx::begin_guarded(pool, &scope, timeout).await?;
-    const DUE: &str =
-        "SELECT id, status FROM assessment_submissions WHERE /*tenant*/organization_id=$1
+    sweep_from(pool, org, timeout, Pace::default(), &mut None).await
+}
+
+/// Closes due attempts and invitations, oldest cutoff first, from where `cursor` stopped.
+pub async fn sweep_from(
+    pool: &PgPool,
+    org: OrganizationId,
+    timeout: Duration,
+    pace: Pace,
+    cursor: &mut Cursor,
+) -> Result<(), DbError> {
+    const DUE: &str = "SELECT id, status, at FROM (
+        SELECT id, status, (extract(epoch FROM CASE status WHEN 'invited' THEN expires_at
+            ELSE deadline_at+interval '30 seconds' END)*1000000)::bigint AS at
+        FROM assessment_submissions WHERE /*tenant*/organization_id=$1
         AND ((status='invited' AND expires_at<=clock_timestamp())
           OR (status='started' AND deadline_at+interval '30 seconds'<clock_timestamp()))
-        ORDER BY id";
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(&tenant_sql(DUE))
-        .bind(org.as_uuid())
-        .fetch_all(tx.conn())
-        .await?;
-    tx.commit().await?;
+        ) due
+        WHERE $2::bigint IS NULL OR (at, id) > ($2, $3::uuid)
+        ORDER BY at, id LIMIT $4";
+    let scope = TenantScope::new(org);
+    let mut pass = Pass::new(cursor, pace);
     let mut failed = false;
-    for (submission_id, status) in rows {
-        let job = AssessmentFinalization {
-            organization_id: org.as_uuid(),
-            submission_id,
-        };
-        let result = if status == "invited" {
-            expire(pool, &scope, submission_id, timeout).await
-        } else {
-            finalize_due(pool, job, timeout).await.map(|_| ())
-        };
-        match result {
-            Ok(()) | Err(DbError::LockTimeout) => {}
-            Err(_) => failed = true,
+    'pages: loop {
+        let (at, id) = pass.after();
+        let mut tx = TenantTx::begin_guarded(pool, &scope, timeout).await?;
+        let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(&tenant_sql(DUE))
+            .bind(org.as_uuid())
+            .bind(at)
+            .bind(id)
+            .bind(pass.limit())
+            .fetch_all(tx.conn())
+            .await?;
+        tx.commit().await?;
+        let read = rows.len();
+        for (submission_id, status, at) in rows {
+            if pass.spent() {
+                break 'pages;
+            }
+            pass.advance(at, submission_id);
+            let job = AssessmentFinalization {
+                organization_id: org.as_uuid(),
+                submission_id,
+            };
+            let result = if status == "invited" {
+                expire(pool, &scope, submission_id, timeout).await
+            } else {
+                finalize_due(pool, job, timeout).await.map(|_| ())
+            };
+            match result {
+                Ok(()) | Err(DbError::LockTimeout) => {}
+                Err(_) => failed = true,
+            }
+        }
+        if !pass.turn(read) {
+            break;
         }
     }
     if failed {
@@ -235,5 +269,39 @@ impl Producer {
             tx.commit().await?;
         }
         Ok(())
+    }
+}
+
+impl ProtectedAssessmentQueue {
+    /// An acknowledged lease must have either a terminal submission or a durable replacement.
+    pub async fn run_finalization(
+        &self,
+        pool: &PgPool,
+        job: AssessmentFinalization,
+        timeout: Duration,
+    ) -> Result<(), DbError> {
+        let Due::Defer { cutoff, .. } = finalize_due(pool, job, timeout).await? else {
+            return Ok(());
+        };
+        let scope = TenantScope::new(OrganizationId::from_uuid(job.organization_id));
+        let mut tx = TenantTx::begin_guarded(pool, &scope, timeout).await?;
+        // A concurrent submit may have completed between admission and this transaction.
+        const STARTED: &str = "SELECT id FROM assessment_submissions
+            WHERE /*tenant*/organization_id=$1 AND id=$2 AND status='started' FOR SHARE";
+        let started = sqlx::query_scalar::<_, Uuid>(&tenant_sql(STARTED))
+            .bind(job.organization_id)
+            .bind(job.submission_id)
+            .fetch_optional(tx.conn())
+            .await;
+        let result = match started {
+            Ok(Some(_)) => self.defer_finalization(tx.conn(), job, cutoff).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = result {
+            tx.rollback().await?;
+            return Err(error);
+        }
+        tx.commit().await
     }
 }

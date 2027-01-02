@@ -8,6 +8,7 @@
 //! cron-scheduled tasks; Veytor adds no polling loop of its own. A worker or scheduler that ends on
 //! its own, for example on a lost database connection, starts again after a backoff.
 
+pub mod assessments;
 pub mod extraction;
 pub mod fast_apply_jobs;
 mod import_commit_job;
@@ -406,6 +407,8 @@ pub struct WorkerSettings {
     pub confirmation_mail: Option<ConfirmationMail>,
     /// Sends the queued emails of offers. `None` without an email provider and a public origin:
     /// then they stay queued.
+    pub assessment_mail: Option<assessments::Mail>,
+    pub assessment_lock_timeout: std::time::Duration,
     pub offer_mail: Option<ats_core::offers::delivery::Settings>,
     /// Sends scheduling invitations. `None` as `offer_mail`: their tasks stay queued.
     pub invitation_mail: Option<ats_core::scheduling::booking::delivery::Settings>,
@@ -452,6 +455,8 @@ impl WorkerSettings {
             stage_entry: None,
             screening: None,
             confirmation_mail: None,
+            assessment_mail: None,
+            assessment_lock_timeout: std::time::Duration::from_secs(10),
             offer_mail: None,
             invitation_mail: None,
             calendar_sync: None,
@@ -472,10 +477,10 @@ impl WorkerSettings {
 const IMPORT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The jobs that start a worker when every setting of [`WorkerSettings`] is given.
-pub const JOB_WORKERS: u32 = 58;
+pub const JOB_WORKERS: u32 = 62;
 
 /// The jobs that also have a schedule, and so a running scheduler.
-pub const SCHEDULERS: u32 = 22;
+pub const SCHEDULERS: u32 = 24;
 
 /// The connections the started jobs hold while idle: one notification listener per job's
 /// worker, and an advisory lock and a listener per scheduler.
@@ -519,6 +524,7 @@ pub const POOL_CONNECTIONS: u32 = IDLE_CONNECTIONS
     + webhooks::CONNECTIONS
     + INDEXING_CONNECTIONS
     + SPAM_CONNECTIONS
+    + assessments::CONNECTIONS
     + 2 * SYNTHESIS_CONCURRENCY as u32;
 
 // A running resume task holds two connections of the workers' pool. Some of the spare ones stay
@@ -547,6 +553,7 @@ pub struct Workers {
     screening: Option<screening::ScreeningJobs>,
     webhook_queue: webhooks::DispatchQueue,
     supervisor: Supervisor,
+    assessment_watchdog: tokio::task::JoinHandle<()>,
     resumes: Option<resume_jobs::ResumeWorkers>,
 }
 
@@ -877,6 +884,13 @@ impl Workers {
         if let Some(mail) = settings.confirmation_mail {
             fast_apply_jobs::add_confirmation_email(&mut supervisor, pool.clone(), mail).await?;
         }
+        let observations = assessments::add(
+            &mut supervisor,
+            pool.clone(),
+            settings.assessment_mail,
+            settings.assessment_lock_timeout,
+        )
+        .await?;
         if let Some(mail) = settings.offer_mail {
             offers::add_recovery(
                 &mut supervisor,
@@ -967,6 +981,7 @@ impl Workers {
             screening,
             webhook_queue,
             supervisor,
+            assessment_watchdog: tokio::spawn(assessments::watchdog(observations)),
             resumes,
         })
     }
@@ -1057,6 +1072,8 @@ impl Workers {
     /// then returns. Returns the first worker error, after every worker was asked to stop.
     pub async fn shutdown(self) -> Result<(), WorkerError> {
         let stopped = self.supervisor.shutdown().await;
+        self.assessment_watchdog.abort();
+        let _ = self.assessment_watchdog.await;
         self.pool.close().await;
         Ok(stopped?)
     }

@@ -367,7 +367,10 @@ mod tests {
 
     fn expected_name(err: &ConfigError) -> &'static str {
         match err {
-            ConfigError::Missing { name } | ConfigError::Invalid { name } => name,
+            ConfigError::Missing { name }
+            | ConfigError::Invalid { name }
+            | ConfigError::ProtectedLayoutSetting { name } => name,
+            ConfigError::ProtectedLayoutDatabase => "queue_runtime",
         }
     }
 }

@@ -1817,6 +1817,7 @@ async fn an_email_written_after_the_add_is_sent_nothing() {
         lock_timeout: Duration::from_secs(5),
         send_deadline: Duration::from_secs(30),
         monotonic: &std::time::Instant::now,
+        assessments: None,
     };
     let transitions: Vec<Value> = org
         .scalar(&format!(

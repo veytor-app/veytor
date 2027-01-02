@@ -330,6 +330,24 @@ fn requirement(
             "/v1/business-units/{u}/assessment-templates",
             None,
         ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            Unit(UnitPermission::AssessmentsRead),
+            "GET",
+            "/v1/business-units/{u}/applications/00000000-0000-0000-0000-000000000000/assessments",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/applications/00000000-0000-0000-0000-000000000000/assessments",
+            Some(json!({"template_id":"00000000-0000-0000-0000-000000000000"})),
+        ),
         ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => (
             Unit(UnitPermission::AssessmentsManage),
             "POST",
@@ -524,6 +542,75 @@ fn requirement(
             Some(json!({ "reopen_link": false })),
         ),
         ("get", "/v1/screening/current") => (Nothing, "GET", "/v1/screening/current", None),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-submissions/00000000-0000-0000-0000-000000000000/void",
+            Some(json!({"reason":"other"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-submissions/00000000-0000-0000-0000-000000000000/cancel",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-submissions/00000000-0000-0000-0000-000000000000/share",
+            None,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-submissions/00000000-0000-0000-0000-000000000000/resend",
+            Some(json!({})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}") => {
+            (
+                Unit(UnitPermission::AssessmentsRead),
+                "GET",
+                "/v1/business-units/{u}/assessment-submissions/00000000-0000-0000-0000-000000000000",
+                None,
+            )
+        }
+        ("post", "/v1/assessments/current/submit") => (
+            Nothing,
+            "POST",
+            "/v1/assessments/current/submit",
+            Some(json!({})),
+        ),
+        ("put", "/v1/assessments/current/answers/{item_id}") => (
+            Nothing,
+            "PUT",
+            "/v1/assessments/current/answers/b01",
+            Some(json!({})),
+        ),
+        ("post", "/v1/assessments/current/start") => (
+            Nothing,
+            "POST",
+            "/v1/assessments/current/start",
+            Some(json!({})),
+        ),
+        ("get", "/v1/assessments/current") => (Nothing, "GET", "/v1/assessments/current", None),
+        ("get", "/v1/assessments/current/submit-status") => (
+            Nothing,
+            "GET",
+            "/v1/assessments/current/submit-status",
+            None,
+        ),
         ("post", "/v1/offers/current/accept") => (
             Nothing,
             "POST",
@@ -2636,7 +2723,15 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
                             ) if archived => 409,
+                            ("POST", path)
+                                if path.ends_with("/resend") || path.ends_with("/share") =>
+                            {
+                                503
+                            }
+                            (_, path) if path.contains("/assessment-submissions/") => 404,
                             // The matrix names no stored assessment template.
+                            ("POST", path) if path.ends_with("/assessments") => 503,
+                            ("GET", path) if path.ends_with("/assessments") => 404,
                             (_, path) if path.contains("/assessment-templates/{template_id}") => {
                                 404
                             }

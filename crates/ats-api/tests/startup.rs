@@ -179,6 +179,10 @@ async fn serving_runs_the_job_workers_and_stops_them_on_shutdown() {
     assert_eq!(
         queues,
         vec![
+            ats_core::assessments::jobs::FINALIZE.to_owned(),
+            ats_core::assessments::jobs::INVITATION.to_owned(),
+            ats_workers::assessments::MONITOR.to_owned(),
+            ats_workers::assessments::SWEEP.to_owned(),
             ats_core::queue::EVALUATE_FIT_QUEUE.to_owned(),
             ats_core::queue::EXPLAIN_FIT_QUEUE.to_owned(),
             "fit.reconcile_embedding_digests".to_owned(),
@@ -386,6 +390,53 @@ fn llm_settings_are_part_of_the_typed_configuration() {
             name: "LLM_API_KEY"
         }
     );
+}
+
+#[test]
+fn every_protected_queue_variable_is_refused() {
+    const VARIABLES: [&str; 3] = [
+        "VEYTOR_QUEUE_INSTALLATION_ID",
+        "VEYTOR_QUEUE_PRODUCER_GENERATION",
+        "VEYTOR_QUEUE_PRODUCER_KEY",
+    ];
+    let parse = |set: &[&str], value: &str| {
+        ApiConfig::from_lookup(|name| {
+            if set.contains(&name) {
+                return Some(value.to_owned());
+            }
+            match name {
+                "IDENTITY_DIGEST_KEY" => {
+                    Some(ats_core::testing::TEST_IDENTITY_DIGEST_KEY.to_owned())
+                }
+                "PIPELINE_CURSOR_KEY" => {
+                    Some(ats_core::testing::TEST_PIPELINE_CURSOR_KEY.to_owned())
+                }
+                "OFFER_LINK_KEY" => Some(ats_core::testing::TEST_OFFER_LINK_KEY.to_owned()),
+                "SPAM_NETWORK_KEY" => Some(ats_core::testing::TEST_SPAM_NETWORK_KEY.to_owned()),
+                "SCHEDULING_LINK_KEY" => {
+                    Some(ats_core::testing::TEST_SCHEDULING_LINK_KEY.to_owned())
+                }
+                "TALENT_SEARCH_CURSOR_KEY" => {
+                    Some(ats_core::testing::TEST_TALENT_SEARCH_CURSOR_KEY.to_owned())
+                }
+                "DATABASE_URL" => Some("postgres://user:pw@127.0.0.1:9/db".to_owned()),
+                _ => None,
+            }
+        })
+    };
+    assert!(parse(&[], "").is_ok());
+    let sets = VARIABLES.iter().map(std::slice::from_ref);
+    for set in sets.chain([&VARIABLES[..]]) {
+        for value in ["", "anything", "7f1c1b52-52f4-4c55-9a43-7a3b9a3c9d11"] {
+            let message = parse(set, value).unwrap_err().to_string();
+            assert!(
+                message.contains("does not support serving the protected"),
+                "{message}"
+            );
+            assert!(message.contains(set[0]), "{message}");
+            assert!(message.contains("remove"), "{message}");
+        }
+    }
 }
 
 #[test]

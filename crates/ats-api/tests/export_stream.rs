@@ -311,6 +311,113 @@ impl World {
 }
 
 #[tokio::test]
+async fn both_downloads_require_assessments_and_hide_keys_and_single_question_results() {
+    use ats_core::assessments::credential::AssessmentLinkKey;
+    use ats_core::assessments::{jobs::Producer, runner::Runner};
+
+    let mut world = world(0).await;
+    let key = AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap();
+    world.app.configure_scheduling(|mut state| {
+        state.assessment_link_key = Some(key.clone());
+        state
+    });
+    let (portal, _) = world.portal_download().await.finish().await;
+    let (staff, _) = world.staff_download(None).await.finish().await;
+    assert_eq!(portal["assessments"], json!([]));
+    assert_eq!(staff["assessments"], json!([]));
+
+    let application = testing::pipeline::insert_application(
+        &world.app.pool,
+        world.org.id,
+        world.org.unit,
+        world.id,
+        world.admin,
+        world.app.clock.now(),
+    )
+    .await;
+    let prefix = format!("/v1/business-units/{}", world.org.unit);
+    let template = call(
+        &world.app.router,
+        "POST",
+        &format!("{prefix}/assessment-templates"),
+        &world.admin_token,
+        Some(json!({
+            "kind":"questionnaire", "title":"Sample",
+            "questions":[{"type":"single_choice", "prompt":"Choose one", "points":10,
+                "options":[{"label":"First","correct":true},{"label":"Second"}]}]
+        })),
+    )
+    .await;
+    assert_eq!(template.status, 201, "{}", template.text);
+    let sent = call(
+        &world.app.router,
+        "POST",
+        &format!(
+            "{prefix}/applications/{}/assessments",
+            application.application_id
+        ),
+        &world.admin_token,
+        Some(json!({"template_id":template.json()["id"]})),
+    )
+    .await;
+    assert_eq!(sent.status, 201, "{}", sent.text);
+    let id = serde_json::from_value(sent.json()["id"].clone()).unwrap();
+    let token = key.issue(id, 1);
+    let runner = Runner {
+        pool: &world.app.pool,
+        key: &key,
+        token: &token,
+        ip: "203.0.113.1".parse().unwrap(),
+        lock_timeout: std::time::Duration::from_secs(2),
+        origin: common::ORIGIN,
+    };
+    let queue = Producer::build(world.app.pool.clone()).await.unwrap();
+    let notice = ats_core::assessments::runner::current(
+        runner.pool,
+        &key,
+        &token,
+        runner.ip,
+        runner.lock_timeout,
+        runner.origin,
+    )
+    .await
+    .unwrap()
+    .notice;
+    let started = runner
+        .start(&queue, notice.version, &notice.sha256)
+        .await
+        .unwrap();
+    let body = serde_json::to_value(started).unwrap();
+    let item = &body["items"][0];
+    let answer = json!({"revision":1, "option_id":item["options"][0]["id"]});
+    let question = item["id"].as_str().unwrap();
+    runner
+        .save(question, serde_json::from_value(answer.clone()).unwrap())
+        .await
+        .unwrap();
+    runner.submit(None).await.unwrap();
+
+    let (portal, _) = world.portal_download().await.finish().await;
+    let (staff, _) = world.staff_download(None).await.finish().await;
+    assert_eq!(portal["assessments"], staff["assessments"]);
+    for document in [portal, staff] {
+        let entries = document["assessments"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry["status"], "submitted");
+        assert_eq!(entry["answers"][question], answer);
+        for field in ["earned_points", "total_points", "passed", "progression"] {
+            assert!(entry.get(field).is_none(), "{field}");
+        }
+        assert!(!document.to_string().contains(&token));
+        let text = entry.to_string();
+        for private in ["correct", "disqualifying_option_ids"] {
+            assert!(!text.contains(private));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_long_history_is_exported_whole_and_read_by_its_indexes() {
     const ENTRIES: usize = 100_003;
     let w = world(ENTRIES).await;

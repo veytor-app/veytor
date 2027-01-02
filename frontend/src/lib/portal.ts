@@ -588,6 +588,7 @@ const exportMembers = {
   offers_status: z.enum(["complete", "partial"]),
   offers_note: z.string().optional(),
   screenings: rows,
+  assessments: rows,
   application_submissions: rows,
   import_rows: rows,
   interviews: rows,

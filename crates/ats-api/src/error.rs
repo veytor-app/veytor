@@ -201,6 +201,18 @@ pub enum ApiError {
     PipelineNotReady,
     #[error("application exists")]
     ApplicationExists { application_id: uuid::Uuid },
+    #[error("assessment already sent")]
+    AssessmentAlreadySent { submission_id: uuid::Uuid },
+    #[error("assessment finalized")]
+    AssessmentFinalized,
+    #[error("assessment not final")]
+    AssessmentNotFinal,
+    #[error("assessment not started")]
+    AssessmentNotStarted,
+    #[error("assessment time over")]
+    AssessmentTimeOver,
+    #[error("assessment notice changed")]
+    AssessmentNoticeChanged(ats_core::assessments::runner::RunnerNotice),
     /// A rediscovery add whose confirmed plan is no longer what the add would do.
     #[error("add plan changed")]
     AddPlanChanged {
@@ -563,6 +575,11 @@ impl ApiError {
             Self::ScorecardAlreadySubmitted => &SCORECARD_ALREADY_SUBMITTED,
             Self::PipelineNotReady => &PIPELINE_NOT_READY,
             Self::ApplicationExists { .. } => &APPLICATION_EXISTS,
+            Self::AssessmentAlreadySent { .. } => &ASSESSMENT_ALREADY_SENT,
+            Self::AssessmentFinalized => &ASSESSMENT_FINALIZED,
+            Self::AssessmentNotFinal => &ASSESSMENT_NOT_FINAL,
+            Self::AssessmentNotStarted => &ASSESSMENT_NOT_STARTED,
+            Self::AssessmentTimeOver => &ASSESSMENT_TIME_OVER,
             Self::AddPlanChanged { .. } => &ADD_PLAN_CHANGED,
             Self::StageConflict { .. } | Self::BulkStageConflict { .. } => &STAGE_CONFLICT,
             Self::CareerSiteConflict { .. } => &CAREER_SITE_CONFLICT,
@@ -577,7 +594,7 @@ impl ApiError {
             Self::LlmCredentialsChanged => &LLM_CREDENTIALS_CHANGED,
             Self::SsoConfigurationChanged => &SSO_CONFIGURATION_CHANGED,
             Self::WebhookSignatureInvalid => &WEBHOOK_SIGNATURE_INVALID,
-            Self::NoticeChanged => &NOTICE_CHANGED,
+            Self::AssessmentNoticeChanged(_) | Self::NoticeChanged => &NOTICE_CHANGED,
             Self::MatchSettingsChanged => &MATCH_SETTINGS_CHANGED,
             Self::FormChanged => &FORM_CHANGED,
             Self::UnsupportedFile | Self::ResumeTooLarge | Self::UnsupportedImportFile { .. } => {
@@ -1001,6 +1018,16 @@ kinds! {
         "The request conflicts with the current state of the pipeline.";
     PIPELINE_NOT_READY: "pipeline-not-ready", CONFLICT, "Pipeline Not Ready",
         "This job has no active stage.";
+    ASSESSMENT_ALREADY_SENT: "assessment-already-sent", CONFLICT, "Assessment Already Sent",
+        "This template already has a submission for this application.";
+    ASSESSMENT_FINALIZED: "assessment-finalized", CONFLICT, "Assessment Finalized",
+        "This submission is final.";
+    ASSESSMENT_NOT_FINAL: "assessment-not-final", CONFLICT, "Assessment Not Final",
+        "Cancel the open submission instead.";
+    ASSESSMENT_NOT_STARTED: "assessment-not-started", CONFLICT, "Assessment Not Started",
+        "Start the assessment before answering.";
+    ASSESSMENT_TIME_OVER: "assessment-time-over", CONFLICT, "Assessment Time Over",
+        "The deadline and network tolerance have passed.";
     APPLICATION_EXISTS: "application-exists", CONFLICT, "Application Exists",
         "This candidate already has an application for this job.";
     ADD_PLAN_CHANGED: "add-plan-changed", CONFLICT, "Add Plan Changed",
@@ -1222,6 +1249,18 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
                 application_id: Some(*application_id),
             })
         }
+        ApiError::AssessmentNoticeChanged(notice) => {
+            serde_json::to_vec(&crate::assessment_contract::StartConflict {
+                problem: body,
+                notice: Some(notice.clone()),
+            })
+        }
+        ApiError::AssessmentAlreadySent { submission_id } => {
+            serde_json::to_vec(&crate::assessment_contract::SendConflict {
+                problem: body,
+                submission_id: Some(*submission_id),
+            })
+        }
         ApiError::AddPlanChanged { plan } => {
             serde_json::to_vec(&crate::talent_pool_contract::RediscoveryAddConflict {
                 problem: body,
@@ -1349,6 +1388,13 @@ pub async fn problem_details(request: Request, next: Next) -> Response {
         .get::<RequestId>()
         .map(|id| id.as_str().to_owned());
     let mut response = next.run(request).await;
+    if instance.starts_with("/v1/assessments/")
+        || (response.status() == StatusCode::SERVICE_UNAVAILABLE
+            && (instance.contains("/assessment-submissions/")
+                || instance.ends_with("/assessments")))
+    {
+        response = crate::routes::assessment_runner::no_store(response);
+    }
     if response.extensions_mut().remove::<PageResponse>().is_some() {
         return response;
     }

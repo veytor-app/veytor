@@ -589,6 +589,30 @@ async fn scheduling_link(
         )
         .await;
     assert_eq!(application.status, 201, "{}", application.body);
+    let template = run
+        .call(
+            "the owner creates an assessment template",
+            owner,
+            Method::POST,
+            &format!("/v1/business-units/{engineering}/assessment-templates"),
+            Request::json(json!({"kind": "disc", "title": "Work preferences"})),
+        )
+        .await;
+    assert_eq!(template.status, 201, "{}", template.body);
+    let sent = run
+        .call(
+            "the owner sends an assessment to the candidate without an email",
+            owner,
+            Method::POST,
+            &format!(
+                "/v1/business-units/{engineering}/applications/{}/assessments",
+                id(&application.body["id"])
+            ),
+            Request::json(json!({"template_id": template.body["id"]})),
+        )
+        .await;
+    assert_eq!(sent.status, 201, "{}", sent.body);
+    assert_eq!(sent.body["invitation_email"], "no_email");
     let link = run
         .call(
             "the owner creates a scheduling link",
@@ -1569,6 +1593,7 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         )
         .await;
     assert_eq!(export.status, 200, "{}", export.body);
+    assert_eq!(export.body["assessments"], json!([]));
     let candidate_id = portal_candidate.body["id"]
         .as_str()
         .expect("a candidate ID");
@@ -1583,6 +1608,7 @@ pub async fn run(binary: &Binary, editions: Editions) -> String {
         .await;
     assert_eq!(export.status, 200, "{}", export.body);
 
+    assert_eq!(export.body["assessments"], json!([]));
     let notice = me.body["notices"]["ai_scoring"].clone();
     for (title, action) in [
         ("the candidate grants consent to AI scoring", "grant"),

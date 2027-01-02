@@ -130,6 +130,8 @@ const CLAIM_MARGIN: Duration = Duration::from_secs(30);
 const RECOVERY_AGE: Duration = Duration::from_secs(15 * 60);
 
 pub struct Delivery<'a> {
+    /// Present only when the worker can issue an assessment link.
+    pub assessments: Option<&'a dyn crate::queue::AssessmentQueue>,
     pub sender: Option<&'a dyn EmailSender>,
     pub clock: &'a dyn Clock,
     pub public_origin: Option<&'a str>,

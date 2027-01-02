@@ -121,6 +121,35 @@ Storage and email are off while `STORAGE_BACKEND` and `EMAIL_BACKEND` are unset.
 `LLM_PROVIDER` is unset. After you set `STORAGE_BACKEND`, `EMAIL_BACKEND`, or `LLM_PROVIDER`, a
 missing or invalid value below stops the startup.
 
+### Assessment links
+
+Set `ASSESSMENT_LINK_KEY` to 32 random bytes encoded as base64url without padding.
+Use the same key on every instance. An invalid value prevents startup. Without
+the key, the runner and staff send, resend and share return `503 service-unavailable`.
+Pending invitations and assessment automations wait without using an attempt.
+Staff can still read, cancel and void submissions.
+
+In 1.1.0 the timer runs during an update. The deadline stays fixed. If the
+cutoff passes while the server is stopped, recovery scores the saved answers
+as a timed-out attempt. Staff can void that result and send a new assessment.
+
+A changed key ends every open link. The drawer keeps its last delivery state.
+Resend or share a new link for each open submission. A started deadline stays
+fixed. Serve the runner HTML with `Cache-Control: private, no-store` and exclude
+it from service worker navigation caches.
+
+Invitation retries reuse the same link and delivery identity. A transport
+without deduplication can deliver duplicates within the five-attempt limit.
+A correction or erasure can race a provider handoff already in progress.
+Verification rejects the old link after the change commits.
+
+### Protected assessment queues
+
+Version 1.1.0 does not support serving the protected layout, with or without
+assessments. The server refuses to start when `VEYTOR_QUEUE_INSTALLATION_ID`,
+`VEYTOR_QUEUE_PRODUCER_GENERATION` or `VEYTOR_QUEUE_PRODUCER_KEY` is set, or when
+the database has the `queue_runtime` schema. Use one or two database roles.
+
 ### Object storage
 
 `STORAGE_BACKEND` is `s3` (any S3-compatible service) or `local` (a directory).

@@ -3,6 +3,7 @@
 use crate::supervisor::Supervisor;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use crate::supervisor::restarted;
 use ats_core::ai::Clock;
 use ats_core::db::DbError;
 use ats_core::email::EmailSender;
@@ -20,6 +21,7 @@ use underway::{Job, To};
 
 #[derive(Clone)]
 pub struct StageEntrySettings {
+    pub assessments: Option<Arc<dyn ats_core::queue::AssessmentQueue>>,
     pub sender: Option<Arc<dyn EmailSender>>,
     pub clock: Arc<dyn Clock>,
     pub public_origin: Option<String>,
@@ -106,6 +108,7 @@ impl StageEntryJob {
                     let settings = settings.clone();
                     async move {
                         let delivery = Delivery {
+                            assessments: settings.assessments.as_deref(),
                             sender: settings.sender.as_deref(),
                             clock: settings.clock.as_ref(),
                             public_origin: settings.public_origin.as_deref(),
@@ -183,6 +186,7 @@ pub(crate) async fn add_recovery(
 
 /// The protected-layout producer: records the single-use permit for the trusted domain
 /// operation, then enqueues through the fixed queue operation. It never touches `underway`.
+#[derive(Debug)]
 pub struct ProtectedStageEntryDispatch {
     producer: StageEntryProducer,
 }
@@ -266,6 +270,7 @@ impl QueueHandler for ProtectedStageEntryHandler {
             let input: StageEntryInput = serde_json::from_value(input.clone()).map_err(|_| ())?;
             let settings = &self.settings;
             let delivery = Delivery {
+                assessments: settings.assessments.as_deref(),
                 sender: settings.sender.as_deref(),
                 clock: settings.clock.as_ref(),
                 public_origin: settings.public_origin.as_deref(),
@@ -305,13 +310,23 @@ pub fn spawn_protected(
         settings.clone(),
     ));
     let runtime = Arc::new(runtime);
+    let worker_pool = pool.clone();
     tokio::spawn(serve(
         move || {
             let runtime = runtime.clone();
             let handler = handler.clone();
+            let pool = worker_pool.clone();
             async move {
-                if let Err(error) = drain_protected(runtime.as_ref(), handler.as_ref()).await {
-                    tracing::error!(%error, "protected stage-entry worker failed");
+                let Ok(organizations) = ats_core::assessments::jobs::organizations(&pool).await
+                else {
+                    tracing::error!("protected stage-entry organization lookup failed");
+                    return;
+                };
+                for org in organizations {
+                    let backend = runtime.for_organization(org.as_uuid());
+                    if let Err(error) = drain_protected(&backend, handler.as_ref()).await {
+                        tracing::error!(%error, "protected stage-entry worker failed");
+                    }
                 }
             }
         },
@@ -338,13 +353,25 @@ pub fn spawn_protected(
 const POLL_EVERY: Duration = Duration::from_secs(5);
 const RECOVER_EVERY: Duration = Duration::from_secs(300);
 
-async fn serve<D, R>(drain: impl Fn() -> D, recover: impl Fn() -> R)
-where
-    D: Future<Output = ()>,
-    R: Future<Output = ()>,
+async fn serve<D, R>(
+    drain: impl Fn() -> D + Clone + Send + 'static,
+    recover: impl Fn() -> R + Clone + Send + 'static,
+) where
+    D: Future<Output = ()> + Send + 'static,
+    R: Future<Output = ()> + Send + 'static,
 {
-    // Two loops, so a long drain never holds back a recovery tick. Both end with the task.
-    tokio::join!(every(POLL_EVERY, drain), every(RECOVER_EVERY, recover));
+    // Two loops, so a long drain never holds back a recovery tick. Each one starts again after a
+    // panic, and both end with the task.
+    tokio::join!(
+        restarted("stage-entry drain", move || every(
+            POLL_EVERY,
+            drain.clone()
+        )),
+        restarted("stage-entry recovery", move || every(
+            RECOVER_EVERY,
+            recover.clone()
+        ))
+    );
 }
 
 async fn every<F: Future<Output = ()>>(period: Duration, run: impl Fn() -> F) {

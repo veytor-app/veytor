@@ -2553,6 +2553,24 @@ fn plans(
         ("get", "/v1/screening/current") => {
             vec![Plan::own("GET", "/v1/screening/current", None)]
         }
+        ("post", "/v1/assessments/current/submit") => vec![Plan::own(
+            "POST",
+            "/v1/assessments/current/submit",
+            Some(json!({})),
+        )],
+        ("put", "/v1/assessments/current/answers/{item_id}") => vec![Plan::own(
+            "PUT",
+            "/v1/assessments/current/answers/b01",
+            Some(json!({})),
+        )],
+        ("post", "/v1/assessments/current/start") => vec![Plan::own(
+            "POST",
+            "/v1/assessments/current/start",
+            Some(json!({})),
+        )],
+        ("get", "/v1/assessments/current" | "/v1/assessments/current/submit-status") => {
+            vec![Plan::own("GET", path, None)]
+        }
         ("post", "/v1/offers/current/accept") => vec![Plan::own(
             "POST",
             "/v1/offers/current/accept",
@@ -3598,7 +3616,9 @@ async fn run_case(
                     });
             // Within a readable unit, template permissions precede the template lookup.
             let unmanaged = unmanaged
-                || path.contains("/assessment-templates/{template_id}")
+                || (path.contains("/assessment-templates/{template_id}")
+                    || path.contains("/assessment-submissions/")
+                    || path.ends_with("/assessments"))
                     && readable_unit(own, caller).is_some_and(|unit| {
                         use ats_core::auth::permissions::{
                             BusinessUnitRole, Permissions, UnitPermission,
@@ -3780,6 +3800,10 @@ fn key_open(method: &str, path: &str) -> bool {
             // Its link token names the only session it reads: `screening_page.rs` covers a
             // second organization.
             | ("get", "/v1/screening/current")
+            | ("get", "/v1/assessments/current" | "/v1/assessments/current/submit-status")
+            | ("post", "/v1/assessments/current/start")
+            | ("put", "/v1/assessments/current/answers/{item_id}")
+            | ("post", "/v1/assessments/current/submit")
     )
 }
 
@@ -4557,7 +4581,15 @@ fn check(seed: u64, cases: u32) {
         let n = counter.fetch_add(1, Ordering::SeqCst);
         runtime.block_on(async {
             let mut app = AuthApp::with_email(email.clone()).await;
-            app.configure_screening();
+            app.configure_screening_with(|mut state| {
+                state.assessment_link_key = Some(
+                    ats_core::assessments::credential::AssessmentLinkKey::parse(
+                        ats_core::testing::TEST_OFFER_LINK_KEY,
+                    )
+                    .unwrap(),
+                );
+                state
+            });
             common::assert_rls_applies(&app.pool).await;
             run_case(&app, &digest, &email, case, n).await;
         });

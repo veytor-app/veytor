@@ -161,6 +161,14 @@ fn every_operation_lists_its_error_responses_with_the_problem_details_schema() {
                     assert_eq!(schema, "#/components/schemas/RediscoveryAddConflict");
                     &doc["components"]["schemas"]["RediscoveryAddConflict"]["allOf"][0]["$ref"]
                 }
+                (Some("sendAssessment"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/SendConflict");
+                    &doc["components"]["schemas"]["SendConflict"]["allOf"][0]["$ref"]
+                }
+                (Some("startAssessment"), "409") => {
+                    assert_eq!(schema, "#/components/schemas/StartConflict");
+                    &doc["components"]["schemas"]["StartConflict"]["allOf"][0]["$ref"]
+                }
                 (Some("createSchedulingLink"), "409") => {
                     assert_eq!(schema, "#/components/schemas/SchedulingLinkCreateConflict");
                     &doc["components"]["schemas"]["SchedulingLinkCreateConflict"]["allOf"][0]["$ref"]
@@ -440,6 +448,35 @@ fn both_evaluation_schemas_allow_only_the_recipient_warning_for_hidden_transcrip
             serde_json::json!([true])
         );
     }
+}
+
+#[test]
+fn interview_and_assessment_answers_keep_their_own_schemas() {
+    let doc = document();
+    let operation = |id: &str| {
+        operations(&doc)
+            .into_iter()
+            .find(|(_, _, operation)| operation["operationId"] == id)
+            .expect("documented operation")
+            .2
+    };
+
+    let interview = operation("answerInterviewQuestion");
+    let response = resolve_schema(
+        &doc,
+        &interview["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    let mut members: Vec<&str> = response["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["attempt", "heard", "next"]);
+
+    let assessment = operation("saveAssessmentAnswer");
+    assert!(request_schema(&doc, &assessment)["oneOf"].is_array());
 }
 
 #[test]

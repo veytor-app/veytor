@@ -212,6 +212,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/assessments/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCurrentAssessment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assessments/current/answers/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["saveAssessmentAnswer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assessments/current/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startAssessment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assessments/current/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submitAssessment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assessments/current/submit-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAssessmentSubmitStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-logs": {
         parameters: {
             query?: never;
@@ -420,6 +500,22 @@ export interface paths {
         get: operations["getPipelineApplication"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listApplicationAssessments"];
+        put?: never;
+        post: operations["sendAssessment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -747,6 +843,86 @@ export interface paths {
         get: operations["getDiscInstrument"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAssessmentSubmission"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelAssessment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resendAssessment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["shareAssessment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["voidAssessment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5374,10 +5550,25 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description The wire format also serves as the stored answer. Avoid logging free text. */
         Answer: {
-            attempt: components["schemas"]["Attempt"];
-            heard: string;
-            next: null | components["schemas"]["Question"];
+            /** Format: uuid */
+            option_id: string;
+            /** Format: int64 */
+            revision: number;
+        } | {
+            option_ids: string[];
+            /** Format: int64 */
+            revision: number;
+        } | {
+            /** Format: int64 */
+            revision: number;
+            text: string;
+        } | {
+            least: string;
+            most: string;
+            /** Format: int64 */
+            revision: number;
         };
         AnswerForm: {
             /** Format: binary */
@@ -5390,6 +5581,10 @@ export interface components {
             question_id: string;
             /** Format: int32 */
             start_ms: number;
+        };
+        /** @description The stored JSON object uses question UUIDs or the instrument's opaque block IDs. */
+        Answers: {
+            [key: string]: components["schemas"]["Answer"];
         };
         /** @description An API key, without the key itself. */
         ApiKeyBody: {
@@ -5711,6 +5906,16 @@ export interface components {
             /** @description 1 to 4,000 characters. */
             brief: string;
         };
+        /** @enum {string} */
+        AssessmentCancellation: "staff" | "candidate_erased" | "recipient_changed" | "staff_voided";
+        AssessmentCandidate: {
+            full_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        AssessmentDetail: components["schemas"]["AssessmentSubmission"] & {
+            questions: components["schemas"]["StaffItem"][];
+        };
         /**
          * @description The schema of a template's `kind`; the values are those of the core type.
          * @enum {string}
@@ -5721,6 +5926,9 @@ export interface components {
         };
         AssessmentKnockoutRequest: {
             disqualifying_option_ids: string[];
+        };
+        AssessmentList: {
+            items: components["schemas"]["AssessmentSubmission"][];
         };
         AssessmentOptionBody: {
             correct: boolean;
@@ -5736,6 +5944,11 @@ export interface components {
              */
             id?: string | null;
             label: string;
+        };
+        AssessmentProgression: {
+            outcome: components["schemas"]["ProgressionOutcome"];
+            /** Format: uuid */
+            transition_id: string | null;
         };
         AssessmentQuestionBody: {
             /** Format: uuid */
@@ -5769,6 +5982,63 @@ export interface components {
          * @enum {string}
          */
         AssessmentQuestionTypeName: "single_choice" | "multiple_choice" | "free_text";
+        AssessmentScore: {
+            /** Format: int32 */
+            earned_points: number;
+            /** Format: int32 */
+            percent_hundredths: number;
+            /** Format: int32 */
+            total_points: number;
+        };
+        AssessmentSubmission: {
+            /** Format: uuid */
+            advance_to_stage_id: string | null;
+            /** Format: uuid */
+            application_id: string;
+            cancel_reason: null | components["schemas"]["AssessmentCancellation"];
+            candidate: components["schemas"]["AssessmentCandidate"];
+            /** Format: date-time */
+            deadline_at: string | null;
+            disc: null | components["schemas"]["DiscVectorBody"];
+            /** Format: int32 */
+            disc_distance: number | null;
+            disc_incomplete: boolean;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            finalized_at: string | null;
+            /** Format: uuid */
+            id: string;
+            ideal_disc: null | components["schemas"]["DiscVectorBody"];
+            invitation_email: string;
+            /** Format: date-time */
+            invited_at: string;
+            invited_by: unknown;
+            /** Format: uuid */
+            invited_stage_id: string;
+            knockout_flagged: boolean | null;
+            /** Format: int32 */
+            link_version: number;
+            passed: boolean | null;
+            /** Format: int32 */
+            passing_score: number | null;
+            progression: null | components["schemas"]["AssessmentProgression"];
+            results_erased: boolean;
+            results_voided: boolean;
+            score: null | components["schemas"]["AssessmentScore"];
+            /** Format: date-time */
+            started_at: string | null;
+            status: string;
+            template: components["schemas"]["AssessmentTemplate"];
+            /** Format: int32 */
+            time_limit_minutes: number | null;
+        };
+        AssessmentTemplate: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            title: string;
+        };
         AssessmentTemplateBody: {
             /** Format: date-time */
             archived_at: string | null;
@@ -6192,6 +6462,7 @@ export interface components {
             application_fit_evaluations: components["schemas"]["ExportFitEvaluation"][];
             application_submissions: components["schemas"]["ExportSubmission"][];
             applications: components["schemas"]["ExportApplication"][];
+            assessments: components["schemas"]["ExportAssessment"][];
             candidate: components["schemas"]["ExportCandidate"];
             consents: components["schemas"]["ExportConsent"][];
             controller: components["schemas"]["PortalController"];
@@ -7535,6 +7806,35 @@ export interface components {
             job_title: string;
             stage_history: components["schemas"]["ExportStageTransition"][];
         };
+        ExportAssessment: {
+            answers: components["schemas"]["Answers"];
+            /** Format: int64 */
+            deadline_at: number | null;
+            disc?: null | components["schemas"]["ExportDisc"];
+            /** Format: int32 */
+            earned_points?: number | null;
+            /** Format: int64 */
+            expires_at: number;
+            /** Format: int64 */
+            finalized_at: number | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            invited_at: number;
+            /** Format: uuid */
+            job_id: string;
+            kind: string;
+            knockout_flagged?: boolean | null;
+            passed?: boolean | null;
+            progression?: string | null;
+            questions: components["schemas"]["ExportQuestion"][];
+            /** Format: int64 */
+            started_at: number | null;
+            status: string;
+            title: string;
+            /** Format: int32 */
+            total_points?: number | null;
+        };
         ExportCandidate: {
             /** Format: uuid */
             business_unit_id: string;
@@ -7569,6 +7869,16 @@ export interface components {
             occurred_at: string;
             purpose: string;
             source: string;
+        };
+        ExportDisc: {
+            /** Format: int32 */
+            c: number;
+            /** Format: int32 */
+            d: number;
+            /** Format: int32 */
+            i: number;
+            /** Format: int32 */
+            s: number;
         };
         ExportEvaluation: components["schemas"]["VisibleExportEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         ExportFile: {
@@ -7757,6 +8067,11 @@ export interface components {
              */
             section: string;
         };
+        ExportOption: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+        };
         ExportPeriod: {
             /** Format: uuid */
             business_unit_id: string | null;
@@ -7764,6 +8079,11 @@ export interface components {
             from: string;
             /** Format: date-time */
             to: string;
+        };
+        ExportQuestion: {
+            id: string;
+            options: components["schemas"]["ExportOption"][];
+            prompt: string;
         };
         ExportRecordedInterview: {
             attempts: components["schemas"]["ExportInterviewAttempt"][];
@@ -8571,6 +8891,11 @@ export interface components {
             stage_id: string;
             status: components["schemas"]["InterviewStatus"];
             synthesis: null | components["schemas"]["SynthesisRef"];
+        };
+        InterviewAnswer: {
+            attempt: components["schemas"]["Attempt"];
+            heard: string;
+            next: null | components["schemas"]["Question"];
         };
         InterviewAttempts: {
             /** Format: int32 */
@@ -10430,6 +10755,11 @@ export interface components {
             windows: components["schemas"]["SkillWindowBody"][];
         };
         /**
+         * @description Staff view of automatic progression, including results withheld after a void.
+         * @enum {string}
+         */
+        ProgressionOutcome: "advanced" | "incomplete" | "not_passed" | "knockout" | "stage_left" | "target_unavailable" | "job_not_open" | "held" | "erased" | "voided";
+        /**
          * @description A job proposal drafted by the AI Job Architect. IDs are assigned by the server; the weights
          *     sum to exactly 100. Nothing is stored until a person applies it with `PATCH`.
          */
@@ -10941,6 +11271,10 @@ export interface components {
         RequirementsRequest: {
             criteria?: components["schemas"]["CriterionRequest"][];
         };
+        ResendAssessment: {
+            /** Format: int64 */
+            expires_in_days?: number | null;
+        };
         /** @description How to resend an invitation. The whole body is optional. */
         ResendInvitation: {
             locale?: null | components["schemas"]["NoticeLocaleName"];
@@ -11137,6 +11471,57 @@ export interface components {
          * @enum {string}
          */
         RuleCategoryName: "age" | "sex_or_gender" | "pregnancy_or_family" | "marital_status" | "race_or_color" | "national_origin_or_citizenship" | "religion" | "disability" | "sexual_orientation" | "appearance" | "pay" | "location";
+        RunnerAssessment: {
+            instructions: string;
+            instrument: string | null;
+            item_count: number;
+            kind: string;
+            /** Format: int32 */
+            time_limit_minutes: number | null;
+            title: string;
+        };
+        RunnerItem: {
+            /** Format: uuid */
+            id: string;
+            options: components["schemas"]["RunnerOption"][];
+            prompt: string;
+            type: components["schemas"]["RunnerQuestionType"];
+        } | {
+            id: string;
+            statements: string[];
+        };
+        RunnerNotice: {
+            sha256: string;
+            text: string;
+            /** Format: int32 */
+            version: number;
+        };
+        RunnerOption: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+        };
+        /** @enum {string} */
+        RunnerQuestionType: "single_choice" | "multiple_choice" | "free_text";
+        RunnerState: {
+            answers?: null | components["schemas"]["Answers"];
+            assessment: components["schemas"]["RunnerAssessment"];
+            business_unit_name: string;
+            /** Format: date-time */
+            deadline_at: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            items?: components["schemas"]["RunnerItem"][] | null;
+            job_title: string;
+            locale: string;
+            notice: components["schemas"]["RunnerNotice"];
+            organization_name: string;
+            /** Format: date-time */
+            server_now: string;
+            /** Format: date-time */
+            started_at: string | null;
+            status: components["schemas"]["Status"];
+        };
         /**
          * @description A salary range in minor units of `currency` (cents for USD, EUR, and BRL; whole yen for
          *     JPY).
@@ -11163,6 +11548,16 @@ export interface components {
             language: components["schemas"]["JobLanguageName"];
             /** Format: uuid */
             parent_revision_id?: string | null;
+        };
+        SavedAnswer: {
+            /** Format: date-time */
+            deadline_at: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: date-time */
+            server_now: string;
         };
         /** @enum {string} */
         ScheduledEventCancelReason: "candidate" | "rescheduled" | "staff" | "candidate_erased";
@@ -11693,6 +12088,25 @@ export interface components {
             /** Format: uuid */
             document_id: string;
         };
+        SendAssessment: {
+            /** Format: uuid */
+            advance_to_stage_id?: string | null;
+            /** Format: int64 */
+            expires_in_days?: number | null;
+            /** Format: int64 */
+            passing_score?: number | null;
+            /** Format: uuid */
+            template_id: string;
+            /** Format: int64 */
+            time_limit_minutes?: number | null;
+        };
+        SendConflict: components["schemas"]["ProblemDetails"] & {
+            /**
+             * Format: uuid
+             * @description Present only for `assessment-already-sent`.
+             */
+            submission_id?: string;
+        };
         /** @description The body of a send and of a resend. */
         SendOfferRequest: {
             /**
@@ -11770,6 +12184,9 @@ export interface components {
             contact?: null | components["schemas"]["OfferDispatchContact"];
             /** Format: int32 */
             expires_in_days?: number | null;
+        };
+        SharedAssessment: {
+            url: string;
         };
         /** @description The only response that shows a link to a staff user. It is never stored. */
         SharedOffer: {
@@ -11979,6 +12396,14 @@ export interface components {
              */
             share_grant_id?: string;
         };
+        StaffItem: (components["schemas"]["AssessmentQuestionBody"] & {
+            answer: null | components["schemas"]["Answer"];
+            earned: boolean | null;
+        }) | {
+            answer: null | components["schemas"]["Answer"];
+            id: string;
+            statements: components["schemas"]["DiscStatementBody"][];
+        };
         StageEntryAutomation: {
             body: string;
             /** Format: uuid */
@@ -12072,8 +12497,17 @@ export interface components {
             /** Format: int64 */
             revision: number;
         };
+        StartAssessment: {
+            notice_sha256: string;
+            /** Format: int32 */
+            notice_version: number;
+        };
         StartAttempt: {
             mode: components["schemas"]["AttemptMode"];
+        };
+        StartConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description The current notice for `notice-changed`. */
+            notice?: components["schemas"]["RunnerNotice"];
         };
         StartScreening: {
             /** @description Absent: the first channel of the pack that can be used. */
@@ -12087,6 +12521,8 @@ export interface components {
             /** @description A path on this API's public origin. Defaults to `/`. */
             redirect?: string | null;
         };
+        /** @enum {string} */
+        Status: "invited" | "started" | "submitted" | "timed_out" | "cancelled" | "expired";
         StructuredSearchFilter: {
             compensation?: null | components["schemas"]["TalentCompensationFilter"];
             contract_types?: string[];
@@ -12107,6 +12543,16 @@ export interface components {
             notes?: string | null;
             ratings: components["schemas"]["ScorecardRating"][];
             recommendation: components["schemas"]["ScorecardRecommendation"];
+        };
+        SubmitAssessment: {
+            answers?: null | components["schemas"]["Answers"];
+        };
+        SubmitStatus: {
+            /** Format: date-time */
+            deadline_at: string | null;
+            /** Format: date-time */
+            server_now: string;
+            status: components["schemas"]["Status"];
         };
         SubmittedKnockoutAnswer: {
             answer: components["schemas"]["KnockoutAnswerValue"];
@@ -12680,6 +13126,11 @@ export interface components {
             submitted_at: string;
             template_snapshot: components["schemas"]["ScorecardAttribute"][];
         };
+        VoidAssessment: {
+            reason: components["schemas"]["VoidReason"];
+        };
+        /** @enum {string} */
+        VoidReason: "wrong_recipient" | "sent_in_error" | "other";
         WebhookDelivery: {
             /** Format: int32 */
             attempts: number;
@@ -13569,6 +14020,415 @@ export interface operations {
             };
         };
     };
+    getCurrentAssessment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Assessment token from the link. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current assessment. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerState"];
+                };
+            };
+            /** @description Invalid token. */
+            401: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    saveAssessmentAnswer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Assessment token from the link. */
+                Authorization: string;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Answer"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedAnswer"];
+                };
+            };
+            /** @description invalid-token. */
+            401: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
+            409: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description rate-limited. */
+            429: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    startAssessment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Assessment token from the link. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerState"];
+                };
+            };
+            /** @description invalid-token. */
+            401: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description notice-changed or assessment-finalized. */
+            409: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["StartConflict"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description rate-limited. */
+            429: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    submitAssessment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Assessment token from the link. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerState"];
+                };
+            };
+            /** @description invalid-token. */
+            401: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-not-started, assessment-time-over or assessment-finalized. */
+            409: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description rate-limited. */
+            429: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getAssessmentSubmitStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Assessment token from the link. */
+                Authorization: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Submission status and server time. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitStatus"];
+                };
+            };
+            /** @description Invalid token. */
+            401: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     listAuditLogs: {
         parameters: {
             query?: {
@@ -14319,6 +15179,185 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listApplicationAssessments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assessment read successful. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentList"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    sendAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentSubmission"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-already-sent, application-held or template-archived. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SendConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -15952,6 +16991,509 @@ export interface operations {
             /** @description Internal Error: the server could not complete the request. */
             500: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getAssessmentSubmission: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assessment read successful. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentDetail"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    cancelAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentSubmission"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-finalized. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    resendAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentSubmission"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-finalized. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    shareAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedAssessment"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-finalized. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    voidAssessment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidAssessment"];
+            };
+        };
+        responses: {
+            /** @description Assessment operation successful. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentSubmission"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description assessment-not-final or assessment-finalized. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid assessment input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description service-unavailable. */
+            503: {
+                headers: {
+                    /** @description Whole seconds before retry. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -28095,7 +29637,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Answer"];
+                    "application/json": components["schemas"]["InterviewAnswer"];
                 };
             };
             /** @description malformed-request */

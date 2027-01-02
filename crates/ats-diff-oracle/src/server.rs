@@ -58,6 +58,10 @@ impl Binary {
                 "REREREREREREREREREREREREREREREREREREREREREQ",
             )
             .env(
+                "ASSESSMENT_LINK_KEY",
+                "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU",
+            )
+            .env(
                 "OFFER_LINK_KEY",
                 "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
             )

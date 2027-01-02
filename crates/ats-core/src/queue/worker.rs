@@ -49,6 +49,42 @@ impl QueueBackend for ProtectedQueueRuntime {
     }
 }
 
+/// The same protected lease lifecycle with a tenant scope for both new and expired work.
+pub struct OrganizationQueue<'a> {
+    runtime: &'a ProtectedQueueRuntime,
+    organization: uuid::Uuid,
+}
+
+impl ProtectedQueueRuntime {
+    pub fn for_organization(&self, organization: uuid::Uuid) -> OrganizationQueue<'_> {
+        OrganizationQueue {
+            runtime: self,
+            organization,
+        }
+    }
+}
+
+impl QueueBackend for OrganizationQueue<'_> {
+    fn claim(&self, queue: OrdinaryQueue) -> Boxed<'_, Result<Option<QueueLease>, DbError>> {
+        Box::pin(self.runtime.claim(queue, Some(self.organization)))
+    }
+    fn reclaim(&self, queue: OrdinaryQueue) -> Boxed<'_, Result<Option<QueueLease>, DbError>> {
+        Box::pin(self.runtime.reclaim(queue, Some(self.organization)))
+    }
+    fn renew<'a>(&'a self, lease: &'a QueueLease) -> Boxed<'a, Result<bool, DbError>> {
+        Box::pin(self.runtime.renew(lease))
+    }
+    fn complete<'a>(&'a self, lease: &'a QueueLease) -> Boxed<'a, Result<bool, DbError>> {
+        Box::pin(self.runtime.complete(lease))
+    }
+    fn fail<'a>(&'a self, lease: &'a QueueLease) -> Boxed<'a, Result<bool, DbError>> {
+        Box::pin(self.runtime.fail(lease))
+    }
+    fn defer<'a>(&'a self, lease: &'a QueueLease) -> Boxed<'a, Result<bool, DbError>> {
+        Box::pin(self.runtime.defer(lease))
+    }
+}
+
 /// What a handler decided about its attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunOutcome {

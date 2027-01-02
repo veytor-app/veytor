@@ -61,7 +61,7 @@ use ats_workers::offers::OfferEmailProducer;
 use ats_workers::resume_jobs::{ResumeQueues, ResumeSettings, SandboxExtractor};
 use ats_workers::scheduling::InvitationProducer;
 use ats_workers::screening::{ScreeningQueues, ScreeningSettings};
-use ats_workers::stage_entry::{StageEntryJob, StageEntrySettings};
+use ats_workers::stage_entry::{ProtectedStageEntryDispatch, StageEntryJob, StageEntrySettings};
 use ats_workers::webhook_transport::HttpWebhookTransport;
 use ats_workers::webhooks::{DispatchQueue, WebhookWorkerSettings};
 use ats_workers::{WorkerError, WorkerSettings, Workers};
@@ -88,11 +88,36 @@ use ats_core::messaging::adapters::whatsapp_cloud::WhatsappCloud;
 /// The default of `VEYTOR_EMAIL_SEND_DEADLINE_SECS`.
 pub const DEFAULT_EMAIL_SEND_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The producer capability of a protected installation. This version does not serve that
+/// layout: no variable, flag or command fills [`ApiConfig::protected_queue`], only tests do.
+#[derive(Debug, Clone)]
+pub struct ProtectedQueueSettings {
+    pub installation: uuid::Uuid,
+    pub generation: uuid::Uuid,
+    pub key: Secret<[u8; 32]>,
+}
+
+/// Refuses each setting of the protected queue layout, whatever its value.
+fn refuse_protected_queue(lookup: &impl Fn(&str) -> Option<String>) -> Result<(), ConfigError> {
+    const VARIABLES: [&str; 3] = [
+        "VEYTOR_QUEUE_INSTALLATION_ID",
+        "VEYTOR_QUEUE_PRODUCER_GENERATION",
+        "VEYTOR_QUEUE_PRODUCER_KEY",
+    ];
+    match VARIABLES.into_iter().find(|name| lookup(name).is_some()) {
+        Some(name) => Err(ConfigError::ProtectedLayoutSetting { name }),
+        None => Ok(()),
+    }
+}
+
 const DEFAULT_RECORDING_BYTES: u64 = 500 * 1024 * 1024;
 
 /// API settings, parsed once at startup.
 #[derive(Debug, Clone)]
 pub struct ApiConfig {
+    /// For tests only: this version refuses to serve the protected queue layout, so
+    /// [`ApiConfig::from_lookup`] never fills it.
+    pub protected_queue: Option<ProtectedQueueSettings>,
     /// Maximum bytes in a single streamed interview recording.
     pub interview_recording_max_bytes: u64,
     pub database: DatabaseSettings,
@@ -340,6 +365,7 @@ impl ApiConfig {
     }
 
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        refuse_protected_queue(&lookup)?;
         let database = DatabaseSettings::from_lookup(&lookup)?;
         let listen_addr = parse_var(
             &lookup,
@@ -371,6 +397,7 @@ impl ApiConfig {
             });
         }
         Ok(Self {
+            protected_queue: None,
             interview_recording_max_bytes,
             database,
             listen_addr,
@@ -724,6 +751,7 @@ pub struct AppState {
     pub screening: Option<ScreeningConfig>,
     screening_queues: Arc<OnceCell<ScreeningQueues>>,
     offer_emails: Arc<OnceCell<OfferEmailProducer>>,
+    assessment_jobs: Arc<OnceCell<Arc<dyn ats_core::queue::AssessmentQueue>>>,
     invitation_emails: Arc<OnceCell<InvitationProducer>>,
     /// Queues `scheduling.calendar_sync`, the provider write of an interview.
     pub calendar_sync_queue: Arc<dyn CalendarSyncQueue>,
@@ -859,6 +887,7 @@ impl AppState {
             screening: None,
             screening_queues: Arc::new(OnceCell::new()),
             offer_emails: Arc::new(OnceCell::new()),
+            assessment_jobs: Arc::new(OnceCell::new()),
             // As the cursor key above: the configuration replaces it.
             offer_link_key: OfferLinkKey::new([0x42; 32]),
             interview_link_key: None,
@@ -896,6 +925,7 @@ impl AppState {
 
     fn stage_entry_settings(&self) -> StageEntrySettings {
         StageEntrySettings {
+            assessments: None,
             sender: self.email.clone(),
             clock: self.clock.clone(),
             public_origin: self.auth.public_origin.clone(),
@@ -1100,6 +1130,20 @@ impl AppState {
                     .map_err(ApiError::internal)
             })
             .await
+    }
+
+    pub(crate) async fn assessment_jobs(
+        &self,
+    ) -> Result<&dyn ats_core::queue::AssessmentQueue, ApiError> {
+        self.assessment_jobs
+            .get_or_try_init(|| async {
+                ats_core::assessments::jobs::Producer::build(self.pool.clone())
+                    .await
+                    .map(|producer| Arc::new(producer) as Arc<dyn ats_core::queue::AssessmentQueue>)
+                    .map_err(ApiError::internal)
+            })
+            .await
+            .map(Arc::as_ref)
     }
 
     /// The producer of `offers.email`, built on first use.
@@ -1546,6 +1590,12 @@ async fn check_connection_limit(pool: &PgPool, api_connections: u32) -> Result<(
 /// A connected, migrated API that has not bound its listener yet.
 #[derive(Debug)]
 pub struct PreparedApi {
+    protected: Option<(
+        ats_core::queue::ProtectedQueueRuntime,
+        Arc<ats_core::queue::ProtectedAssessmentQueue>,
+        Arc<ProtectedStageEntryDispatch>,
+    )>,
+    assessment_mail: Option<ats_workers::assessments::Mail>,
     state: AppState,
     layers: LayerConfig,
     retention_sweep_schedule: String,
@@ -1591,6 +1641,35 @@ impl PreparedApi {
             pool.close().await;
             return Err(err);
         }
+        // Refuse a layout mismatch before migrations, registration or any ordinary producer.
+        let protected = if let Some(settings) = &config.protected_queue {
+            let runtime = ats_core::queue::ProtectedQueueRuntime::connect(
+                pool.clone(),
+                settings.installation,
+            )
+            .await?;
+            let producer = Arc::new(ats_core::queue::ProtectedAssessmentQueue::new(
+                settings.installation,
+                settings.generation,
+                *settings.key.expose(),
+            ));
+            let dispatch = Arc::new(ProtectedStageEntryDispatch::new(
+                ats_core::queue::StageEntryProducer::new(
+                    settings.installation,
+                    settings.generation,
+                    *settings.key.expose(),
+                ),
+            ));
+            Some((runtime, producer, dispatch))
+        } else {
+            let installed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='queue_runtime')"
+            ).fetch_one(&pool).await.map_err(DbError::from)?;
+            if installed {
+                return Err(ConfigError::ProtectedLayoutDatabase.into());
+            }
+            None
+        };
         // Before anything writes: an older build ignores the rules a newer version brought.
         if let Some(version) = db::first_unknown_applied_version(&pool).await? {
             pool.close().await;
@@ -1654,6 +1733,14 @@ impl PreparedApi {
             .with_upload_limits(config.admission.upload)
             .with_inbound_email(config.inbound_email.clone())
             .with_erasure_limits(config.admission.erasure);
+        if let Some((runtime, producer, dispatch)) = &protected {
+            runtime
+                .register(ats_core::queue::OrdinaryQueue::StageEntry)
+                .await
+                .map_err(WorkerError::ProtectedStartup)?;
+            state.stage_entry = Arc::new(OnceCell::new_with(Some(dispatch.clone())));
+            state.assessment_jobs = Arc::new(OnceCell::new_with(Some(producer.clone())));
+        }
         state.analytics_statement_timeout = config.database.analytics_statement_timeout;
         state.spam_network_key = Some(config.spam_network_key.clone());
         state.privacy_notice_trusted_origins = config.privacy_notice_trusted_origins.clone();
@@ -1747,7 +1834,22 @@ impl PreparedApi {
         state.careers_shell = careers_shell.map(Arc::new);
         state.talent_search = config.talent_search.clone();
         state.talent_ai.clone_from(&talent.ai);
+        let assessment_mail = match (
+            &config.assessment_link_key,
+            &config.email,
+            &state.auth.public_origin,
+        ) {
+            (Some(key), Some(email), Some(origin)) => Some(ats_workers::assessments::Mail {
+                key: key.clone(),
+                origin: origin.clone(),
+                route: ats_core::assessments::delivery::Route::new(email.from.address(), email)
+                    .map_err(StartupError::Email)?,
+            }),
+            _ => None,
+        };
         Ok(Self {
+            protected,
+            assessment_mail,
             talent,
             state,
             layers: config.layers,
@@ -1778,6 +1880,63 @@ impl PreparedApi {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
+        let workers = if let Some((runtime, producer, dispatch)) = self.protected.take() {
+            tracing::error!(
+                "protected queue layout: only stage-entry and assessment jobs run; the other jobs, \
+                 retention and erasure included, do not"
+            );
+            runtime
+                .register_assessments()
+                .await
+                .map_err(WorkerError::ProtectedStartup)?;
+            let mut stage_settings = self.state.stage_entry_settings();
+            if self.state.assessment_link_key.is_some() {
+                stage_settings.assessments = Some(producer.clone());
+            }
+            let handler = ats_workers::assessments::ProtectedHandler::new(
+                self.state.pool.clone(),
+                producer,
+                self.assessment_mail.take(),
+                self.state.lock_timeout,
+            );
+            let stage_entry = ats_workers::stage_entry::spawn_protected(
+                runtime.clone(),
+                self.state.pool.clone(),
+                dispatch,
+                stage_settings,
+            );
+            ServingWorkers::Protected {
+                stage_entry,
+                assessments: tokio::spawn(ats_workers::assessments::run_protected(
+                    runtime, handler,
+                )),
+            }
+        } else {
+            ServingWorkers::Ordinary(Box::new(self.start_ordinary().await?))
+        };
+        let app = self.router();
+        if let Ok(addr) = listener.local_addr() {
+            tracing::info!(%addr, "serving");
+        }
+        self.state.live.spawn();
+        let live = Arc::clone(&self.state.live);
+        let shutdown = async move {
+            shutdown.await;
+            live.shutdown();
+        };
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        let served = axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown)
+            .await
+            .map_err(StartupError::Serve);
+        let stopped = workers.shutdown().await.map_err(StartupError::from);
+        // Emails a request started, such as a password reset link, finish before the pool closes.
+        self.state.background.idle().await;
+        self.state.pool.close().await;
+        served.and(stopped)
+    }
+
+    async fn start_ordinary(&mut self) -> Result<Workers, StartupError> {
         let resumes = match &self.state.llm_gateway {
             Some(gateway) => {
                 let sandbox = Arc::new(SandboxExtractor::of_server(
@@ -1805,6 +1964,8 @@ impl PreparedApi {
             stage_entry: Some(self.state.stage_entry_settings()),
             screening: self.state.screening_settings(),
             confirmation_mail: self.state.confirmation_mail(),
+            assessment_mail: self.assessment_mail.take(),
+            assessment_lock_timeout: self.state.lock_timeout,
             offer_mail: self.state.offer_mail_settings(),
             invitation_mail: self.state.invitation_mail_settings(),
             calendar_sync: Some(self.state.calendar_sync_settings()),
@@ -1859,26 +2020,32 @@ impl PreparedApi {
         if let Some(jobs) = workers.resumes() {
             self.state.resume_queues = Arc::new(OnceCell::new_with(Some(jobs.queues().clone())));
         }
-        let app = self.router();
-        if let Ok(addr) = listener.local_addr() {
-            tracing::info!(%addr, "serving");
+        Ok(workers)
+    }
+}
+
+enum ServingWorkers {
+    Ordinary(Box<Workers>),
+    Protected {
+        stage_entry: tokio::task::JoinHandle<()>,
+        assessments: tokio::task::JoinHandle<()>,
+    },
+}
+
+impl ServingWorkers {
+    async fn shutdown(self) -> Result<(), WorkerError> {
+        match self {
+            Self::Ordinary(workers) => workers.shutdown().await,
+            Self::Protected {
+                stage_entry,
+                assessments,
+            } => {
+                stage_entry.abort();
+                assessments.abort();
+                let _ = tokio::join!(stage_entry, assessments);
+                Ok(())
+            }
         }
-        self.state.live.spawn();
-        let live = Arc::clone(&self.state.live);
-        let shutdown = async move {
-            shutdown.await;
-            live.shutdown();
-        };
-        let app = app.into_make_service_with_connect_info::<SocketAddr>();
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await
-            .map_err(StartupError::Serve);
-        let stopped = workers.shutdown().await.map_err(StartupError::from);
-        // Emails a request started, such as a password reset link, finish before the pool closes.
-        self.state.background.idle().await;
-        self.state.pool.close().await;
-        served.and(stopped)
     }
 }
 

@@ -74,6 +74,7 @@ pub async fn assert_every_queue_is_supervised(pool: &PgPool, workers: &Workers) 
     // email, the calendar sync queue without calendar settings, and the resume queues without a
     // gateway.
     for queue in [
+        ats_core::assessments::jobs::INVITATION,
         DISPATCH_QUEUE,
         ats_workers::scheduling::INVITATION_JOB,
         ats_core::scheduling::booking::jobs::CALENDAR_SYNC_JOB,
