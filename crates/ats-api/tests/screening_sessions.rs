@@ -764,7 +764,8 @@ async fn stalled_audio_responses_leave_session_reads_available_and_reject_a_thir
 
 async fn record_transcription(world: &World, session: Uuid, candidate: ats_core::ids::CandidateId) {
     use ats_core::ai::{
-        AiCallContext, AudioInput, AudioMediaType, Clock, FakeProvider, NoFurtherCheck,
+        AiCallContext, AudioInput, AudioMediaType, AudioSubject, Clock, FakeProvider,
+        NoFurtherCheck,
     };
     use ats_core::country_packs::Purpose;
     use ats_core::privacy::ai_audit::{self, NewAiAuditEntry, Weights};
@@ -814,6 +815,7 @@ async fn record_transcription(world: &World, session: Uuid, candidate: ats_core:
                 media_type: AudioMediaType::Ogg,
                 seconds: 3,
                 language_hint: Some("en-US".to_owned()),
+                subject: AudioSubject::ScreeningMessage,
             },
             &NoFurtherCheck,
         )
