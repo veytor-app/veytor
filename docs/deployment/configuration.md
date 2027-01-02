@@ -136,6 +136,13 @@ Verification rejects the old link after the change commits.
 
 ### Protected assessment queues
 
+Version 1.1.0 does not support serving the protected layout. Only stage-entry
+and assessment jobs run there. Use one or two database roles and leave these
+three variables unset. The other jobs, retention and erasure included, do not
+run in that layout, and the server logs an error at startup that says so. Its
+workers share the API's pool (`VEYTOR_DB_MAX_CONNECTIONS`), not the workers'
+pool.
+
 For a protected installation, set all three variables on each serving process.
 Use the installation and the producer generation approved for its database login.
 
@@ -150,7 +157,7 @@ remain required when staff disable candidate links. Leave all three unset on
 a tenant-schema-only deployment.
 
 For an upgrade, stop serving and apply the protected assessment queue upgrade
-as the migration owner. The existing approval still covers ordinary work.
+as the migration owner. The existing approval still covers stage-entry work.
 Registration of the four assessment queues fails until the operator closes
 admission, withdraws the old approval, installs the new grants and bindings,
 publishes the new digest locally and to the independent authority, reconciles

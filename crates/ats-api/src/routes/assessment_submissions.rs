@@ -479,6 +479,13 @@ pub async fn share(
         .require_in(unit, UnitPermission::AssessmentsManage)?;
     let key = require_key(&state)?;
     let id = AssessmentSubmissionId::from_uuid(path_id(&id)?);
+    // Refused before the link version is raised, which would end the link the candidate holds.
+    let origin = state
+        .auth
+        .public_origin
+        .as_deref()
+        .ok_or_else(|| ApiError::internal("PUBLIC_ORIGIN is not set"))?
+        .trim_end_matches('/');
     let staff = Staff {
         unit,
         principal: scope.ctx.created_by(),
@@ -491,12 +498,6 @@ pub async fn share(
         .await
         .map_err(|err| error(&state, err));
     let version = end_guarded_write(tx, outcome, state.lock_timeout).await?;
-    let origin = state
-        .auth
-        .public_origin
-        .as_deref()
-        .unwrap_or_default()
-        .trim_end_matches('/');
     let url = format!(
         "{origin}/assessments/open#token={}",
         key.issue(id.as_uuid(), version)

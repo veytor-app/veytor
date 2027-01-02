@@ -677,3 +677,72 @@ async fn malformed_and_unknown_credentials_have_one_response() {
         }
     }
 }
+
+#[tokio::test]
+async fn sharing_without_the_public_origin_is_refused_and_keeps_the_link() {
+    use ats_core::auth::{OrgRole, api_keys::ApiKeyToken, permissions::ApiKeyGrant};
+    use ats_core::ids::ApiKeyId;
+    use ats_core::repo::api_keys::{self, NewApiKey};
+    use serde_json::json;
+
+    let (mut app, org, unit, session, application) = fixture().await;
+    enable_links(&mut app);
+    let prefix = format!("/v1/business-units/{unit}");
+    let staff = |router: &axum::Router, method: &str, path: String, body| {
+        let request =
+            common::session_request(method, &format!("{prefix}{path}"), Some(&session), body);
+        let router = router.clone();
+        async move { send(&router, request).await }
+    };
+    let template = json!({"kind": "disc", "title": "DISC", "time_limit_minutes": 20});
+    let template = staff(
+        &app.router,
+        "POST",
+        "/assessment-templates".into(),
+        Some(&template),
+    )
+    .await;
+    let body = json!({"template_id": template.json()["id"]});
+    let path = format!("/applications/{}/assessments", application.application_id);
+    let sent = staff(&app.router, "POST", path, Some(&body)).await;
+    assert_eq!(sent.status, 201);
+    let id = sent.json()["id"].as_str().unwrap().to_owned();
+
+    let actor =
+        testing::insert_user(&app.pool, org, "key@example.test", OrgRole::Owner, None).await;
+    let token = ApiKeyToken::generate();
+    let mut tx = testing::tenant_tx(&app.pool, org).await;
+    api_keys::create(
+        &mut tx,
+        &NewApiKey {
+            id: ApiKeyId::new(),
+            token: &token,
+            name: "sharing",
+            grant: ApiKeyGrant::OrganizationAdmin,
+            created_by: actor,
+            now: common::start_time(),
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    app.configure_scheduling(|mut state| {
+        state.assessment_link_key =
+            Some(AssessmentLinkKey::parse(testing::TEST_OFFER_LINK_KEY).unwrap());
+        state.auth.public_origin = None;
+        state
+    });
+    let detail = format!("/assessment-submissions/{id}");
+    let before = staff(&app.router, "GET", detail.clone(), None).await.json();
+    let mut request =
+        common::session_request("POST", &format!("{prefix}{detail}/share"), None, None);
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", token.expose()).parse().unwrap(),
+    );
+    let refused = send(&app.router, request).await;
+    assert_eq!(refused.status, 500, "{}", refused.text);
+    let after = staff(&app.router, "GET", detail, None).await.json();
+    assert_eq!(after["link_version"], before["link_version"]);
+}

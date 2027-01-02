@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use underway::{Job, To, task::Error};
 
-use crate::{WorkerError, supervisor::Supervisor};
+use crate::{
+    WorkerError,
+    supervisor::{Supervisor, restarted},
+};
 
 pub struct Mail {
     pub key: AssessmentLinkKey,
@@ -270,52 +273,74 @@ impl AssessmentHandler for ProtectedHandler {
 
 /// One independent lane per queue. The database gates each scheduled window and every claim.
 pub async fn run_protected(runtime: ProtectedQueueRuntime, handler: ProtectedHandler) {
-    let monitor = watchdog(handler.health.subscribe());
-    let runtime = &runtime;
-    let handler = &handler;
-    let lane = |queue| async move {
-        let mut ticks = tokio::time::interval(Duration::from_secs(1));
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticks.tick().await;
-            match queue {
-                OrdinaryQueue::AssessmentSweep | OrdinaryQueue::AssessmentOverdue => {
-                    if runtime.schedule_assessment(queue).await.is_err()
-                        || run_assessment(runtime, queue, None, handler).await.is_err()
-                    {
-                        tracing::error!(
-                            queue = queue.name(),
-                            "protected assessment fleet work failed"
-                        );
-                    }
-                }
-                _ => {
-                    let Ok(organizations) = jobs::organizations(&handler.pool).await else {
-                        tracing::error!("protected assessment organization lookup failed");
-                        continue;
-                    };
-                    for org in organizations {
-                        if run_assessment(runtime, queue, Some(org.as_uuid()), handler)
-                            .await
-                            .is_err()
-                        {
-                            tracing::error!(
-                                queue = queue.name(),
-                                "protected assessment work failed"
-                            );
-                        }
-                    }
-                }
-            }
-        }
+    let health = handler.health.clone();
+    let pool = handler.pool.clone();
+    tokio::join!(
+        restarted(MONITOR, move || watchdog(health.subscribe())),
+        run_lanes(runtime, pool, Arc::new(handler))
+    );
+}
+
+/// The four protected queue lanes, each polled every second in a task of its own.
+pub async fn run_lanes(
+    runtime: ProtectedQueueRuntime,
+    pool: PgPool,
+    handler: Arc<dyn AssessmentHandler>,
+) {
+    let lane = |queue: OrdinaryQueue| {
+        let (runtime, pool, handler) = (runtime.clone(), pool.clone(), handler.clone());
+        restarted(queue.name(), move || {
+            lane(runtime.clone(), pool.clone(), handler.clone(), queue)
+        })
     };
     tokio::join!(
-        monitor,
         lane(OrdinaryQueue::AssessmentInvitation),
         lane(OrdinaryQueue::AssessmentFinalize),
         lane(OrdinaryQueue::AssessmentSweep),
         lane(OrdinaryQueue::AssessmentOverdue)
     );
+}
+
+async fn lane(
+    runtime: ProtectedQueueRuntime,
+    pool: PgPool,
+    handler: Arc<dyn AssessmentHandler>,
+    queue: OrdinaryQueue,
+) {
+    let handler = handler.as_ref();
+    let mut ticks = tokio::time::interval(Duration::from_secs(1));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        match queue {
+            OrdinaryQueue::AssessmentSweep | OrdinaryQueue::AssessmentOverdue => {
+                if runtime.schedule_assessment(queue).await.is_err()
+                    || run_assessment(&runtime, queue, None, handler)
+                        .await
+                        .is_err()
+                {
+                    tracing::error!(
+                        queue = queue.name(),
+                        "protected assessment fleet work failed"
+                    );
+                }
+            }
+            _ => {
+                let Ok(organizations) = jobs::organizations(&pool).await else {
+                    tracing::error!("protected assessment organization lookup failed");
+                    continue;
+                };
+                for org in organizations {
+                    if run_assessment(&runtime, queue, Some(org.as_uuid()), handler)
+                        .await
+                        .is_err()
+                    {
+                        tracing::error!(queue = queue.name(), "protected assessment work failed");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

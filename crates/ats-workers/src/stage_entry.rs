@@ -3,6 +3,7 @@
 use crate::supervisor::Supervisor;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use crate::supervisor::restarted;
 use ats_core::ai::Clock;
 use ats_core::db::DbError;
 use ats_core::email::EmailSender;
@@ -352,13 +353,25 @@ pub fn spawn_protected(
 const POLL_EVERY: Duration = Duration::from_secs(5);
 const RECOVER_EVERY: Duration = Duration::from_secs(300);
 
-async fn serve<D, R>(drain: impl Fn() -> D, recover: impl Fn() -> R)
-where
-    D: Future<Output = ()>,
-    R: Future<Output = ()>,
+async fn serve<D, R>(
+    drain: impl Fn() -> D + Clone + Send + 'static,
+    recover: impl Fn() -> R + Clone + Send + 'static,
+) where
+    D: Future<Output = ()> + Send + 'static,
+    R: Future<Output = ()> + Send + 'static,
 {
-    // Two loops, so a long drain never holds back a recovery tick. Both end with the task.
-    tokio::join!(every(POLL_EVERY, drain), every(RECOVER_EVERY, recover));
+    // Two loops, so a long drain never holds back a recovery tick. Each one starts again after a
+    // panic, and both end with the task.
+    tokio::join!(
+        restarted("stage-entry drain", move || every(
+            POLL_EVERY,
+            drain.clone()
+        )),
+        restarted("stage-entry recovery", move || every(
+            RECOVER_EVERY,
+            recover.clone()
+        ))
+    );
 }
 
 async fn every<F: Future<Output = ()>>(period: Duration, run: impl Fn() -> F) {

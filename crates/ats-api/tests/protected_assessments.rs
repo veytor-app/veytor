@@ -648,3 +648,70 @@ async fn protected_stage_work_finishes_with_candidate_links_disabled() {
     server.await.unwrap().unwrap();
     completed.expect("stage entry must complete and acknowledge the scoped lease");
 }
+
+/// Panics on the first invitation and reports every other piece of work.
+struct PanicsOnce {
+    panicked: std::sync::atomic::AtomicBool,
+    handled: tokio::sync::mpsc::UnboundedSender<&'static str>,
+}
+
+impl ats_core::queue::AssessmentHandler for PanicsOnce {
+    fn handle(
+        &self,
+        work: ats_core::queue::AssessmentWork,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool, ()>> + Send + '_>> {
+        use ats_core::queue::AssessmentWork;
+        use std::sync::atomic::Ordering;
+        Box::pin(async move {
+            let kind = match work {
+                AssessmentWork::Invitation(_) => {
+                    assert!(
+                        self.panicked.swap(true, Ordering::SeqCst),
+                        "the first invitation panics"
+                    );
+                    "invitation"
+                }
+                AssessmentWork::Finalize(_) => "finalize",
+                AssessmentWork::Sweep => "sweep",
+                AssessmentWork::Overdue => "overdue",
+            };
+            let _ = self.handled.send(kind);
+            Ok(true)
+        })
+    }
+}
+
+async fn handled(work: &mut tokio::sync::mpsc::UnboundedReceiver<&'static str>, kind: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while work.recv().await.expect("the lanes stopped") != kind {}
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {kind} work after the panic"));
+}
+
+#[tokio::test]
+async fn a_panic_in_one_protected_lane_stops_no_lane_for_good() {
+    let j = Box::pin(Journey::new()).await;
+    let router = Box::pin(PreparedApi::prepare(&j.config))
+        .await
+        .unwrap()
+        .router();
+    j.send(&router, 0).await;
+    let later = j.send(&router, 1).await;
+    let (handled_work, mut work) = tokio::sync::mpsc::unbounded_channel();
+    let lanes = tokio::spawn(ats_workers::assessments::run_lanes(
+        j.runtime.clone(),
+        j.pool.clone(),
+        Arc::new(PanicsOnce {
+            panicked: false.into(),
+            handled: handled_work,
+        }),
+    ));
+    // The first invitation stays leased, so this one is the second: the lane runs again.
+    handled(&mut work, "invitation").await;
+    // Another lane still takes work that arrives after the panic.
+    let past = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - 3600).unwrap();
+    at_test_time(past, j.start(&router, later)).await;
+    handled(&mut work, "finalize").await;
+    lanes.abort();
+}

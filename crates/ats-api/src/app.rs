@@ -1878,6 +1878,10 @@ impl PreparedApi {
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> Result<(), StartupError> {
         let workers = if let Some((runtime, producer, dispatch)) = self.protected.take() {
+            tracing::error!(
+                "protected queue layout: only stage-entry and assessment jobs run; the other jobs, \
+                 retention and erasure included, do not"
+            );
             runtime
                 .register_assessments()
                 .await
