@@ -100,7 +100,8 @@ it("keeps the verify token out of every cache", async () => {
 
 it("maps each refusal to its own message", () => {
   expect(messagingFailureKey(refusal(403, "forbidden"))).toBe("settings.messaging.errors.forbidden");
-  expect(messagingFailureKey(refusal(409, "conflict"))).toBe("settings.messaging.errors.activeExists");
+  expect(messagingFailureKey(refusal(409, "conflict"), "create")).toBe("settings.messaging.errors.activeExists");
+  expect(messagingFailureKey(refusal(409, "conflict"), "change")).toBe("settings.messaging.errors.changed");
   expect(messagingFailureKey(refusal(422, "validation-failed"))).toBe("settings.messaging.errors.invalid");
   expect(messagingFailureKey(refusal(503, "encryption-not-configured"))).toBe("settings.messaging.errors.encryption");
   expect(messagingFailureKey(refusal(500, "internal"))).toBe("settings.messaging.errors.unconfirmed");

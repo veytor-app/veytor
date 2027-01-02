@@ -133,10 +133,19 @@ function AccountDialogContent({ account, onClose }: { account: MessagingAccount 
         >
           <AccountFields form={form} account={started} />
           {mutation.isError ? (
-            <FormAlert testId="messaging-account-error">{t(messagingFailureKey(mutation.error))}</FormAlert>
+            <FormAlert testId="messaging-account-error">
+              {t(messagingFailureKey(mutation.error, started ? "change" : "create"))}
+            </FormAlert>
           ) : null}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose} data-testid="messaging-account-cancel">
+            {/* A write under way cannot be cancelled, and closing would lose the verify token. */}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={mutation.isPending}
+              onClick={onClose}
+              data-testid="messaging-account-cancel"
+            >
               {t("settings.messaging.form.cancel")}
             </Button>
             <Button type="submit" disabled={mutation.isPending} data-testid="messaging-account-save">

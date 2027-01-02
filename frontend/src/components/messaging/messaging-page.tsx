@@ -114,17 +114,18 @@ export function AccountsTable({
                 </Badge>
               </TableCell>
               <TableCell className="text-right">
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => onEdit(account)}
-                    aria-label={t("settings.messaging.editNamed", { name: account.display_name })}
-                    data-testid="messaging-edit"
-                  >
-                    {t("settings.messaging.edit")}
-                  </Button>
-                  {account.status === "active" ? (
+                {/* The API refuses any change to a disabled account. */}
+                {account.status === "active" ? (
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => onEdit(account)}
+                      aria-label={t("settings.messaging.editNamed", { name: account.display_name })}
+                      data-testid="messaging-edit"
+                    >
+                      {t("settings.messaging.edit")}
+                    </Button>
                     <Button
                       variant="outline"
                       size="xs"
@@ -134,8 +135,8 @@ export function AccountsTable({
                     >
                       {t("settings.messaging.disable")}
                     </Button>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
               </TableCell>
             </TableRow>
           ))}

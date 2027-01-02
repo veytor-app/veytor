@@ -195,14 +195,19 @@ export async function disableMessagingAccount(
 }
 
 /** The message for a refused or failed write, as a translation key. */
-export function messagingFailureKey(error: unknown) {
+export function messagingFailureKey(error: unknown, write: "create" | "change" = "change") {
   if (isNotSent(error)) return "errors.notSent" as const;
   if (isApiError(error)) {
     // Before the unknown-outcome check: this 503 says that nothing was stored.
     if (error.type === ENCRYPTION_NOT_CONFIGURED_TYPE) return "settings.messaging.errors.encryption" as const;
     if (error.status === 403) return "settings.messaging.errors.forbidden" as const;
     if (error.status === 404) return "settings.messaging.errors.notFound" as const;
-    if (error.status === 409) return "settings.messaging.errors.activeExists" as const;
+    if (error.status === 409) {
+      // Only a create can meet another active account; a change meets this account's new state.
+      return write === "create"
+        ? ("settings.messaging.errors.activeExists" as const)
+        : ("settings.messaging.errors.changed" as const);
+    }
     if (error.status === 422) return "settings.messaging.errors.invalid" as const;
   }
   if (isWriteOutcomeUnknown(error)) return "settings.messaging.errors.unconfirmed" as const;

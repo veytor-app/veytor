@@ -45,36 +45,52 @@ type Props = {
 };
 
 /** The job's screening questions (spec §9 S5 AC 2). The caller renders it for `jobs.manage` only. */
-export function ScreeningSection(props: Props) {
+export function ScreeningSection(props: Props & { onRefused: () => void }) {
   const { t } = useTranslation();
   // The questions are read when asked for: most visits to a job are not about screening.
   const [open, setOpen] = useState(false);
-  const query = useQuery({ ...screeningQuestionsQueryOptions(props.unitId, props.job.id), enabled: open });
 
-  if (!open) {
-    return (
-      <EditorSection
-        testId="job-screening"
-        title={t("jobs.screening.title")}
-        description={t("jobs.screening.hint")}
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setOpen(true)}
-            data-testid="job-screening-open"
-          >
-            {t("jobs.screening.open")}
-          </Button>
-        }
-      />
-    );
+  if (open) return <ScreeningLoader {...props} />;
+  return (
+    <EditorSection
+      testId="job-screening"
+      title={t("jobs.screening.title")}
+      description={t("jobs.screening.hint")}
+      actions={
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setOpen(true)}
+          data-testid="job-screening-open"
+        >
+          {t("jobs.screening.open")}
+        </Button>
+      }
+    />
+  );
+}
+
+/**
+ * Starts the editor from a read made for this opening, never from the cache: a save replaces the
+ * whole set, so a cached start would drop what someone saved since.
+ */
+function ScreeningLoader(props: Props & { onRefused: () => void }) {
+  const { t } = useTranslation();
+  const query = useQuery({
+    ...screeningQuestionsQueryOptions(props.unitId, props.job.id),
+    refetchOnMount: "always",
+  });
+  const [read, setRead] = useState<{ set: ScreeningQuestionSet | null }>();
+  // A failed read has `isSuccess` false, whatever the cache holds.
+  if (read === undefined && query.isFetchedAfterMount && query.isSuccess && !query.isFetching) {
+    setRead({ set: query.data });
   }
-  if (query.data !== undefined) return <ScreeningEditor {...props} stored={query.data} />;
+
+  if (read) return <ScreeningEditor {...props} stored={read.set} />;
   return (
     <EditorSection testId="job-screening" title={t("jobs.screening.title")}>
-      {query.isError ? (
+      {query.isError && !query.isFetching ? (
         <QueryError
           error={query.error}
           testId="job-screening-load-error"
@@ -95,7 +111,8 @@ export function ScreeningEditor({
   stored,
   onUnsavedChange,
   unitSwitch,
-}: Props & { stored: ScreeningQuestionSet | null }) {
+  onRefused,
+}: Props & { stored: ScreeningQuestionSet | null; onRefused: () => void }) {
   const { t, i18n } = useTranslation();
   const errorText = useErrorText();
   const queryClient = useQueryClient();
@@ -117,6 +134,8 @@ export function ScreeningEditor({
     onError: async (error, values) => {
       if (isApiError(error)) applyScreeningErrors(form, i18n, error);
       if (isApiError(error) && error.status === 409) {
+        // Before the job is read again: a closed job would otherwise take the editor away.
+        onRefused();
         void queryClient.invalidateQueries({ queryKey: jobQueryOptions(unitId, job.id).queryKey });
       }
       if (!isWriteOutcomeUnknown(error)) return;

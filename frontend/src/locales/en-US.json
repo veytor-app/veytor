@@ -3415,6 +3415,7 @@
         "forbidden": "You do not have permission to manage messaging accounts.",
         "notFound": "This account no longer exists.",
         "activeExists": "There is already an active account for this channel. Disable it first.",
+        "changed": "This account was changed or disabled in the meantime. Check the list before you try again.",
         "invalid": "Check the marked fields.",
         "unconfirmed": "We could not confirm that the change was saved. Check the list before you try again. A new account whose verify token you did not see must be disabled and added again.",
         "failed": "The change was not saved. Try again."

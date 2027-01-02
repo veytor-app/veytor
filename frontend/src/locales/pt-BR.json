@@ -3415,6 +3415,7 @@
         "forbidden": "Você não tem permissão para gerenciar contas de mensagens.",
         "notFound": "Esta conta não existe mais.",
         "activeExists": "Já existe uma conta ativa para este canal. Desative-a primeiro.",
+        "changed": "Esta conta foi alterada ou desativada nesse meio-tempo. Confira a lista antes de tentar de novo.",
         "invalid": "Confira os campos marcados.",
         "unconfirmed": "Não foi possível confirmar que a alteração foi salva. Confira a lista antes de tentar de novo. Uma conta nova cujo token de verificação você não viu deve ser desativada e adicionada novamente.",
         "failed": "A alteração não foi salva. Tente novamente."

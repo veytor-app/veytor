@@ -60,6 +60,8 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
   const outdated = job.dataUpdatedAt === outdatedAt;
   // The open posting whose date was refused because the job had closed: the card stays to say so.
   const [dateRefused, setDateRefused] = useState(false);
+  // The job whose screening save was refused: its editor stays, with the message and the texts.
+  const [screeningRefused, setScreeningRefused] = useState<string | null>(null);
   // One per action: the unknown outcome of one says nothing about another that was never sent.
   const [writes] = useState(() => new Map<string, ReturnType<typeof onlineWrites>>());
   const mutation = useMutation({
@@ -221,9 +223,11 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
           />
         </div>
       )}
-      {canEditScreening(me, unit.id, job.data.status) && (
+      {(canEditScreening(me, unit.id, job.data.status) || screeningRefused === job.data.id) && (
         <div className="mt-6">
           <ScreeningSection
+            key={`${unit.id}/${job.data.id}`}
+            onRefused={() => setScreeningRefused(job.data.id)}
             unitId={unit.id}
             job={job.data}
             onUnsavedChange={setScreeningUnsaved}

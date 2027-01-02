@@ -76,7 +76,18 @@ test("adds a WhatsApp account, shows its one-time values once, and disables it",
   await type(dialog.getByTestId("field-access_secret"), provider.accessToken);
   await type(dialog.getByTestId("field-webhook_secret"), provider.appSecret);
   await screenshot(page, testInfo, "messaging-form");
+  // The create is held back: while it runs, nothing closes the dialog.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/v1/messaging/accounts", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.fallback();
+  });
   await dialog.getByTestId("field-webhook_secret").press("Enter");
+  await expect(dialog.getByTestId("messaging-account-cancel")).toBeDisabled();
+  release();
 
   await expect(page.getByTestId("messaging-webhook-url")).toHaveValue(/\/v1\/webhooks\/messaging\/whatsapp_cloud\//);
   await expect(page.getByTestId("messaging-verify-token")).toHaveValue(REDACTED_TOKEN);
@@ -99,6 +110,7 @@ test("adds a WhatsApp account, shows its one-time values once, and disables it",
   await press(page.getByTestId("messaging-disable-confirm"));
   await expect(page.getByTestId("messaging-disable-dialog")).toBeHidden();
   await expect(page.getByTestId("messaging-table").locator('tr[data-status="active"]')).toHaveCount(0);
+  await expect(page.getByTestId("messaging-edit")).toHaveCount(0);
   await screenshot(page, testInfo, "messaging-accounts");
   await expectLocalizedStrings(page, app.locale);
   await animationsFinished(page);
@@ -170,6 +182,44 @@ test.describe("the screening editor", () => {
     await screenshot(page, testInfo, "screening-questions");
     await animationsFinished(page);
     expect(await findContrastFailures(page), "contrast").toEqual([]);
+
+    // A colleague saves while this person is on another page: opening again shows their texts.
+    await press(page.getByTestId("job-back"));
+    const path = `/v1/business-units/${unit}/jobs/${job.id}/screening-questions`;
+    const stored = await api.read<Schema["ScreeningQuestionSetBody"]>(path);
+    await api.write("put", path, {
+      questions: stored.questions.map(({ id, text, follow_up, criteria }, index) => ({
+        id,
+        text: index === 0 ? "Saved by a colleague?" : text,
+        follow_up,
+        criteria,
+      })),
+    } satisfies Schema["PutScreeningQuestions"]);
+    // Back in history, so the app and its cache stay loaded.
+    await page.goBack();
+    await press(section.getByTestId("job-screening-open"));
+    const first = section.getByTestId("field-screening-question-0-text");
+    await expect(first).toHaveValue("Saved by a colleague?");
+
+    // The job closes under the open editor: the refusal and the typed text stay on screen.
+    await type(first, "Typed before the job closed?");
+    await page.route(`**/v1/business-units/${unit}/jobs/${job.id}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), status: "closed" } });
+    });
+    await page.route(`**${path}`, (route) =>
+      route.fulfill({
+        status: 409,
+        contentType: "application/problem+json",
+        json: { type: "urn:talvoro:problem:job-state-conflict", title: "Job State Conflict", status: 409 },
+      }),
+    );
+    app.monitor.expectErrorResponse({ url: /\/screening-questions$/, status: 409 });
+    await press(section.getByTestId("job-screening-save"));
+    await expect(page.getByTestId("job-status")).toHaveAttribute("data-status", "closed");
+    await expect(section.getByTestId("job-screening-error")).toHaveText(app.t("jobs.screening.errors.jobClosed"));
+    await expect(first).toHaveValue("Typed before the job closed?");
+    await screenshot(page, testInfo, "screening-job-closed");
     await api.dispose();
   });
 });

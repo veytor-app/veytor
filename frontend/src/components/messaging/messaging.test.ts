@@ -43,7 +43,8 @@ it.each(["en-US", "pt-BR"] as const)("renders the accounts, the write-only field
     createElement(AccountsTable, { accounts: [account], onEdit: () => undefined, onDisable: () => undefined }),
   );
   expect(table).toContain(i18n.t("settings.messaging.status.disabled"));
-  // A disabled account cannot be disabled again.
+  // A disabled account takes no change.
+  expect(table).not.toContain('data-testid="messaging-edit"');
   expect(table).not.toContain('data-testid="messaging-disable"');
 
   const edit = render(createElement(Fields, { stored: account }));
