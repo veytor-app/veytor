@@ -1,0 +1,8 @@
+Convite para entrevista
+---
+{organization} convida você para uma entrevista com IA para a vaga de {job}.
+
+Abra sua entrevista antes de {expiry}:
+{link}
+
+Você pode escolher uma entrevista com uma pessoa.

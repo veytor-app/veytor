@@ -1,0 +1,6 @@
+Pedido de entrevista com uma pessoa
+---
+A pessoa candidata à vaga de {job} em {organization} escolheu uma entrevista com uma pessoa. Entre em contato para agendar a entrevista.
+
+Abra a candidatura:
+{link}

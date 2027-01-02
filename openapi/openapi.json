@@ -10700,6 +10700,26 @@
         ],
         "type": "object"
       },
+      "InterviewAlreadyOpen": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          },
+          {
+            "properties": {
+              "interview_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "interview_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A second invitation for the same application identifies its existing interview."
+      },
       "InterviewAttempts": {
         "properties": {
           "max_official": {
@@ -11315,6 +11335,16 @@
           "none"
         ],
         "type": "string"
+      },
+      "InvitationConflict": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/InterviewAlreadyOpen"
+          },
+          {
+            "$ref": "#/components/schemas/ProblemDetails"
+          }
+        ]
       },
       "InvitationDelivery": {
         "enum": [
@@ -26822,11 +26852,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/InvitationConflict"
                 }
               }
             },
-            "description": "interview-already-open"
+            "description": "interview-already-open includes interview_id. interview-state-conflict has no interview_id."
           },
           "410": {
             "content": {
@@ -41516,7 +41546,7 @@
                 }
               }
             },
-            "description": "Resend."
+            "description": "Resend. The status stays and link_version goes up by 1, so earlier links stop working."
           },
           "401": {
             "content": {
@@ -41556,7 +41586,7 @@
                 }
               }
             },
-            "description": "interview-state-conflict"
+            "description": "interview-state-conflict, also when no official attempt is left."
           },
           "500": {
             "content": {
@@ -45669,7 +45699,7 @@
                 }
               }
             },
-            "description": "Opt out."
+            "description": "Opt out. link_version goes up by 1, as it does when an invitation expires, so the link stops working."
           },
           "401": {
             "content": {

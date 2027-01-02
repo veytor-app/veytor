@@ -4,7 +4,7 @@ use crate::{
     app::AppState,
     auth::{ClientIp, scope::StaffBusinessUnitScope},
     error::{ApiError, ApiJson, ProblemDetails},
-    interview_contract::Interview,
+    interview_contract::{Interview, InvitationConflict},
     routes::team::path_id,
 };
 use ats_core::{
@@ -34,7 +34,9 @@ impl From<Error> for ApiError {
             Error::Disabled => Self::EnterpriseFeature,
             Error::InvalidToken => Self::InvalidInterviewLink,
             Error::NotFound => Self::NotFound,
-            Error::AlreadyOpen => Self::InterviewAlreadyOpen,
+            Error::AlreadyOpen(id) => Self::InterviewAlreadyOpen {
+                interview_id: id.as_uuid(),
+            },
             Error::Anonymized => Self::CandidateAnonymized,
             Error::NoEmail => invalid("/candidate", "candidate.no_email"),
             Error::NoticeChanged => Self::NoticeChanged,
@@ -192,7 +194,7 @@ responses(
 (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 409, description = "interview-already-open", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 409, description = "interview-already-open includes interview_id. interview-state-conflict has no interview_id.", body = InvitationConflict, content_type = "application/problem+json"),
 (status = 410, description = "candidate-anonymized", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "candidate.no_email or invalid invitation.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
@@ -244,11 +246,11 @@ pub async fn invite(
 params(("business_unit_id" = String, Path, format = "uuid"), ("interview_id" = String, Path, format = "uuid")),
 extensions(("x-enterprise-module" = json!("base"))),
 responses(
-(status = 200, description = "Resend.", body = Interview, ),
+(status = 200, description = "Resend. The status stays and link_version goes up by 1, so earlier links stop working.", body = Interview, ),
 (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
-(status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 409, description = "interview-state-conflict, also when no official attempt is left.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn resend(
@@ -376,7 +378,7 @@ pub async fn consent(
 security(("interviewLink" = [])),
 extensions(("x-enterprise-module" = json!("base"))),
 responses(
-(status = 200, description = "Opt out.", body = OptOut, ),
+(status = 200, description = "Opt out. link_version goes up by 1, as it does when an invitation expires, so the link stops working.", body = OptOut, ),
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),

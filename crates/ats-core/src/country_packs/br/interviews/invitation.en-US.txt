@@ -1,0 +1,8 @@
+Interview invitation
+---
+{organization} invites you to an AI interview for {job}.
+
+Open your interview before {expiry}:
+{link}
+
+You can choose a human interview instead.

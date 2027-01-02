@@ -221,10 +221,11 @@ impl EnterpriseApp {
                 public_origin: Some(ORIGIN.to_owned()),
                 ..AuthConfig::default()
             });
-        let state = match passwords {
+        let mut state = match passwords {
             Some(passwords) => state.with_passwords(passwords),
             None => state,
         };
+        state.interview_link_key = Some(ats_core::interviews::room::RoomKey::new([7; 32]));
         let background = state.background.clone();
         (router(state, LayerConfig::default()), background)
     }
@@ -248,10 +249,24 @@ impl EnterpriseApp {
         session: Option<&str>,
         body: Value,
     ) -> Response {
+        self.send_with_auth(method, uri, session, None, body).await
+    }
+
+    pub async fn send_with_auth(
+        &self,
+        method: &str,
+        uri: &str,
+        session: Option<&str>,
+        authorization: Option<&str>,
+        body: Value,
+    ) -> Response {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header("origin", ORIGIN);
+        if let Some(value) = authorization {
+            request = request.header("authorization", value);
+        }
         if let Some(session) = session {
             request = request.header("cookie", format!("__Host-veytor_session={session}"));
         }

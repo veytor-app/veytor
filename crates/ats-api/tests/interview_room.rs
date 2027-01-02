@@ -193,9 +193,11 @@ impl ats_core::extensions::interviewer::AiInterviewer for FixedInterviewer {
         use ats_core::extensions::interviewer::*;
         Box::pin(async move {
             match operation {
-                StaffOperation::Invite(_, input) => {
+                StaffOperation::Invite(id, input) => {
                     assert_eq!((input.question_count, input.expires_in_days), (5, 7));
-                    Err(Error::AlreadyOpen)
+                    Err(Error::AlreadyOpen(ats_core::ids::InterviewId::from_uuid(
+                        id.as_uuid(),
+                    )))
                 }
                 StaffOperation::Attempts(_) => {
                     Ok(StaffResult::Attempts(AttemptHistory { items: vec![] }))
@@ -293,6 +295,7 @@ async fn interviewer_dispatch_uses_the_link_and_staff_dispatch_uses_the_session(
             .unwrap()
             .ends_with("interview-already-open")
     );
+    assert_eq!(response.json()["interview_id"], id.to_string());
     let link = invited(&app, "room-link").await;
     let path = "/v1/interview-room/opt-out";
     for value in [

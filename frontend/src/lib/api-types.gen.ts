@@ -8572,6 +8572,11 @@ export interface components {
             status: components["schemas"]["InterviewStatus"];
             synthesis: null | components["schemas"]["SynthesisRef"];
         };
+        /** @description A second invitation for the same application identifies its existing interview. */
+        InterviewAlreadyOpen: components["schemas"]["ProblemDetails"] & {
+            /** Format: uuid */
+            interview_id: string;
+        };
         InterviewAttempts: {
             /** Format: int32 */
             max_official: number;
@@ -8758,6 +8763,7 @@ export interface components {
          * @enum {string}
          */
         InvitationChannel: "email" | "whatsapp" | "sms" | "shared" | "none";
+        InvitationConflict: components["schemas"]["InterviewAlreadyOpen"] | components["schemas"]["ProblemDetails"];
         /** @enum {string} */
         InvitationDelivery: "pending" | "sending" | "sent" | "failed" | "recipient_changed" | "no_channel" | "shared";
         /** @description Pending invitations. */
@@ -14924,13 +14930,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description interview-already-open */
+            /** @description interview-already-open includes interview_id. interview-state-conflict has no interview_id. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                    "application/problem+json": components["schemas"]["InvitationConflict"];
                 };
             };
             /** @description candidate-anonymized */
@@ -25445,7 +25451,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Resend. */
+            /** @description Resend. The status stays and link_version goes up by 1, so earlier links stop working. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25481,7 +25487,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description interview-state-conflict */
+            /** @description interview-state-conflict, also when no official attempt is left. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28513,7 +28519,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Opt out. */
+            /** @description Opt out. link_version goes up by 1, as it does when an invitation expires, so the link stops working. */
             200: {
                 headers: {
                     [name: string]: unknown;

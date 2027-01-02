@@ -588,6 +588,24 @@ pub struct TenantDigest {
 }
 
 impl TenantDigest {
+    /// Watch application decisions and every scorecard table across an interview operation.
+    pub fn interview_decisions() -> Self {
+        let mut watched = vec![
+            "applications".into(),
+            "stage_transitions".into(),
+            "application_fit_evaluations".into(),
+        ];
+        watched.extend(
+            crate::privacy::registry::PROVIDERS
+                .iter()
+                .flat_map(|provider| provider.tables())
+                .filter(|table| table.starts_with("scorecard_"))
+                .map(|table| table.to_string()),
+        );
+        assert!(watched.len() > 3);
+        Self::for_tables(watched)
+    }
+
     /// Lists the tenant tables of the database behind `pool` ([`tenant_tables`]).
     pub async fn new(pool: &PgPool) -> Self {
         Self::for_tables(tenant_tables(pool).await)
