@@ -195,7 +195,10 @@ impl ats_core::extensions::interviewer::AiInterviewer for FixedInterviewer {
                 })),
                 RoomOperation::Start(StartAttempt {
                     mode: AttemptMode::Practice,
-                }) => Err(Error::AttemptsExhausted),
+                }) => Err(Error::AttemptsExhausted {
+                    mode: AttemptMode::Practice,
+                    limit: 3,
+                }),
                 _ => Err(Error::StateConflict),
             }
         })

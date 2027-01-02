@@ -3,7 +3,7 @@ use crate::extensions::interviewer::{Attempt, AttemptMode, AttemptStatus, Questi
 use std::time::Duration;
 
 pub const ATTEMPT_DEADLINE_JOB: &str = "interviews.attempt_deadline";
-const GRACE: Duration = Duration::from_secs(30);
+pub(super) const GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct AttemptDeadline {
@@ -17,7 +17,10 @@ impl LockedRoom {
     pub async fn start_practice(mut self) -> Result<Attempt, Error> {
         self.require_start()?;
         if self.state.practice_attempts_used >= self.state.max_practice_attempts {
-            return Err(Error::AttemptsExhausted);
+            return Err(Error::AttemptsExhausted {
+                mode: AttemptMode::Practice,
+                limit: self.state.max_practice_attempts as u16,
+            });
         }
         let number = self.state.practice_attempts_used + 1;
         let id = Uuid::new_v4();
@@ -99,8 +102,8 @@ impl LockedRoom {
         let Some(id) = self.active else {
             return Ok(None);
         };
-        let row: Option<(i16, String, String, String, String)> = sqlx::query_as(&tenant_sql(
-            "SELECT a.number, to_jsonb(a.started_at) #>> '{}', to_jsonb(a.deadline_at) #>> '{}',
+        let row: Option<(i16, i64, i64, String, String)> = sqlx::query_as(&tenant_sql(
+            "SELECT a.number, (extract(epoch FROM a.started_at)*1000000)::bigint, (extract(epoch FROM a.deadline_at)*1000000)::bigint,
                     t.question_id,t.text FROM interview_attempts a
              JOIN interview_turns t ON t.organization_id = a.organization_id
               AND t.business_unit_id = a.business_unit_id AND t.attempt_id = a.id AND t.seq = 1
@@ -121,8 +124,12 @@ impl LockedRoom {
             number: number as u16,
             mode: AttemptMode::Practice,
             status: AttemptStatus::InProgress,
-            started_at,
-            deadline_at,
+            started_at: Timestamp::from_microsecond(started_at)
+                .map_err(|_| Error::Unavailable)?
+                .to_string(),
+            deadline_at: Timestamp::from_microsecond(deadline_at)
+                .map_err(|_| Error::Unavailable)?
+                .to_string(),
             server_now: self.now.to_string(),
             question: Some(Question {
                 question_id: question_id.parse().map_err(|_| Error::Unavailable)?,

@@ -625,43 +625,9 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
 #[tokio::test]
 async fn concurrent_practice_starts_consume_only_one_attempt() {
     let mut app = common::EnterpriseApp::new().await;
-    let (id, _) = invitation(&app).await;
-    let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
-    install(&mut app, key);
-    let open = || {
-        app.send_with_auth(
-            "GET",
-            "/v1/interview-room",
-            None,
-            Some(&auth),
-            serde_json::Value::Null,
-        )
-    };
-    let start = || {
-        app.send_with_auth(
-            "POST",
-            "/v1/interview-room/attempts",
-            None,
-            Some(&auth),
-            serde_json::json!({"mode":"practice"}),
-        )
-    };
-    common::assert_problem(&start().await, 409, "consent-required");
-    let room = open().await;
-    let notice = &room.json["notices"]["interview_recording"];
-    let grant = app
-        .send_with_auth(
-            "POST",
-            "/v1/interview-room/consent",
-            None,
-            Some(&auth),
-            serde_json::json!({
-                "notice_version":notice["version"], "notice_sha256":notice["sha256"]
-            }),
-        )
-        .await;
-    assert_eq!(grant.status, 200);
+    let (id, auth) = consented_room(&mut app).await;
+    let open = || room_request(&app, &auth, "GET", "", serde_json::Value::Null);
+    let start = || start_mode(&app, &auth, "practice");
     let (first, second) = tokio::join!(start(), start());
     let (created, refused) = if first.status == 201 {
         (first, second)
@@ -1023,4 +989,266 @@ async fn room_scheduled_erasure_returns_a_plain_conflict() {
         .await;
     common::assert_problem(&result, 409, "interview-state-conflict");
     assert!(result.json.get("interview_id").is_none());
+}
+
+async fn consented_room(app: &mut common::EnterpriseApp) -> (InterviewId, String) {
+    let (id, _) = invitation(app).await;
+    let key = RoomKey::new([7; 32]);
+    let auth = format!("Interview {}", key.token(app.organization, id, 1));
+    install(app, key);
+    let start = || start_mode(app, &auth, "practice");
+    common::assert_problem(&start().await, 409, "consent-required");
+    let room = room_request(app, &auth, "GET", "", serde_json::Value::Null).await;
+    let notice = &room.json["notices"]["interview_recording"];
+    let grant = room_request(
+        app,
+        &auth,
+        "POST",
+        "/consent",
+        serde_json::json!({
+            "notice_version":notice["version"], "notice_sha256":notice["sha256"]
+        }),
+    )
+    .await;
+    assert_eq!(grant.status, 200);
+    (id, auth)
+}
+
+async fn room_request(
+    app: &common::EnterpriseApp,
+    auth: &str,
+    method: &str,
+    path: &str,
+    body: serde_json::Value,
+) -> common::Response {
+    app.send_with_auth(
+        method,
+        &format!("/v1/interview-room{path}"),
+        None,
+        Some(auth),
+        body,
+    )
+    .await
+}
+
+async fn start_mode(app: &common::EnterpriseApp, auth: &str, mode: &str) -> common::Response {
+    room_request(
+        app,
+        auth,
+        "POST",
+        "/attempts",
+        serde_json::json!({"mode":mode}),
+    )
+    .await
+}
+
+async fn end_attempt(
+    app: &common::EnterpriseApp,
+    auth: &str,
+    id: &serde_json::Value,
+) -> common::Response {
+    room_request(
+        app,
+        auth,
+        "POST",
+        &format!("/attempts/{}/end", id.as_str().unwrap()),
+        serde_json::Value::Null,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn practice_end_erases_turns_and_preserves_the_official_budget() {
+    let mut app = common::EnterpriseApp::new().await;
+    let (id, auth) = consented_room(&mut app).await;
+    for number in 1..=3 {
+        let attempt = start_mode(&app, &auth, "practice").await;
+        assert_eq!(attempt.json["number"], number);
+        let end = end_attempt(&app, &auth, &attempt.json["id"]).await;
+        assert_eq!(end.status, 200, "{}", end.text);
+        assert_eq!(end.json["status"], "ended_by_candidate");
+        assert!(end.json["question"].is_null());
+        assert_eq!(end.json["deadline_at"], attempt.json["deadline_at"]);
+    }
+    let refused = start_mode(&app, &auth, "practice").await;
+    common::assert_problem(&refused, 409, "attempts-exhausted");
+    assert_eq!(refused.json["mode"], "practice");
+    assert_eq!(refused.json["limit"], 3);
+    let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    assert_eq!(room.json["attempts"]["official_used"], 0);
+    assert!(room.json["current_attempt"].is_null());
+    let count = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT count(*)::text FROM interview_turns t JOIN interview_attempts a
+         ON a.organization_id=t.organization_id AND a.id=t.attempt_id
+         WHERE a.organization_id='{}' AND a.interview_id='{id}'",
+            app.organization
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(count, "0");
+}
+
+async fn practice_deadline(
+    app: &mut common::EnterpriseApp,
+) -> (String, ats_ee::interviewer::AttemptDeadline) {
+    let (id, auth) = consented_room(app).await;
+    let attempt = start_mode(app, &auth, "practice").await;
+    assert_eq!(attempt.status, 201);
+    (
+        auth,
+        ats_ee::interviewer::AttemptDeadline {
+            organization_id: app.organization.as_uuid(),
+            business_unit_id: app.unit.as_uuid(),
+            interview_id: id.as_uuid(),
+            attempt_id: attempt.json["id"].as_str().unwrap().parse().unwrap(),
+        },
+    )
+}
+
+async fn move_deadline(
+    app: &common::EnterpriseApp,
+    job: &ats_ee::interviewer::AttemptDeadline,
+    seconds_ago: i32,
+) {
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE interview_attempts SET started_at=clock_timestamp()-interval '4 minutes',
+            deadline_at=clock_timestamp()-interval '{seconds_ago} seconds'
+            WHERE organization_id='{}' AND id='{}'",
+            app.organization, job.attempt_id
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn deadline_job_respects_grace_and_rejects_a_late_turn_commit() {
+    use ats_core::ids::InterviewAttemptId;
+    use ats_ee::interviewer::{Finish, attempt_deadline};
+    let mut app = common::EnterpriseApp::new().await;
+    let (auth, job) = practice_deadline(&mut app).await;
+    let id = InterviewAttemptId::from_uuid(job.attempt_id);
+    let link = authenticate(
+        &app.pool,
+        &RoomKey::new([7; 32]),
+        auth.strip_prefix("Interview ").unwrap(),
+    )
+    .await
+    .unwrap();
+    let claim = link.lock(&app.pool, Some(id)).await.unwrap();
+    claim.require_active(id).unwrap();
+    claim.commit().await.unwrap();
+    assert!(!attempt_deadline(&app.pool, job).await.unwrap());
+    move_deadline(&app, &job, 31).await;
+    let (one, two) = tokio::join!(
+        attempt_deadline(&app.pool, job),
+        attempt_deadline(&app.pool, job)
+    );
+    assert_ne!(one.unwrap(), two.unwrap());
+    let late = link.lock(&app.pool, Some(id)).await.unwrap();
+    assert!(matches!(
+        late.finish(id, Finish::Completed).await,
+        Err(Error::StateConflict)
+    ));
+    let status = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT status FROM interview_attempts WHERE organization_id='{}' AND id='{id}'",
+            app.organization
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, "timed_out");
+    let next = start_mode(&app, &auth, "practice").await;
+    assert_eq!(next.json["number"], 2);
+    assert!(!attempt_deadline(&app.pool, job).await.unwrap());
+}
+
+#[tokio::test]
+async fn sweep_recovers_a_lost_deadline_but_keeps_an_active_expired_invitation() {
+    use ats_ee::interviewer::expire_sweep;
+    let mut app = common::EnterpriseApp::new().await;
+    let (auth, job) = practice_deadline(&mut app).await;
+    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second'
+        WHERE organization_id='{}' AND id='{}'",
+            app.organization, job.interview_id
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert_eq!(expire_sweep(&app.pool).await.unwrap(), 0);
+    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    assert_eq!(
+        open.json["current_attempt"]["id"],
+        job.attempt_id.to_string()
+    );
+    move_deadline(&app, &job, 31).await;
+    assert_eq!(expire_sweep(&app.pool).await.unwrap(), 1);
+    assert_eq!(expire_sweep(&app.pool).await.unwrap(), 0);
+    let status = testing::system_scalar(
+        &app.pool,
+        &format!(
+            "SELECT i.status || ':' || a.status FROM interviews i JOIN interview_attempts a
+         ON a.organization_id=i.organization_id AND a.interview_id=i.id
+         WHERE i.organization_id='{}' AND a.id='{}'",
+            app.organization, job.attempt_id
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, "expired:timed_out");
+}
+
+#[tokio::test]
+async fn answer_receipt_uses_the_inclusive_grace_boundary() {
+    use ats_core::ids::InterviewAttemptId;
+    let mut app = common::EnterpriseApp::new().await;
+    let (auth, job) = practice_deadline(&mut app).await;
+    let id = InterviewAttemptId::from_uuid(job.attempt_id);
+    let link = authenticate(
+        &app.pool,
+        &RoomKey::new([7; 32]),
+        auth.strip_prefix("Interview ").unwrap(),
+    )
+    .await
+    .unwrap();
+    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    let deadline: jiff::Timestamp = open.json["current_attempt"]["deadline_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    for seconds in [29, 30] {
+        let at = deadline
+            .checked_add(std::time::Duration::from_secs(seconds))
+            .unwrap();
+        let room = link.lock(&app.pool, Some(id)).await.unwrap();
+        room.admit_answer(id, at)
+            .await
+            .unwrap()
+            .commit()
+            .await
+            .unwrap();
+    }
+    let late = deadline
+        .checked_add(std::time::Duration::from_secs(31))
+        .unwrap();
+    let room = link.lock(&app.pool, Some(id)).await.unwrap();
+    assert!(matches!(
+        room.admit_answer(id, late).await,
+        Err(Error::TimeOver)
+    ));
+    let open = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+    assert!(open.json["current_attempt"].is_null());
 }

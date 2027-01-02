@@ -1,6 +1,7 @@
 //! Short transactions for the AI interview room. No provider call holds these locks.
 mod attempts;
 mod consent;
+mod finish;
 mod link;
 mod revoke;
 mod staff;
@@ -16,6 +17,7 @@ use crate::{
 };
 pub use attempts::{ATTEMPT_DEADLINE_JOB, AttemptDeadline};
 pub use consent::{OPT_OUT_NOTICE_JOB, OptOutNotice};
+pub use finish::{EXPIRE_SWEEP_JOB, Finish, attempt_deadline, expire_sweep};
 use jiff::Timestamp;
 pub use link::{RoomKey, RoomLink, admit, authenticate};
 pub(crate) use revoke::contact_corrected;

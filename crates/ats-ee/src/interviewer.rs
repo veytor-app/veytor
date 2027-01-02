@@ -1,7 +1,10 @@
 //! Enterprise invitation and access service. The final room slice installs it.
 pub mod question_plan;
 
-pub use ats_core::interviews::room::{LockedRoom, RoomKey, RoomLink, authenticate, expire};
+pub use ats_core::interviews::room::{
+    AttemptDeadline, EXPIRE_SWEEP_JOB, Finish, LockedRoom, RoomKey, RoomLink, attempt_deadline,
+    authenticate, expire, expire_sweep,
+};
 use ats_core::{
     ai::Clock,
     auth::sessions::StaffPrincipal,
@@ -197,6 +200,12 @@ impl AiInterviewer for Interviewer {
                     self.licensed(org)?;
                     let room = link.lock(&self.pool, None).await?;
                     Ok(RoomResult::Attempt(room.start_practice().await?))
+                }
+                RoomOperation::End(id) => {
+                    let room = link.lock(&self.pool, Some(id)).await?;
+                    Ok(RoomResult::Attempt(
+                        room.finish(id, room::Finish::Candidate).await?,
+                    ))
                 }
                 _ => Err(Error::Disabled),
             }

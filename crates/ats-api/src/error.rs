@@ -246,7 +246,10 @@ pub enum ApiError {
     #[error("interview already open")]
     InterviewAlreadyOpen { interview_id: uuid::Uuid },
     #[error("attempts exhausted")]
-    AttemptsExhausted,
+    AttemptsExhausted {
+        mode: ats_core::extensions::interviewer::AttemptMode,
+        limit: u16,
+    },
     #[error("attempt in progress")]
     AttemptInProgress,
     #[error("attempt time over")]
@@ -591,7 +594,7 @@ impl ApiError {
             Self::CalendarNotConnected { .. } => &CALENDAR_NOT_CONNECTED,
             Self::SchedulingChangeClosed => &SCHEDULING_CHANGE_CLOSED,
             Self::InterviewAlreadyOpen { .. } => &INTERVIEW_ALREADY_OPEN,
-            Self::AttemptsExhausted => &ATTEMPTS_EXHAUSTED,
+            Self::AttemptsExhausted { .. } => &ATTEMPTS_EXHAUSTED,
             Self::AttemptInProgress => &ATTEMPT_IN_PROGRESS,
             Self::AttemptTimeOver => &ATTEMPT_TIME_OVER,
             Self::InterviewStateConflict { .. } | Self::InterviewTurnClaimed { .. } => {
@@ -1188,6 +1191,20 @@ fn problem_bytes(error: &ApiError, instance: Option<&str>, trace_id: Option<&str
         },
     };
     match error {
+        ApiError::AttemptsExhausted { mode, limit } => {
+            #[derive(serde::Serialize)]
+            struct Exhausted<T> {
+                #[serde(flatten)]
+                problem: T,
+                mode: ats_core::extensions::interviewer::AttemptMode,
+                limit: u16,
+            }
+            serde_json::to_vec(&Exhausted {
+                problem: body,
+                mode: *mode,
+                limit: *limit,
+            })
+        }
         ApiError::InterviewAlreadyOpen { interview_id } => {
             serde_json::to_vec(&crate::interview_contract::InterviewAlreadyOpen {
                 problem: body,

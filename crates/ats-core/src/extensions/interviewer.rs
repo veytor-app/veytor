@@ -50,7 +50,7 @@ pub struct AttemptSummary {
     pub ended_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptMode {
     Practice,
@@ -236,7 +236,10 @@ pub enum Error {
     NoticeChanged,
     ConsentRequired,
     StateConflict,
-    AttemptsExhausted,
+    AttemptsExhausted {
+        mode: AttemptMode,
+        limit: u16,
+    },
     AttemptInProgress,
     TimeOver,
     /// The same client turn still has a live claim.
