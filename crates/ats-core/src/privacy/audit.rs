@@ -240,6 +240,7 @@ pub enum AuditAction {
     InterviewCompleted,
     InterviewCreated,
     InterviewSpeakersSet,
+    InterviewSynthesisRequested,
     InterviewRecordingAdded,
     InterviewRecordingDeleted,
     InterviewPurged,
@@ -417,6 +418,7 @@ impl AuditAction {
         Self::InterviewCompleted,
         Self::InterviewCreated,
         Self::InterviewSpeakersSet,
+        Self::InterviewSynthesisRequested,
         Self::InterviewRecordingAdded,
         Self::InterviewRecordingDeleted,
         Self::InterviewPurged,
@@ -592,6 +594,7 @@ impl AuditAction {
             Self::InterviewCompleted => "interview.completed",
             Self::InterviewCreated => "interview.created",
             Self::InterviewSpeakersSet => "interview.speakers_set",
+            Self::InterviewSynthesisRequested => "interview.synthesis_requested",
             Self::InterviewRecordingAdded => "interview.recording_added",
             Self::InterviewRecordingDeleted => "interview.recording_deleted",
             Self::InterviewPurged => "interview.purged",
@@ -1720,6 +1723,9 @@ pub enum AuditEvent {
     InterviewCreated {
         interview_id: crate::ids::InterviewId,
     },
+    InterviewSynthesisRequested {
+        interview_id: crate::ids::InterviewId,
+    },
     InterviewSpeakersSet {
         interview_id: crate::ids::InterviewId,
     },
@@ -1866,6 +1872,7 @@ impl AuditEvent {
             Self::InterviewCompleted { .. } => AuditAction::InterviewCompleted,
             Self::InterviewCreated { .. } => AuditAction::InterviewCreated,
             Self::InterviewSpeakersSet { .. } => AuditAction::InterviewSpeakersSet,
+            Self::InterviewSynthesisRequested { .. } => AuditAction::InterviewSynthesisRequested,
             Self::InterviewRecordingAdded { .. } => AuditAction::InterviewRecordingAdded,
             Self::InterviewRecordingDeleted { .. } => AuditAction::InterviewRecordingDeleted,
             Self::InterviewPurged { .. } => AuditAction::InterviewPurged,
@@ -2501,6 +2508,7 @@ impl AuditEvent {
             | Self::InterviewExpired { interview_id }
             | Self::InterviewCompleted { interview_id }
             | Self::InterviewSpeakersSet { interview_id }
+            | Self::InterviewSynthesisRequested { interview_id }
             | Self::InterviewRecordingAdded { interview_id }
             | Self::InterviewRecordingDeleted { interview_id }
             | Self::InterviewPurged { interview_id }

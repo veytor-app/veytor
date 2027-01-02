@@ -75,5 +75,6 @@ pub mod recording;
 pub mod room;
 pub mod search;
 pub mod speakers;
+pub mod synthesis;
 pub mod transcripts;
 pub mod webvtt;
