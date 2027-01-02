@@ -13,6 +13,7 @@ let styles: string;
 test.beforeAll(async () => {
   const result = await build({
     configFile: false,
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
     publicDir: false,
     logLevel: "error",
     resolve: { tsconfigPaths: true },
@@ -34,7 +35,10 @@ test.beforeAll(async () => {
 test.beforeEach(async ({ page, appLocale, appTheme }) => {
   await page.setContent("<!doctype html><html><body></body></html>");
   await page.addStyleTag({ content: styles });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.addScriptTag({ content: script });
+  expect(errors).toEqual([]);
   await page.evaluate(
     ({ appLocale, appTheme }) => {
       window.fixture = window.fixtureApp.mount(appLocale, appTheme);
