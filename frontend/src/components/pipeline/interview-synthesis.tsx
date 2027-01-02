@@ -122,11 +122,11 @@ export function InterviewSynthesis({
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            {t("interviews.recorded.consent")}
+            <span>{t("interviews.recorded.consent")}</span>
             {status ? (
               <ConsentStatusBadge status={status} testId="interview-synthesis-consent" />
             ) : (
-              t("interviews.recorded.unverified")
+              <span data-testid="interview-synthesis-consent-unverified">{t("interviews.recorded.unverified")}</span>
             )}
           </div>
           {request.isError && (

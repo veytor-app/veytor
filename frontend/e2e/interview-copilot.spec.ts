@@ -340,6 +340,10 @@ test("a recruiter and a panelist review the same interview stage with and withou
     await signInAs(page, origin, panelist);
     await app.open(panelPath);
     await expect(page.getByTestId("interview-use-draft")).toBeVisible({ timeout: 30_000 });
+    // No candidate access: the synthesis sets its consent fallback apart from the label too.
+    await expect(page.getByTestId("interview-synthesis-consent-unverified")).toHaveText(
+      app.t("interviews.recorded.unverified"),
+    );
     await expect(page.getByTestId(`synthesis-attribute-${missing}`)).toContainText(
       app.t("interviews.recorded.synthesis.unrated"),
     );
