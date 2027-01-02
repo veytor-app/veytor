@@ -2226,45 +2226,77 @@ async fn fallback_questions_are_distinct_with_and_without_a_planner() {
 }
 
 #[tokio::test]
-async fn planning_checks_questions_in_the_language_of_the_room() {
-    let mut app = common::EnterpriseApp::new().await;
-    let (id, _) = invitation(&app).await;
-    let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
-    testing::execute_plain(
-        &mut tx,
-        &format!(
-            "UPDATE interviews SET locale='pt-BR' WHERE organization_id='{}' AND id='{id}'",
-            app.organization
-        ),
-    )
-    .await;
-    tx.commit().await.unwrap();
-    let key = RoomKey::new([7; 32]);
-    let auth = format!("Interview {}", key.token(app.organization, id, 1));
-    install(&mut app, key);
-    let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
-    let notice = &room.json["notices"]["interview_recording"];
-    let grant = room_request(
-        &app,
-        &auth,
-        "POST",
-        "/consent",
-        serde_json::json!({
-            "notice_version":notice["version"], "notice_sha256":notice["sha256"]
-        }),
-    )
-    .await;
-    assert_eq!(grant.status, 200, "{}", grant.text);
-    let (fake, criterion) = with_planner(&mut app, id).await;
-    fake.respond_for(
-        ats_ee::interviewer::question_plan::PURPOSE,
-        serde_json::json!({"questions":[
-            {"text":"Você está grávida?","criterion_id":criterion,"anchor":{"kind":"criterion"}}
-        ]}),
-    );
-    let response = start_mode(&app, &auth, "official").await;
-    assert_eq!(response.status, 201, "{}", response.text);
-    assert!(!stored_plan(&app, id).await.contains("grávida"));
+async fn planning_checks_questions_in_both_languages() {
+    for (locale, question, protected) in [
+        ("pt-BR", "Are you pregnant?", "pregnant"),
+        ("en-US", "Você está grávida?", "grávida"),
+    ] {
+        let mut app = common::EnterpriseApp::new().await;
+        let (id, _) = invitation(&app).await;
+        let mut tx = testing::tenant_tx(&app.pool, app.organization).await;
+        for sql in [
+            format!(
+                "UPDATE interviews SET locale='{locale}' WHERE organization_id='{}' AND id='{id}'",
+                app.organization
+            ),
+            format!(
+                "UPDATE jobs SET language='{locale}' WHERE organization_id='{}'",
+                app.organization
+            ),
+        ] {
+            testing::execute_plain(&mut tx, &sql).await;
+        }
+        tx.commit().await.unwrap();
+        let key = RoomKey::new([7; 32]);
+        let auth = format!("Interview {}", key.token(app.organization, id, 1));
+        install(&mut app, key);
+        let room = room_request(&app, &auth, "GET", "", serde_json::Value::Null).await;
+        let notice = &room.json["notices"]["interview_recording"];
+        let grant = room_request(
+            &app,
+            &auth,
+            "POST",
+            "/consent",
+            serde_json::json!({
+                "notice_version":notice["version"], "notice_sha256":notice["sha256"]
+            }),
+        )
+        .await;
+        assert_eq!(grant.status, 200, "{}", grant.text);
+        let (fake, criterion) = with_planner(&mut app, id).await;
+        fake.respond_for(
+            ats_ee::interviewer::question_plan::PURPOSE,
+            serde_json::json!({"questions":[
+                {"text":question,"criterion_id":criterion,"anchor":{"kind":"criterion"}}
+            ]}),
+        );
+        let response = start_mode(&app, &auth, "official").await;
+        assert_eq!(response.status, 201, "{}", response.text);
+        let plan = stored_plan(&app, id).await;
+        assert!(!plan.contains(protected), "{locale}");
+        assert_eq!(plan_texts(&plan).len(), 5, "{locale}");
+    }
+}
+
+#[test]
+fn every_general_question_passes_both_languages_in_every_pack() {
+    use ats_core::{
+        country_packs::{CountryCode, FieldKind, star_questions},
+        jobs::{JobLanguage, guardrail::JobGuardrail},
+    };
+    let languages = [JobLanguage::EnUs, JobLanguage::PtBr];
+    for country in CountryCode::all() {
+        for text in ["en-US", "pt-BR"]
+            .iter()
+            .flat_map(|l| star_questions(l).lines())
+        {
+            for language in languages {
+                let findings =
+                    JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language);
+                assert!(findings.is_empty(), "{country}: {text}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

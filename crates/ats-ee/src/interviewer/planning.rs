@@ -104,10 +104,14 @@ fn validate(
         return fallback(locale, total);
     }
     let total = usize::from(total);
-    // Questions are written in the room's language, which may differ from the job's.
-    let language = JobLanguage::parse(locale).unwrap_or(job.language);
-    let passes = |text: &str, language| {
-        JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language).is_empty()
+    // A question may come out in either language, whatever the room and the job say.
+    let passes = |text: &str| {
+        [JobLanguage::EnUs, JobLanguage::PtBr]
+            .into_iter()
+            .all(|language| {
+                JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language)
+                    .is_empty()
+            })
     };
     let mut plan: QuestionPlan = Vec::new();
     for proposal in proposals {
@@ -119,7 +123,7 @@ fn validate(
             || text.chars().count() > question_plan::MAX_QUESTION_CHARS
             || plan.iter().any(|q| q.text == text)
             || !criteria.iter().any(|c| c.id == proposal.criterion_id)
-            || !passes(text, language)
+            || !passes(text)
         {
             continue;
         }
@@ -142,7 +146,7 @@ fn validate(
         ));
     }
     // One fixed question for each criterion without one. Its name comes from the job,
-    // so the text is checked in both languages.
+    // so the text is checked too.
     for criterion in criteria {
         if plan.len() == total {
             break;
@@ -151,10 +155,7 @@ fn validate(
             continue;
         }
         let text = ats_core::country_packs::criterion_question(locale, &criterion.name);
-        if passes(&text, language)
-            && passes(&text, job.language)
-            && !plan.iter().any(|q| q.text == text)
-        {
+        if passes(&text) && !plan.iter().any(|q| q.text == text) {
             plan.push(PlannedQuestion::new(
                 text,
                 Some(criterion.id),
