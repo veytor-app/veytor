@@ -749,6 +749,7 @@ impl ExportStream {
         if let (Some(mut sessions), ExportAudience::Candidate(principal)) =
             (screenings.take(), &self.audience)
         {
+            export::restrict_portal_audio(&mut tx, &self.export, &mut sessions).await?;
             let request = self.export.request_id();
             let expiry = export::portal_audio(
                 &mut tx,

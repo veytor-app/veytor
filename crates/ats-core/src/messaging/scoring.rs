@@ -250,24 +250,24 @@ pub(super) async fn dispatch(
     let Some(question) = held.current().and_then(|row| row.question_id) else {
         return Ok(None);
     };
-    let rubric: ScreeningQuestion = held
-        .questions
-        .iter()
-        .find(|row| row["id"] == question.to_string())
-        .and_then(|row| serde_json::from_value(row.clone()).ok())
-        .ok_or_else(invalid)?;
+    let rubric = rubric_for(&held, question)?;
     let rows = sessions::score_parts(&mut tx, held.unit, held.id, question).await?;
     let mut ids = Vec::new();
     let mut answer = Vec::new();
     let mut probe = Vec::new();
     let mut transcript = false;
     let mut failed = false;
+    let mut consent_skip = false;
     for row in rows {
+        transcript |= row.audio;
+        consent_skip |= matches!(
+            row.transcript_status.as_deref(),
+            Some("withdrawn" | "skipped_no_consent")
+        );
         let Some(text) = row.text else {
             failed = true;
             continue;
         };
-        transcript |= row.audio;
         ids.push(row.id);
         if row.follow_up {
             probe.push(text);
@@ -295,18 +295,18 @@ pub(super) async fn dispatch(
     if !held.ai_granted {
         return Ok(Some(pending));
     }
-    if failed || pending.ids.is_empty() {
-        pending.reason = "evaluation_failed";
-        return Ok(Some(pending));
-    }
     let scoring = consent(&mut tx, &held, Purpose::AiScoring).await?;
     let recording = if transcript {
         consent(&mut tx, &held, Purpose::InterviewRecording).await?
     } else {
         None
     };
-    if scoring.is_none() || (transcript && recording.is_none()) {
+    if consent_skip || scoring.is_none() || (transcript && recording.is_none()) {
         pending.reason = "no_consent";
+        return Ok(Some(pending));
+    }
+    if failed || pending.ids.is_empty() || plan.scoring_spent {
+        pending.reason = "evaluation_failed";
         return Ok(Some(pending));
     }
     let Some(gateway) = gateway else {
@@ -332,12 +332,35 @@ pub(super) async fn dispatch(
         purpose: FEATURE,
         request_id: plan.token.to_string(),
     };
+    if !sessions::reserve_scoring(
+        &mut tx,
+        held.unit,
+        held.id,
+        plan.token,
+        plan.input.trigger_message_id,
+    )
+    .await?
+    {
+        return Ok(None);
+    }
     tx.commit().await?;
     pending.result = gateway
         .complete_for_candidate(&context, &ticket, request, &check)
         .await;
     pending.reason = "evaluation_failed";
     Ok(Some(pending))
+}
+
+fn rubric_for(held: &Held, question: Uuid) -> Result<ScreeningQuestion, DbError> {
+    held.questions
+        .iter()
+        .find(|row| row["id"] == question.to_string())
+        .and_then(|row| serde_json::from_value(row.clone()).ok())
+        .ok_or_else(invalid)
+}
+
+pub(super) fn follow_up_text(held: &Held, question: Uuid) -> Result<String, DbError> {
+    probe_text(held, &rubric_for(held, question)?)
 }
 
 fn probe_text(held: &Held, rubric: &ScreeningQuestion) -> Result<String, DbError> {
@@ -443,7 +466,7 @@ impl Pending {
             reason: Some(self.reason.into()),
             score: None,
             criteria_results: None,
-            vague: None,
+            vague: self.follow_up.then_some(true),
             ai_audit_log_id: None,
             scored_at: now,
         };
@@ -511,7 +534,7 @@ impl Pending {
                 .map(|part| part.text.chars().count())
                 .collect();
             let outcome = json!({"session_id":held.id,"question_id":self.question,"criteria_results":criteria,
-                "score":evaluated.score,"vague":evaluated.vague,"part_lengths":lengths});
+                "score":evaluated.score,"vague":evaluated.vague,"message_ids":self.ids,"part_lengths":lengths});
             let audit = ai_audit::append(
                 tx,
                 proof,
@@ -529,7 +552,7 @@ impl Pending {
             result.status = "scored".into();
             result.reason = None;
             result.score = Some(evaluated.score);
-            result.vague = Some(evaluated.vague);
+            result.vague = Some(self.follow_up || evaluated.vague);
             result.criteria_results = Some(criteria);
             result.ai_audit_log_id = Some(audit.as_uuid());
         } else if !sent.is_empty() {
@@ -563,13 +586,7 @@ impl Pending {
             .await?;
         }
         if !self.follow_up && result.vague == Some(true) {
-            let question = held
-                .questions
-                .iter()
-                .find(|row| row["id"] == self.question.to_string())
-                .ok_or_else(invalid)?;
-            let rubric = serde_json::from_value(question.clone()).map_err(|_| invalid())?;
-            return Ok(Some(probe_text(held, &rubric)?));
+            return Ok(Some(follow_up_text(held, self.question)?));
         }
         if !repo::screening_answer_scores::store(
             tx,

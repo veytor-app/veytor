@@ -145,7 +145,8 @@ ORDER BY id FOR UPDATE";
     status = CASE WHEN ended_at IS NULL THEN 'expired' ELSE status END,
     end_reason = CASE WHEN ended_at IS NULL THEN 'candidate_erased' ELSE end_reason END,
     ended_at = coalesce(ended_at, to_timestamp($4::float8 / 1000000)),
-    recipient_address = NULL, address_hash = NULL, reply_due_at = NULL, resume_pending = false
+    recipient_address = NULL, address_hash = NULL, reply_due_at = NULL, resume_pending = false,
+    scoring_trigger_id = NULL
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     const MESSAGES: &str = "UPDATE messaging_messages SET
     media_ref = NULL, transcript = NULL, transcript_status = NULL, transcription_deadline = NULL,
@@ -1344,18 +1345,47 @@ pub(crate) async fn claim_turn(
     unit: BusinessUnitId,
     session: Uuid,
     lease: Duration,
-) -> Result<Uuid, DbError> {
+    trigger: Uuid,
+) -> Result<Option<(Uuid, bool)>, DbError> {
     const CLAIM: &str = "UPDATE messaging_sessions SET turn_claim_token = gen_random_uuid(),
     turn_claimed_until = clock_timestamp() + $4 * interval '1 second'
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
-RETURNING turn_claim_token";
-    Ok(sqlx::query_scalar(&tenant_sql(CLAIM))
+    AND (scoring_trigger_id IS DISTINCT FROM $5 OR turn_claimed_until IS NULL
+         OR turn_claimed_until <= clock_timestamp())
+RETURNING turn_claim_token, scoring_trigger_id IS NOT DISTINCT FROM $5";
+    Ok(sqlx::query_as(&tenant_sql(CLAIM))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(session)
         .bind(lease.as_secs_f64())
-        .fetch_one(tx.conn())
+        .bind(trigger)
+        .fetch_optional(tx.conn())
         .await?)
+}
+
+/// Spend the trigger under the session lock before handing the request to the gateway.
+/// A lease retry may finish the turn, but only a newer answer can authorize another call.
+pub(crate) async fn reserve_scoring(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    token: Uuid,
+    trigger: Uuid,
+) -> Result<bool, DbError> {
+    const RESERVE: &str = "UPDATE messaging_sessions SET scoring_trigger_id = $5
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
+        AND turn_claim_token = $4 AND turn_claimed_until > clock_timestamp()
+        AND scoring_trigger_id IS DISTINCT FROM $5";
+    Ok(sqlx::query(&tenant_sql(RESERVE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(token)
+        .bind(trigger)
+        .execute(tx.conn())
+        .await?
+        .rows_affected()
+        == 1)
 }
 
 /// Ends the claim of `token`; `false` when it is no longer this execution's or its lease ran out.
@@ -1718,6 +1748,7 @@ ORDER BY turn, created_at, id";
 pub(crate) struct ScorePart {
     pub id: Uuid,
     pub audio: bool,
+    pub transcript_status: Option<String>,
     pub follow_up: bool,
     pub text: Option<String>,
 }
@@ -1728,7 +1759,7 @@ pub(crate) async fn score_parts(
     session: Uuid,
     question: Uuid,
 ) -> Result<Vec<ScorePart>, DbError> {
-    const PARTS: &str = "SELECT id, content_kind = 'audio' AS audio, role = 'follow_up_answer' AS follow_up,
+    const PARTS: &str = "SELECT id, content_kind = 'audio' AS audio, transcript_status, role = 'follow_up_answer' AS follow_up,
         CASE WHEN content_kind = 'audio' THEN transcript ELSE body END AS text
         FROM messaging_messages WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
         AND session_id = $3 AND question_id = $4 AND counted AND role IN ('answer', 'follow_up_answer')

@@ -32,6 +32,7 @@ const BATCH: i64 = 200;
 pub struct Plan {
     pub(super) input: ScreeningTurnInput,
     pub(super) token: Uuid,
+    pub(super) scoring_spent: bool,
     pub(super) messages: Vec<(Uuid, bool)>,
 }
 
@@ -110,11 +111,22 @@ pub async fn plan(
     if messages.last().map(|(id, _)| *id) != Some(input.trigger_message_id) {
         return Ok(None);
     }
-    let token = sessions::claim_turn(&mut tx, held.unit, held.id, TURN_LEASE).await?;
+    let Some((token, scoring_spent)) = sessions::claim_turn(
+        &mut tx,
+        held.unit,
+        held.id,
+        TURN_LEASE,
+        input.trigger_message_id,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
     tx.commit().await?;
     Ok(Some(Plan {
         input,
         token,
+        scoring_spent,
         messages,
     }))
 }
@@ -248,7 +260,28 @@ async fn decide(
     match next {
         Some(index) if index < held.questions.len() => {
             progress.current_question_index = i16::try_from(index).ok();
-            inbound::ask(tx, services, held, index, turn, now).await?;
+            if resend && held.row.follow_up_pending {
+                let question = held
+                    .current()
+                    .and_then(|row| row.question_id)
+                    .ok_or_else(|| DbError::Query("missing follow-up question".into()))?;
+                let body = super::scoring::follow_up_text(held, question)?;
+                inbound::send(
+                    tx,
+                    services,
+                    held,
+                    Outgoing {
+                        role: "follow_up",
+                        turn,
+                        question_id: Some(question),
+                        body: &body,
+                    },
+                    now,
+                )
+                .await?;
+            } else {
+                inbound::ask(tx, services, held, index, turn, now).await?;
+            }
         }
         Some(_) => {
             progress.status = SessionStatus::Completed.as_str();

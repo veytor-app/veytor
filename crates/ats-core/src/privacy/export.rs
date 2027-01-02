@@ -617,6 +617,25 @@ pub async fn handover_audio(
     repo::screening_audio::exported(tx, unit, candidate_id, request_id).await
 }
 
+/// A competing stream can finish with a different snapshot. Only the first completion
+/// establishes membership. Intersect under the same candidate lock before signing.
+pub async fn restrict_portal_audio(
+    tx: &mut TenantTx,
+    export: &Export,
+    screenings: &mut Value,
+) -> Result<(), DbError> {
+    let reference = &export.reference;
+    let members = repo::screening_audio::exported(
+        tx,
+        reference.business_unit_id,
+        reference.candidate_id,
+        export.request_id,
+    )
+    .await?;
+    crate::messaging::candidate_data::filter_audio(screenings, Some(&members))?;
+    Ok(())
+}
+
 /// Check the original portal binding, under the candidate lock, independently of staff handover.
 pub async fn portal_audio(
     tx: &mut TenantTx,
