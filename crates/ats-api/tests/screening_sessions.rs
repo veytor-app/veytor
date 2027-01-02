@@ -803,8 +803,7 @@ async fn playback_rechecks_access_after_the_storage_read() {
         assert_eq!(response.status, 404);
         assert!(!response.text.contains("OggS"));
         let mut body = response.json();
-        assert_eq!(body["instance"], uri);
-        body.as_object_mut().unwrap().remove("instance");
+        assert_eq!(body["instance"], "/v1/screening-audio");
         body.as_object_mut().unwrap().remove("trace_id");
         assert_eq!(expected.get_or_insert_with(|| body.clone()), &body);
         let count: i64 = world

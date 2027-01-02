@@ -45,7 +45,6 @@ use crate::resume_matching_contract::{
 use crate::routes::ai_audit_logs::WeightsBody;
 use crate::routes::auth::trace_id;
 use crate::routes::portal::PortalController;
-use crate::routes::screening_questions::ScreeningQuestionBody;
 use crate::routes::team::path_id;
 use uuid::Uuid;
 
@@ -311,14 +310,27 @@ pub struct ExportScreening {
     #[schema(nullable = false)]
     pub ai_review: Option<String>,
     #[schema(nullable = false)]
-    pub questions: Option<Vec<ScreeningQuestionBody>>,
+    pub questions: Option<Vec<ExportScreeningQuestion>>,
+    pub overall_score: Option<i32>,
+    pub overall_score_sender_unverified: Option<bool>,
     #[schema(nullable = false)]
     pub messages: Option<Vec<ExportScreeningMessage>>,
 }
 
 #[derive(ToSchema)]
+pub struct ExportScreeningQuestion {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    pub text: String,
+    pub criteria: Vec<crate::screening_contract::ScreeningSessionCriterion>,
+    pub follow_up: Option<String>,
+    #[schema(required = true)]
+    pub score: Option<crate::screening_contract::ScreeningScore>,
+}
+
+#[derive(ToSchema)]
 pub struct ExportScreeningMessage {
-    /// Present with a confirmed recording in a staff export.
+    /// Present on inbound text and confirmed audio messages.
     #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
     pub id: Option<Uuid>,
     #[schema(nullable = false)]
@@ -329,6 +341,8 @@ pub struct ExportScreeningMessage {
     pub content_kind: String,
     #[schema(required = true)]
     pub body: Option<String>,
+    #[schema(required = true)]
+    pub transcript: Option<String>,
     /// The provider template sent in place of a text.
     #[schema(required = true)]
     pub template: Option<Value>,

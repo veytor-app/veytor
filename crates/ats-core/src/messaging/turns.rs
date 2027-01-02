@@ -63,7 +63,8 @@ pub async fn handle_audio(
     if !super::audio::process(pool, services, lock_timeout, &plan, audio).await? {
         return Ok(false);
     }
-    commit(pool, services, lock_timeout, plan).await
+    let pending = super::scoring::dispatch(pool, lock_timeout, &plan, audio.gateway).await?;
+    commit_decision(pool, services, lock_timeout, plan, pending).await
 }
 
 /// The session of the turn under its locks, when it still waits for this turn's decision.
@@ -125,22 +126,83 @@ pub async fn commit(
     lock_timeout: Duration,
     plan: Plan,
 ) -> Result<bool, DbError> {
+    commit_decision(pool, services, lock_timeout, plan, None).await
+}
+
+async fn commit_decision(
+    pool: &PgPool,
+    services: &Services<'_>,
+    lock_timeout: Duration,
+    plan: Plan,
+    pending: Option<super::scoring::Pending>,
+) -> Result<bool, DbError> {
     let scope = TenantScope::new(OrganizationId::from_uuid(plan.input.organization_id));
     let mut tx = TenantTx::begin_guarded(pool, &scope, lock_timeout).await?;
-    let Some(held) = current(&mut tx, &plan.input).await? else {
+    let current = current(&mut tx, &plan.input).await?;
+    let Some(held) = current else {
+        if let Some(pending) = pending
+            && let Some(subject) = sessions::session_subject(&mut tx, plan.input.session_id).await?
+        {
+            let held = inbound::load(&mut tx, &subject).await?;
+            pending.finish(&mut tx, &held, &plan, false).await?;
+            tx.commit().await?;
+        }
         return Ok(false);
     };
     let messages = sessions::turn_inputs(&mut tx, held.unit, held.id, held.turn).await?;
-    if messages != plan.messages
-        || !sessions::release_turn(&mut tx, held.unit, held.id, plan.token).await?
-    {
+    let winner = messages == plan.messages
+        && sessions::release_turn(&mut tx, held.unit, held.id, plan.token).await?;
+    let probe = if let Some(pending) = pending {
+        pending.finish(&mut tx, &held, &plan, winner).await?
+    } else {
+        None
+    };
+    if !winner {
+        tx.commit().await?;
         return Ok(false);
     }
     let now = sessions::database_now(&mut tx).await?;
     let resend = messages
         .last()
         .is_some_and(|(_, resume_reply)| *resume_reply);
-    decide(&mut tx, services, &held, resend, now).await?;
+    if let Some(body) = probe {
+        let turn = held.turn + 1;
+        inbound::send(
+            &mut tx,
+            services,
+            &held,
+            Outgoing {
+                role: "follow_up",
+                turn,
+                question_id: held.current().and_then(|row| row.question_id),
+                body: &body,
+            },
+            now,
+        )
+        .await?;
+        sessions::set_follow_up(&mut tx, held.unit, held.id, true).await?;
+        sessions::advance(
+            &mut tx,
+            held.unit,
+            held.id,
+            sessions::Progress {
+                status: held.status.as_str(),
+                turn,
+                ai_review: None,
+                ai_review_refusal: None,
+                current_question_index: None,
+                resume_pending: held.row.resume_pending,
+                last_inbound_at: None,
+                ended_at: None,
+            },
+        )
+        .await?;
+    } else {
+        if held.row.follow_up_pending && !resend {
+            sessions::set_follow_up(&mut tx, held.unit, held.id, false).await?;
+        }
+        decide(&mut tx, services, &held, resend, now).await?;
+    }
     tx.commit().await?;
     Ok(true)
 }

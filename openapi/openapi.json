@@ -7773,9 +7773,22 @@
             },
             "type": "array"
           },
+          "overall_score": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "overall_score_sender_unverified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "questions": {
             "items": {
-              "$ref": "#/components/schemas/ScreeningQuestionBody"
+              "$ref": "#/components/schemas/ExportScreeningQuestion"
             },
             "type": "array"
           },
@@ -7855,7 +7868,7 @@
             "type": "string"
           },
           "id": {
-            "description": "Present with a confirmed recording in a staff export.",
+            "description": "Present on inbound text and confirmed audio messages.",
             "format": "uuid",
             "type": "string"
           },
@@ -7869,6 +7882,12 @@
           "template": {
             "description": "The provider template sent in place of a text."
           },
+          "transcript": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "turn": {
             "format": "int32",
             "type": "integer"
@@ -7880,9 +7899,50 @@
           "turn",
           "content_kind",
           "body",
+          "transcript",
           "template",
           "at",
           "sender_unverified"
+        ],
+        "type": "object"
+      },
+      "ExportScreeningQuestion": {
+        "properties": {
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/ScreeningSessionCriterion"
+            },
+            "type": "array"
+          },
+          "follow_up": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "score": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScreeningScore"
+              }
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "criteria",
+          "score"
         ],
         "type": "object"
       },

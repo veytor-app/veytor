@@ -200,6 +200,20 @@ pub(crate) async fn withdraw(
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<(), DbError> {
+    const WITHDRAW: &str = "UPDATE screening_answer_scores a SET status = 'not_scored',
+        reason = 'transcript_withdrawn', score = NULL, criteria_results = NULL
+        WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2 AND a.candidate_id = $3
+          AND a.status = 'scored' AND EXISTS (
+            SELECT 1 FROM messaging_messages m WHERE m.organization_id = a.organization_id
+              AND m.business_unit_id = a.business_unit_id AND m.candidate_id = a.candidate_id
+              AND m.session_id = a.session_id AND m.question_id = a.question_id
+              AND m.counted AND m.transcript IS NOT NULL)";
+    sqlx::query(&tenant_sql(WITHDRAW))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
     // A queued answer still needs its skip audit, even if consent is granted again.
     const CLEAR: &str =
         "UPDATE messaging_messages SET transcript = NULL,

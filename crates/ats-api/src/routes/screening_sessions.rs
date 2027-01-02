@@ -166,9 +166,13 @@ async fn session_body(
     scope: &BusinessUnitScope,
     session: Uuid,
 ) -> Result<ScreeningSessionBody, ApiError> {
-    let found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
+    let mut found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
         .await?
         .ok_or(ApiError::NotFound)?;
+    if !reveals(state, scope) {
+        found.scores.clear();
+        found.header.overall_score = None;
+    }
     Ok(ScreeningSessionBody {
         summary: summary(found.header)?,
         questions: found

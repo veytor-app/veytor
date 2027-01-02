@@ -1707,3 +1707,49 @@ ORDER BY turn, created_at, id";
         .fetch_all(tx.conn())
         .await?)
 }
+
+#[derive(sqlx::FromRow)]
+pub(crate) struct ScorePart {
+    pub id: Uuid,
+    pub audio: bool,
+    pub follow_up: bool,
+    pub text: Option<String>,
+}
+
+pub(crate) async fn score_parts(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    question: Uuid,
+) -> Result<Vec<ScorePart>, DbError> {
+    const PARTS: &str = "SELECT id, content_kind = 'audio' AS audio, role = 'follow_up_answer' AS follow_up,
+        CASE WHEN content_kind = 'audio' THEN transcript ELSE body END AS text
+        FROM messaging_messages WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2
+        AND session_id = $3 AND question_id = $4 AND counted AND role IN ('answer', 'follow_up_answer')
+        ORDER BY turn, created_at, id";
+    Ok(sqlx::query_as(&tenant_sql(PARTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(question)
+        .fetch_all(tx.conn())
+        .await?)
+}
+
+pub(crate) async fn set_follow_up(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    session: Uuid,
+    pending: bool,
+) -> Result<(), DbError> {
+    const UPDATE: &str = "UPDATE messaging_sessions SET follow_up_pending = $4
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
+    sqlx::query(&tenant_sql(UPDATE))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(session)
+        .bind(pending)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
