@@ -421,6 +421,83 @@ fn pipeline_plans(
     let candidate = foreign.candidate_id;
     let destination = foreign.interview_stage_id;
     let (verb, suffix, body, permission) = match (method, path) {
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "GET",
+            format!("/applications/{application}/assessments"),
+            None,
+            UnitPermission::AssessmentsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "POST",
+            format!("/applications/{application}/assessments"),
+            Some(json!({"template_id": assessment_template_id(other)})),
+            UnitPermission::AssessmentsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}") => {
+            (
+                "GET",
+                format!(
+                    "/assessment-submissions/{}",
+                    assessment_submission_id(other)
+                ),
+                None,
+                UnitPermission::AssessmentsRead,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/resend",
+                assessment_submission_id(other)
+            ),
+            Some(json!({})),
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/share",
+                assessment_submission_id(other)
+            ),
+            None,
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/cancel",
+                assessment_submission_id(other)
+            ),
+            None,
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/void",
+                assessment_submission_id(other)
+            ),
+            Some(json!({"reason": "wrong_recipient"})),
+            UnitPermission::AssessmentsManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
             "GET",
             format!("/jobs/{job}/stages"),
@@ -843,6 +920,19 @@ fn pipeline_plans(
         }
         match (method, path) {
             (
+                "post",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/assessments",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+            }
+            (
                 "get" | "put",
                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
             ) => {
@@ -1064,6 +1154,10 @@ fn assessment_option_id(tenant: &Tenant) -> uuid::Uuid {
     uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 6)
 }
 
+fn assessment_submission_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 7)
+}
+
 fn rejected_template_bodies(method: &'static str, uri: &str, target: &Tenant) -> Vec<Plan> {
     let mut bodies = vec![
         json!({"title": "Changed", "business_unit_id": target.units[0].id}),
@@ -1107,6 +1201,23 @@ async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
     )
     .await
     .expect("seed an assessment template");
+    let app = &tenant.pipeline;
+    ats_core::testing::try_execute(
+        &mut tx,
+        &format!("INSERT INTO assessment_submissions
+            (id, organization_id, business_unit_id, application_id, candidate_id, job_id, template_id,
+             kind, template_snapshot, invited_stage_id, invited_transition_id, expires_at,
+             invitation_email, invited_by, created_at, updated_at)
+         SELECT $1, organization_id, business_unit_id, '{}', '{}', '{}', id,
+                kind, jsonb_build_object('title', title, 'instructions', instructions,
+                'language', language, 'questions', questions), '{}', '{}', now() + interval '7 days',
+                'no_email', created_by, now(), now()
+         FROM assessment_templates WHERE organization_id = talvoro_current_organization()
+            AND business_unit_id = $2 AND id = '{}'",
+            app.application_id, app.candidate_id, app.job_id, app.applied_stage_id, app.transition_id,
+            assessment_template_id(tenant)),
+        assessment_submission_id(tenant), tenant.units[0].id.as_uuid(),
+    ).await.expect("seed a foreign assessment submission");
     tx.commit().await.expect("commit");
 }
 
@@ -3333,7 +3444,10 @@ async fn run_case(
                 .ids()
                 .into_iter()
                 .chain(webhooks.map(|id| id.to_string()))
-                .chain([assessment_template_id(tenant).to_string()])
+                .chain([
+                    assessment_template_id(tenant).to_string(),
+                    assessment_submission_id(tenant).to_string(),
+                ])
                 .chain(
                     tenant
                         .units
@@ -4306,6 +4420,7 @@ fn check(seed: u64, cases: u32) {
         "ai_scoring_audit_logs",
         "api_keys",
         "assessment_templates",
+        "assessment_submissions",
         "audit_logs",
         "candidates",
         "invitations",

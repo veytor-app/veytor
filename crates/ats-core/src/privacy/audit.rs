@@ -120,6 +120,14 @@ pub enum AuditAction {
     AssessmentTemplateCreated,
     AssessmentTemplateUpdated,
     AssessmentTemplateArchived,
+    AssessmentSent,
+    AssessmentResent,
+    AssessmentCancelled,
+    AssessmentVoided,
+    AssessmentLinkShared,
+    AssessmentStarted,
+    AssessmentFinalized,
+    AssessmentInvitationEmailSent,
     JobIdealDiscProfileChanged,
     /// A job's match settings were saved (resume matching spec §7.5).
     JobMatchSettingsUpdated,
@@ -327,6 +335,14 @@ impl AuditAction {
         Self::AssessmentTemplateCreated,
         Self::AssessmentTemplateUpdated,
         Self::AssessmentTemplateArchived,
+        Self::AssessmentSent,
+        Self::AssessmentResent,
+        Self::AssessmentCancelled,
+        Self::AssessmentVoided,
+        Self::AssessmentLinkShared,
+        Self::AssessmentStarted,
+        Self::AssessmentFinalized,
+        Self::AssessmentInvitationEmailSent,
         Self::JobIdealDiscProfileChanged,
         Self::JobMatchSettingsUpdated,
         Self::ScreeningStarted,
@@ -483,6 +499,14 @@ impl AuditAction {
             Self::AssessmentTemplateCreated => "assessment.template_created",
             Self::AssessmentTemplateUpdated => "assessment.template_updated",
             Self::AssessmentTemplateArchived => "assessment.template_archived",
+            Self::AssessmentSent => "assessment.sent",
+            Self::AssessmentResent => "assessment.resent",
+            Self::AssessmentCancelled => "assessment.cancelled",
+            Self::AssessmentVoided => "assessment.voided",
+            Self::AssessmentLinkShared => "assessment.link_shared",
+            Self::AssessmentStarted => "assessment.started",
+            Self::AssessmentFinalized => "assessment.finalized",
+            Self::AssessmentInvitationEmailSent => "assessment.invitation_email_sent",
             Self::JobIdealDiscProfileChanged => "job.ideal_disc_profile_changed",
             Self::JobMatchSettingsUpdated => "job.match_settings_updated",
             Self::ScreeningStarted => "screening.started",
@@ -957,6 +981,20 @@ pub enum CalendarDisconnectedBy {
     Reconnect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssessmentAction {
+    Sent,
+    Resent,
+    Cancelled,
+    RecipientChanged,
+    Voided,
+    LinkShared,
+    Started,
+    Submitted,
+    TimedOut,
+    InvitationEmailSent,
+}
+
 /// One action and its details. Every value is an ID or a closed-set value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuditEvent {
@@ -977,6 +1015,10 @@ pub enum AuditEvent {
         fields: Vec<&'static str>,
     },
     AssessmentTemplateArchived,
+    Assessment {
+        action: AssessmentAction,
+        submission: crate::ids::AssessmentSubmissionId,
+    },
     /// The subject names the job; the profile itself is not recorded.
     JobIdealDiscProfileChanged,
     /// A job's screening questions were saved: the job and how many questions it has now,
@@ -1800,6 +1842,20 @@ impl AuditEvent {
             Self::AssessmentTemplateCreated => AuditAction::AssessmentTemplateCreated,
             Self::AssessmentTemplateUpdated { .. } => AuditAction::AssessmentTemplateUpdated,
             Self::AssessmentTemplateArchived => AuditAction::AssessmentTemplateArchived,
+            Self::Assessment { action, .. } => match action {
+                AssessmentAction::Sent => AuditAction::AssessmentSent,
+                AssessmentAction::Resent => AuditAction::AssessmentResent,
+                AssessmentAction::Cancelled | AssessmentAction::RecipientChanged => {
+                    AuditAction::AssessmentCancelled
+                }
+                AssessmentAction::Voided => AuditAction::AssessmentVoided,
+                AssessmentAction::LinkShared => AuditAction::AssessmentLinkShared,
+                AssessmentAction::Started => AuditAction::AssessmentStarted,
+                AssessmentAction::Submitted | AssessmentAction::TimedOut => {
+                    AuditAction::AssessmentFinalized
+                }
+                AssessmentAction::InvitationEmailSent => AuditAction::AssessmentInvitationEmailSent,
+            },
             Self::JobIdealDiscProfileChanged => AuditAction::JobIdealDiscProfileChanged,
             Self::JobMatchSettingsUpdated { .. } => AuditAction::JobMatchSettingsUpdated,
             Self::ScreeningStarted { .. } => AuditAction::ScreeningStarted,
@@ -2027,6 +2083,18 @@ impl AuditEvent {
             | Self::AssessmentTemplateArchived
             | Self::JobIdealDiscProfileChanged => json!({}),
             Self::AssessmentTemplateUpdated { fields } => json!({ "fields": fields }),
+            Self::Assessment { action, submission } => {
+                let mut details = json!({ "submission_id": submission });
+                match action {
+                    AssessmentAction::Submitted => details["status"] = json!("submitted"),
+                    AssessmentAction::TimedOut => details["status"] = json!("timed_out"),
+                    AssessmentAction::RecipientChanged => {
+                        details["reason"] = json!("recipient_changed")
+                    }
+                    _ => {}
+                }
+                details
+            }
             Self::MessagingAccountCreated { kind } => json!({ "kind": kind }),
             Self::MessagingAccountUpdated { fields } => json!({ "fields": fields }),
             Self::ScreeningQuestionsUpdated { job_id, questions } => {
