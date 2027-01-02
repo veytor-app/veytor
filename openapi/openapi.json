@@ -14318,6 +14318,10 @@
       },
       "PipelineAutomationOutcome": {
         "enum": [
+          "already_sent",
+          "template_archived",
+          "compliance_blocked",
+          "result_voided",
           "stage_left",
           "candidate_erased",
           "no_email",
@@ -14388,6 +14392,7 @@
       },
       "PipelineAutomationType": {
         "enum": [
+          "send_assessment",
           "send_candidate_email",
           "notify_users"
         ],
@@ -20611,6 +20616,7 @@
       "StageEntryAutomation": {
         "oneOf": [
           {
+            "additionalProperties": false,
             "properties": {
               "body": {
                 "maxLength": 5000,
@@ -20642,6 +20648,7 @@
             "type": "object"
           },
           {
+            "additionalProperties": false,
             "properties": {
               "id": {
                 "format": "uuid",
@@ -20670,6 +20677,49 @@
             "required": [
               "id",
               "user_ids",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Assessment dispatch is disabled until the stage-entry worker supports it.",
+            "properties": {
+              "advance_to_stage_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "expires_in_days": {
+                "default": 7,
+                "format": "int64",
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "passing_score": {
+                "format": "int64",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "template_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "send_assessment"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "template_id",
               "type"
             ],
             "type": "object"
@@ -20739,6 +20789,48 @@
             },
             "required": [
               "user_ids",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Assessment dispatch is disabled until the stage-entry worker supports it.",
+            "properties": {
+              "advance_to_stage_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "expires_in_days": {
+                "description": "Defaults to seven days when omitted.",
+                "format": "int64",
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "passing_score": {
+                "format": "int64",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "template_id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "send_assessment"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "template_id",
               "type"
             ],
             "type": "object"
