@@ -987,3 +987,125 @@ async fn what_a_candidate_said_stays_out_of_diagnostics_and_is_erased() {
     assert_eq!(erased.json["status"], "completed", "{}", erased.text);
     assert_eq!(tables_holding(&room, CANARY).await, "");
 }
+
+/// Gives the interview's stage the scorecard template a draft is written against.
+async fn add_scorecard_template(room: &Room) {
+    use ats_core::ids::{JobId, PipelineStageId};
+    let column = async |name: &str| -> Uuid {
+        room.scalar(&format!(
+            "SELECT {name}::text FROM interviews WHERE organization_id=$org AND id=$id"
+        ))
+        .await
+        .parse()
+        .unwrap()
+    };
+    let job = JobId::from_uuid(column("job_id").await);
+    let stage = PipelineStageId::from_uuid(column("stage_id").await);
+    let mut tx = testing::tenant_tx(&room.app.pool, room.app.organization).await;
+    ats_core::scorecards::templates::put(
+        &mut tx,
+        room.app.unit,
+        job,
+        stage,
+        vec![ats_core::jobs::drafts::AttributeInput {
+            id: Some(Uuid::new_v4()),
+            name: "Communication".to_owned(),
+            description: String::new(),
+            criterion_id: None,
+        }],
+        common::now(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The interview's status, its pending drafts and its queued synthesis jobs.
+async fn synthesis_state(room: &Room) -> String {
+    room.scalar(
+        "SELECT status || ':' ||
+          (SELECT count(*) FROM interview_syntheses WHERE organization_id=$org AND interview_id=$id AND status='pending') || ':' ||
+          (SELECT count(*) FROM underway.task WHERE task_queue_name='interviews.synthesize' AND input->'step_input'->>'organization_id'=$org)
+         FROM interviews WHERE organization_id=$org AND id=$id",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_completed_interview_queues_one_synthesis_draft() {
+    let room = Room::new().await;
+    add_scorecard_template(&room).await;
+    let attempt = room.start(AttemptMode::Official).await;
+    answer_all(&room, &attempt).await;
+    assert_eq!(synthesis_state(&room).await, "completed:1:1");
+}
+
+#[tokio::test]
+async fn an_incomplete_interview_queues_a_draft_only_with_an_answer_and_consent() {
+    for (answers, consented, expected) in [
+        (true, true, "incomplete:1:1"),
+        (false, true, "incomplete:0:0"),
+        (true, false, "incomplete:0:0"),
+    ] {
+        let room = Room::new().await;
+        add_scorecard_template(&room).await;
+        let first = room.start(AttemptMode::Official).await;
+        if answers {
+            room.answer(first.id, clip(first.question.as_ref().unwrap(), 1))
+                .await
+                .unwrap();
+        }
+        room.end(first.id).await;
+        assert_eq!(synthesis_state(&room).await, "in_progress:0:0");
+        let second = room.start(AttemptMode::Official).await;
+        if !consented {
+            lapse_recording(&room.app, &format!("Interview {}", room.token)).await;
+        }
+        room.end(second.id).await;
+        assert_eq!(
+            synthesis_state(&room).await,
+            expected,
+            "answers: {answers}, consented: {consented}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stage_without_a_template_still_completes_the_interview() {
+    let room = Room::new().await;
+    let attempt = room.start(AttemptMode::Official).await;
+    answer_all(&room, &attempt).await;
+    assert_eq!(synthesis_state(&room).await, "completed:0:0");
+}
+
+#[tokio::test]
+async fn a_final_state_that_rolls_back_leaves_no_draft_and_no_job() {
+    let room = Room::new().await;
+    add_scorecard_template(&room).await;
+    let first = room.start(AttemptMode::Official).await;
+    room.answer(first.id, clip(first.question.as_ref().unwrap(), 1))
+        .await
+        .unwrap();
+    room.end(first.id).await;
+    let second = room.start(AttemptMode::Official).await;
+    // The unchosen attempt's stored key cannot be read, so the transaction fails
+    // after the transcript is written.
+    let mut tx = testing::tenant_tx(&room.app.pool, room.app.organization).await;
+    testing::execute_plain(
+        &mut tx,
+        &format!(
+            "UPDATE interview_attempts SET recording_object_key='/../unreadable',
+               recording_size_bytes=1, recording_sha256=decode(repeat('00',32),'hex')
+             WHERE organization_id='{}' AND number=2",
+            room.app.organization
+        ),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    assert!(
+        room.call(RoomOperation::End(InterviewAttemptId::from_uuid(second.id)))
+            .await
+            .is_err()
+    );
+    assert_eq!(synthesis_state(&room).await, "in_progress:0:0");
+}

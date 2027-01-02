@@ -126,7 +126,7 @@ impl LockedRoom {
         completed: bool,
         actor: Actor,
     ) -> Result<(), Error> {
-        use crate::interviews::{Segment, Speaker, transcripts};
+        use crate::interviews::{Segment, Speaker, synthesis, transcripts};
         use crate::repo::object_deletions::{self, DeletionReason, Due, NewDeletion};
         let org = self.link.org.as_uuid();
         let unit = self.link.unit.as_uuid();
@@ -209,6 +209,18 @@ impl LockedRoom {
         .execute(self.tx.conn())
         .await?;
         self.state.status = Json(status);
+        // The draft reads the transcript written above, and commits with it.
+        if chosen.is_some() {
+            let now = self.now;
+            synthesis::enqueue(
+                &mut self.tx,
+                self.link.unit,
+                self.link.interview,
+                &move || now,
+            )
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        }
         if completed {
             let interview_id = self.link.interview;
             self.audit(actor, AuditEvent::InterviewCompleted { interview_id })
