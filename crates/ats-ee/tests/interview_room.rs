@@ -1,3 +1,5 @@
+#![cfg(feature = "enterprise")]
+
 mod common;
 
 #[tokio::test]
