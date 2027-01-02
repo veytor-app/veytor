@@ -11,6 +11,8 @@ use ats_core::jobs::{JobLanguage, guardrail::JobGuardrail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::visible_text;
+
 pub const PURPOSE: &str = "interviews.next_step";
 pub const PROMPT_VERSION: &str = "interview-next-step-v1";
 /// The label of the plan question among the untrusted inputs.
@@ -43,6 +45,7 @@ pub struct NextStepOutput {
 #[serde(deny_unknown_fields)]
 pub struct FollowUp {
     pub element: StarElement,
+    #[serde(deserialize_with = "visible_text")]
     pub text: String,
 }
 
@@ -55,12 +58,8 @@ impl fmt::Debug for FollowUp {
 }
 
 pub fn output_schema() -> JsonSchema {
-    // At least one visible character and no control character: PostgreSQL refuses a NUL.
-    let text = json!({
-        "type": "string",
-        "maxLength": MAX_FOLLOW_UP_CHARS,
-        "pattern": "^\\P{Cc}*[^\\p{Z}\\p{Cc}\\p{Cf}]\\P{Cc}*$"
-    });
+    // The content rules are checked when the answer is decoded (`visible_text`).
+    let text = json!({"type": "string", "minLength": 1, "maxLength": MAX_FOLLOW_UP_CHARS});
     JsonSchema::new(json!({
         "type": "object",
         "additionalProperties": false,
