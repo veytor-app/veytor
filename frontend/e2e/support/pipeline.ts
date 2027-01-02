@@ -271,6 +271,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
       if (!item) return problem(404, "not-found");
       if (method === "PATCH" && action === undefined) {
         const body: Schema["UpdatePipelineStage"] = await request.json();
+        const entries = body.entry_automations?.filter((entry) => entry.type !== "send_assessment");
+        if (entries?.length !== body.entry_automations?.length) return problem(422, "validation-failed");
         if (body.name === null && item.default_key === null) return problem(422, "validation-failed");
         if ("after_stage_id" in body) {
           if (item.category !== "active" || item.archived_at !== null) {
@@ -279,8 +281,8 @@ export function pipelineFixture(applicationCount = 1, screeningCount = 0) {
           if (!place(item, body.after_stage_id ?? null)) return problem(422, "validation-failed");
         }
         if (body.name !== undefined) item.name = body.name;
-        if (body.entry_automations !== undefined) {
-          item.entry_automations = body.entry_automations.map((automation) => ({
+        if (entries !== undefined) {
+          item.entry_automations = entries.map((automation) => ({
             ...automation,
             id: automation.id ?? nextId(),
           }));

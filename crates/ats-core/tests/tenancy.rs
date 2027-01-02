@@ -193,6 +193,7 @@ async fn every_tenant_table_has_forced_row_level_security_and_the_policy() {
             "scorecard_submissions",
             "scorecard_templates",
             "screening_answer_scores",
+            "screening_audio_exports",
             "screening_question_sets",
             "sessions",
             "spam_cluster_members",

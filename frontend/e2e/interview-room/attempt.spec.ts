@@ -1,58 +1,13 @@
 import { expect, type Page } from "@playwright/test";
-import tailwindcss from "@tailwindcss/vite";
-import { createServer } from "vite";
 
 import type { AttemptViewState } from "../../src/components/interview-room/types";
-import { test as base } from "../support/app-test";
 import { animationsFinished, findContrastFailures } from "../support/audits";
 import { translate } from "../support/locale-bundles";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { fixtureTest } from "./fixture-server";
 
 type Running = Extract<AttemptViewState, { screen: "attempt" }>;
 
-const test = base.extend<{ open: (scenario?: string) => Promise<void> }, { origin: string }>({
-  origin: [
-    // biome-ignore lint/correctness/noEmptyPattern: Playwright requires a destructured fixture argument.
-    async ({}, use) => {
-      const cacheDir = await mkdtemp(join(tmpdir(), "room-attempt-"));
-      const server = await createServer({
-        root: join(import.meta.dirname, "../.."),
-        configFile: false,
-        cacheDir,
-        optimizeDeps: { entries: ["e2e/interview-room/fixture.tsx"] },
-        plugins: [tailwindcss()],
-        resolve: { tsconfigPaths: true },
-        server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false },
-      });
-      try {
-        await server.listen();
-        const address = server.httpServer?.address();
-        if (!address || typeof address === "string") throw new Error("Missing fixture server address");
-        await use(`http://127.0.0.1:${address.port}`);
-      } finally {
-        await server.close();
-        await rm(cacheDir, { recursive: true, force: true });
-      }
-    },
-    { scope: "worker" },
-  ],
-  open: async ({ page, origin, appLocale, appTheme }, use) => {
-    await page.route("**/fixture.html*", (route) =>
-      route.fulfill({
-        contentType: "text/html",
-        body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body><div id="root"></div><script type="module" src="/e2e/interview-room/fixture.tsx"></script>',
-      }),
-    );
-    await use(async (scenario = "setup") => {
-      await page.goto(`${origin}/fixture.html?locale=${appLocale}&scenario=${scenario}`);
-      await expect(page.locator("html")).toHaveClass(appTheme);
-      await expect(page.locator("html")).toHaveAttribute("lang", appLocale);
-      await expect(page.getByTestId("human")).toBeVisible();
-    });
-  },
-});
+const test = fixtureTest("fixture.tsx");
 
 async function show(page: Page, state: AttemptViewState) {
   await page.evaluate((next) => window.room.show(next), state);

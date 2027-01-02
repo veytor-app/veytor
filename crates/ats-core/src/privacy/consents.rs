@@ -64,14 +64,17 @@ pub enum ConsentSource {
     ApplicationForm,
     /// The candidate chose AI review in a screening session (async screening spec §5.7).
     Screening,
+    /// The candidate granted recording consent in the interview room.
+    InterviewRoom,
 }
 
 impl ConsentSource {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Portal,
         Self::StaffRecorded,
         Self::ApplicationForm,
         Self::Screening,
+        Self::InterviewRoom,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -80,6 +83,7 @@ impl ConsentSource {
             Self::StaffRecorded => "staff_recorded",
             Self::ApplicationForm => "application_form",
             Self::Screening => "screening",
+            Self::InterviewRoom => "interview_room",
         }
     }
 

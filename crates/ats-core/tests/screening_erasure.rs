@@ -407,7 +407,7 @@ async fn every_source_and_requester_writes_a_withdrawal_the_ledger_accepts() {
                 ConsentSource::Portal | ConsentSource::ApplicationForm => {
                     Some("grant@ats.veytor.test".to_owned())
                 }
-                ConsentSource::StaffRecorded => None,
+                ConsentSource::StaffRecorded | ConsentSource::InterviewRoom => None,
             };
             let grant = ConsentRecord {
                 id: ConsentId::new(),

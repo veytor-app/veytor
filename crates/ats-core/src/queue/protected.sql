@@ -966,3 +966,419 @@ $$;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA queue_runtime FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA queue_runtime FROM PUBLIC;
+
+-- Assessment queue upgrade
+-- Apply this section as the owner in one transaction on an existing installation.
+-- Existing grants, bindings, approvals, cutover state and queued work are retained.
+ALTER TABLE queue_runtime.binding DROP CONSTRAINT binding_queue_name_check,
+    ADD CONSTRAINT binding_queue_name_check CHECK (queue_name IN (
+        'system.noop', 'llm.purge_rate_windows', 'privacy.delete_objects',
+        'privacy.sweep_organization', 'privacy.retention_sweep', 'privacy.recover_key_notices',
+        'privacy.deliver_notice', 'storage.delete_due_objects', 'storage.enqueue_due_deletions',
+        'pipeline.stage_entry', 'messaging.deliver', 'screening.turn', 'screening.expire_sweep',
+        'webhooks.dispatch', 'webhooks.recovery', 'webhooks.retention',
+        'assessments.invitation_email', 'assessments.finalize', 'assessments.sweep', 'assessments.overdue'
+    ));
+
+CREATE OR REPLACE FUNCTION queue_runtime.expected_routines(login name) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+    WITH inventory(operation, signature) AS (VALUES
+        ('register', 'queue_runtime.register(text)'),
+        ('claim', 'queue_runtime.claim(text, uuid)'),
+        ('reclaim', 'queue_runtime.reclaim(text, uuid)'),
+        ('renew', 'queue_runtime.renew(text, uuid, uuid, integer, uuid)'),
+        ('complete', 'queue_runtime.complete(text, uuid, uuid, integer, uuid)'),
+        ('fail', 'queue_runtime.fail(text, uuid, uuid, integer, uuid)'),
+        ('defer', 'queue_runtime.defer(text, uuid, uuid, integer, uuid)')
+    ), signatures(signature) AS (
+        SELECT 'queue_runtime.ready(uuid)'
+        UNION SELECT i.signature FROM inventory i JOIN queue_runtime.binding b ON b.operation = i.operation
+            WHERE b.login_name = login
+        UNION SELECT 'queue_runtime.stage_entry_recovery_eligible(uuid, uuid)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'recovery'
+        UNION SELECT 'queue_runtime.enqueue_stage_entry(uuid, uuid)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.authorize_stage_entry(uuid, uuid, text, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'pipeline.stage_entry' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.enqueue_webhook_dispatch(uuid, uuid, interval)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'webhooks.dispatch' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.authorize_webhook_dispatch(uuid, uuid, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'webhooks.dispatch' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.assessment_recovery_eligible(uuid, uuid, bigint, integer)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'assessments.invitation_email' AND b.operation = 'recovery'
+        UNION SELECT 'queue_runtime.enqueue_assessment_invitation(uuid, uuid, bigint, integer, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'assessments.invitation_email' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.enqueue_assessment_finalization(uuid, uuid, bigint, boolean, uuid, bytea)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name = 'assessments.finalize' AND b.operation = 'enqueue'
+        UNION SELECT 'queue_runtime.schedule_assessment(text)' FROM queue_runtime.binding b
+            WHERE b.login_name = login AND b.queue_name IN ('assessments.sweep', 'assessments.overdue') AND b.operation = 'schedule'
+    ) SELECT jsonb_agg(signature ORDER BY signature) FROM signatures
+$$;
+
+CREATE OR REPLACE FUNCTION queue_runtime.is_tenant_queue(queue_name text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+    SELECT queue_name IN ('pipeline.stage_entry', 'privacy.delete_objects', 'privacy.deliver_notice',
+        'privacy.sweep_organization', 'privacy.recover_key_notices', 'storage.delete_due_objects',
+        'messaging.deliver', 'screening.turn', 'webhooks.dispatch', 'assessments.invitation_email', 'assessments.finalize')
+$$;
+
+CREATE OR REPLACE FUNCTION queue_runtime.is_known_queue(queue_name text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+    SELECT queue_runtime.is_tenant_queue(queue_name) OR queue_name IN ('pipeline.stage_entry',
+        'privacy.deliver_notice', 'system.noop', 'llm.purge_rate_windows',
+        'privacy.retention_sweep', 'storage.enqueue_due_deletions', 'screening.expire_sweep',
+        'webhooks.recovery', 'webhooks.retention', 'assessments.sweep', 'assessments.overdue')
+$$;
+
+-- Without this replacement an open cutover would promote legacy assessment tasks, because the
+-- queues are now known and their envelopes are canonical.
+CREATE OR REPLACE FUNCTION queue_runtime.reconcile_legacy(expected_installation uuid)
+RETURNS TABLE (promoted bigint, quarantined bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    installed queue_runtime.installation%ROWTYPE;
+    legacy underway.task%ROWTYPE;
+    step jsonb;
+    org uuid;
+BEGIN
+    promoted := 0;
+    quarantined := 0;
+    SELECT * INTO STRICT installed FROM queue_runtime.installation WHERE singleton FOR UPDATE;
+    IF installed.installation_id IS DISTINCT FROM expected_installation OR installed.complete THEN
+        RAISE EXCEPTION 'queue cutover is not open for reconciliation' USING ERRCODE = '42501';
+    END IF;
+    FOR legacy IN SELECT t.* FROM underway.task t
+        WHERE t.canonical_input IS NULL AND t.state IN ('pending', 'in_progress')
+        AND NOT EXISTS (SELECT 1 FROM queue_runtime.quarantine q WHERE q.task_id = t.id)
+        ORDER BY t.created_at, t.id FOR UPDATE
+    LOOP
+        IF legacy.state = 'in_progress' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason) VALUES (legacy.id, 'running legacy task');
+            quarantined := quarantined + 1;
+            CONTINUE;
+        END IF;
+        BEGIN
+            -- An assessment envelope cannot prove the individual dispatch, scope,
+            -- due time or retry history. Retire it and regenerate authorized work.
+            IF legacy.task_queue_name IN ('assessments.invitation_email', 'assessments.finalize',
+                'assessments.sweep', 'assessments.overdue') THEN
+                INSERT INTO queue_runtime.quarantine(task_id, reason)
+                    VALUES (legacy.id, 'legacy assessment dispatch lacks independent evidence');
+                quarantined := quarantined + 1;
+                CONTINUE;
+            END IF;
+            IF NOT queue_runtime.is_known_queue(legacy.task_queue_name)
+               OR jsonb_typeof(legacy.input -> 'step_input') IS DISTINCT FROM 'object' THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            step := legacy.input -> 'step_input';
+            org := CASE WHEN queue_runtime.is_tenant_queue(legacy.task_queue_name)
+                AND queue_runtime.is_canonical_uuid(step ->> 'organization_id')
+                THEN (step ->> 'organization_id')::uuid END;
+            UPDATE underway.task SET canonical_input = step, canonical_organization_id = org
+                WHERE id = legacy.id;
+            IF NOT queue_runtime.canonical((SELECT t FROM underway.task t WHERE t.id = legacy.id)) THEN
+                RAISE EXCEPTION 'unverifiable' USING ERRCODE = 'P0001';
+            END IF;
+            promoted := promoted + 1;
+        EXCEPTION WHEN SQLSTATE 'P0001' THEN
+            INSERT INTO queue_runtime.quarantine(task_id, reason)
+                VALUES (legacy.id, 'identity, input or queue cannot be verified');
+            quarantined := quarantined + 1;
+        END;
+    END LOOP;
+    RETURN NEXT;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION queue_runtime.canonical(task underway.task) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+    SELECT task.canonical_input IS NOT NULL
+        AND queue_runtime.is_canonical_uuid(task.input ->> 'job_id')
+        AND task.input = jsonb_build_object('job_id', task.input ->> 'job_id', 'step_index', 0,
+            'step_input', task.canonical_input)
+        AND CASE WHEN queue_runtime.is_tenant_queue(task.task_queue_name) THEN
+            task.canonical_organization_id IS NOT NULL
+            AND task.canonical_input ->> 'organization_id' = task.canonical_organization_id::text
+        ELSE task.canonical_organization_id IS NULL END
+        AND CASE task.task_queue_name
+        WHEN 'assessments.finalize' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'submission_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'submission_id', task.canonical_input ->> 'submission_id')
+        WHEN 'assessments.invitation_email' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'submission_id')
+            AND CASE WHEN task.canonical_input ->> 'signing_generation' ~ '^[1-9][0-9]{0,18}$'
+                AND task.canonical_input ->> 'link_version' ~ '^[1-9][0-9]{0,9}$'
+                THEN (task.canonical_input ->> 'signing_generation')::numeric <= 9223372036854775807
+                    AND (task.canonical_input ->> 'link_version')::numeric <= 2147483647
+                ELSE false END
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'submission_id', task.canonical_input ->> 'submission_id',
+                'signing_generation', task.canonical_input -> 'signing_generation',
+                'link_version', task.canonical_input -> 'link_version')
+            AND jsonb_typeof(task.canonical_input -> 'signing_generation') = 'number'
+            AND jsonb_typeof(task.canonical_input -> 'link_version') = 'number'
+        WHEN 'pipeline.stage_entry' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'transition_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'transition_id', task.canonical_input ->> 'transition_id')
+        WHEN 'webhooks.dispatch' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'delivery_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'delivery_id', task.canonical_input ->> 'delivery_id')
+        WHEN 'privacy.delete_objects' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'erasure_request_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'erasure_request_id', task.canonical_input ->> 'erasure_request_id')
+        WHEN 'privacy.deliver_notice' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'business_unit_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'candidate_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'attempt_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'business_unit_id', task.canonical_input ->> 'business_unit_id',
+                'candidate_id', task.canonical_input ->> 'candidate_id', 'attempt_id', task.canonical_input ->> 'attempt_id')
+        WHEN 'messaging.deliver' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'message_id')
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'message_id', task.canonical_input ->> 'message_id')
+        WHEN 'screening.turn' THEN
+            queue_runtime.is_canonical_uuid(task.canonical_input ->> 'session_id')
+            AND queue_runtime.is_canonical_uuid(task.canonical_input ->> 'trigger_message_id')
+            AND jsonb_typeof(task.canonical_input -> 'turn') = 'number'
+            AND task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id,
+                'session_id', task.canonical_input ->> 'session_id', 'turn', task.canonical_input -> 'turn',
+                'trigger_message_id', task.canonical_input ->> 'trigger_message_id')
+        ELSE CASE WHEN queue_runtime.is_tenant_queue(task.task_queue_name) THEN
+            task.canonical_input = jsonb_build_object('organization_id', task.canonical_organization_id)
+        ELSE task.canonical_input = '{}'::jsonb END END
+$$;
+
+CREATE OR REPLACE FUNCTION queue_runtime.change_lease(queue_name text, organization uuid, task_id uuid,
+    attempt_number integer, token uuid, operation text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    task underway.task%ROWTYPE;
+    attempt underway.task_attempt%ROWTYPE;
+    now_at timestamptz;
+    retry_count bigint;
+    retry_delay interval;
+    next_state underway.task_state;
+BEGIN
+    PERFORM queue_runtime.assert_binding(queue_name, operation, organization);
+    SELECT t.* INTO task FROM underway.task t WHERE t.task_queue_name = change_lease.queue_name
+        AND t.id = change_lease.task_id AND t.canonical_organization_id IS NOT DISTINCT FROM organization
+        AND queue_runtime.canonical(t) FOR UPDATE;
+    IF NOT FOUND OR task.state <> 'in_progress' OR task.active_attempt IS DISTINCT FROM attempt_number
+        OR task.lease_id IS DISTINCT FROM token THEN RETURN false; END IF;
+    SELECT a.* INTO attempt FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+        AND a.task_id = task.id AND a.attempt_number = task.active_attempt FOR UPDATE;
+    IF NOT FOUND OR attempt.state <> 'in_progress' OR attempt.completed_at IS NOT NULL THEN RETURN false; END IF;
+    now_at := clock_timestamp();
+    -- An expired lease refuses every change, a failure included, and neither row changes: the
+    -- attempt is then reclaimed. The worker therefore fails a budget overrun before the lease ends.
+    IF task.lease_expires_at <= now_at THEN RETURN false; END IF;
+    IF operation = 'renew' THEN
+        UPDATE underway.task t SET lease_expires_at = least(now_at + task.heartbeat, attempt.started_at + task.timeout),
+            last_heartbeat_at = now_at, updated_at = now_at WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+        RETURN true;
+    END IF;
+    IF operation = 'defer' THEN
+        -- ADR 0008 retires a key-off dispatch. The pending issuance is the durable
+        -- recovery record, and no retry or delivery attempt is charged.
+        IF task.task_queue_name = 'assessments.invitation_email' THEN
+            UPDATE underway.task t SET state = 'cancelled', active_attempt = NULL, lease_id = NULL,
+                lease_expires_at = NULL, completed_at = now_at, updated_at = now_at
+                WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+            DELETE FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+                AND a.task_id = task.id AND a.attempt_number = attempt.attempt_number;
+            RETURN true;
+        END IF;
+        -- A deferral parks the task without charging an attempt: the attempt row is removed so the
+        -- attempt count and the next attempt number ignore it, and the task retries after a short delay.
+        UPDATE underway.task t SET state = 'pending', active_attempt = NULL, lease_id = NULL,
+            lease_expires_at = NULL, completed_at = NULL,
+            delay = greatest(task.delay, now_at - task.created_at + interval '5 seconds'), updated_at = now_at
+            WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+        DELETE FROM underway.task_attempt a WHERE a.task_queue_name = task.task_queue_name
+            AND a.task_id = task.id AND a.attempt_number = attempt.attempt_number;
+        RETURN true;
+    END IF;
+    IF operation = 'complete' THEN
+        next_state := 'succeeded';
+    ELSIF operation = 'fail' THEN
+        SELECT count(*) INTO retry_count FROM underway.task_attempt a
+            WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id;
+        IF retry_count < (task.retry_policy).max_attempts THEN
+            next_state := 'pending';
+            retry_delay := LEAST((task.retry_policy).max_interval_ms::double precision,
+                (task.retry_policy).initial_interval_ms * power((task.retry_policy).backoff_coefficient, retry_count - 1))
+                * interval '1 millisecond';
+        ELSE next_state := 'failed'; END IF;
+    ELSE RAISE EXCEPTION 'unknown lease transition' USING ERRCODE = '42501'; END IF;
+    UPDATE underway.task_attempt a SET state = CASE WHEN next_state = 'succeeded' THEN 'succeeded'::underway.task_state
+        ELSE 'failed'::underway.task_state END, completed_at = now_at, updated_at = now_at
+        WHERE a.task_queue_name = task.task_queue_name AND a.task_id = task.id AND a.attempt_number = task.active_attempt;
+    UPDATE underway.task t SET state = next_state, active_attempt = NULL, lease_id = NULL, lease_expires_at = NULL,
+        completed_at = CASE WHEN next_state = 'pending' THEN NULL ELSE now_at END,
+        delay = CASE WHEN next_state = 'pending' THEN greatest(task.delay, now_at - task.created_at + retry_delay)
+            ELSE task.delay END, updated_at = now_at
+        WHERE t.task_queue_name = task.task_queue_name AND t.id = task.id;
+    RETURN true;
+END
+$$;
+
+CREATE FUNCTION queue_runtime.assessment_recovery_eligible(organization uuid, submission uuid, signing_generation bigint, link_version integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF organization IS NULL OR submission IS NULL OR signing_generation IS NULL OR signing_generation <= 0 OR link_version IS NULL OR link_version <= 0 THEN
+        RAISE EXCEPTION 'typed identity is required' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding('assessments.invitation_email', 'recovery', organization);
+    RETURN NOT EXISTS (SELECT 1 FROM underway.task t WHERE t.task_queue_name = 'assessments.invitation_email'
+        AND t.canonical_organization_id = organization AND queue_runtime.canonical(t)
+        AND t.canonical_input = jsonb_build_object('organization_id', organization, 'submission_id', submission,
+            'signing_generation', signing_generation, 'link_version', link_version)
+        AND (t.state = 'pending' OR (t.state = 'in_progress' AND t.active_attempt IS NOT NULL
+            AND EXISTS (SELECT 1 FROM underway.task_attempt a WHERE a.task_queue_name = t.task_queue_name
+                AND a.task_id = t.id AND a.attempt_number = t.active_attempt
+                AND a.state = 'in_progress' AND a.completed_at IS NULL)
+            AND (t.lease_expires_at > clock_timestamp() OR (SELECT count(*) FROM underway.task_attempt a
+                WHERE a.task_queue_name = t.task_queue_name AND a.task_id = t.id) < (t.retry_policy).max_attempts))));
+END
+$$;
+
+-- Only the two typed producers below can use this verifier. The proof binds the
+-- authenticated login and transaction, the queue and every argument affecting work.
+CREATE FUNCTION queue_runtime.verify_assessment_proof(organization uuid, queue_name text,
+    submission uuid, arguments bytea, generation uuid, proof bytea)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    installation uuid;
+    key_material bytea;
+    expected bytea;
+    different integer := 0;
+BEGIN
+    IF organization IS NULL OR submission IS NULL OR arguments IS NULL OR generation IS NULL
+        OR proof IS NULL OR octet_length(proof) <> 32 THEN
+        RAISE EXCEPTION 'invalid assessment authorization' USING ERRCODE = '42501';
+    END IF;
+    PERFORM queue_runtime.assert_binding(queue_name, 'enqueue', organization);
+    SELECT i.installation_id INTO STRICT installation FROM queue_runtime.installation i;
+    SELECT k.mac_key INTO key_material FROM queue_runtime.producer_key k
+        WHERE k.login_name = session_user AND k.generation = verify_assessment_proof.generation;
+    IF NOT FOUND THEN RAISE EXCEPTION 'invalid assessment authorization' USING ERRCODE = '42501'; END IF;
+    expected := public.hmac(
+        queue_runtime.mac_field('veytor.queue.assessments.v1') || queue_runtime.mac_field(installation::text)
+        || queue_runtime.mac_field(generation::text) || queue_runtime.mac_field(session_user::text)
+        || queue_runtime.mac_field(organization::text) || queue_runtime.mac_field(queue_name)
+        || queue_runtime.mac_field(submission::text) || arguments
+        || queue_runtime.mac_field(pg_current_xact_id()::text), key_material, 'sha256');
+    FOR i IN 0..31 LOOP
+        different := different | (get_byte(expected, i) # get_byte(proof, i));
+    END LOOP;
+    IF different <> 0 THEN RAISE EXCEPTION 'invalid assessment authorization' USING ERRCODE = '42501'; END IF;
+END
+$$;
+
+CREATE FUNCTION queue_runtime.insert_assessment_task(queue_name text, organization uuid,
+    payload jsonb, due_at timestamptz) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    task_id uuid := gen_random_uuid();
+    now_at timestamptz := clock_timestamp();
+BEGIN
+    INSERT INTO underway.task (id, task_queue_name, input, created_at, delay, timeout, retry_policy,
+        canonical_organization_id, canonical_input)
+    VALUES (task_id, queue_name, jsonb_build_object('job_id',task_id,'step_index',0,'step_input',payload),
+        now_at, greatest(due_at - now_at, interval '0'), interval '1 minute',
+        ROW(5,30000,900000,2.0)::underway.task_retry_policy, organization, payload);
+END
+$$;
+
+CREATE FUNCTION queue_runtime.enqueue_assessment_invitation(organization uuid, submission uuid,
+    signing_generation bigint, link_version integer, generation uuid, proof bytea)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    prior_organization text;
+    issuance record;
+BEGIN
+    PERFORM queue_runtime.verify_assessment_proof(organization, 'assessments.invitation_email', submission,
+        queue_runtime.mac_field(signing_generation::text) || queue_runtime.mac_field(link_version::text),
+        generation, proof);
+    prior_organization := current_setting('talvoro.organization_id', true);
+    PERFORM set_config('talvoro.organization_id', organization::text, true);
+    SELECT s.organization_id, s.id, s.signing_generation, s.link_version INTO issuance
+        FROM public.assessment_submissions s WHERE s.organization_id = organization AND s.id = submission
+        AND s.signing_generation = enqueue_assessment_invitation.signing_generation
+        AND s.link_version = enqueue_assessment_invitation.link_version
+        AND s.invitation_email IN ('pending','sending') AND s.status IN ('invited','started') FOR SHARE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'invalid assessment issuance' USING ERRCODE = '42501'; END IF;
+    PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
+    PERFORM queue_runtime.insert_assessment_task('assessments.invitation_email', issuance.organization_id,
+        jsonb_build_object('organization_id', issuance.organization_id, 'submission_id', issuance.id,
+            'signing_generation', issuance.signing_generation, 'link_version', issuance.link_version),
+        clock_timestamp());
+END
+$$;
+
+CREATE FUNCTION queue_runtime.enqueue_assessment_finalization(organization uuid, submission uuid,
+    cutoff_micros bigint, deferred boolean, generation uuid, proof bytea)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    prior_organization text;
+    attempt record;
+    due_at timestamptz;
+BEGIN
+    PERFORM queue_runtime.verify_assessment_proof(organization, 'assessments.finalize', submission,
+        queue_runtime.mac_field(cutoff_micros::text) || queue_runtime.mac_field(deferred::text),
+        generation, proof);
+    prior_organization := current_setting('talvoro.organization_id', true);
+    PERFORM set_config('talvoro.organization_id', organization::text, true);
+    SELECT s.organization_id, s.id, s.deadline_at + interval '30 seconds' AS cutoff INTO attempt
+        FROM public.assessment_submissions s WHERE s.organization_id = organization AND s.id = submission
+        AND s.status = 'started' FOR SHARE;
+    IF NOT FOUND OR extract(epoch FROM attempt.cutoff) * 1000000 <> cutoff_micros THEN
+        RAISE EXCEPTION 'invalid assessment cutoff' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('talvoro.organization_id', COALESCE(prior_organization, ''), true);
+    due_at := CASE WHEN deferred THEN greatest(attempt.cutoff, clock_timestamp()) + interval '1 second'
+        ELSE attempt.cutoff END;
+    PERFORM queue_runtime.insert_assessment_task('assessments.finalize', attempt.organization_id,
+        jsonb_build_object('organization_id', attempt.organization_id, 'submission_id', attempt.id), due_at);
+END
+$$;
+
+-- A scheduler tick admits at most one task per UTC window across all workers.
+-- The fixed schedule and the new task commit together. A missed tick catches up once.
+CREATE FUNCTION queue_runtime.schedule_assessment(queue_name text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    cadence interval;
+    cron text;
+    window_start timestamptz;
+BEGIN
+    PERFORM queue_runtime.assert_binding(queue_name, 'schedule', NULL);
+    CASE queue_name
+        WHEN 'assessments.sweep' THEN cadence := interval '5 minutes'; cron := '0 */5 * * * *';
+        WHEN 'assessments.overdue' THEN cadence := interval '1 minute'; cron := '0 * * * * *';
+        ELSE RAISE EXCEPTION 'invalid assessment schedule' USING ERRCODE = '42501';
+    END CASE;
+    window_start := date_bin(cadence, clock_timestamp(), '2000-01-01 00:00:00+00'::timestamptz);
+    INSERT INTO underway.task_schedule AS existing (task_queue_name, schedule, timezone, input, updated_at)
+        VALUES (queue_name, cron, 'UTC', '{}'::jsonb, window_start)
+    ON CONFLICT (task_queue_name) DO UPDATE SET schedule = excluded.schedule, timezone = excluded.timezone,
+        input = excluded.input, updated_at = excluded.updated_at
+        WHERE existing.updated_at < excluded.updated_at;
+    IF NOT FOUND THEN RETURN false; END IF;
+    PERFORM queue_runtime.insert_assessment_task(queue_name, NULL, '{}'::jsonb, clock_timestamp());
+    RETURN true;
+END
+$$;
+
+REVOKE ALL ON FUNCTION queue_runtime.verify_assessment_proof(uuid,text,uuid,bytea,uuid,bytea),
+    queue_runtime.insert_assessment_task(text,uuid,jsonb,timestamptz),
+    queue_runtime.assessment_recovery_eligible(uuid,uuid,bigint,integer),
+    queue_runtime.enqueue_assessment_invitation(uuid,uuid,bigint,integer,uuid,bytea),
+    queue_runtime.enqueue_assessment_finalization(uuid,uuid,bigint,boolean,uuid,bytea),
+    queue_runtime.schedule_assessment(text) FROM PUBLIC;

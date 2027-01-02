@@ -773,6 +773,17 @@ pub async fn get(
     fetch(tx, GET, unit, id).await
 }
 
+/// Keep the template stable while a stage configuration is checked under the job lock.
+pub(crate) async fn for_stage(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    id: crate::ids::AssessmentTemplateId,
+) -> Result<Option<Template>, DbError> {
+    Ok(fetch(tx, GET_FOR_SHARE, unit, id)
+        .await?
+        .filter(|template| template.archived_at.is_none()))
+}
+
 /// Keep the snapshot stable through the invitation insert, including against archive.
 pub async fn for_send(
     tx: &mut TenantTx,

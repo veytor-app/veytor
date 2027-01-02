@@ -5,6 +5,8 @@
 
 pub mod compliance;
 pub mod gated;
+#[cfg(feature = "enterprise")]
+pub mod interviewer;
 pub mod license;
 pub mod pii;
 pub mod sso;
@@ -48,6 +50,7 @@ pub fn extensions_with_keys(
         ))),
         code_channel: Arc::new(ats_core::identity::UnavailableCodeChannel),
         // The Enterprise launch comes with the onboarding checklists (offers spec S3).
+        interviewer: Arc::new(ats_core::extensions::interviewer::CommunityInterviewer),
         onboarding: Arc::new(ats_core::extensions::onboarding::CommunityOnboarding),
         license,
     })

@@ -89,6 +89,8 @@ pub struct Export {
     request_id: Uuid,
     /// The request was already completed: this download changes nothing on it.
     redelivery: bool,
+    /// The confirmed audio that this staff stream actually listed in its first part.
+    staff_audio: Vec<Uuid>,
     /// The last entry this document holds.
     high_water: i64,
     /// What the other sections left out.
@@ -273,6 +275,19 @@ pub async fn begin(
         share_grant: context.share_grant,
     };
     let mut head = registry::assemble(tx, reference, audience, &current, recipient).await?;
+    let staff_audio = if matches!(audience, ExportAudience::Staff(_)) {
+        let original = if redelivery {
+            Some(
+                repo::screening_audio::exported(tx, unit, reference.candidate_id, request_id)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        crate::messaging::candidate_data::staff_audio(&mut head, original.as_deref())?
+    } else {
+        Vec::new()
+    };
     if matches!(audience, ExportAudience::Candidate(_)) {
         crate::interviews::export_link::add_links(
             tx,
@@ -310,6 +325,7 @@ pub async fn begin(
             reference: *reference,
             request_id,
             redelivery,
+            staff_audio,
             high_water,
             omitted,
             withheld,
@@ -590,6 +606,22 @@ pub async fn handover_eligible(
     Ok(completed <= now && completed > handover_cutoff(now))
 }
 
+/// Both staff handover operations use this ordered set. Call again after storage I/O
+/// under the candidate lock, then verify the session and the same object reference
+/// before committing the access audit. The caller must check staff authority each time.
+pub async fn handover_audio(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate_id: CandidateId,
+    request_id: Uuid,
+    at: Option<Timestamp>,
+) -> Result<Vec<Uuid>, DbError> {
+    if !handover_eligible(tx, unit, candidate_id, request_id, at).await? {
+        return Ok(Vec::new());
+    }
+    repo::screening_audio::exported(tx, unit, candidate_id, request_id).await
+}
+
 /// The last transaction, which already holds the candidate's row: completes the request once and
 /// returns the members that close the document.
 pub async fn finish(
@@ -629,6 +661,14 @@ pub async fn finish(
         {
             repo::privacy_requests::bind_handover(tx, unit, id).await?;
         }
+        repo::screening_audio::record_export(
+            tx,
+            unit,
+            reference.candidate_id,
+            id,
+            &export.staff_audio,
+        )
+        .await?;
         repo::privacy_requests::set_completeness(tx, unit, id, completeness).await?;
         // The redelivery window belongs to the session that completed the request.
         let (origin, _) = repo::export_requests::binding(tx, unit, id).await?;

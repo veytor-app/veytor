@@ -670,6 +670,7 @@ async fn withdraw_active_consents(
         let evidence_message_id = match latest.source {
             ConsentSource::Screening => latest.evidence_message_id.clone(),
             ConsentSource::Portal
+            | ConsentSource::InterviewRoom
             | ConsentSource::StaffRecorded
             | ConsentSource::ApplicationForm => evidence.clone(),
         };

@@ -10,7 +10,9 @@ use std::sync::Mutex;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{OrdinaryQueue, ProtectedQueueRuntime, QueueLease};
+use super::{
+    AssessmentFinalization, AssessmentInvitation, OrdinaryQueue, ProtectedQueueRuntime, QueueLease,
+};
 use crate::db::DbError;
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -71,9 +73,7 @@ pub async fn run_one(
     queue: OrdinaryQueue,
     handler: &dyn QueueHandler,
 ) -> Result<RunOutcome, DbError> {
-    // The budget runs from before the claim, never after it: the database clock starts the lease
-    // inside the claim, so a deadline measured from its return would fall after the lease ends
-    // and the last renewals would be refused as if the lease had been lost.
+    // Start the budget before either database operation.
     let begun = tokio::time::Instant::now();
     let lease = match backend.reclaim(queue).await? {
         Some(lease) => lease,
@@ -83,6 +83,67 @@ pub async fn run_one(
         },
     };
     let work = handler.handle(lease.input());
+    run_lease(backend, &lease, work, begun).await
+}
+
+/// Canonical work handed to an assessment worker after its protected claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssessmentWork {
+    Invitation(AssessmentInvitation),
+    Finalize(AssessmentFinalization),
+    Sweep,
+    Overdue,
+}
+
+pub trait AssessmentHandler: Send + Sync {
+    /// Follow the ordinary success, deferral and failure contract. A worker losing
+    /// invitation capability before its domain claim returns Ok(false).
+    fn handle(&self, work: AssessmentWork) -> Boxed<'_, Result<bool, ()>>;
+}
+
+/// Run one assessment dispatch using the same lease lifecycle as ordinary work.
+/// The runtime enforces organization and fleet bindings for both claim and reclaim.
+pub async fn run_assessment(
+    runtime: &ProtectedQueueRuntime,
+    queue: OrdinaryQueue,
+    organization: Option<Uuid>,
+    handler: &dyn AssessmentHandler,
+) -> Result<RunOutcome, DbError> {
+    if !OrdinaryQueue::ASSESSMENTS.contains(&queue) {
+        return Err(DbError::Query("expected an assessment queue".into()));
+    }
+    let begun = tokio::time::Instant::now();
+    let lease = match runtime.reclaim(queue, organization).await? {
+        Some(lease) => lease,
+        None => match runtime.claim(queue, organization).await? {
+            Some(lease) => lease,
+            None => return Ok(RunOutcome::Idle),
+        },
+    };
+    let work = async {
+        let input = lease.input();
+        let work = match queue {
+            OrdinaryQueue::AssessmentInvitation => {
+                AssessmentWork::Invitation(serde_json::from_value(input.clone()).map_err(|_| ())?)
+            }
+            OrdinaryQueue::AssessmentFinalize => {
+                AssessmentWork::Finalize(serde_json::from_value(input.clone()).map_err(|_| ())?)
+            }
+            OrdinaryQueue::AssessmentSweep => AssessmentWork::Sweep,
+            OrdinaryQueue::AssessmentOverdue => AssessmentWork::Overdue,
+            _ => return Err(()),
+        };
+        handler.handle(work).await
+    };
+    run_lease(runtime, &lease, work, begun).await
+}
+
+async fn run_lease(
+    backend: &dyn QueueBackend,
+    lease: &QueueLease,
+    work: impl Future<Output = Result<bool, ()>> + Send,
+    begun: tokio::time::Instant,
+) -> Result<RunOutcome, DbError> {
     tokio::pin!(work);
     // The deadline falls one safety margin before the lease ends, so the failure lands while the
     // lease still holds and the attempt is charged with backoff instead of being reclaimed.
@@ -99,16 +160,16 @@ pub async fn run_one(
             result = &mut work => break Some(result),
             () = &mut deadline => break None,
             _ = beat.tick() => {
-                if !backend.renew(&lease).await? {
+                if !backend.renew(lease).await? {
                     return Ok(RunOutcome::Abandoned);
                 }
             }
         }
     };
     let (changed, outcome) = match result {
-        Some(Ok(true)) => (backend.complete(&lease).await?, RunOutcome::Completed),
-        Some(Ok(false)) => (backend.defer(&lease).await?, RunOutcome::Deferred),
-        Some(Err(())) | None => (backend.fail(&lease).await?, RunOutcome::Failed),
+        Some(Ok(true)) => (backend.complete(lease).await?, RunOutcome::Completed),
+        Some(Ok(false)) => (backend.defer(lease).await?, RunOutcome::Deferred),
+        Some(Err(())) | None => (backend.fail(lease).await?, RunOutcome::Failed),
     };
     Ok(if changed {
         outcome
