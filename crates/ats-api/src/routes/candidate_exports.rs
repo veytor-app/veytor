@@ -88,6 +88,8 @@ pub struct CandidateExport {
     pub interviews: Vec<ExportInterviewLink>,
     /// Recorded interviews, with speaker roles and no original labels or storage paths.
     pub recorded_interviews: Vec<ExportRecordedInterview>,
+    /// The candidate's own entries in suspected spam clusters.
+    pub spam_clusters: Vec<ExportSpamEntry>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
     pub status: String,
     pub omitted: Vec<ExportOmission>,
@@ -130,6 +132,19 @@ pub struct ExportInterviewAttempt {
     pub started_at: String,
     #[schema(required = true, format = "date-time")]
     pub ended_at: Option<String>,
+}
+
+/// One of the candidate's applications in a suspected spam cluster.
+#[derive(ToSchema)]
+pub struct ExportSpamEntry {
+    pub job_title: String,
+    pub status: ats_core::spam::model::ClusterStatus,
+    pub reasons: Vec<ats_core::spam::model::ClusterReason>,
+    /// What the review decided about the application. Null before a review.
+    #[schema(required = true)]
+    pub outcome: Option<ats_core::spam::model::MemberOutcome>,
+    #[schema(format = "date-time")]
+    pub added_at: String,
 }
 
 /// One row of an import that has not yet deleted its file content.
@@ -499,7 +514,34 @@ pub struct ExportNoticeIdentity {
 }
 
 #[derive(ToSchema)]
-pub struct ExportEvaluation {
+#[serde(untagged)]
+pub enum ExportEvaluation {
+    Visible(Box<VisibleExportEvaluation>),
+    RecipientUnverified(RecipientUnverifiedEvaluation),
+}
+
+/// A transcription from a previous contact. Only staff confirmation restores the details.
+#[derive(Debug, Clone, serde::Serialize, ToSchema)]
+pub struct RecipientUnverifiedEvaluation {
+    #[schema(format = "uuid")]
+    pub id: String,
+    pub feature: String,
+    #[schema(format = "date-time")]
+    pub occurred_at: String,
+    #[schema(schema_with = unverified)]
+    pub recipient_unverified: bool,
+}
+
+fn unverified() -> utoipa::openapi::Object {
+    use utoipa::openapi::{ObjectBuilder, Type};
+    ObjectBuilder::new()
+        .schema_type(Type::Boolean)
+        .enum_values(Some([true]))
+        .build()
+}
+
+#[derive(ToSchema)]
+pub struct VisibleExportEvaluation {
     #[schema(format = "uuid")]
     pub id: String,
     #[schema(format = "uuid")]

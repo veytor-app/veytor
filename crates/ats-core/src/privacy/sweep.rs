@@ -3,7 +3,7 @@
 //! [`organizations_due`] and [`organizations_with_due_deletions`] are the system-scope reads: they
 //! list the organizations with due work. They span every organization by design (ADR 0004 §7;
 //! offers and onboarding spec §7.17), so they live here, outside `repo/` and its tenant-scoped
-//! query tests, and return organization IDs only. [`sweep_organization`] then works inside one organization, under row-level security, in four
+//! query tests, and return organization IDs only. [`sweep_organization`] then works inside one organization, under row-level security, in five
 //! steps. The steps that work on candidates select them by state with `FOR UPDATE SKIP LOCKED`,
 //! each selection after the last candidate of the one before, and start again from the first
 //! candidate until a pass from there finds nothing. A transaction holds at most [`BATCH_SIZE`] candidates to
@@ -20,13 +20,14 @@ use crate::ids::{BusinessUnitId, CandidateId, ConsentId, OrganizationId};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject};
 use crate::privacy::consents::{ConsentAction, ConsentRecord, next_occurred_at};
 use crate::privacy::erasure::{Erasure, ErasureStatus, Requester};
+use crate::privacy::export::handover_cutoff;
 use crate::privacy::registry::{CandidateRef, PrivacyError};
 use crate::repo;
 use crate::repo::candidate_data::SweepStep;
 use crate::repo::object_deletions::DueClock;
 use crate::tenancy::{SystemTx, TenantScope, TenantTx};
 
-/// The most candidates whose grants one sweeper transaction expires.
+/// The most candidates or export proofs one sweeper transaction processes.
 pub const BATCH_SIZE: i64 = 100;
 
 /// How long an erasure's outbox row has been written and due before the sweeper enqueues its
@@ -49,8 +50,8 @@ pub struct SweepReport {
     pub skipped_candidates: u64,
 }
 
-/// System scope: the organizations that have due work at `now`, in ID order. A grant past its
-/// expiry that is still its pair's latest row, a scheduled erasure past its hold, a candidate past
+/// System scope: the organizations that have due work at `now`, in ID order. An expired export
+/// proof, an expired grant still the latest row of its pair, a scheduled erasure past its hold, a candidate past
 /// their retention date without a live `talent_pool` grant, or an erasure's outbox row written
 /// and due more than a day ago. A grant with a null `expires_at` has no expiry and is live, as
 /// in Rust (`ConsentState::of`); granted `talent_pool` rows cannot have one (their expiry is
@@ -79,6 +80,11 @@ WHERE EXISTS (
     WHERE r.organization_id = o.id AND r.status = 'scheduled'
       AND r.execute_after <= to_timestamp($1::float8 / 1000000))
   OR EXISTS (
+    SELECT 1 FROM privacy_requests r
+    WHERE r.organization_id = o.id AND r.kind = 'export' AND r.status = 'completed'
+      AND ((r.proof_kind IN ('email', 'phone') AND r.completed_at <= to_timestamp($3::float8 / 1000000))
+        OR (r.proof_kind = 'identity_check' AND r.completed_at <= to_timestamp($4::float8 / 1000000))))
+  OR EXISTS (
     SELECT 1 FROM privacy_consents g
     WHERE g.organization_id = o.id AND g.action = 'granted'
       AND g.expires_at <= to_timestamp($1::float8 / 1000000)
@@ -102,6 +108,8 @@ ORDER BY o.id";
     let ids: Vec<uuid::Uuid> = sqlx::query_scalar(DUE)
         .bind(repo::micros(now))
         .bind(repo::micros(stale))
+        .bind(repo::micros(export_proof_cutoff(now)))
+        .bind(repo::micros(handover_cutoff(now)))
         .fetch_all(tx.conn())
         .await?;
     tx.commit().await?;
@@ -149,6 +157,7 @@ pub(super) async fn sweep_dispatched(
 ) -> Result<SweepReport, PrivacyError> {
     erasure.prepare().await?;
     let scope = TenantScope::new(organization);
+    purge_expired_export_proofs(erasure, &scope, now).await?;
     let mut report = SweepReport {
         expired_grants: expire_grants(erasure, &scope, now).await?,
         ..SweepReport::default()
@@ -163,7 +172,35 @@ pub(super) async fn sweep_dispatched(
     Ok(report)
 }
 
-/// Step 1: an `expired` row for every grant past its expiry that is still the latest row of its
+/// The audio link expires one hour after completion (§7.14). Redelivery does not extend it.
+fn export_proof_cutoff(now: Timestamp) -> Timestamp {
+    now.checked_sub(SignedDuration::from_hours(1))
+        .unwrap_or(Timestamp::MIN)
+}
+
+/// Only request rows are touched. Skip locked rows so a concurrent correction or erasure
+/// can finish, and leave any still due for the next sweep.
+async fn purge_expired_export_proofs(
+    erasure: &Erasure,
+    scope: &TenantScope,
+    now: Timestamp,
+) -> Result<(), PrivacyError> {
+    let portal = export_proof_cutoff(now);
+    let handover = handover_cutoff(now);
+    loop {
+        let mut tx = TenantTx::begin(erasure.pool(), scope).await?;
+        let cleared = repo::privacy_requests::clear_expired_export_proofs(
+            &mut tx, portal, handover, BATCH_SIZE,
+        )
+        .await?;
+        tx.commit().await?;
+        if cleared < BATCH_SIZE as u64 {
+            return Ok(());
+        }
+    }
+}
+
+/// An `expired` row for every grant past its expiry that is still the latest row of its
 /// pair, after locking the candidate's row (ADR 0004 §1). A grant already followed by any row is
 /// left alone.
 async fn expire_grants(
@@ -350,7 +387,7 @@ fn error_class(error: &PrivacyError) -> &'static str {
     }
 }
 
-/// Step 4: enqueues the deletion job again for every erasure whose outbox rows were written and
+/// Enqueues the deletion job again for every erasure whose outbox rows were written and
 /// due more than a day ago, so a lost job never leaves an object behind.
 async fn reenqueue_stale_deletions(
     erasure: &Erasure,

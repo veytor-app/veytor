@@ -3,18 +3,22 @@
 //! the link version.
 
 use jiff::Timestamp;
+use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row as _};
 
 use super::access::SchedulingContext;
+use super::link::SchedulingLinkKey;
+use super::messaging::{self, Messaging};
 use super::{ReminderChannel, SchedulingLinkStatus};
-use crate::country_packs::NoticeLocale;
+use crate::country_packs::{CountryCode, NoticeLocale};
 use crate::db::DbError;
+use crate::messaging::ChannelKind;
 use crate::repo::{from_micros, tenant_sql};
 use crate::tenancy::{TenantScope, TenantTx};
 
 const STATE: &str = "\
 SELECT o.name AS organization_name, o.slug AS organization_slug, j.title AS job_title,
-    c.locale, (c.email IS NOT NULL) AS has_email, l.status, l.title, l.duration_minutes,
+    c.locale, (c.email IS NOT NULL) AS has_email, c.phone, j.location_country_code, l.status, l.title, l.duration_minutes,
     l.horizon_days, l.reschedule_count, e.id AS booking_id,
     (extract(epoch FROM e.starts_at) * 1000000)::bigint AS starts_at,
     (extract(epoch FROM e.ends_at) * 1000000)::bigint AS ends_at,
@@ -56,6 +60,17 @@ pub struct State {
     pub reschedule_count: i16,
     pub booking: Option<Booking>,
     pub server_now: Timestamp,
+    /// The messaging channels the candidate may choose.
+    pub messaging: Vec<MessagingChoice>,
+}
+
+/// A messaging channel of the page (spec §7.5): what it shows of the number, and the offer that
+/// a booking sends back. No `Debug`.
+pub struct MessagingChoice {
+    pub channel: ReminderChannel,
+    pub destination_hint: String,
+    pub reminder_offer: String,
+    pub consent_text: String,
 }
 
 fn unknown() -> DbError {
@@ -63,7 +78,12 @@ fn unknown() -> DbError {
 }
 
 /// The state of the context's link, or `None` when it stopped working since its verification.
-pub async fn read(pool: &PgPool, context: &SchedulingContext) -> Result<Option<State>, DbError> {
+pub async fn read(
+    pool: &PgPool,
+    context: &SchedulingContext,
+    messaging: Option<&Messaging>,
+    link_key: &SchedulingLinkKey,
+) -> Result<Option<State>, DbError> {
     let mut tx = TenantTx::begin(pool, &TenantScope::new(context.organization())).await?;
     let row = sqlx::query(&tenant_sql(STATE))
         .bind(context.organization().as_uuid())
@@ -72,10 +92,16 @@ pub async fn read(pool: &PgPool, context: &SchedulingContext) -> Result<Option<S
         .bind(context.link_version())
         .fetch_optional(tx.conn())
         .await?;
-    tx.commit().await?;
     let Some(row) = row else {
         return Ok(None);
     };
+    let locale: String = row.try_get("locale")?;
+    let locale = NoticeLocale::parse(&locale).ok_or_else(unknown)?;
+    let choices = match messaging {
+        Some(messaging) => choices(&mut tx, context, messaging, link_key, &row, locale).await?,
+        None => Vec::new(),
+    };
+    tx.commit().await?;
     let status = SchedulingLinkStatus::parse(row.try_get("status")?).ok_or_else(unknown)?;
     let booking = match row.try_get::<Option<uuid::Uuid>, _>("booking_id")? {
         Some(id) => Some(Booking {
@@ -92,12 +118,11 @@ pub async fn read(pool: &PgPool, context: &SchedulingContext) -> Result<Option<S
         }),
         None => None,
     };
-    let locale: String = row.try_get("locale")?;
     Ok(Some(State {
         organization_name: row.try_get("organization_name")?,
         organization_slug: row.try_get("organization_slug")?,
         job_title: row.try_get("job_title")?,
-        locale: NoticeLocale::parse(&locale).ok_or_else(unknown)?,
+        locale,
         has_email: row.try_get("has_email")?,
         status,
         title: row.try_get("title")?,
@@ -106,5 +131,43 @@ pub async fn read(pool: &PgPool, context: &SchedulingContext) -> Result<Option<S
         reschedule_count: row.try_get("reschedule_count")?,
         booking,
         server_now: from_micros(row.try_get("server_now")?),
+        messaging: choices,
     }))
+}
+
+/// WhatsApp and SMS, each only while it reaches the candidate's number (spec §7.8).
+async fn choices(
+    tx: &mut TenantTx,
+    context: &SchedulingContext,
+    messaging: &Messaging,
+    link_key: &SchedulingLinkKey,
+    row: &PgRow,
+    locale: NoticeLocale,
+) -> Result<Vec<MessagingChoice>, DbError> {
+    let country: String = row.try_get("location_country_code")?;
+    let country = CountryCode::parse(&country).ok_or_else(unknown)?;
+    let organization: String = row.try_get("organization_name")?;
+    let phone: Option<String> = row.try_get("phone")?;
+    let mut choices = Vec::new();
+    for (kind, channel) in [
+        (ChannelKind::Whatsapp, ReminderChannel::Whatsapp),
+        (ChannelKind::Sms, ReminderChannel::Sms),
+    ] {
+        let found = messaging::route(tx, messaging, country, phone.as_deref(), kind, None).await?;
+        let Ok(route) = found else {
+            continue;
+        };
+        choices.push(MessagingChoice {
+            channel,
+            destination_hint: messaging::hint(&route.number),
+            reminder_offer: link_key.reminder_offer(
+                context.link(),
+                context.link_version(),
+                channel.as_str(),
+                &route.number,
+            ),
+            consent_text: messaging::consent_text(country, locale, &organization, &route.number),
+        });
+    }
+    Ok(choices)
 }

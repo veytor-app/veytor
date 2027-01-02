@@ -14,11 +14,12 @@ pub struct Organization {
     pub id: OrganizationId,
     pub slug: String,
     pub name: String,
+    pub outreach_daily_cap: i16,
     pub created_at: Timestamp,
 }
 
 const GET: &str = "\
-SELECT id, slug, name, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
+SELECT id, slug, name, outreach_daily_cap, (extract(epoch FROM created_at) * 1000000)::bigint AS created_at
 FROM organizations
 WHERE /*tenant*/id = $1
 ORDER BY id";
@@ -35,6 +36,7 @@ pub async fn current(tx: &mut TenantTx) -> Result<Option<Organization>, DbError>
             id: OrganizationId::from_uuid(row.try_get("id")?),
             slug: row.try_get("slug")?,
             name: row.try_get("name")?,
+            outreach_daily_cap: row.try_get("outreach_daily_cap")?,
             created_at: from_micros(row.try_get("created_at")?),
         })
     })
@@ -44,6 +46,14 @@ pub async fn current(tx: &mut TenantTx) -> Result<Option<Organization>, DbError>
 
 const RENAME: &str = "\
 UPDATE organizations SET name = $2
+WHERE /*tenant*/id = $1";
+
+const SET_CAP: &str = "\
+UPDATE organizations SET outreach_daily_cap = $2
+WHERE /*tenant*/id = $1";
+
+const SET_BOTH: &str = "\
+UPDATE organizations SET name = $2, outreach_daily_cap = $3
 WHERE /*tenant*/id = $1";
 
 const LOCK: &str = "\
@@ -56,16 +66,27 @@ SELECT id FROM organizations
 WHERE /*tenant*/id = $1
 FOR KEY SHARE";
 
-/// Renames the transaction's organization. `name` is already validated. Returns whether it
-/// changed.
-pub async fn rename(tx: &mut TenantTx, name: &str) -> Result<bool, DbError> {
-    let organization_id = tx.organization_id();
-    let result = sqlx::query(&tenant_sql(RENAME))
-        .bind(organization_id.as_uuid())
-        .bind(name)
-        .execute(tx.conn())
-        .await?;
-    Ok(result.rows_affected() == 1)
+/// Updates only the supplied settings in one statement. The caller validates both values.
+pub async fn update_settings(
+    tx: &mut TenantTx,
+    name: Option<&str>,
+    outreach_daily_cap: Option<i16>,
+) -> Result<bool, DbError> {
+    let id = tx.organization_id().as_uuid();
+    let sql = tenant_sql(match (name, outreach_daily_cap) {
+        (Some(_), Some(_)) => SET_BOTH,
+        (Some(_), None) => RENAME,
+        (None, Some(_)) => SET_CAP,
+        (None, None) => return Ok(false),
+    });
+    let mut query = sqlx::query(&sql).bind(id);
+    if let Some(name) = name {
+        query = query.bind(name);
+    }
+    if let Some(cap) = outreach_daily_cap {
+        query = query.bind(cap);
+    }
+    Ok(query.execute(tx.conn()).await?.rows_affected() == 1)
 }
 
 /// Locks the transaction's organization row until the transaction ends, so that checks of an

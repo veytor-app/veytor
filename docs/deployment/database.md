@@ -116,8 +116,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO talvoro_a
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO talvoro_api;
 
 -- The append-only tables: SELECT and INSERT only.
-REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions FROM talvoro_api;
-GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions TO talvoro_api;
+REVOKE UPDATE, DELETE, TRUNCATE ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions, spam_cluster_reviews FROM talvoro_api;
+GRANT SELECT, INSERT ON privacy_consents, audit_logs, ai_scoring_audit_logs, stage_transitions, spam_cluster_reviews TO talvoro_api;
 
 -- The consent notice minimums: the API raises and inserts them, and never deletes one.
 REVOKE DELETE, TRUNCATE ON consent_notice_minimums FROM talvoro_api;
@@ -2454,13 +2454,14 @@ short transactions, never while the lock is held (ADR 0007). Three rules follow 
 One API process opens three connection pools with the same `DATABASE_URL`:
 
 - the API's own, of `VEYTOR_DB_MAX_CONNECTIONS` (default 10);
-- the job workers', of 194;
+- the job workers', of 203;
 - one connection that polls for the live pipeline boards.
 
-The workers' pool keeps up to 96 connections while idle: one notification listener for each job
-worker (up to 54 workers), and an advisory lock and a listener for each scheduler of a scheduled job
-(up to 21 schedulers). The other 98 serve the jobs that run: 18 of them are sized for the match
-score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, and 64 for
+The workers' pool keeps up to 101 connections while idle: one notification listener for each job
+worker (up to 57 workers), and an advisory lock and a listener for each scheduler of a scheduled job
+(up to 22 schedulers). The other 102 serve the jobs that run: 18 of them are sized for the match
+score and explanation jobs, 4 for the talent profile refresh, 2 for Google Indexing, 4 for the spam
+detector, and 64 for
 webhook delivery. A worker process makes up to 32 webhook attempts at once, and each holds its
 task's connection until the endpoint answers, for at most 10 seconds, and uses a second one for its
 own short transactions. The workers have their own pool, so they never take a connection that the
@@ -2469,13 +2470,13 @@ API's requests need, and its size does not follow `VEYTOR_DB_MAX_CONNECTIONS`.
 With `TALENT_INDEX_EXECUTOR=inprocess`, a process that builds or drops a talent pool index opens one
 more connection outside these pools for as long as that takes.
 
-One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 195 connections: 205 with the
+One API process therefore opens up to `VEYTOR_DB_MAX_CONNECTIONS` + 204 connections: 214 with the
 default. Builds of `main` before commit bedfa6c3 opened up to `VEYTOR_DB_MAX_CONNECTIONS` + 97.
 Size the server's `max_connections` for that per API process, counting the old and the new
 processes together during a rolling deploy, plus your other clients (the owner role that
 migrates, backups, monitoring), plus the connections the server reserves
 (`superuser_reserved_connections`, 3 by default, and `reserved_connections`). For example, two
-API processes with the default pool, deployed one at a time, need 3 × 205 = 615 connections, plus
+API processes with the default pool, deployed one at a time, need 3 × 214 = 642 connections, plus
 the other clients, plus 3. Already one process with the default pool needs more than PostgreSQL's
 usual `max_connections` of 100, so raise it before you start the release. A
 process whose pools can open more than the server gives an ordinary role logs one warning when it

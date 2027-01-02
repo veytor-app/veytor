@@ -542,6 +542,11 @@ async fn the_organization_can_be_read_by_everyone_and_renamed_by_managers() {
     assert_eq!(read["slug"], "acme");
     assert!(read["created_at"].is_string());
 
+    assert!(read.get("outreach_daily_cap").is_none());
+    let settings = org.call(&admin, "GET", "/v1/organization", None).await;
+    assert_eq!(settings.status, 200, "{}", settings.text);
+    assert_eq!(settings.json()["outreach_daily_cap"], 40);
+
     let renamed = org
         .call(
             &admin,
@@ -552,6 +557,7 @@ async fn the_organization_can_be_read_by_everyone_and_renamed_by_managers() {
         .await;
     assert_eq!(renamed.status, 200, "{}", renamed.text);
     assert_eq!(renamed.json()["name"], "Acme Global");
+    assert_eq!(renamed.json()["outreach_daily_cap"], 40);
     assert_eq!(renamed.json()["slug"], "acme");
     assert_validation(
         &org.call(
@@ -582,6 +588,109 @@ async fn the_organization_can_be_read_by_everyone_and_renamed_by_managers() {
 }
 
 #[tokio::test]
+async fn the_organization_cap_is_private_and_patched_independently() {
+    let org = Org::new().await;
+    let (_, member) = org.user("member@example.com", OrgRole::Member).await;
+    let (other, _) = testing::create_organization(&org.app.pool, "globex").await;
+    let user = testing::insert_user(
+        &org.app.pool,
+        other,
+        "owner@example.com",
+        OrgRole::Owner,
+        None,
+    )
+    .await;
+    let other_owner = common::session_for(&org.app.pool, other, user).await;
+    let path = "/v1/organization";
+    let patch = |token, body| org.call(token, "PATCH", path, Some(body));
+    let read = |token| org.call(token, "GET", path, None);
+
+    let changed = patch(&org.owner, json!({"outreach_daily_cap": 1})).await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(changed.json()["name"], "acme");
+    assert_eq!(changed.json()["outreach_daily_cap"], 1);
+    assert_eq!(read(&other_owner).await.json()["outreach_daily_cap"], 40);
+
+    let renamed = patch(&org.owner, json!({"name": "New name"})).await;
+    assert_eq!(renamed.json()["outreach_daily_cap"], 1);
+    let both = patch(
+        &org.owner,
+        json!({"name": "  Both  ", "outreach_daily_cap": 200}),
+    )
+    .await;
+    assert_eq!(both.status, 200, "{}", both.text);
+    assert_eq!(both.json()["name"], "Both");
+    assert_eq!(both.json()["outreach_daily_cap"], 200);
+    assert_eq!(read(&org.owner).await.json(), both.json());
+    assert_eq!(
+        patch(&member, json!({"outreach_daily_cap": 5}))
+            .await
+            .status,
+        403
+    );
+    let mut visible = both.json();
+    visible
+        .as_object_mut()
+        .unwrap()
+        .remove("outreach_daily_cap");
+    assert_eq!(read(&member).await.json(), visible);
+    assert_eq!(read(&other_owner).await.json()["outreach_daily_cap"], 40);
+    assert_eq!(read(&org.owner).await.json(), both.json());
+}
+
+#[tokio::test]
+async fn the_organization_rejects_invalid_patches_atomically() {
+    let org = Org::new().await;
+    let path = "/v1/organization";
+    let before = org.call(&org.owner, "GET", path, None).await.json();
+    for cap in [0, 201] {
+        assert_validation(
+            &org.call(
+                &org.owner,
+                "PATCH",
+                path,
+                Some(json!({"name": "New", "outreach_daily_cap": cap})),
+            )
+            .await,
+            "/outreach_daily_cap",
+            "outreach_daily_cap.out_of_range",
+        );
+    }
+    for body in [
+        json!(null),
+        json!({}),
+        json!({"name": "A\0B", "outreach_daily_cap": 10}),
+        json!(["New name", 10]),
+        json!({"name": null, "outreach_daily_cap": 10}),
+        json!({"name": "  ", "outreach_daily_cap": 10}),
+        json!({"name": "New", "outreach_daily_cap": null}),
+        json!({"outreach_daily_cap": -1}),
+        json!({"outreach_daily_cap": 1.5}),
+        json!({"outreach_daily_cap": "40"}),
+        json!({"outreach_daily_cap": 32768}),
+        json!({"outreach_daily_cap": 10, "slug": "other"}),
+        json!({"outreach_daily_cap": 10, "unknown": true}),
+    ] {
+        let response = org
+            .call(&org.owner, "PATCH", path, Some(body.clone()))
+            .await;
+        assert_eq!(response.status, 422, "{body}: {}", response.text);
+        assert_eq!(
+            response.json()["type"],
+            "urn:talvoro:problem:validation-failed"
+        );
+        if body["name"] == "A\0B" {
+            assert_eq!(response.json()["errors"][0]["pointer"], "/name");
+        }
+        assert_eq!(
+            org.call(&org.owner, "GET", path, None).await.json(),
+            before,
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_role_matrix_is_published_read_only() {
     let org = Org::new().await;
     let roles = org.call(&org.owner, "GET", "/v1/roles", None).await;
@@ -601,10 +710,11 @@ async fn the_role_matrix_is_published_read_only() {
         ])
     );
     let permissions = roles["permissions"].as_array().unwrap();
-    assert_eq!(permissions.len(), 40);
+    assert_eq!(permissions.len(), 43);
     for (id, roles) in [
         ("interviews.read", json!(["recruiter", "hiring_manager"])),
         ("interviews.manage", json!(["recruiter"])),
+        ("spam.review", json!(["recruiter"])),
     ] {
         let permission = permissions.iter().find(|p| p["id"] == id).unwrap();
         assert_eq!(
@@ -634,14 +744,26 @@ async fn the_role_matrix_is_published_read_only() {
         pii["business_unit_roles"],
         json!(["recruiter", "hiring_manager"])
     );
-    for (id, roles) in [
+    for (id, roles, grants) in [
         (
             "applications.read",
             json!(["recruiter", "hiring_manager", "client_reviewer"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
         ),
         (
             "applications.manage",
             json!(["recruiter", "hiring_manager"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
+        ),
+        (
+            "assessments.read",
+            json!(["recruiter", "hiring_manager"]),
+            json!(["admin", "recruiter", "hiring_manager"]),
+        ),
+        (
+            "assessments.manage",
+            json!(["recruiter"]),
+            json!(["admin", "recruiter"]),
         ),
     ] {
         let permission = permissions
@@ -655,7 +777,7 @@ async fn the_role_matrix_is_published_read_only() {
                 "scope": "business_unit",
                 "organization_roles": ["owner", "admin"],
                 "business_unit_roles": roles,
-                "api_key_grants": ["admin", "recruiter", "hiring_manager"],
+                "api_key_grants": grants,
             })
         );
     }

@@ -10,7 +10,9 @@ use ats_core::auth::permissions::UnitPermission;
 use ats_core::auth::sessions;
 use ats_core::db::DbError;
 use ats_core::extensions::pii::PiiField;
-use ats_core::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, PipelineStageId, UserId};
+use ats_core::ids::{
+    ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId, UserId,
+};
 use ats_core::pipeline::applications::{self, ApplicationError, Dispatch, Intake, Move, MoveItem};
 use ats_core::pipeline::automations;
 use ats_core::pipeline::stages::{self, Automation, StageError, StagePatch};
@@ -762,6 +764,7 @@ pub async fn create_pipeline_application(
     let application = applications::create(&mut tx, unit, input, queue)
         .await
         .map_err(|error| application_error(error, state.lock_timeout))?;
+    ats_core::spam::detect::enqueue(&mut tx, unit, application).await?;
     let body = application_body(&mut tx, &state, &scope, application).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     state.live.notify_poll();
@@ -1220,26 +1223,40 @@ pub(crate) async fn applications_of(
     Ok(CandidateApplications { items })
 }
 
-fn bulk_move_error(error: ApplicationError, lock_timeout: std::time::Duration) -> ApiError {
+fn live_offers(held: Vec<(ApplicationId, JobOfferId)>) -> Vec<LiveOfferApplication> {
+    held.into_iter()
+        .map(|(application, offer)| LiveOfferApplication {
+            application_id: application.as_uuid(),
+            offer_id: offer.as_uuid(),
+        })
+        .collect()
+}
+
+pub(crate) fn bulk_stage_conflict(
+    stale: Vec<applications::StaleMove>,
+    held: Vec<(ApplicationId, JobOfferId)>,
+) -> ApiError {
+    ApiError::BulkStageConflict {
+        items: stale
+            .into_iter()
+            .map(|item| StalePipelineApplication {
+                application_id: item.application.as_uuid(),
+                current_stage_id: item.current_stage.as_uuid(),
+                revision: item.revision,
+            })
+            .collect(),
+        offers: (!held.is_empty()).then(|| live_offers(held)),
+    }
+}
+
+pub(crate) fn bulk_move_error(
+    error: ApplicationError,
+    lock_timeout: std::time::Duration,
+) -> ApiError {
     match error {
-        ApplicationError::Stale(stale) => ApiError::BulkStageConflict {
-            items: stale
-                .into_iter()
-                .map(|item| StalePipelineApplication {
-                    application_id: item.application.as_uuid(),
-                    current_stage_id: item.current_stage.as_uuid(),
-                    revision: item.revision,
-                })
-                .collect(),
-        },
+        ApplicationError::Stale(stale) => bulk_stage_conflict(stale, Vec::new()),
         ApplicationError::OfferLive(held) => ApiError::BulkOfferLive {
-            items: held
-                .into_iter()
-                .map(|(application, offer)| LiveOfferApplication {
-                    application_id: application.as_uuid(),
-                    offer_id: offer.as_uuid(),
-                })
-                .collect(),
+            items: live_offers(held),
         },
         error => application_error(error, lock_timeout),
     }

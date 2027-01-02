@@ -30,7 +30,7 @@ test("a citation opens the resume, and the candidate sees the criteria and asks 
   const visitor = await visitorOnPhone(browser, app, testInfo);
   try {
     const applicant = { name: "Cited Example", email: uniqueEmail(account, "explain") };
-    await applyWithConsent(visitor, app, { site, title: job.title }, applicant, [
+    await applyWithConsent(visitor, app, { site, id: job.id, title: job.title }, applicant, [
       "Position: Software Engineer | Example Co | 2020-01 |",
       "Skill: Engineering | 2020-01..",
       "Welding",

@@ -49,6 +49,10 @@ impl From<Uuid> for StageAutomationRunId {
 }
 
 typed_ids! {
+    /// A group of applications suspected to be spam, waiting for a person's review.
+    SpamClusterId;
+    /// The stored SimHash of one application's resume.
+    ResumeFingerprintId;
     /// A user's connection to a calendar provider.
     CalendarConnectionId;
     /// A pool of interviewers of one business unit.
@@ -162,6 +166,10 @@ typed_ids! {
     CareerSiteRevisionId;
     /// The scorecard template for one job stage.
     ScorecardTemplateId;
+    AssessmentTemplateId;
+    AssessmentSubmissionId;
+    AssessmentQuestionId;
+    AssessmentOptionId;
     /// One requested or submitted scorecard of an application stage.
     ScorecardSubmissionId;
 }

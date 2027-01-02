@@ -31,7 +31,7 @@ The opening template has two **quick reply** buttons labelled `1` and `2`. `1` g
 ### Opening, English (`en_US`)
 
 ```text
-Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role, in this chat, by text only. Privacy notices and details: {{4}}
+Hello! {{1}} would like to ask you {{2}} short questions about the {{3}} role in this chat. You can answer the questions by text or voice note. Privacy notices and details: {{4}}
 Reply 1 to take part and let AI transcribe and score your answers, or reply 2 to take part with only people reviewing your answers. Choosing 1 also grants the AI evaluation and interview transcription consents, which let {{5}} use AI to evaluate your data and transcribe your interviews until you withdraw them in the privacy portal; the link shows how. You can reply STOP at any time to stop these messages.
 ```
 
@@ -40,7 +40,7 @@ Variables, in order: `{{1}}` organization name, `{{2}}` question count, `{{3}}` 
 ### Opening, Portuguese (`pt_BR`)
 
 ```text
-Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}}, neste chat, somente por texto. Avisos de privacidade e detalhes: {{4}}
+Olá! {{1}} gostaria de fazer {{2}} perguntas rápidas sobre a vaga de {{3}} neste chat. Você pode responder às perguntas por texto ou mensagem de voz. Avisos de privacidade e detalhes: {{4}}
 Responda 1 para participar e deixar a IA transcrever e avaliar suas respostas, ou responda 2 para participar apenas com pessoas revisando suas respostas. Escolher 1 também concede os consentimentos de avaliação por IA e de transcrição de entrevistas, que permitem a {{5}} usar IA para avaliar seus dados e transcrever suas entrevistas até você retirá-los no portal de privacidade; o link mostra como. Você pode responder PARAR a qualquer momento para não receber mais estas mensagens.
 ```
 
@@ -61,6 +61,12 @@ Olá novamente! Você ainda não terminou a triagem para a vaga de {{1}} em {{2}
 ```
 
 Variables, in order: `{{1}}` job title, `{{2}}` organization name, `{{3}}` link.
+
+### Upgrade from 1.0.0
+
+Register the new opening bodies in both languages under a new template name. Keep the existing approved templates available for sessions already in progress. Wait for Meta to approve both new bodies, then switch the account's opening template to the new name. Until the switch, existing accounts can still send the old opening. New template validation requires the exact bodies and quick replies above.
+
+With 1.1.0, a voice note can answer a question. Choice 2 keeps the recording for human review. A voice note at the choice step grants no consent. The candidate still chooses with a button or a bound reply.
 
 ## 3. Add the account and the webhook
 
@@ -100,6 +106,78 @@ Variables, in order: `{{1}}` job title, `{{2}}` organization name, `{{3}}` link.
 3. In the app's WhatsApp configuration, set the callback URL to `webhook_url` and the verify token to `verify_token`, then subscribe to the `messages` field.
 
 The webhook URL is `PUBLIC_ORIGIN/v1/webhooks/messaging/whatsapp_cloud/{account_id}` and must be reachable from the internet over HTTPS. The reverse proxy must pass the body and the `X-Hub-Signature-256` header through unchanged, and accept bodies of 1 MiB.
+
+## Interview messages
+
+Interview scheduling uses the same WhatsApp account, webhook, and settings as screening. It sends
+four messages: the invitation, the confirmation, and a cancellation by the team to a candidate who
+has no email address, and the reminders to a candidate who chose WhatsApp on the booking page.
+
+- The messages also need the email settings, because a reminder that cannot go by WhatsApp goes by
+  email.
+- WhatsApp is offered by the country of the job, as above, and never to a number that sent a stop
+  word.
+- The invitation carries the booking link, so it goes only to an enrolled phone. No other message
+  carries it.
+- **SMS.** Veytor has no SMS provider yet, so a deployment offers WhatsApp only. The SMS texts and
+  their delivery are tested against a fake channel.
+
+Register these templates too, with category *utility* and no buttons. Veytor does not check them,
+so register each body exactly as shown. A message whose template is not set on the account does not
+go by WhatsApp: a reminder then goes by email, and an invitation is left for staff to share.
+
+### `interview_invitation`
+
+```text
+{{1}} invites you to schedule your interview for the {{2}} role. Choose a time here: {{3}} The link is personal, so do not forward it.
+```
+
+```text
+{{1}} convida você a agendar sua entrevista para a vaga de {{2}}. Escolha um horário aqui: {{3}} O link é pessoal, então não o encaminhe.
+```
+
+Variables, in order: `{{1}}` organization name, `{{2}}` job title, `{{3}}` booking link.
+
+### `interview_confirmation`
+
+```text
+Your interview for the {{1}} role is booked for {{2}}. Video link: {{3}} Contact the team if you cannot attend.
+```
+
+```text
+Sua entrevista para a vaga de {{1}} está marcada para {{2}}. Link do vídeo: {{3}} Fale com a equipe se não puder participar.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start, `{{3}}` video link.
+
+### `interview_cancelled`
+
+```text
+The team cancelled your interview for the {{1}} role on {{2}}. Contact the team if you have questions.
+```
+
+```text
+A equipe cancelou sua entrevista para a vaga de {{1}} em {{2}}. Fale com a equipe se tiver dúvidas.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start.
+
+### `interview_reminder`
+
+```text
+Reminder of your interview for the {{1}} role: {{2}}. Video link: {{3}} Reply STOP to stop these messages.
+```
+
+```text
+Lembrete da sua entrevista para a vaga de {{1}}: {{2}}. Link do vídeo: {{3}} Responda PARAR para não receber mais estas mensagens.
+```
+
+Variables, in order: `{{1}}` job title, `{{2}}` start, `{{3}}` video link.
+
+Add them to the account's `templates` as `interview_invitation`, `interview_confirmation`,
+`interview_cancelled`, and `interview_reminder`, each with the name and languages you registered,
+as `opening` and `resume` in [step 3](#3-add-the-account-and-the-webhook). The `templates` of an
+update replace the whole set, so send `opening` and `resume` with them.
 
 ## Run a screening
 
@@ -308,6 +386,9 @@ about a minute more: Veytor still waits at least `SCREENING_TURN_DEBOUNCE_SECOND
 | :--- | :--- |
 | `SCREENING_PAGE_TOKEN_KEY` | 32 random bytes in standard base64, for the candidate's screening link and the choice buttons. Without it, screening messaging is not configured. Changing it invalidates every link and button already sent: there is no previous-key setting, so change it only when no session is open, or expect candidates of open sessions to be unable to use them. |
 | `SCREENING_REPLY_DAYS` | Days a candidate has to reply before the session expires: 1 to 30, default 7. |
+| `SCREENING_UPLOAD_START_SECONDS` | Seconds allowed to start a voice note upload after committing its intent, 1 to 60, default 60. |
+| `SCREENING_UPLOAD_REQUEST_SECONDS` | Seconds allowed for the upload itself, 1 to 120, default 120. |
+| `SCREENING_UPLOAD_RECONCILE_MINUTES` | Minimum age of an unfinished upload before cleanup after the session ends, 1 to 1440, default 30. A second deletion runs one interval later. |
 | `SCREENING_TURN_DEBOUNCE_SECONDS` | Seconds Veytor waits at least for further messages of the same answer: 0 to 60, default 10. In 1.0.0 the next question can take [up to about a minute more](#what-to-expect-in-100). |
 | `WHATSAPP_GRAPH_BASE_URL` | The Graph API, default `https://graph.facebook.com/v21.0`. A version below `v21.0`, or plain HTTP to another machine, stops the server at startup. |
 | `WHATSAPP_MEDIA_HOSTS` | Comma-separated hosts that voice notes may be downloaded from, default `lookaside.fbsbx.com`. 1.0.0 downloads no voice note. The access token is sent only to these hosts and to the Graph API, only over HTTPS, and redirects are not followed. |

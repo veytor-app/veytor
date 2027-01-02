@@ -324,6 +324,61 @@ fn requirement(
             "/v1/business-units/{u}/jobs/{j}",
             Some(json!({ "title": "Renamed {k}" })),
         ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-templates") => (
+            Unit(UnitPermission::AssessmentsRead),
+            "GET",
+            "/v1/business-units/{u}/assessment-templates",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-templates",
+            Some(
+                json!({"kind":"questionnaire","title":"Screening","questions":[{"type":"single_choice","prompt":"Which HTTP method is idempotent?","points":1,"options":[{"label":"PUT","correct":true},{"label":"POST"}]}]}),
+            ),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}") => (
+            Unit(UnitPermission::AssessmentsRead),
+            "GET",
+            "/v1/business-units/{u}/assessment-templates/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("patch", "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}") => (
+            Unit(UnitPermission::AssessmentsManage),
+            "PATCH",
+            "/v1/business-units/{u}/assessment-templates/00000000-0000-0000-0000-000000000000",
+            Some(json!({"title":"Renamed"})),
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => (
+            Unit(UnitPermission::AssessmentsManage),
+            "POST",
+            "/v1/business-units/{u}/assessment-templates/00000000-0000-0000-0000-000000000000/archive",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1") => {
+            (
+                Unit(UnitPermission::AssessmentsRead),
+                "GET",
+                "/v1/business-units/{u}/assessment-instruments/talvoro-disc-v1",
+                None,
+            )
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => (
+            Unit(UnitPermission::JobsManage),
+            "PUT",
+            "/v1/business-units/{u}/jobs/{j}/ideal-disc-profile",
+            Some(json!({"d":3,"i":1,"s":1,"c":1})),
+        ),
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => (
+            Unit(UnitPermission::JobsManage),
+            "DELETE",
+            "/v1/business-units/{u}/jobs/{j}/ideal-disc-profile",
+            None,
+        ),
         ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/openings") => (
             Unit(UnitPermission::JobsManage),
             "PUT",
@@ -776,6 +831,30 @@ fn requirement(
             "/v1/business-units/{u}/applications/{pa}/fit/evaluate",
             None,
         ),
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters") => (
+            Unit(UnitPermission::SpamReview),
+            "GET",
+            "/v1/business-units/{u}/spam-clusters",
+            None,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}") => (
+            Unit(UnitPermission::SpamReview),
+            "GET",
+            "/v1/business-units/{u}/spam-clusters/00000000-0000-0000-0000-000000000000",
+            None,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review") => (
+            Unit(UnitPermission::SpamReview),
+            "POST",
+            "/v1/business-units/{u}/spam-clusters/00000000-0000-0000-0000-000000000000/review",
+            Some(json!({"decision":"dismiss","revision":1,"reject":[]})),
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary") => (
+            Unit(UnitPermission::ApplicationsManage),
+            "GET",
+            "/v1/business-units/{u}/jobs/{pj}/spam-summary",
+            None,
+        ),
         ("post", "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links") => (
             Unit(UnitPermission::ReferralsCreate),
             "POST",
@@ -1148,6 +1227,15 @@ fn requirement(
             Screening(UnitPermission::ScreeningRead),
             "GET",
             "/v1/business-units/{u}/applications/{pa}/screening-sessions",
+            None,
+        ),
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+        ) => (
+            Screening(UnitPermission::ScreeningRead),
+            "GET",
+            "/v1/business-units/{u}/screening-sessions/00000000-0000-4000-8000-000000000000/messages/00000000-0000-4000-8000-000000000001/audio",
             None,
         ),
         ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}") => (
@@ -2450,6 +2538,8 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/candidates/{candidate_id}/privacy-notice",
                             ) => 200,
+                            // The matrix names no stored cluster.
+                            (_, path) if path.contains("/spam-clusters/{cluster_id}") => 404,
                             // The matrix names no stored suggestion.
                             (_, path) if path.contains("/rediscovery-suggestions/") => 404,
                             // The matrix names no stored document.
@@ -2537,6 +2627,14 @@ async fn run_case(app: &common::AuthApp, case: Case, n: u32) {
                                 "POST",
                                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/referral-links",
                             ) if archived => 409,
+                            // The matrix names no stored assessment template.
+                            (_, path) if path.contains("/assessment-templates/{template_id}") => {
+                                404
+                            }
+                            (
+                                "DELETE",
+                                "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+                            ) => 204,
                             ("POST", _) => 201,
                             _ => 200,
                         };

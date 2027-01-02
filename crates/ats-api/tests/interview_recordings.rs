@@ -128,6 +128,19 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     let limited = ats_api::app::router(limited, LayerConfig::default());
     let router = ats_api::app::router(state, LayerConfig::default());
     let path = format!("/v1/business-units/{unit}/recorded-interviews/{id}/recording");
+    // The default router has no store. A missing media type must fail before
+    // storage is needed and leave no upload or cleanup intent behind.
+    let missing_type = common::session_request("PUT", &path, Some(&session), None);
+    let response = common::send(&app.router, missing_type).await;
+    assert_eq!(response.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let reservations = testing::system_scalar(
+        &pool,
+        "SELECT ((SELECT count(*) FROM interview_pending_uploads) + (SELECT count(*) FROM object_deletions))::text",
+    )
+    .await
+    .unwrap();
+    assert_eq!(reservations, "0");
+
     let transcript = format!("/v1/business-units/{unit}/recorded-interviews/{id}/transcript");
     let waiting = common::send(
         &router,
@@ -560,8 +573,9 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
     let erasure = ats_core::privacy::erasure::Erasure::new(pool.clone(), testing::digest_keys());
     erasure.prepare().await.unwrap();
     let mut tx = testing::tenant_tx(&pool, org).await;
-    let receipt = erasure
-        .erase(
+    // Keep the full erasure workflow off the playback test's stack.
+    let receipt = Box::pin(
+        erasure.erase(
             &mut tx,
             &ats_core::privacy::registry::CandidateRef {
                 business_unit_id: unit,
@@ -572,9 +586,10 @@ async fn check_playback(app: AuthApp, org: OrganizationId, store: ConfiguredStor
             },
             ats_core::privacy::erasure::Requester::Staff(owner),
             None,
-        )
-        .await
-        .unwrap();
+        ),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(
         receipt.status,

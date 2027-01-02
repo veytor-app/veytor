@@ -2,6 +2,7 @@
 //! validation, the admitted upload, and the intake transaction. The caller has already applied
 //! the per-IP limit and checked `Origin`, and has read the body.
 
+use crate::spam::network::NetworkKey;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -167,6 +168,9 @@ pub struct Intake {
     /// Times the write of the file.
     pub clock: Arc<dyn Clock>,
     pub public_origin: String,
+    /// The key of the submission's network bucket; without one, no mark is written. The API
+    /// always has it (`SPAM_NETWORK_KEY` is required).
+    pub network_key: Option<NetworkKey>,
 }
 
 /// Where a request goes and who sends it.
@@ -410,7 +414,10 @@ impl Stored {
             &intake.keys,
             organization,
             &new,
-            ip,
+            intake::Sender {
+                ip,
+                network: intake.network_key.as_ref(),
+            },
             &intake.public_origin,
             now,
         )

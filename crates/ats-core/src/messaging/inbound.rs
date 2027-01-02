@@ -51,7 +51,7 @@ pub struct Account {
 /// What a message carries.
 pub enum Content {
     Text(Secret<String>),
-    Audio,
+    Audio(Secret<String>),
     /// An image, a reaction, a location: nothing the screening uses.
     Other,
 }
@@ -73,6 +73,7 @@ pub struct InboundEvent {
 
 /// The keys and queues the state machine needs.
 pub struct Services<'a> {
+    pub secret_keys: Option<&'a crate::secrets::SecretKeys>,
     pub hash_key: &'a HashKey,
     pub delivery: &'a dyn MessageDeliveryQueue,
     pub turns: &'a dyn ScreeningTurnQueue,
@@ -100,6 +101,8 @@ pub(super) struct Held {
     pub(super) id: Uuid,
     pub(super) candidate: CandidateId,
     pub(super) anonymized: bool,
+    pub(super) ai_granted: bool,
+    pub(super) recipient_unverified: bool,
     pub(super) channel: ChannelKind,
     pub(super) status: SessionStatus,
     pub(super) locale: NoticeLocale,
@@ -168,7 +171,7 @@ pub async fn receive(
         .address_digest(organization, account.channel, &sender);
     let text = match &event.content {
         Content::Text(text) => Some(text.expose().as_str()),
-        Content::Audio | Content::Other => None,
+        Content::Audio(_) | Content::Other => None,
     };
     let held = lock(tx, account, &address_hash).await?;
     if !sessions::lock_verified_account(tx, account.id, account.verification_revision).await? {
@@ -195,7 +198,12 @@ pub async fn receive(
         .as_ref()
         .filter(|_| account.channel == ChannelKind::Whatsapp)
         .and_then(|payload| services.page_key.verify_choice(held.id, payload.expose()));
-    let reply = text.map(|text| classify(&held, text));
+    let reply = text.map(|text| classify(&held, text)).or_else(|| {
+        (matches!(event.content, Content::Audio(_))
+            && held.channel == ChannelKind::Whatsapp
+            && held.status == SessionStatus::InQuestionLoop)
+            .then_some(Reply::Other)
+    });
     let reply = match pressed {
         Some(digit) if reply != Some(Reply::Stop) => Some(Reply::Choice(digit)),
         _ => reply,
@@ -212,6 +220,19 @@ pub async fn receive(
     let message = Uuid::new_v4();
     let stored = stored_as(&held, decision, held.row.follow_up_pending);
     let on_hold = decision == Decision::Hold;
+    let media_ref = match &event.content {
+        Content::Audio(reference) if stored.counted || on_hold => {
+            let keys = services
+                .secret_keys
+                .ok_or_else(|| invalid("media encryption"))?;
+            let context = sessions::media_context(organization, message);
+            Some(
+                keys.encrypt(reference.expose().as_bytes(), &context)
+                    .map_err(|_| invalid("media encryption"))?,
+            )
+        }
+        _ => None,
+    };
     let inserted = sessions::insert_inbound(
         tx,
         held.unit,
@@ -224,9 +245,10 @@ pub async fn receive(
             turn: stored.turn,
             question_id: stored.question_id,
             content_kind: match event.content {
-                Content::Audio => "audio",
+                Content::Audio(_) => "audio",
                 Content::Text(_) | Content::Other => "text",
             },
+            media_ref: media_ref.as_deref(),
             body: match (pressed, decision) {
                 (_, Decision::OverLimit) => None,
                 (Some(session::Digit::One), Decision::Hold) => Some("1"),
@@ -467,6 +489,8 @@ pub(super) async fn load(
         .await?
         .ok_or_else(|| invalid("business unit"))?;
     Ok(Held {
+        ai_granted: row.ai_review == "granted",
+        recipient_unverified: row.recipient_unverified,
         unit,
         id: subject.id,
         candidate,
@@ -522,7 +546,11 @@ pub(super) async fn settle(
         }
         let received_at =
             timestamp(Some(row.received_at_micros)).ok_or_else(|| invalid("timestamp"))?;
-        let reply = row.body.as_deref().map(|text| classify(&held, text));
+        let reply = row
+            .body
+            .as_deref()
+            .map(|text| classify(&held, text))
+            .or_else(|| row.has_media.then_some(Reply::Other));
         let binding = Binding {
             button: row.held_button,
             context: row

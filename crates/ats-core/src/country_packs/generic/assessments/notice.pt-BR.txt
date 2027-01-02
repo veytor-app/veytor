@@ -1,0 +1,5 @@
+Esta avaliação mede suas habilidades, experiência ou preferências de trabalho. Uma pessoa revisa cada resultado. Uma pontuação suficiente pode fazer sua candidatura avançar imediatamente. Nenhum resultado faz sua candidatura retroceder ou ser rejeitada.
+
+{timing} O servidor conta o tempo desde o início, mesmo se você fechar a página. O servidor concede 30 segundos para atrasos na rede e depois avalia suas respostas salvas.
+
+Para exercer seus direitos de privacidade, acesse {portal}.

@@ -283,7 +283,8 @@
     "analytics": "Indicadores",
     "offers": "Ofertas",
     "settingsCalendar": "Calendário",
-    "settingsInterviewerPools": "Grupos de entrevistadores"
+    "settingsInterviewerPools": "Grupos de entrevistadores",
+    "settingsAssessments": "Avaliações"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -2432,6 +2433,9 @@
         "scorecards": {
           "read_all": "Ver todos os scorecards"
         },
+        "spam": {
+          "review": "Revisar grupos de suspeita de spam"
+        },
         "scheduling": {
           "read": "Ver o agendamento de entrevistas",
           "manage": "Gerenciar grupos de entrevistadores"
@@ -2456,6 +2460,10 @@
           "read": "Ver propostas",
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
+        },
+        "assessments": {
+          "read": "Ver avaliações e resultados",
+          "manage": "Gerenciar e enviar avaliações"
         },
         "imports": {
           "manage": "Importar candidatos"
@@ -4003,6 +4011,7 @@
       "evaluationHint": "Opcional: escolha a avaliação que você quer revisar.",
       "noEvaluations": "Nenhuma avaliação de IA dos seus dados foi registrada. Você ainda pode pedir a revisão de como a sua candidatura foi tratada.",
       "anyEvaluation": "Nenhuma avaliação específica",
+      "unverifiedRecipient": "Triagem com destinatário não confirmado",
       "messageLabel": "Sua mensagem",
       "messageHint": "Explique o que você quer revisar ou o que está errado. Até {{max}} caracteres.",
       "validation": {
@@ -4045,6 +4054,8 @@
       "purpose": "Finalidade",
       "occurredAt": "Quando",
       "model": "Recurso, provedor e modelo",
+      "screeningTranscription": "Transcrição da triagem",
+      "recipientUnverified": "Esta triagem foi enviada a um contato anterior. Os detalhes ficam ocultos até a equipe confirmar quem respondeu.",
       "older": {
         "load": "Carregar avaliações mais antigas",
         "loading": "Carregando avaliações mais antigas…",
@@ -4314,7 +4325,9 @@
       "executive": "Executivo",
       "jobs_funnel": "Vagas e funil",
       "sourcing": "Atração",
-      "talent_privacy": "Banco de talentos e privacidade"
+      "talent_privacy": "Banco de talentos e privacidade",
+      "interviews": "Entrevistas e SLA",
+      "offers": "Propostas"
     },
     "period": "Período",
     "days": "{{days}} dias",
@@ -4393,7 +4406,22 @@
       "legal_holds": "Exclusões em retenção legal",
       "anonymized": "Candidatos anonimizados",
       "retention_backlog": "Após o prazo de retenção",
-      "object_deletion_backlog": "Arquivos aguardando exclusão"
+      "object_deletion_backlog": "Arquivos aguardando exclusão",
+      "interviews_booked": "Entrevistas agendadas",
+      "interviews_held": "Entrevistas realizadas",
+      "interviews_cancelled": "Entrevistas canceladas",
+      "link_to_booking": "Tempo do link ao agendamento",
+      "links_expired_rate": "Links de agendamento expirados",
+      "feedback_requested": "Feedbacks solicitados",
+      "feedback_latency": "Tempo para dar feedback",
+      "feedback_within_sla_rate": "Feedbacks no prazo",
+      "feedback_overdue": "Feedbacks atrasados",
+      "feedback_by_job": "Feedback por vaga",
+      "offer_funnel": "Funil de propostas",
+      "offer_outcomes": "Resultado das propostas",
+      "decline_reasons": "Motivos de recusa",
+      "approval_time": "Tempo até a aprovação",
+      "time_to_answer": "Tempo até a resposta"
     },
     "columns": {
       "job": "Vaga",
@@ -4418,7 +4446,15 @@
       "completed": "Concluídas",
       "open": "Em aberto",
       "overdue": "Atrasadas",
-      "on_time_rate": "No prazo"
+      "on_time_rate": "No prazo",
+      "job_board": "Portal de vagas",
+      "reason": "Motivo",
+      "outcome": "Resultado",
+      "interviews": "Entrevistas",
+      "offers": "Propostas",
+      "requested": "Solicitados",
+      "submitted": "Enviados",
+      "within_sla_rate": "No prazo"
     },
     "sources": {
       "staff": "Adicionada pela equipe",
@@ -4439,6 +4475,42 @@
       "erasure": "Exclusão",
       "human_review": "Revisão humana",
       "dispute": "Contestação"
+    },
+    "feedbackSla": "Prazo do feedback (horas)",
+    "feedbackSlaProblem": "Informe horas inteiras de 1 a {{max}}.",
+    "unknownBoard": "Portal não informado",
+    "step": "Etapa",
+    "stepPassthrough": "Passaram para a próxima etapa",
+    "offerTotal": "Propostas:",
+    "emptyOfferList": "Nenhuma proposta.",
+    "offerMeasureGroup": "Quais propostas",
+    "offerBars": {
+      "created": "Criadas",
+      "approved": "Aprovadas",
+      "sent": "Enviadas",
+      "accepted": "Aceitas"
+    },
+    "cancelReasons": {
+      "candidate": "Canceladas pelo candidato",
+      "staff": "Canceladas pela equipe",
+      "rescheduled": "Reagendadas",
+      "candidate_erased": "Dados do candidato apagados"
+    },
+    "outcomes": {
+      "accepted": "Aceitas",
+      "declined": "Recusadas",
+      "expired": "Expiradas",
+      "withdrawn": "Retiradas"
+    },
+    "declineReasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitou outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro",
+      "unspecified": "Não registrado"
     }
   },
   "offers": {
@@ -5155,6 +5227,199 @@
     }
   },
   "assessments": {
+    "ideal": "Perfil DISC ideal",
+    "edit": "Editar",
+    "weights": "Digite números inteiros de 0 a 10.000. Pelo menos um deve ser positivo.",
+    "save": "Salvar",
+    "cancel": "Cancelar",
+    "clear": "Remover perfil",
+    "closed": "A vaga foi encerrada ou preenchida. Recarregue a página.",
+    "templateUnconfirmed": "Não foi possível confirmar a alteração. Feche o editor e confira a biblioteca de modelos antes de tentar novamente.",
+    "profileUnconfirmed": "Não foi possível confirmar a alteração. Confira o perfil DISC ideal da vaga antes de tentar novamente.",
+    "failed": "Não foi possível salvar. Revise os campos e tente novamente.",
+    "preview": "Prévia",
+    "saved": "Salvo",
+    "unset": "Nenhum perfil ideal definido.",
+    "description": "Crie e reutilize modelos de avaliações para candidatos.",
+    "loadFailed": "Não foi possível carregar os modelos.",
+    "retry": "Tentar novamente",
+    "create": "Criar modelo",
+    "kind": "Tipo",
+    "all": "Todos os tipos",
+    "showArchived": "Incluir modelos arquivados",
+    "empty": "Ainda não há modelos aqui.",
+    "title": "Título",
+    "minutes": "Tempo limite (minutos)",
+    "requiredMinutes": "Tempo limite em minutos (obrigatório)",
+    "questions": "Perguntas",
+    "archived": "Arquivado",
+    "unlimited": "Sem limite",
+    "close": "Fechar",
+    "details": "Detalhes do modelo",
+    "note": "A verificação identifica palavras, não o significado. Você é responsável por cada pergunta.",
+    "language": "Idioma",
+    "instructions": "Instruções",
+    "block": "Bloco {{number}}",
+    "addQuestion": "Adicionar pergunta",
+    "confirmArchive": "Arquivar este modelo? Ele não estará mais disponível para novas avaliações.",
+    "archive": "Arquivar",
+    "question": "Pergunta {{number}}",
+    "up": "Mover para cima",
+    "down": "Mover para baixo",
+    "remove": "Remover",
+    "type": "Tipo de pergunta",
+    "prompt": "Texto da pergunta",
+    "knockout": "Pergunta eliminatória",
+    "points": "Pontos",
+    "option": "Opção {{number}}",
+    "disqualify": "Resposta eliminatória",
+    "correct": "Resposta correta",
+    "addOption": "Adicionar opção",
+    "kinds": {
+      "questionnaire": "Questionário",
+      "technical": "Teste técnico",
+      "disc": "Perfil DISC"
+    },
+    "types": {
+      "single_choice": "Escolha única",
+      "multiple_choice": "Múltipla escolha",
+      "free_text": "Texto livre"
+    },
+    "languages": {
+      "en-US": "Inglês (EUA)",
+      "pt-BR": "Português (Brasil)"
+    },
+    "errors": {
+      "invalid": "Revise este campo.",
+      "compliance": "Revise o trecho destacado.",
+      "title_length": "Use de 1 a 120 caracteres.",
+      "instructions_length": "Use até 5.000 caracteres.",
+      "prompt_length": "Use de 1 a 2.000 caracteres.",
+      "option_label_length": "Use de 1 a 500 caracteres.",
+      "control_characters": "Remova os caracteres de controle.",
+      "time_limit_range": "Informe de 1 a 240 minutos.",
+      "time_limit_required": "Defina o tempo limite do teste técnico.",
+      "questions_not_allowed": "Remova as perguntas do modelo DISC.",
+      "questions_count": "Adicione de 1 a 100 perguntas.",
+      "duplicate_id": "Remova e adicione este item novamente.",
+      "options_count": "Adicione de 2 a 10 opções.",
+      "options_not_allowed": "Remova as opções da pergunta de texto livre.",
+      "points_range": "Informe de 0 a 100 pontos.",
+      "knockout_not_allowed": "Use perguntas eliminatórias apenas em questionários.",
+      "knockout_type": "Use escolha única para a pergunta eliminatória.",
+      "knockout_scored": "Remova os pontos da pergunta eliminatória.",
+      "knockout_correct": "Remova as respostas corretas da pergunta eliminatória.",
+      "knockout_options": "Selecione pelo menos uma resposta eliminatória.",
+      "scored_free_text": "Remova os pontos da pergunta de texto livre.",
+      "correct_count": "Selecione uma resposta correta para escolha única ou pelo menos uma para múltipla escolha.",
+      "unscored_correct": "Remova as respostas corretas ou adicione pontos.",
+      "scored_question_required": "Adicione pelo menos uma pergunta com pontuação.",
+      "scored_or_knockout_required": "Adicione uma pergunta com pontuação ou eliminatória."
+    },
+    "staff": {
+      "title": "Avaliações",
+      "loading": "Carregando avaliações",
+      "retry": "Tentar novamente",
+      "loadError": "Não foi possível carregar as avaliações.",
+      "empty": "Nenhuma avaliação ainda",
+      "emptyHint": "As avaliações enviadas para esta candidatura aparecem aqui.",
+      "unavailable": "Status de entrega indisponível",
+      "send": "Enviar avaliação",
+      "share": "Compartilhar link",
+      "resend": "Reenviar",
+      "cancel": "Cancelar avaliação",
+      "void": "Anular resultado",
+      "details": "Ver respostas",
+      "hide": "Ocultar respostas",
+      "close": "Fechar",
+      "erased": "Resultados apagados",
+      "voided": "Resultado anulado",
+      "score": "{{earned}} de {{total}} pontos ({{percent}})",
+      "passed": "Atingiu a nota mínima",
+      "notPassed": "Abaixo da nota mínima",
+      "knockout": "Resposta eliminatória. Uma pessoa decide.",
+      "unanswered": "Sem resposta",
+      "selected": "Selecionada",
+      "correct": "Correta",
+      "disqualifying": "Opção eliminatória",
+      "points": "{{earned}} de {{total}} pontos",
+      "block": "Bloco {{number}}",
+      "most": "Mais parecida com a pessoa",
+      "least": "Menos parecida com a pessoa",
+      "reason": "Motivo",
+      "copy": "Copiar link",
+      "copied": "Link copiado",
+      "copyError": "Selecione o link e copie manualmente.",
+      "once": "Copie o link agora. Ele desaparece quando você fecha esta janela.",
+      "template": "Modelo",
+      "choose": "Selecione um modelo",
+      "extra": "Tempo extra em minutos",
+      "limit": "Limite de tempo em minutos",
+      "expiry": "Validade do convite em dias",
+      "passing": "Nota mínima (%)",
+      "target": "Avançar para a etapa",
+      "chooseStage": "Selecione uma etapa",
+      "noMove": "Sem avanço automático",
+      "back": "Voltar",
+      "status": {
+        "invited": "Convite enviado",
+        "started": "Iniciada",
+        "submitted": "Entregue",
+        "timed_out": "Tempo esgotado",
+        "cancelled": "Cancelada",
+        "expired": "Convite expirado"
+      },
+      "delivery": {
+        "pending": "Enviando",
+        "sending": "Enviando",
+        "sent": "Enviado por e-mail",
+        "shared": "Compartilhado",
+        "no_email": "Sem e-mail. Compartilhe o link.",
+        "recipient_changed": "O endereço de e-mail mudou. Reenvie ou compartilhe o link.",
+        "failed": "O e-mail não foi enviado. Reenvie ou compartilhe o link."
+      },
+      "times": {
+        "invited_at": "Convite",
+        "expires_at": "Validade do convite",
+        "started_at": "Início",
+        "deadline_at": "Prazo",
+        "finalized_at": "Conclusão"
+      },
+      "progression": {
+        "advanced": "Avançou para a etapa de destino",
+        "incomplete": "Tentativa incompleta",
+        "not_passed": "Nota mínima não atingida",
+        "knockout": "Avanço suspenso por resposta eliminatória",
+        "stage_left": "A candidatura já mudou de etapa",
+        "target_unavailable": "Etapa de destino indisponível",
+        "job_not_open": "Vaga encerrada",
+        "held": "Candidatura em pausa",
+        "erased": "Resultados apagados",
+        "voided": "Resultado anulado"
+      },
+      "confirm": {
+        "share": "Qualquer pessoa com este link pode fazer a avaliação em nome da pessoa candidata. Ao compartilhar, você invalida o link anterior.",
+        "resend": "O reenvio substitui o link anterior. Uma avaliação iniciada mantém o prazo.",
+        "cancel": "O link deixa de funcionar e a tentativa termina sem nota.",
+        "void": "As respostas e os resultados ficam ocultos. A candidatura permanece na etapa atual."
+      },
+      "reasons": {
+        "wrong_recipient": "Destinatário incorreto",
+        "sent_in_error": "Envio por engano",
+        "other": "Outro"
+      },
+      "error": {
+        "held": "A candidatura está em pausa. Retome a candidatura antes de enviar.",
+        "duplicate": "Esta avaliação já foi enviada.",
+        "existing": "Ver avaliação existente",
+        "archived": "Este modelo está arquivado. Escolha outro.",
+        "finalized": "A tentativa terminou. Consulte o status atual.",
+        "gone": "Os dados da pessoa candidata foram apagados.",
+        "unavailable": "Os links de avaliação estão indisponíveis. Tente novamente mais tarde.",
+        "invalid": "Confira as opções da avaliação e tente novamente.",
+        "failed": "Não foi possível concluir a ação. Confira o status antes de tentar novamente."
+      }
+    },
     "disc": {
       "v1": {
         "b01s1": "Mantém a calma quando os planos mudam",
