@@ -2,8 +2,9 @@
 //!
 //! Redaction happens here, so no response can carry what it must not: a session marked
 //! `recipient_unverified` shows no message text (§6.2), and a viewer who does not see every PII
-//! field gets no candidate text (§8), because free text can hold any of them. Scores, audio, and
-//! transcripts do not exist before the slice that adds them.
+//! field gets no candidate text (§8), because free text can hold any of them. Audio and transcripts follow the same redaction rule.
+
+use std::collections::HashMap;
 
 use jiff::Timestamp;
 use serde_json::Value;
@@ -12,11 +13,13 @@ use uuid::Uuid;
 use crate::db::DbError;
 use crate::ids::BusinessUnitId;
 use crate::repo::messaging_sessions as sessions;
+use crate::repo::screening_answer_scores::{self, QuestionScore};
 use crate::tenancy::TenantTx;
 
 /// A session without its questions and messages: one row of an application's list.
 #[derive(Clone)]
 pub struct Summary {
+    pub overall_score: Option<i32>,
     pub id: Uuid,
     pub application_id: Uuid,
     pub candidate_id: Uuid,
@@ -36,6 +39,9 @@ pub struct Summary {
 
 /// One message of the timeline. It may hold candidate text: no `Debug`.
 pub struct Entry {
+    pub audio: Option<(i32, i64)>,
+    pub transcript: Option<String>,
+    pub transcript_status: Option<String>,
     pub id: Uuid,
     pub direction: String,
     pub role: String,
@@ -52,6 +58,7 @@ pub struct Entry {
 }
 
 pub struct Session {
+    pub scores: HashMap<Uuid, QuestionScore>,
     pub header: Summary,
     /// The question set as it was at the start.
     pub questions: Vec<Value>,
@@ -87,6 +94,15 @@ pub async fn session(
         return Ok(None);
     };
     let (header, questions) = summary(row)?;
+    let scores = if header.recipient_unverified {
+        HashMap::new()
+    } else {
+        screening_answer_scores::for_session(tx, unit, session)
+            .await?
+            .into_iter()
+            .map(|score| (score.question_id, score))
+            .collect()
+    };
     let timeline = sessions::timeline(tx, unit, session)
         .await?
         .into_iter()
@@ -102,6 +118,15 @@ pub async fn session(
                 question_id: row.question_id,
                 content_kind: row.content_kind,
                 body: row.body.filter(|_| !hidden),
+                audio: row
+                    .media_seconds
+                    .zip(row.media_bytes)
+                    .filter(|_| !hidden)
+                    .map(|(seconds, bytes)| {
+                        (i32::try_from(seconds).unwrap_or(i32::MAX), i64::from(bytes))
+                    }),
+                transcript: row.transcript.filter(|_| !hidden),
+                transcript_status: row.transcript_status.filter(|_| !hidden),
                 template: row.template.map(|template| template.0),
                 delivery_status: row.delivery_status,
                 outcome_code: row.outcome_code,
@@ -110,6 +135,7 @@ pub async fn session(
         })
         .collect::<Result<_, DbError>>()?;
     Ok(Some(Session {
+        scores,
         header,
         questions,
         timeline,
@@ -122,6 +148,7 @@ fn summary(row: sessions::ViewRow) -> Result<(Summary, Vec<Value>), DbError> {
         _ => Vec::new(),
     };
     let summary = Summary {
+        overall_score: row.overall_score,
         id: row.id,
         application_id: row.application_id,
         candidate_id: row.candidate_id,

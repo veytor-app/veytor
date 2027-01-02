@@ -21,6 +21,15 @@ use super::{
 use crate::jobs::JobLanguage;
 use crate::messaging::ChannelKind;
 
+pub(super) fn assessment_timing(locale: NoticeLocale, minutes: Option<u16>) -> String {
+    match (locale, minutes) {
+        (NoticeLocale::EnUs, Some(limit)) => format!("You have {limit} minutes."),
+        (NoticeLocale::EnUs, None) => "You can answer until the invitation expires.".to_owned(),
+        (NoticeLocale::PtBr, Some(limit)) => format!("Você tem {limit} minutos."),
+        (NoticeLocale::PtBr, None) => "Você pode responder até o convite expirar.".to_owned(),
+    }
+}
+
 impl TaxIdKind {
     /// A tax ID without a national rule.
     pub const TAX_ID: TaxIdKind = TaxIdKind::new("tax_id", "Tax ID", TaxIdSubject::Organization);

@@ -1,4 +1,4 @@
-import type { Locator, Page, Request } from "@playwright/test";
+import type { Locator, Page, Request, TestInfo } from "@playwright/test";
 
 import type { components } from "../src/lib/api-types.gen";
 import { analyticsAccountFor } from "./support/accounts";
@@ -7,8 +7,10 @@ import { animationsFinished, expectLocalizedStrings, findContrastFailures } from
 import { batchIntersections, heldIntersections } from "./support/batched-intersections";
 import { holdRequest } from "./support/held-request";
 import { openJob } from "./support/pipeline-job";
-import { seedSources } from "./support/pipeline-seed";
+import { seedHistory, seedSources } from "./support/pipeline-seed";
 import { OwnerApi, uniqueEmail } from "./support/team-api";
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 
 type Schema = components["schemas"];
 
@@ -22,7 +24,63 @@ const test = base.extend({
 // West of UTC, so a date shown in local time would be the day before.
 test.use({ timezoneId: "America/Sao_Paulo" });
 
-const WIDTHS = [1440, 1024, 768, 390];
+const WIDTHS = [1440, 1280, 1024, 768, 390];
+
+async function settledAnalyticsLink(page: Page) {
+  const link = page.getByTestId("nav-analytics");
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await link.evaluate(async (element) => {
+    await document.fonts.ready;
+    let previous = "";
+    for (;;) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const bounds = [element, ...element.children].map((part) => part.getBoundingClientRect());
+      const layout = JSON.stringify(bounds);
+      // The subtree includes the moving ::before and ::after. A resize can start
+      // their animations a frame after the viewport change.
+      const moving = element
+        .getAnimations({ subtree: true })
+        .some((animation) => animation.playState === "running" || animation.pending);
+      if (!moving && layout === previous) return;
+      previous = moving ? "" : layout;
+    }
+  });
+}
+
+async function recordNavigation(page: Page, info: TestInfo) {
+  await expect(page.getByTestId("nav-overview")).toHaveAttribute("aria-current", "page");
+  await animationsFinished(page);
+  const link = page.getByTestId("nav-analytics");
+  await expect(link).toBeVisible();
+  expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: no-preference)").matches)).toBe(true);
+
+  // Keep the ordinary video and collect lossless frames for pixel sampling.
+  const session = await page.context().newCDPSession(page);
+  const frames: { timestamp: number; data: string }[] = [];
+  session.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    if (metadata.timestamp !== undefined) frames.push({ timestamp: metadata.timestamp, data });
+    void session.send("Page.screencastFrameAck", { sessionId }).catch(() => undefined);
+  });
+  try {
+    await session.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+    await link.click();
+    await settledAnalyticsLink(page);
+    await session.send("Page.stopScreencast");
+  } finally {
+    await session.detach();
+  }
+  const firstFrame = frames[0];
+  if (!firstFrame) {
+    throw new Error("No frames captured during navigation to Analytics");
+  }
+  const start = firstFrame.timestamp;
+  for (const [index, frame] of frames.entries()) {
+    const elapsed = Math.round((frame.timestamp - start) * 1000);
+    await writeFile(info.outputPath(`analytics-nav-${index}-${elapsed}ms.png`), Buffer.from(frame.data, "base64"));
+  }
+  expect(await findContrastFailures(page, '[data-testid="nav-analytics"]')).toEqual([]);
+  await page.screenshot({ path: info.outputPath("analytics-nav-settled.png") });
+}
 
 async function expectText(page: Page, expected: Record<string, string>) {
   for (const [testId, text] of Object.entries(expected)) {
@@ -173,8 +231,8 @@ test("dashboards show the exact numbers of a known history, list the application
       { key: "bia", job: first, source: "career_site", moves: ["screening"] },
       { key: "caio", job: first, source: "referral", moves: ["interview", "offer", "hired"] },
       { key: "dora", job: first, source: "referral", moves: ["rejected"] },
-      { key: "enzo", job: second, source: "staff", moves: ["interview"] },
-      { key: "flor", job: second, source: "career_site", moves: [] },
+      { key: "enzo", job: second, source: "job_board", sourceDetail: "indeed", moves: ["interview"] },
+      { key: "flor", job: second, source: "job_board", moves: [] },
     ] as const;
     const ids: Record<string, string> = {};
     const revisions: Record<string, number> = {};
@@ -212,12 +270,65 @@ test("dashboards show the exact numbers of a known history, list the application
       }
       revisions[person.key] = revision;
     }
+    const organization = await owner.organizationId();
     seedSources(
-      await owner.organizationId(),
-      history.map(({ key, source }) => ({ id: ids[key] ?? "", source })),
+      organization,
+      history.map((person) => ({
+        id: ids[person.key] ?? "",
+        source: person.source,
+        sourceDetail: "sourceDetail" in person ? person.sourceDetail : undefined,
+      })),
     );
+    // Four offers: accepted, declined, sent and expired, and a draft. Three interviews, one of them
+    // cancelled, and one link that expired unused. Six scorecard requests, three of them answered.
+    const offers = { caio: randomUUID(), dora: randomUUID(), bia: randomUUID(), flor: randomUUID() };
+    const id = (key: string) => ids[key] ?? "";
+    const interviewIn = (job: typeof first) => job.stage("interview");
+    seedHistory(organization, recruiter.id, {
+      offers: [
+        { id: offers.caio, application: id("caio"), status: "accepted", approvalHours: 6, answerDays: 1 },
+        { id: offers.dora, application: id("dora"), status: "declined", approvalHours: 12, answerDays: 3 },
+        { id: offers.bia, application: id("bia"), status: "sent_to_candidate", approvalHours: 24 },
+        { id: offers.flor, application: id("flor"), status: "draft" },
+      ],
+      interviews: [
+        {
+          application: id("bia"),
+          stage: interviewIn(first),
+          outcome: "held",
+          daysAgo: 5,
+          hoursToBook: 2,
+          linkExpired: true,
+        },
+        { application: id("caio"), stage: interviewIn(first), outcome: "held", daysAgo: 4, hoursToBook: 4 },
+        { application: id("dora"), stage: interviewIn(first), outcome: "cancelled", daysAgo: 3, hoursToBook: 6 },
+        { application: id("flor"), stage: interviewIn(second), outcome: "expired", daysAgo: 3 },
+      ],
+      feedback: [
+        ["caio", first, recruiter, 144, 10],
+        ["caio", first, approver, 144, 100],
+        ["bia", first, recruiter, 96, 20],
+        ["dora", first, recruiter, 120],
+        ["dora", first, approver, 1],
+        ["flor", second, recruiter, 72],
+      ].map((row) => {
+        const [key, job, who, hoursAgo, hoursToSubmit] = row as [
+          string,
+          typeof first,
+          typeof recruiter,
+          number,
+          number?,
+        ];
+        return { application: id(key), stage: interviewIn(job), interviewer: who.id, hoursAgo, hoursToSubmit };
+      }),
+    });
 
     await app.signIn();
+    if (appTheme === "light") {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await app.open("/");
+      await recordNavigation(page, info);
+    }
     await page.clock.install();
     await app.open("/analytics");
 
@@ -235,6 +346,8 @@ test("dashboards show the exact numbers of a known history, list the application
       "analytics-rate-screening": percent("75.00"),
       "analytics-rate-interview": percent("33.33"),
       "analytics-rate-offer": percent("100.00"),
+      // One accepted, one declined, one expired.
+      "analytics-value-offer_acceptance_rate": percent("33.33"),
     });
     await expect(page.getByTestId("analytics-updated")).toBeVisible();
     await expectLocalizedStrings(page, appLocale);
@@ -365,14 +478,24 @@ test("dashboards show the exact numbers of a known history, list the application
     await page.getByTestId("analytics-stale-retry").click();
     await expect(page.getByTestId("analytics-stale")).toBeHidden();
 
-    for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 900 });
-      await animationsFinished(page);
-      expect(await findContrastFailures(page), `contrast at ${width} in ${appTheme}`).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`analytics-executive-${width}.png`), fullPage: true });
-    }
-    await page.setViewportSize({ width: 1280, height: 900 });
+    const inspect = async (name: string) => {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: width === 1280 ? 720 : 900 });
+        await animationsFinished(page);
+        if (name === "offers" && width === 1280) await settledAnalyticsLink(page);
+        await expect(page.locator('[data-testid^="analytics-tab-"][aria-current="page"]')).toBeInViewport({ ratio: 1 });
+        expect(await findContrastFailures(page), `${name} contrast at ${width} in ${appTheme}`).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({
+          path: info.outputPath(`analytics-${name}-${width}.png`),
+          fullPage: true,
+          animations: name === "offers" && width === 1280 ? "disabled" : "allow",
+        });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    };
+    await inspect("executive");
 
     // Jobs and funnel: the table, then one job's own funnel.
     await page.getByTestId("analytics-tab-jobs_funnel").click();
@@ -421,12 +544,23 @@ test("dashboards show the exact numbers of a known history, list the application
 
     await page.getByTestId("analytics-tab-sourcing").click();
     await expectText(page, {
-      "analytics-value-sources-staff-applications": "2",
-      "analytics-value-sources-staff-reached_interview": "2",
+      "analytics-value-sources-staff-applications": "1",
+      "analytics-value-sources-staff-reached_interview": "1",
       "analytics-value-sources-staff-hires": "0",
       "analytics-value-sources-staff-conversion_rate": percent("0.00"),
-      "analytics-value-sources-career_site-applications": "2",
-      "analytics-value-sources-career_site-reached_interview": "1",
+      "analytics-value-sources-career_site-applications": "1",
+      "analytics-value-sources-career_site-reached_interview": "0",
+      "analytics-value-sources-job_board-applications": "2",
+      "analytics-value-job_boards-indeed-applications": "1",
+      "analytics-value-job_boards-indeed-reached_interview": "1",
+      "analytics-value-job_boards-indeed-hires": "0",
+      "analytics-value-job_boards-indeed-conversion_rate": percent("0.00"),
+      "analytics-value-job_boards-indeed-share_of_hires": percent("0.00"),
+      "analytics-value-job_boards-(unknown)-applications": "1",
+      "analytics-value-job_boards-(unknown)-reached_interview": "1",
+      "analytics-value-job_boards-(unknown)-hires": "0",
+      "analytics-value-job_boards-(unknown)-conversion_rate": percent("0.00"),
+      "analytics-value-job_boards-(unknown)-share_of_hires": percent("0.00"),
       "analytics-value-sources-referral-applications": "2",
       "analytics-value-sources-referral-hires": "1",
       "analytics-value-sources-referral-conversion_rate": percent("50.00"),
@@ -478,7 +612,7 @@ test("dashboards show the exact numbers of a known history, list the application
     await listed(["caio", "dora"]);
     await page.getByTestId("analytics-drilldown-close").click();
     await expectDrilldownMarks(page, referrals);
-    await page.screenshot({ path: info.outputPath("analytics-sourcing.png"), fullPage: true });
+    await inspect("sourcing");
 
     // A list that is refused closes, while its dashboard still answers.
     await referrals.click();
@@ -491,6 +625,96 @@ test("dashboards show the exact numbers of a known history, list the application
     }).toPass();
     await expect(referrals).toBeVisible();
     await page.unroute(drilldown);
+
+    // The job board rows list their own applications; a board nobody named is translated.
+    await expect(page.getByTestId("analytics-row-job_boards-(unknown)")).toContainText(app.t("analytics.unknownBoard"));
+    for (const [board, key] of [
+      ["indeed", "enzo"],
+      ["(unknown)", "flor"],
+    ] as const) {
+      await page.getByTestId(`analytics-cell-job_boards-${board}-applications`).click();
+      await listed([key]);
+      await page.getByTestId("analytics-drilldown-close").click();
+    }
+
+    // Interviews & SLA: booked 2, 4, and 6 hours after the link; feedback after 10, 20, and 100 hours.
+    const number = (value: string) => (appLocale === "pt-BR" ? value.replace(".", ",") : value);
+    const durations = async (expected: Record<string, [string, string, string]>) => {
+      for (const [key, [median, mean, count]] of Object.entries(expected)) {
+        await expect(page.getByTestId(`analytics-median-${key}`), key).toContainText(number(median));
+        await expect(page.getByTestId(`analytics-mean-${key}`), key).toContainText(number(mean));
+        await expect(page.getByTestId(`analytics-count-${key}`), key).toHaveText(count);
+      }
+    };
+    await page.getByTestId("analytics-tab-interviews").click();
+    await expectText(page, {
+      "analytics-value-interviews_booked": "3",
+      "analytics-value-interviews_held": "2",
+      "analytics-value-interviews_cancelled-staff-interviews": "1",
+      "analytics-value-links_expired_rate": percent("50.00"),
+      "analytics-value-feedback_requested": "6",
+      "analytics-value-feedback_within_sla_rate": percent("66.67"),
+      "analytics-value-feedback_overdue": "2",
+      [`analytics-value-feedback_by_job-${first.id}-requested`]: "5",
+      [`analytics-value-feedback_by_job-${first.id}-submitted`]: "3",
+      [`analytics-value-feedback_by_job-${first.id}-within_sla_rate`]: percent("66.67"),
+      [`analytics-value-feedback_by_job-${first.id}-overdue`]: "1",
+      [`analytics-value-feedback_by_job-${second.id}-requested`]: "1",
+      [`analytics-value-feedback_by_job-${second.id}-submitted`]: "0",
+      [`analytics-value-feedback_by_job-${second.id}-overdue`]: "1",
+    });
+    const secondJobRate = page.getByTestId(`analytics-value-feedback_by_job-${second.id}-within_sla_rate`);
+    await expect(secondJobRate).toContainText("—");
+    await expect(secondJobRate.getByTestId("analytics-no-value")).toHaveAttribute("title", app.t("analytics.noValue"));
+    await durations({ link_to_booking: ["4.00", "4.00", "3"], feedback_latency: ["20.00", "43.33", "3"] });
+    await expectLocalizedStrings(page, appLocale);
+    await inspect("interviews");
+
+    // The SLA lives in the URL, and only this dashboard is asked with it.
+    await page.getByTestId("analytics-sla").fill("500");
+    await page.getByTestId("analytics-sla-apply").click();
+    await expect(page.getByTestId("analytics-sla-error")).toBeVisible();
+    await page.getByTestId("analytics-sla").fill("12");
+    await page.getByTestId("analytics-sla-apply").click();
+    await expect(page).toHaveURL(/feedback_sla_hours=12/);
+    await expect(page.getByTestId("analytics-value-feedback_within_sla_rate")).toHaveText(percent("33.33"));
+
+    // Offers: the funnel's lists are of offers, so their rows carry the offer's ID.
+    const offersRead = page.waitForRequest((request) => request.url().includes("/v1/analytics/dashboards/offers"));
+    await page.getByTestId("analytics-tab-offers").click();
+    expect(new URL((await offersRead).url()).searchParams.has("feedback_sla_hours")).toBe(false);
+    await expectText(page, {
+      "analytics-value-offer_acceptance_rate": percent("33.33"),
+      "analytics-reached-created": "4",
+      "analytics-reached-approved": "3",
+      "analytics-reached-sent": "3",
+      "analytics-reached-accepted": "1",
+      "analytics-rate-created": percent("75.00"),
+      "analytics-rate-approved": percent("100.00"),
+      "analytics-rate-sent": percent("33.33"),
+      "analytics-value-offer_outcomes-accepted-offers": "1",
+      "analytics-value-offer_outcomes-declined-offers": "1",
+      "analytics-value-offer_outcomes-expired-offers": "1",
+      "analytics-value-offer_outcomes-withdrawn-offers": "0",
+      "analytics-value-decline_reasons-compensation-offers": "1",
+    });
+    await durations({ approval_time: ["12.00", "14.00", "3"], time_to_answer: ["2.00", "2.00", "2"] });
+    await expectLocalizedStrings(page, appLocale);
+    const offerRows = async (keys: (keyof typeof offers)[]) => {
+      await expect(page.getByTestId("analytics-drilldown-total")).toHaveText(String(keys.length));
+      await expect(rows).toHaveCount(keys.length);
+      for (const key of keys) await expect(page.getByTestId(`analytics-application-${offers[key]}`)).toBeVisible();
+    };
+    await page.getByTestId("analytics-bar-sent").click();
+    await offerRows(["caio", "dora", "bia"]);
+    await page.getByTestId("analytics-measure-did_not_move_on").click();
+    await offerRows(["dora", "bia"]);
+    await page.getByTestId("analytics-measure-moved_on").click();
+    await offerRows(["caio"]);
+    await page.screenshot({ path: info.outputPath("analytics-offer-drilldown.png") });
+    await page.getByTestId("analytics-drilldown-close").click();
+    await expect(page.getByTestId("analytics-drilldown-close")).toBeHidden();
+    await inspect("offers");
 
     await page.getByTestId("analytics-tab-talent_privacy").click();
     await expectText(page, {

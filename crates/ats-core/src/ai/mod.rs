@@ -9,6 +9,7 @@
 //! Privacy: no error, usage record, or log line carries prompt text, output text, or a key.
 
 pub mod adapters;
+pub mod audio;
 pub mod candidate;
 pub mod clock;
 pub mod credentials;
@@ -16,6 +17,7 @@ pub mod error;
 pub mod fake;
 pub mod gateway;
 pub mod image;
+pub mod ogg;
 pub mod pg_usage;
 pub mod provider;
 pub mod sanitize;
@@ -29,6 +31,7 @@ use std::pin::Pin;
 use uuid::Uuid;
 
 pub use adapters::{HttpClientError, ProviderHttp, adapter_for};
+pub use audio::{AudioInput, AudioMediaType, AudioSubject, Transcript};
 pub use candidate::{
     AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
     CandidateImage, CandidateRequest, NoFurtherCheck, RefusalReason,
@@ -39,7 +42,7 @@ pub use credentials::{
     StaticCredentialResolver,
 };
 pub use error::LlmError;
-pub use fake::{EmbedStep, FakeProvider, FakeStep};
+pub use fake::{EmbedStep, FakeProvider, FakeStep, TranscribeStep};
 pub use gateway::{GatewaySettings, LlmGateway, TrackedCall};
 pub use image::{
     IMAGE_TOKEN_ESTIMATE, ImageFailure, ImageFormat, ImagePayload, ImageSanitizer, MAX_IMAGE_BYTES,

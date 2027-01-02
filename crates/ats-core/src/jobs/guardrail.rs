@@ -149,7 +149,16 @@ impl JobGuardrail {
     ) -> Vec<Finding> {
         let pack = CountryPackRegistry::for_country(country);
         let field = CheckedField::new(String::new(), text, kind);
-        phrase_findings(&field, language, &phrase_sets(pack))
+        let sets = phrase_sets(pack);
+        #[cfg(feature = "test-support")]
+        if let Ok(findings) = ADDITIONAL_TEXT_RULES.try_with(|rules| {
+            let mut sets = sets.clone();
+            sets.push(rules);
+            phrase_findings(&field, language, &sets)
+        }) {
+            return findings;
+        }
+        phrase_findings(&field, language, &sets)
     }
 
     /// Checks `content` with `rules`.
@@ -193,6 +202,20 @@ impl JobGuardrail {
             blocking,
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    static ADDITIONAL_TEXT_RULES: PackJobRules;
+}
+
+/// Simulate a rule update for one test task without changing the global registry.
+#[cfg(feature = "test-support")]
+pub async fn with_additional_text_rules<T>(
+    rules: PackJobRules,
+    operation: impl Future<Output = T>,
+) -> T {
+    ADDITIONAL_TEXT_RULES.scope(rules, operation).await
 }
 
 /// The phrase rule sets of a check in `pack`'s countries: the baseline, then the pack's own

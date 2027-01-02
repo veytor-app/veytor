@@ -1,4 +1,5 @@
-//! Short transactions for the AI interview room. No provider call holds these locks.
+//! The AI interview room: the link check that runs before any room data is read, and short
+//! transactions under row locks. No provider call holds these locks.
 mod attachment;
 mod attempts;
 mod consent;
@@ -22,7 +23,7 @@ pub use attempts::{ATTEMPT_DEADLINE_JOB, AttemptDeadline};
 pub use consent::{OPT_OUT_NOTICE_JOB, OptOutNotice};
 pub use finish::{EXPIRE_SWEEP_JOB, Finish, attempt_deadline, expire_sweep};
 use jiff::Timestamp;
-pub use link::{RoomKey, RoomLink, admit, authenticate};
+pub use link::{KEY_VARIABLE, RoomKey, RoomLink, admit, authenticate};
 pub(crate) use revoke::contact_corrected;
 pub use revoke::expire;
 use sqlx::{PgPool, types::Json};

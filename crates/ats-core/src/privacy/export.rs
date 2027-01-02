@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ use crate::auth::permissions::{OrgPermission, Permissions};
 use crate::auth::sessions::StaffPrincipal;
 use crate::db::DbError;
 use crate::fast_apply::ExportCompleteness;
-use crate::ids::CandidateId;
+use crate::ids::{BusinessUnitId, CandidateId};
 use crate::portal::PortalPrincipal;
 use crate::privacy::ExportAudience;
 use crate::privacy::ai_audit::Weights;
@@ -89,6 +89,8 @@ pub struct Export {
     request_id: Uuid,
     /// The request was already completed: this download changes nothing on it.
     redelivery: bool,
+    /// The confirmed audio that this staff stream actually listed in its first part.
+    staff_audio: Vec<Uuid>,
     /// The last entry this document holds.
     high_water: i64,
     /// What the other sections left out.
@@ -154,9 +156,14 @@ async fn hold_portal(
         return Err(ExportError::SessionEnded);
     }
     let current = keys_of(tx, context, candidate);
-    let proven =
-        repo::portal::session_proof(tx, unit, id, principal.session_id, context.clock.now())
-            .await?;
+    let proven = repo::portal::session_proof(
+        tx,
+        unit,
+        id,
+        principal.session_id,
+        context.clock.database_time_override(),
+    )
+    .await?;
     if !proven.is_some_and(|(kind, digest)| {
         current
             .of_kind(kind)
@@ -268,6 +275,19 @@ pub async fn begin(
         share_grant: context.share_grant,
     };
     let mut head = registry::assemble(tx, reference, audience, &current, recipient).await?;
+    let staff_audio = if matches!(audience, ExportAudience::Staff(_)) {
+        let original = if redelivery {
+            Some(
+                repo::screening_audio::exported(tx, unit, reference.candidate_id, request_id)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        crate::messaging::candidate_data::staff_audio(&mut head, original.as_deref())?
+    } else {
+        Vec::new()
+    };
     if matches!(audience, ExportAudience::Candidate(_)) {
         crate::interviews::export_link::add_links(
             tx,
@@ -305,6 +325,7 @@ pub async fn begin(
             reference: *reference,
             request_id,
             redelivery,
+            staff_audio,
             high_water,
             omitted,
             withheld,
@@ -480,9 +501,25 @@ pub async fn page(
         .filter(|&last| last < export.high_water);
     let mut omitted = 0;
     let mut evaluations = Vec::with_capacity(rows.len());
+    let hidden = super::ai_audit::hidden_screening_entries(
+        tx,
+        reference.business_unit_id,
+        reference.candidate_id,
+        rows.iter().map(|(row, _)| row),
+    )
+    .await?;
     for (row, outcome) in rows {
         if previous.contains(&row.id) {
             omitted += 1;
+            continue;
+        }
+        if hidden.contains(&row.id) {
+            evaluations.push(json!({
+                "id": row.id,
+                "feature": row.feature,
+                "occurred_at": repo::from_micros(row.occurred_at_micros).to_string(),
+                "recipient_unverified": true,
+            }));
         } else {
             evaluations.push(evaluation(&row, outcome, audience)?);
         }
@@ -522,6 +559,62 @@ fn evaluation(
     Ok(evaluation)
 }
 
+/// The same boundary governs a download and the sweep that removes its proof.
+pub(super) fn handover_cutoff(now: Timestamp) -> Timestamp {
+    now.checked_sub(SignedDuration::from_hours(7 * 24))
+        .unwrap_or(Timestamp::MIN)
+}
+
+/// Check one staff audio handover (§7.14). The caller checks staff authority and the
+/// recording in this transaction, and repeats the checks after reading the object.
+/// Use the database clock in production. Tests can supply the instant to check.
+pub async fn handover_eligible(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate_id: CandidateId,
+    request_id: Uuid,
+    at: Option<Timestamp>,
+) -> Result<bool, DbError> {
+    let Some(candidate) = repo::candidates::get_for_share(tx, unit, candidate_id).await? else {
+        return Ok(false);
+    };
+    if candidate.is_anonymized()
+        || candidate.phone.is_none()
+        || repo::privacy_requests::erasure_scheduled(tx, unit, candidate_id).await?
+    {
+        return Ok(false);
+    }
+    let Some((completed, database_now)) = repo::privacy_requests::handover_times(
+        tx,
+        unit,
+        candidate_id,
+        request_id,
+        candidate.phone_revision,
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let now = at.unwrap_or(database_now);
+    Ok(completed <= now && completed > handover_cutoff(now))
+}
+
+/// Both staff handover operations use this ordered set. Call again after storage I/O
+/// under the candidate lock, then verify the session and the same object reference
+/// before committing the access audit. The caller must check staff authority each time.
+pub async fn handover_audio(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate_id: CandidateId,
+    request_id: Uuid,
+    at: Option<Timestamp>,
+) -> Result<Vec<Uuid>, DbError> {
+    if !handover_eligible(tx, unit, candidate_id, request_id, at).await? {
+        return Ok(Vec::new());
+    }
+    repo::screening_audio::exported(tx, unit, candidate_id, request_id).await
+}
+
 /// The last transaction, which already holds the candidate's row: completes the request once and
 /// returns the members that close the document.
 pub async fn finish(
@@ -534,7 +627,7 @@ pub async fn finish(
     let reference = &export.reference;
     let unit = reference.business_unit_id;
     let id = export.request_id;
-    hold_authority(tx, reference, caller.audience, context).await?;
+    let candidate = hold_authority(tx, reference, caller.audience, context).await?;
     // The client sets the pace of the stream, so the export began arbitrarily long ago.
     let now = context.clock.now();
     let mut omitted = export.omitted.clone();
@@ -549,11 +642,26 @@ pub async fn finish(
     } else {
         ExportCompleteness::Partial
     };
-    let completed = !export.redelivery
-        && repo::privacy_requests::complete_export(tx, unit, id, now)
-            .await?
-            .is_some();
-    if completed {
+    let completed = if export.redelivery {
+        None
+    } else {
+        repo::privacy_requests::complete_export(tx, unit, id, now).await?
+    };
+    if let Some(request) = completed {
+        let current = candidate.phone.as_ref().map(|_| candidate.phone_revision);
+        if matches!(caller.audience, ExportAudience::Staff(_))
+            && request.intake.checked_current_phone(current)
+        {
+            repo::privacy_requests::bind_handover(tx, unit, id).await?;
+        }
+        repo::screening_audio::record_export(
+            tx,
+            unit,
+            reference.candidate_id,
+            id,
+            &export.staff_audio,
+        )
+        .await?;
         repo::privacy_requests::set_completeness(tx, unit, id, completeness).await?;
         // The redelivery window belongs to the session that completed the request.
         let (origin, _) = repo::export_requests::binding(tx, unit, id).await?;

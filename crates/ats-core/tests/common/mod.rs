@@ -333,10 +333,19 @@ impl Harness {
         replies: Vec<Fixture>,
         settings: GatewaySettings,
     ) -> Self {
+        // The mock server answers every request; hold the request timeout and allow backoff.
+        let clock = ManualClock::new(start()).holding(REQUEST_TIMEOUT);
+        Self::with_clock(case, replies, settings, clock).await
+    }
+
+    pub async fn with_clock(
+        case: &Case,
+        replies: Vec<Fixture>,
+        settings: GatewaySettings,
+        clock: ManualClock,
+    ) -> Self {
         let mock = MockProvider::start(replies).await;
-        // The mock server answers every request; holding the request timeout keeps a manual
-        // sleep from winning its race against real I/O. Backoff sleeps still return at once.
-        let clock = Arc::new(ManualClock::new(start()).holding(REQUEST_TIMEOUT));
+        let clock = Arc::new(clock);
         let store = Arc::new(InMemoryUsageStore::new());
         let config = ProviderConfig {
             endpoint_source: ats_core::ai::EndpointSource::Operator,

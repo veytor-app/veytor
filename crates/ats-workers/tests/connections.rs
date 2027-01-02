@@ -74,6 +74,9 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         send_deadline: lock_timeout,
     });
     settings.screening = Some(ScreeningSettings {
+        upload: Default::default(),
+        storage: None,
+        gateway: None,
         hash_key: fixture.hash_key.clone(),
         page_key: fixture.page_key.clone(),
         channels: vec![Arc::new(FakeChannel::new(ChannelKind::Whatsapp))],
@@ -101,6 +104,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         lock_timeout,
         monotonic: Arc::new(std::time::Instant::now),
+        messaging: None,
     });
     settings.calendar_sync = Some(ats_core::scheduling::booking::sync::Settings {
         providers: Default::default(),
@@ -117,6 +121,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         clock: clock.clone(),
         lock_timeout,
+        messaging: None,
     });
     settings.reminder_mail = Some(ats_core::scheduling::booking::reminders::Settings {
         sender: email.clone(),
@@ -127,6 +132,7 @@ fn every_job(fixture: &Fixture, files: &std::path::Path) -> WorkerSettings {
         .expect("scheduling link key"),
         seam: Arc::new(ats_core::scheduling::booking::book::DatabaseSeam),
         lock_timeout,
+        messaging: None,
     });
     settings.offer_mail = Some(ats_core::offers::delivery::Settings {
         sender: email,

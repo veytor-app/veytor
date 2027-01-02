@@ -282,6 +282,20 @@ fn service(app: &common::EnterpriseApp, key: Option<RoomKey>) -> Interviewer {
     )
 }
 
+/// What the router does for one room request: admit the link, then call the provider.
+async fn room_request(
+    app: &common::EnterpriseApp,
+    provider: &Interviewer,
+    token: &str,
+    ip: std::net::IpAddr,
+    operation: RoomOperation,
+) -> Result<RoomResult, Error> {
+    let key = RoomKey::new([7; 32]);
+    let now = ats_core::ai::Clock::now(app.clock.as_ref());
+    let link = ats_core::interviews::room::admit(&app.pool, &key, token, ip, now).await?;
+    provider.room(link, operation).await
+}
+
 fn install(app: &mut common::EnterpriseApp, key: RoomKey) {
     let mut extensions = common::licensed_extensions(&common::license_key(
         app.organization,
@@ -440,25 +454,30 @@ async fn room_limits_count_invalid_ips_and_verified_interviews_separately() {
     let ip = "192.0.2.1".parse().unwrap();
     for _ in 0..120 {
         assert!(matches!(
-            provider.room("invalid", ip, RoomOperation::Open).await,
+            room_request(&app, &provider, "invalid", ip, RoomOperation::Open).await,
             Err(Error::InvalidToken)
         ));
     }
     assert!(matches!(
-        provider.room(&auth, ip, RoomOperation::Open).await,
+        room_request(&app, &provider, &auth, ip, RoomOperation::Open).await,
         Err(Error::RateLimited(_))
     ));
     for n in 0..600u16 {
         let peer = std::net::Ipv4Addr::new(192, 0, 2, 2 + (n / 120) as u8).into();
         assert!(matches!(
-            provider.room(&auth, peer, RoomOperation::Open).await,
+            room_request(&app, &provider, &auth, peer, RoomOperation::Open).await,
             Ok(RoomResult::Open(_))
         ));
     }
     assert!(matches!(
-        provider
-            .room(&auth, "192.0.2.10".parse().unwrap(), RoomOperation::Open)
-            .await,
+        room_request(
+            &app,
+            &provider,
+            &auth,
+            "192.0.2.10".parse().unwrap(),
+            RoomOperation::Open
+        )
+        .await,
         Err(Error::RateLimited(_))
     ));
 }
@@ -600,7 +619,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
                 .await
                 .unwrap();
             assert!(matches!(
-                provider.room(&auth(1), ip, RoomOperation::Open).await,
+                room_request(&app, &provider, &auth(1), ip, RoomOperation::Open).await,
                 Err(Error::InvalidToken)
             ));
         }
@@ -619,7 +638,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
         assert!(message.text.contains("human interview"));
         assert_eq!(digest.read(&app.pool).await, before);
         assert!(matches!(
-            provider.room(&auth(version), ip, RoomOperation::Open).await,
+            room_request(&app, &provider, &auth(version), ip, RoomOperation::Open).await,
             Ok(RoomResult::Open(_))
         ));
     }
@@ -629,7 +648,7 @@ async fn room_mailpit_resend_and_cancel_revoke_tokens() {
         .unwrap();
     assert_eq!(digest.read(&app.pool).await, before);
     assert!(matches!(
-        provider.room(&auth(2), ip, RoomOperation::Open).await,
+        room_request(&app, &provider, &auth(2), ip, RoomOperation::Open).await,
         Err(Error::InvalidToken)
     ));
     assert!(matches!(
@@ -811,7 +830,7 @@ async fn room_opt_out_erases_every_attempt_and_does_not_change_the_application()
             .unwrap()
     );
     assert!(matches!(
-        provider.room(&auth, ip, RoomOperation::OptOut).await,
+        room_request(&app, &provider, &auth, ip, RoomOperation::OptOut).await,
         Ok(RoomResult::OptedOut(_))
     ));
     assert!(matches!(
@@ -866,9 +885,14 @@ async fn room_refuses_an_unlicensed_organization_and_a_foreign_attempt() {
         app.clock.clone(),
     );
     assert!(matches!(
-        provider
-            .room(&auth, "192.0.2.1".parse().unwrap(), RoomOperation::Open)
-            .await,
+        room_request(
+            &app,
+            &provider,
+            &auth,
+            "192.0.2.1".parse().unwrap(),
+            RoomOperation::Open
+        )
+        .await,
         Err(Error::Disabled)
     ));
 }

@@ -283,7 +283,8 @@
     "analytics": "Analytics",
     "offers": "Offers",
     "settingsCalendar": "Calendar",
-    "settingsInterviewerPools": "Interviewer pools"
+    "settingsInterviewerPools": "Interviewer pools",
+    "settingsAssessments": "Assessments"
   },
   "shell": {
     "home": "Veytor home",
@@ -1870,6 +1871,7 @@
     "runs": {
       "title": "Automations",
       "type": {
+        "send_assessment": "Send assessment",
         "send_candidate_email": "Email to the candidate",
         "notify_users": "Notification to the team"
       },
@@ -1881,6 +1883,10 @@
         "failed": "Failed"
       },
       "outcome": {
+        "already_sent": "This assessment was already sent.",
+        "template_archived": "The assessment template was archived.",
+        "compliance_blocked": "The assessment failed a compliance check.",
+        "result_voided": "The result that triggered this automation was voided.",
         "stage_left": "The application left the stage before this ran.",
         "candidate_erased": "The candidate's data was erased.",
         "no_email": "The candidate has no email address.",
@@ -1985,6 +1991,99 @@
     }
   },
   "interviews": {
+    "recorded": {
+      "page": "Interview",
+      "title": "Recorded interviews",
+      "upload": "Upload interview",
+      "consent": "Recording consent",
+      "unverified": "Unavailable",
+      "empty": "No recorded interviews yet.",
+      "help": "Add a WebVTT transcript with speaker names. You can also include an MP4 or WebM recording.",
+      "stage": "Stage",
+      "interviewer": "Interviewer",
+      "membersFailed": "Could not load other interviewers. Reopen this form to try again.",
+      "transcript": "Transcript (.vtt)",
+      "recording": "Recording (optional)",
+      "saved": "The transcript was saved.",
+      "continue": "Continue to speaker roles",
+      "retryRecording": "Retry recording",
+      "cancel": "Cancel",
+      "roles": "Speaker roles",
+      "roleHelp": "Choose a role for each speaker. Mark at least one as the candidate.",
+      "choose": "Choose a role",
+      "save": "Save roles",
+      "noTranscript": "No transcript available",
+      "waiting": "The interviewer needs to assign speaker roles first.",
+      "captions": "Captions",
+      "player": "Interview recording",
+      "mediaError": "Could not play this recording. Reload the page to try again.",
+      "search": "Search transcript",
+      "find": "Search",
+      "matches": "{{current}} of {{total}} matches",
+      "previous": "Previous",
+      "next": "Next",
+      "kind": {
+        "human_with_ai_copilot": "Human interview",
+        "ai_autonomous_voice": "AI interview"
+      },
+      "status": {
+        "awaiting_speakers": "Assign roles",
+        "ready": "Ready",
+        "invited": "Invited",
+        "in_progress": "In progress",
+        "completed": "Completed",
+        "incomplete": "Incomplete",
+        "opted_out": "Declined",
+        "expired": "Expired",
+        "cancelled": "Cancelled",
+        "purged": "Content removed"
+      },
+      "speaker": {
+        "candidate": "Candidate",
+        "interviewer": "Interviewer",
+        "interviewer_ai": "AI interviewer",
+        "other": "Other"
+      },
+      "errors": {
+        "unknown": "Check the interview list before trying again. We could not confirm the upload.",
+        "unknownRecording": "We could not confirm the recording upload. Retry the recording.",
+        "checkInterview": "The interview may already have this recording. Open the interview to check.",
+        "consent": "Recording consent is required. The candidate can grant it in their privacy portal.",
+        "invalid": "Check the fields and try again.",
+        "size": "The file is too large. Choose a smaller file.",
+        "transcriptFormat": "Choose a WebVTT transcript (.vtt).",
+        "format": "Choose an MP4 or WebM recording.",
+        "denied": "You do not have permission for this action. Check the interview panel.",
+        "unavailable": "This interview or application is unavailable.",
+        "changed": "The interview changed. Reload the page to see its current state.",
+        "failed": "Could not complete this action. Try again.",
+        "multipart": {
+          "parts": "Choose a stage, interviewer and transcript."
+        },
+        "invalid_uuid": "Choose the stage and interviewer again.",
+        "transcript": {
+          "not_webvtt": "Choose a UTF-8 WebVTT file.",
+          "too_large": "Choose a transcript up to 5 MiB.",
+          "too_many_cues": "Use at most 5,000 cues.",
+          "cue_too_long": "Keep each cue within 4,000 characters.",
+          "bad_timing": "Check the cue times and keep the transcript within four hours.",
+          "no_speakers": "Add speaker names to the transcript and try again.",
+          "too_many_speakers": "Use at most 10 speaker names."
+        },
+        "speakers": {
+          "incomplete": "Choose a role for every speaker.",
+          "no_candidate": "Mark at least one speaker as the candidate."
+        },
+        "media": {
+          "unreadable": "Could not read the WebM tracks. Choose another file."
+        },
+        "search": {
+          "empty": "Search for a word or number.",
+          "too_long": "Use up to 200 characters and 64 per word.",
+          "too_many_words": "Search for up to 10 words."
+        }
+      }
+    },
     "description": "Your upcoming interviews and your scorecards.",
     "empty": {
       "title": "No scorecards to show",
@@ -2408,6 +2507,9 @@
         "scorecards": {
           "read_all": "View all scorecards"
         },
+        "spam": {
+          "review": "Review suspected spam clusters"
+        },
         "scheduling": {
           "read": "View interview scheduling",
           "manage": "Manage interviewer pools"
@@ -2432,6 +2534,10 @@
           "read": "View offers",
           "manage": "Manage offers",
           "approve": "Approve offers"
+        },
+        "assessments": {
+          "read": "View assessments and results",
+          "manage": "Manage and send assessments"
         },
         "imports": {
           "manage": "Import candidates"
@@ -3979,6 +4085,7 @@
       "evaluationHint": "Optional: choose the evaluation you want reviewed.",
       "noEvaluations": "No AI evaluation of your data has been recorded. You can still ask for a review of how your application was handled.",
       "anyEvaluation": "No specific evaluation",
+      "unverifiedRecipient": "Screening with an unverified recipient",
       "messageLabel": "Your message",
       "messageHint": "Explain what you want reviewed or what is wrong. Up to {{max}} characters.",
       "validation": {
@@ -4021,6 +4128,8 @@
       "purpose": "Purpose",
       "occurredAt": "When",
       "model": "Feature, provider, and model",
+      "screeningTranscription": "Screening transcription",
+      "recipientUnverified": "This screening went to a previous contact. The details are hidden until staff confirm who answered.",
       "older": {
         "load": "Load older evaluations",
         "loading": "Loading older evaluations…",
@@ -4290,7 +4399,9 @@
       "executive": "Executive",
       "jobs_funnel": "Jobs & funnel",
       "sourcing": "Sourcing",
-      "talent_privacy": "Talent pool & privacy"
+      "talent_privacy": "Talent pool & privacy",
+      "interviews": "Interviews & SLA",
+      "offers": "Offers"
     },
     "period": "Period",
     "days": "{{days}} days",
@@ -4369,7 +4480,22 @@
       "legal_holds": "Erasures on legal hold",
       "anonymized": "Candidates anonymized",
       "retention_backlog": "Past retention date",
-      "object_deletion_backlog": "Files waiting for deletion"
+      "object_deletion_backlog": "Files waiting for deletion",
+      "interviews_booked": "Interviews booked",
+      "interviews_held": "Interviews held",
+      "interviews_cancelled": "Cancelled interviews",
+      "link_to_booking": "Time from link to booking",
+      "links_expired_rate": "Scheduling links expired",
+      "feedback_requested": "Feedback requested",
+      "feedback_latency": "Time to give feedback",
+      "feedback_within_sla_rate": "Feedback on time",
+      "feedback_overdue": "Feedback overdue",
+      "feedback_by_job": "Feedback by job",
+      "offer_funnel": "Offer funnel",
+      "offer_outcomes": "Offer outcomes",
+      "decline_reasons": "Reasons for declining",
+      "approval_time": "Time to approve",
+      "time_to_answer": "Time to answer"
     },
     "columns": {
       "job": "Job",
@@ -4394,7 +4520,15 @@
       "completed": "Completed",
       "open": "Open now",
       "overdue": "Overdue",
-      "on_time_rate": "On time"
+      "on_time_rate": "On time",
+      "job_board": "Job board",
+      "reason": "Reason",
+      "outcome": "Outcome",
+      "interviews": "Interviews",
+      "offers": "Offers",
+      "requested": "Requested",
+      "submitted": "Submitted",
+      "within_sla_rate": "On time"
     },
     "sources": {
       "staff": "Added by staff",
@@ -4415,6 +4549,42 @@
       "erasure": "Erasure",
       "human_review": "Human review",
       "dispute": "Dispute"
+    },
+    "feedbackSla": "Feedback due within (hours)",
+    "feedbackSlaProblem": "Enter whole hours from 1 to {{max}}.",
+    "unknownBoard": "Unknown board",
+    "step": "Step",
+    "stepPassthrough": "Passed to the next step",
+    "offerTotal": "Offers:",
+    "emptyOfferList": "No offers.",
+    "offerMeasureGroup": "Which offers",
+    "offerBars": {
+      "created": "Created",
+      "approved": "Approved",
+      "sent": "Sent",
+      "accepted": "Accepted"
+    },
+    "cancelReasons": {
+      "candidate": "Cancelled by the candidate",
+      "staff": "Cancelled by staff",
+      "rescheduled": "Rescheduled",
+      "candidate_erased": "Candidate data erased"
+    },
+    "outcomes": {
+      "accepted": "Accepted",
+      "declined": "Declined",
+      "expired": "Expired",
+      "withdrawn": "Withdrawn"
+    },
+    "declineReasons": {
+      "compensation": "Compensation",
+      "accepted_other_offer": "Accepted another offer",
+      "role_or_scope": "Role or scope",
+      "location_or_remote": "Location or remote work",
+      "start_date": "Start date",
+      "personal": "Personal reasons",
+      "other": "Other",
+      "unspecified": "Not recorded"
     }
   },
   "offers": {
@@ -5131,6 +5301,199 @@
     }
   },
   "assessments": {
+    "ideal": "Ideal DISC profile",
+    "edit": "Edit",
+    "weights": "Enter whole numbers from 0 to 10,000. At least one must be positive.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "clear": "Clear profile",
+    "closed": "This job is closed or filled. Reload the page.",
+    "templateUnconfirmed": "We could not confirm the change. Close this editor and check the template library before trying again.",
+    "profileUnconfirmed": "We could not confirm the change. Check the job’s ideal DISC profile before trying again.",
+    "failed": "Could not save. Review the fields and try again.",
+    "preview": "Preview",
+    "saved": "Saved",
+    "unset": "No ideal profile set.",
+    "description": "Create and reuse templates for candidate assessments.",
+    "loadFailed": "Could not load templates.",
+    "retry": "Try again",
+    "create": "Create template",
+    "kind": "Kind",
+    "all": "All kinds",
+    "showArchived": "Include archived templates",
+    "empty": "No templates here yet.",
+    "title": "Title",
+    "minutes": "Time limit (minutes)",
+    "requiredMinutes": "Time limit in minutes (required)",
+    "questions": "Questions",
+    "archived": "Archived",
+    "unlimited": "No limit",
+    "close": "Close",
+    "details": "Template details",
+    "note": "The check finds wording, not meaning. You are responsible for every question.",
+    "language": "Language",
+    "instructions": "Instructions",
+    "block": "Block {{number}}",
+    "addQuestion": "Add question",
+    "confirmArchive": "Archive this template? It will no longer be available for new assessments.",
+    "archive": "Archive",
+    "question": "Question {{number}}",
+    "up": "Move up",
+    "down": "Move down",
+    "remove": "Remove",
+    "type": "Question type",
+    "prompt": "Question text",
+    "knockout": "Knockout question",
+    "points": "Points",
+    "option": "Option {{number}}",
+    "disqualify": "Disqualifying answer",
+    "correct": "Correct answer",
+    "addOption": "Add option",
+    "kinds": {
+      "questionnaire": "Questionnaire",
+      "technical": "Technical test",
+      "disc": "DISC"
+    },
+    "types": {
+      "single_choice": "Single choice",
+      "multiple_choice": "Multiple choice",
+      "free_text": "Free text"
+    },
+    "languages": {
+      "en-US": "English (US)",
+      "pt-BR": "Portuguese (Brazil)"
+    },
+    "errors": {
+      "invalid": "Check this field.",
+      "compliance": "Review the highlighted wording.",
+      "title_length": "Use 1 to 120 characters.",
+      "instructions_length": "Use up to 5,000 characters.",
+      "prompt_length": "Use 1 to 2,000 characters.",
+      "option_label_length": "Use 1 to 500 characters.",
+      "control_characters": "Remove control characters.",
+      "time_limit_range": "Enter 1 to 240 minutes.",
+      "time_limit_required": "Set a time limit for the technical test.",
+      "questions_not_allowed": "Remove the questions from the DISC template.",
+      "questions_count": "Add 1 to 100 questions.",
+      "duplicate_id": "Remove and add this item again.",
+      "options_count": "Add 2 to 10 options.",
+      "options_not_allowed": "Remove options from the free text question.",
+      "points_range": "Enter 0 to 100 points.",
+      "knockout_not_allowed": "Use knockout questions only in questionnaires.",
+      "knockout_type": "Choose single choice for a knockout question.",
+      "knockout_scored": "Remove points from the knockout question.",
+      "knockout_correct": "Remove correct answers from the knockout question.",
+      "knockout_options": "Select at least one disqualifying answer.",
+      "scored_free_text": "Remove points from the free text question.",
+      "correct_count": "Select one correct answer for single choice or at least one for multiple choice.",
+      "unscored_correct": "Remove correct answers or add points.",
+      "scored_question_required": "Add at least one scored question.",
+      "scored_or_knockout_required": "Add a scored or knockout question."
+    },
+    "staff": {
+      "title": "Assessments",
+      "loading": "Loading assessments",
+      "retry": "Try again",
+      "loadError": "We couldn’t load the assessments.",
+      "empty": "No assessments yet",
+      "emptyHint": "Assessments sent for this application appear here.",
+      "unavailable": "Delivery status unavailable",
+      "send": "Send assessment",
+      "share": "Share link",
+      "resend": "Resend",
+      "cancel": "Cancel assessment",
+      "void": "Void result",
+      "details": "View answers",
+      "hide": "Hide answers",
+      "close": "Close",
+      "erased": "Results erased",
+      "voided": "Result voided",
+      "score": "{{earned}} of {{total}} points ({{percent}})",
+      "passed": "Passed",
+      "notPassed": "Did not pass",
+      "knockout": "Knockout answer: a person decides",
+      "unanswered": "No answer",
+      "selected": "Selected",
+      "correct": "Correct",
+      "disqualifying": "Knockout option",
+      "points": "{{earned}} of {{total}} points",
+      "block": "Block {{number}}",
+      "most": "Most like the candidate",
+      "least": "Least like the candidate",
+      "reason": "Reason",
+      "copy": "Copy link",
+      "copied": "Link copied",
+      "copyError": "Select the link and copy it manually.",
+      "once": "Copy the link now. It disappears when you close this dialog.",
+      "template": "Template",
+      "choose": "Select a template",
+      "extra": "Extra time in minutes",
+      "limit": "Time limit in minutes",
+      "expiry": "Invitation expires in days",
+      "passing": "Passing score (%)",
+      "target": "Move to stage",
+      "chooseStage": "Select a stage",
+      "noMove": "No automatic move",
+      "back": "Go back",
+      "status": {
+        "invited": "Invited",
+        "started": "Started",
+        "submitted": "Submitted",
+        "timed_out": "Time expired",
+        "cancelled": "Cancelled",
+        "expired": "Invitation expired"
+      },
+      "delivery": {
+        "pending": "Sending",
+        "sending": "Sending",
+        "sent": "Sent by email",
+        "shared": "Shared",
+        "no_email": "Unavailable: no email. Share the link.",
+        "recipient_changed": "Not delivered: the email address changed. Resend or share the link.",
+        "failed": "Not delivered: the email could not be sent. Resend or share the link."
+      },
+      "times": {
+        "invited_at": "Invited",
+        "expires_at": "Invitation expires",
+        "started_at": "Started",
+        "deadline_at": "Deadline",
+        "finalized_at": "Finished"
+      },
+      "progression": {
+        "advanced": "Moved to the target stage",
+        "incomplete": "Incomplete attempt",
+        "not_passed": "Passing score not reached",
+        "knockout": "Move paused for a knockout answer",
+        "stage_left": "Application already moved",
+        "target_unavailable": "Target stage unavailable",
+        "job_not_open": "Job is closed",
+        "held": "Application on hold",
+        "erased": "Results erased",
+        "voided": "Result voided"
+      },
+      "confirm": {
+        "share": "Anyone with this link can take the assessment as the candidate. Sharing ends the previous link.",
+        "resend": "Resending replaces the previous link. A started assessment keeps its deadline.",
+        "cancel": "The link stops working and the attempt ends without a score.",
+        "void": "This hides the answers and results. The application stays in its current stage."
+      },
+      "reasons": {
+        "wrong_recipient": "Wrong recipient",
+        "sent_in_error": "Sent in error",
+        "other": "Other"
+      },
+      "error": {
+        "held": "This application is on hold. Release the hold before sending.",
+        "duplicate": "This assessment has already been sent.",
+        "existing": "View existing assessment",
+        "archived": "This template is archived. Choose another template.",
+        "finalized": "This attempt has ended. Check the latest status.",
+        "gone": "This candidate’s data has been erased.",
+        "unavailable": "Assessment links are unavailable. Try again later.",
+        "invalid": "Check the assessment settings and try again.",
+        "failed": "We couldn’t complete the action. Check the latest status before trying again."
+      }
+    },
     "disc": {
       "v1": {
         "b01s1": "Calm when plans shift",
@@ -5230,6 +5593,172 @@
         "b24s3": "Likely to double-check",
         "b24s4": "Blunt about problems"
       }
+    }
+  },
+  "spam": {
+    "title": "Spam review",
+    "loading": "Loading suspected spam…",
+    "retry": "Try again",
+    "applications_one": "{{count}} application",
+    "applications_other": "{{count}} applications",
+    "candidates_one": "{{count}} candidate",
+    "candidates_other": "{{count}} candidates",
+    "banner": {
+      "message_one": "{{count}} application in {{clusters}} needs review.",
+      "message_other": "{{count}} applications in {{clusters}} need review.",
+      "clusters_one": "{{count}} suspected spam cluster",
+      "clusters_other": "{{count}} suspected spam clusters",
+      "review": "Review",
+      "ask": "Ask a recruiter to review them."
+    },
+    "reasons": {
+      "near_duplicate_resume": "Near-duplicate resume",
+      "network_burst": "Same network, minutes apart",
+      "application_burst": "Many applications at once",
+      "matches_confirmed_spam": "Matches confirmed spam"
+    },
+    "statuses": {
+      "open": "Open",
+      "confirmed_spam": "Confirmed spam",
+      "dismissed": "Not spam",
+      "merged": "Merged"
+    },
+    "outcomes": {
+      "rejected": "Rejected",
+      "kept": "Kept"
+    },
+    "columns": {
+      "select": "Select",
+      "candidate": "Candidate",
+      "job": "Job",
+      "stage": "Stage",
+      "applied": "Applied",
+      "reasons": "Reasons",
+      "similarity": "Similarity",
+      "outcome": "Outcome"
+    },
+    "list": {
+      "description": "Applications that look alike or arrived together. A person decides; nothing is rejected on its own.",
+      "group": "Group",
+      "jobs": "Jobs",
+      "latest": "Latest application",
+      "status": "Status",
+      "more": "Load more",
+      "moreJobs_one": "and {{count}} more job",
+      "moreJobs_other": "and {{count}} more jobs",
+      "oneJob": "Showing groups with applications to one job.",
+      "allJobs": "Show all jobs",
+      "empty": {
+        "open": "Nothing to review",
+        "confirmed_spam": "No confirmed spam",
+        "dismissed": "Nothing marked as not spam"
+      },
+      "emptyDescription": "Groups of suspected spam appear here when applications look alike or arrive together."
+    },
+    "cluster": {
+      "title": "Suspected spam cluster",
+      "description": "Read the applications, then select the ones that are spam.",
+      "back": "All groups",
+      "dismiss": "Not spam",
+      "reject": "Reject selected as spam",
+      "selected": "{{selected}} of {{count}} selected",
+      "selectAll": "Select all shown",
+      "selectNone": "Select none",
+      "select": "Select the application of {{name}}",
+      "more": "Load more applications",
+      "noSimilarity": "Not compared",
+      "tooMany": "One review rejects at most {{max}} applications. Select fewer.",
+      "gone": {
+        "title": "This group is no longer there",
+        "description": "It was merged into another group, or its candidates were erased."
+      }
+    },
+    "confirm": {
+      "rejectTitle_one": "Reject {{count}} application as spam?",
+      "rejectTitle_other": "Reject {{count}} applications as spam?",
+      "rejectDescription": "Each selected application moves to the rejected stage of its job, and your team's rejection emails are sent. Every other application in this group is kept, and the group is closed.",
+      "dismissTitle": "Mark this group as not spam?",
+      "dismissDescription": "Every application stays where it is, and the group is closed.",
+      "cancel": "Cancel"
+    },
+    "done": {
+      "rejected_one": "{{count}} application rejected.",
+      "rejected_other": "{{count}} applications rejected.",
+      "kept_one": "{{count}} kept.",
+      "kept_other": "{{count}} kept."
+    },
+    "errors": {
+      "load": "The suspected spam could not be loaded.",
+      "review": "The decision was not saved. Try again.",
+      "unconfirmed": "The decision could not be confirmed. Check the group below before you try again.",
+      "changed": "Applications joined or left this group. Nothing was rejected. Read it again and select once more.",
+      "reviewed": "Someone already reviewed this group.",
+      "stageConflict": "Nothing was rejected, because these applications changed since you opened them:",
+      "offerLive": "Nothing was rejected, because these applications have a live offer:",
+      "anonymized": "A candidate in this group was erased. Nothing was rejected. Select once more.",
+      "forbidden": "You are not allowed to make this decision."
+    }
+  },
+  "roomAttempt": {
+    "human": "Talk to a person instead",
+    "check": "Check microphone",
+    "checking": "Checking microphone…",
+    "retryCheck": "Check again",
+    "checkPassed": "Your microphone works.",
+    "startFailed": "The attempt didn’t start. Try again.",
+    "checkFailed": "We couldn’t hear your microphone. Allow access to it in your browser, then check again.",
+    "left": "of {{max}} left",
+    "starting": "Starting…",
+    "practice": {
+      "title": "Practice attempts",
+      "about": "2 minutes. It isn’t kept and the hiring team can’t read it.",
+      "exhausted": "No practice attempts left.",
+      "start": "Start practice",
+      "attempt": "Practice attempt {{number}}",
+      "endWarning": "End this practice? It still counts."
+    },
+    "official": {
+      "title": "Official attempts",
+      "about": "This is your interview. An attempt counts as soon as it starts.",
+      "exhausted": "No official attempts left.",
+      "start": "Start official attempt",
+      "attempt": "Official attempt {{number}}",
+      "endWarning": "End this official attempt? It still counts."
+    },
+    "timeLeft": "Time left",
+    "timeOver": "Time is up. Waiting for the server to confirm.",
+    "progress": "Question {{current}} of {{total}}",
+    "followUp": "Follow-up question",
+    "noSpeech": "This browser can’t read the question aloud. Read it here.",
+    "record": "Record answer",
+    "stop": "Stop recording",
+    "send": "Send answer",
+    "sending": "Sending…",
+    "resend": "Send again",
+    "recording": "Recording your answer.",
+    "recorded": "Answer recorded. It has not been sent yet.",
+    "sendFailed": "Your answer wasn’t sent. Send it again.",
+    "answerRejected": "Your answer couldn’t be used. Record a new one.",
+    "ending": "Ending the attempt…",
+    "heard": "What we heard",
+    "end": "End attempt",
+    "keepGoing": "Keep going",
+    "endConfirm": "Yes, end it",
+    "done": {
+      "completed": "Attempt complete",
+      "ended": "You ended the attempt",
+      "timedOut": "The attempt ran out of time",
+      "practice": "Practice isn’t kept.",
+      "back": "Back to attempts",
+      "finished": "Your interview is finished. You can close this page."
+    },
+    "upload": {
+      "uploading": "Uploading your recording. Keep this page open.",
+      "uploaded": "Your recording was uploaded.",
+      "failed": "Your recording wasn’t uploaded. Keep this page open and try again.",
+      "closed": "This recording can no longer be uploaded.",
+      "limitedSeeking": "We couldn’t index this recording. Playback may only jump within the part already loaded.",
+      "retry": "Upload again"
     }
   }
 }

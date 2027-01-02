@@ -224,6 +224,8 @@ test.describe("Job drafts", () => {
           );
         }
         await page.keyboard.press("Escape");
+        await expect(page.getByTestId("job-contract-type-options")).toBeHidden();
+        await expect(page.getByTestId("field-job-contract-type")).toBeFocused();
         await choose(page, "field-job-contract-type", "job-contract-type-option-clt");
         await choose(page, "field-job-workplace-type", "job-workplace-type-option-hybrid");
         await choose(page, "field-job-subdivision", `job-subdivision-option-${DRAFT.subdivision}`);

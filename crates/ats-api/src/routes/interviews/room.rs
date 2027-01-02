@@ -13,15 +13,20 @@ use ats_core::{
     country_packs::Purpose,
     extensions::interviewer::*,
     ids::{ApplicationId, InterviewAttemptId, InterviewId},
+    interviews::room::{self, RoomLink},
+    storage::{BackendFailure, StorageError},
 };
 use axum::{
     Json,
-    body::to_bytes,
-    extract::{FromRequestParts, Multipart, Path, Request, State},
+    extract::{FromRequestParts, Multipart, Path, Request, State, multipart::MultipartRejection},
     http::{StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use std::{net::IpAddr, sync::Arc};
+use futures_util::StreamExt;
+use std::sync::Arc;
+
+const CLIP_MAX_BYTES: usize = 8 * 1024 * 1024;
+const RECORDING_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 impl From<Error> for ApiError {
     fn from(error: Error) -> Self {
@@ -57,11 +62,11 @@ impl From<Error> for ApiError {
     }
 }
 
-/// Resolve the disabled feature before inspecting the candidate's request body.
+/// Refuses a disabled feature, a bad link and a spent rate limit before the candidate's
+/// request body is read.
 pub struct RoomAccess {
     service: Arc<dyn AiInterviewer>,
-    authorization: String,
-    client_ip: IpAddr,
+    link: RoomLink,
 }
 
 impl FromRequestParts<AppState> for RoomAccess {
@@ -72,8 +77,9 @@ impl FromRequestParts<AppState> for RoomAccess {
         if !service.available() {
             return Err(ApiError::EnterpriseFeature);
         }
+        let Ok(ClientIp(ip)) = ClientIp::from_request_parts(parts, state).await;
         let mut values = parts.headers.get_all(header::AUTHORIZATION).iter();
-        let authorization = values
+        let token = values
             .next()
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Interview "))
@@ -82,11 +88,12 @@ impl FromRequestParts<AppState> for RoomAccess {
         if values.next().is_some() {
             return Err(ApiError::InvalidInterviewLink);
         }
-        Ok(Self {
-            service,
-            authorization: authorization.to_owned(),
-            client_ip: ClientIp::from_request_parts(parts, state).await.unwrap().0,
-        })
+        let key = state
+            .interview_link_key
+            .as_ref()
+            .ok_or(ApiError::InvalidInterviewLink)?;
+        let link = room::admit(&state.pool, key, token, ip, state.clock.now()).await?;
+        Ok(Self { service, link })
     }
 }
 
@@ -96,10 +103,7 @@ impl RoomAccess {
         operation: RoomOperation,
         status: StatusCode,
     ) -> Result<Response, ApiError> {
-        let result = self
-            .service
-            .room(&self.authorization, self.client_ip, operation)
-            .await?;
+        let result = self.service.room(self.link, operation).await?;
         Ok(match result {
             RoomResult::Open(room) => Json(room).into_response(),
             RoomResult::Granted => status.into_response(),
@@ -154,7 +158,7 @@ async fn clip(mut form: Multipart, clock: &dyn Clock) -> Result<AnswerClip, ApiE
                     .ok_or(ApiError::UnsupportedMediaType)?
                     .to_owned();
                 let bytes = field.bytes().await.map_err(multipart_error)?;
-                if bytes.len() > 8 * 1024 * 1024 {
+                if bytes.len() > CLIP_MAX_BYTES {
                     return Err(ApiError::PayloadTooLarge);
                 }
                 audio = Some(Upload {
@@ -196,6 +200,7 @@ responses(
 (status = 410, description = "candidate-anonymized", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "candidate.no_email or invalid invitation.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 400, description = "malformed-request", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn invite(
     State(state): State<AppState>,
@@ -248,6 +253,7 @@ responses(
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn resend(
     State(state): State<AppState>,
@@ -279,6 +285,7 @@ responses(
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn cancel(
     State(state): State<AppState>,
@@ -309,6 +316,7 @@ responses(
 (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature, forbidden or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn attempts(
     State(state): State<AppState>,
@@ -339,6 +347,7 @@ responses(
 (status = 401, description = "invalid-token", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn open(access: RoomAccess) -> Result<Response, ApiError> {
     access.call(RoomOperation::Open, StatusCode::OK).await
@@ -355,6 +364,8 @@ responses(
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "notice-changed or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 400, description = "malformed-request", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn consent(
     access: RoomAccess,
@@ -374,6 +385,7 @@ responses(
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn opt_out(access: RoomAccess) -> Result<Response, ApiError> {
     access.call(RoomOperation::OptOut, StatusCode::OK).await
@@ -390,6 +402,8 @@ responses(
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "consent-required, attempts-exhausted, attempt-in-progress or interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "Invalid input.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 400, description = "malformed-request", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn start(
     access: RoomAccess,
@@ -415,14 +429,17 @@ responses(
 (status = 415, description = "Unsupported media type.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "media.*", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying after a provider failure or admission saturation."))),
+(status = 400, description = "malformed-request", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn answer(
     access: RoomAccess,
     Path(id): Path<String>,
     State(state): State<AppState>,
-    form: Multipart,
+    form: Result<Multipart, MultipartRejection>,
 ) -> Result<Response, ApiError> {
     let id = InterviewAttemptId::from_uuid(path_id(&id)?);
+    let form = form.map_err(|_| ApiError::MalformedRequest)?;
     let answer = clip(form, state.clock.as_ref()).await?;
     access
         .call(RoomOperation::Answer(id, answer), StatusCode::OK)
@@ -439,6 +456,8 @@ responses(
 (status = 403, description = "enterprise-feature or csrf-rejected.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 429, description = "rate-limited", body = ProblemDetails, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds until the client may retry."))),
 (status = 409, description = "interview-state-conflict", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn end(access: RoomAccess, Path(id): Path<String>) -> Result<Response, ApiError> {
     let id = InterviewAttemptId::from_uuid(path_id(&id)?);
@@ -459,6 +478,8 @@ responses(
 (status = 413, description = "Too large.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 415, description = "Unsupported media type.", body = ProblemDetails, content_type = "application/problem+json"),
 (status = 422, description = "media.video_not_allowed", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 404, description = "Not found.", body = ProblemDetails, content_type = "application/problem+json"),
+(status = 503, description = "Interview service unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
 ))]
 pub async fn recording(
     access: RoomAccess,
@@ -469,15 +490,27 @@ pub async fn recording(
     let content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+        .and_then(|value| value.to_str().ok())
         .ok_or(ApiError::UnsupportedMediaType)?
         .to_owned();
-    let bytes = to_bytes(request.into_body(), 64 * 1024 * 1024)
-        .await
-        .map_err(|_| ApiError::PayloadTooLarge)?;
-    let upload = Upload {
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|size| size > RECORDING_MAX_BYTES)
+    {
+        return Err(ApiError::PayloadTooLarge);
+    }
+    let body = request.into_body().into_data_stream().map(|chunk| {
+        chunk.map(|bytes| bytes.to_vec()).map_err(|_| {
+            StorageError::Backend(BackendFailure::Io(std::io::ErrorKind::UnexpectedEof))
+        })
+    });
+    let upload = RecordingUpload {
         content_type,
-        bytes: bytes.to_vec(),
+        limit: RECORDING_MAX_BYTES,
+        body: Box::pin(body),
     };
     access
         .call(RoomOperation::Recording(id, upload), StatusCode::OK)

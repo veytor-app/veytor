@@ -29,16 +29,16 @@ use utoipa_axum::router::UtoipaMethodRouterExt;
 use crate::error::{PROBLEM_JSON, ProblemDetails};
 use crate::health;
 use crate::routes::{
-    ai_audit_logs, analytics, api_keys, application_submissions, audit_logs, auth, booking_page,
-    business_units, calendar_connection, candidate_exports, candidates, career_site, code_channel,
-    compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals, imports,
-    inbound_email, interviews, invitations, job_workflow, jobs, license, llm_credentials,
+    ai_audit_logs, analytics, api_keys, application_submissions, assessments, audit_logs, auth,
+    booking_page, business_units, calendar_connection, candidate_exports, candidates, career_site,
+    code_channel, compliance_exports, countries, erasure, fast_apply, files, fit, gate_proposals,
+    imports, inbound_email, interviews, invitations, job_workflow, jobs, license, llm_credentials,
     match_settings, mcp_keys, messaging_accounts, offer_page, offers, organization, password_reset,
     phone_enrollment, pipeline, portal, portal_applications, portal_codes, privacy_requests,
     public_jobs, recorded_requests, recovery_code, rediscovery, referral_links, resumes, roles,
     scheduling, scheduling_links, scorecards, screening_page, screening_questions,
-    screening_sessions, screening_webhooks, sso, staff_intake, submission_erasure, talent_pool,
-    users, webhooks,
+    screening_sessions, screening_webhooks, spam_clusters, sso, staff_intake, submission_erasure,
+    talent_pool, users, webhooks,
 };
 
 /// The fixed parts of the document. The version is the API contract's version, written here by
@@ -72,17 +72,57 @@ use crate::routes::{
         (name = "offers", description = "Offers of employment and their human approval gate."),
         (name = "scheduling", description = "Interview scheduling: the candidate's booking page."),
         (name = "recorded-interviews", description = "Interview transcripts, recordings and keyword search."),
+        (name = "interview-room", description = "The candidate's AI interview room, opened by an invitation link."),
         (name = "roles", description = "The built-in roles and the role matrix."),
         (name = "api-keys", description = "Management of an organization's API keys."),
         (name = "team", description = "Invitations, users, roles, and business unit memberships."),
         (name = "portal", description = "The candidate privacy portal: sign-in by magic link, the candidate's overview, and consent with receipts."),
         (name = "privacy", description = "The compliance audit trail, the hash-chained AI audit log, and the privacy registers."),
         (name = "messaging", description = "The organization's messaging channel accounts (WhatsApp, SMS) and their write-only provider secrets."),
+        (name = "assessments", description = "Assessment templates and a job's ideal DISC profile."),
         (name = "screening", description = "Asynchronous screening: a job's screening questions."),
         (name = "llm-credentials", description = "The organization's own LLM provider configuration and key (bring your own key)."),
     ),
 )]
 struct ApiDoc;
+
+/// The recorded interview and interview room routes. A function of their own, never inlined:
+/// a debug build holds one stack slot per registered route, and one function with every
+/// route overflows the 2 MiB stack of a test thread.
+#[inline(never)]
+fn interview_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(
+            routes!(interviews::create_copilot_interview)
+                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
+        )
+        .routes(routes!(interviews::room::invite))
+        .routes(routes!(interviews::room::resend))
+        .routes(routes!(interviews::room::cancel))
+        .routes(routes!(interviews::room::attempts))
+        .routes(routes!(interviews::room::open))
+        .routes(routes!(interviews::room::consent))
+        .routes(routes!(interviews::room::opt_out))
+        .routes(routes!(interviews::room::start))
+        .routes(
+            routes!(interviews::room::answer)
+                .layer(DefaultBodyLimit::max(8 * 1024 * 1024 + 64 * 1024)),
+        )
+        .routes(routes!(interviews::room::end))
+        .routes(routes!(interviews::room::recording))
+        .routes(routes!(interviews::list_recorded_interviews))
+        .routes(routes!(
+            interviews::get_recorded_interview,
+            interviews::delete_recorded_interview
+        ))
+        .routes(routes!(interviews::set_interview_speakers))
+        .routes(routes!(interviews::get_interview_transcript))
+        .routes(routes!(
+            interviews::get_interview_recording,
+            interviews::put_interview_recording,
+            interviews::delete_interview_recording
+        ))
+}
 
 /// Every route the API serves, each with its operation in the document.
 fn documented_routes() -> OpenApiRouter<AppState> {
@@ -183,36 +223,21 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(scorecards::get_scorecards))
         .routes(routes!(scorecards::submit_scorecard))
         .routes(routes!(scorecards::list_scorecard_requests))
-        .routes(
-            routes!(interviews::create_copilot_interview)
-                .layer(DefaultBodyLimit::max(interviews::MAX_UPLOAD_BODY_BYTES)),
-        )
-        .routes(routes!(interviews::room::invite))
-        .routes(routes!(interviews::room::resend))
-        .routes(routes!(interviews::room::cancel))
-        .routes(routes!(interviews::room::attempts))
-        .routes(routes!(interviews::room::open))
-        .routes(routes!(interviews::room::consent))
-        .routes(routes!(interviews::room::opt_out))
-        .routes(routes!(interviews::room::start))
-        .routes(
-            routes!(interviews::room::answer)
-                .layer(DefaultBodyLimit::max(8 * 1024 * 1024 + 64 * 1024)),
-        )
-        .routes(routes!(interviews::room::end))
-        .routes(routes!(interviews::room::recording))
-        .routes(routes!(interviews::list_recorded_interviews))
         .routes(routes!(
-            interviews::get_recorded_interview,
-            interviews::delete_recorded_interview
+            assessments::list_assessment_templates,
+            assessments::create_assessment_template
         ))
-        .routes(routes!(interviews::set_interview_speakers))
-        .routes(routes!(interviews::get_interview_transcript))
         .routes(routes!(
-            interviews::get_interview_recording,
-            interviews::put_interview_recording,
-            interviews::delete_interview_recording
+            assessments::get_assessment_template,
+            assessments::update_assessment_template
         ))
+        .routes(routes!(assessments::archive_assessment_template))
+        .routes(routes!(assessments::get_disc_instrument))
+        .routes(routes!(
+            assessments::put_ideal_disc_profile,
+            assessments::delete_ideal_disc_profile
+        ))
+        .merge(interview_routes())
         .routes(routes!(jobs::replace_job_openings))
         .routes(routes!(jobs::set_job_valid_through))
         .routes(routes!(jobs::architect_job))
@@ -268,6 +293,10 @@ fn documented_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(offer_page::decline_current_offer))
         .routes(routes!(offers::list_my_offer_approvals))
         .routes(routes!(public_jobs::get_job_feed))
+        .routes(routes!(spam_clusters::list_spam_clusters))
+        .routes(routes!(spam_clusters::get_spam_cluster))
+        .routes(routes!(spam_clusters::review_spam_cluster))
+        .routes(routes!(spam_clusters::get_job_spam_summary))
         .routes(routes!(referral_links::create_referral_link))
         .routes(routes!(referral_links::list_referral_links))
         .routes(routes!(
@@ -459,6 +488,7 @@ fn documented_routes() -> OpenApiRouter<AppState> {
             screening_sessions::list_screening_sessions
         ))
         .routes(routes!(screening_sessions::get_screening_session))
+        .routes(routes!(screening_sessions::get_screening_audio))
         .routes(routes!(screening_sessions::cancel_screening_session))
         .routes(routes!(screening_sessions::confirm_screening_recipient))
 }
@@ -487,6 +517,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
             .and_then(|components| components.schemas.get_mut("CareerSiteBlock"))
             .expect("career site blocks"),
     );
+    // Both settings are optional individually, but an empty patch is invalid.
+    let patch = &mut document.components.as_mut().expect("schemas").schemas;
+    let Some(utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Object(object))) =
+        patch.get_mut("UpdateOrganization")
+    else {
+        unreachable!("organization patch schema is an object");
+    };
+    object.min_properties = Some(1);
     document.merge(crate::pipeline_contract::document());
     crate::pipeline_contract::enforce_automation_input_schema(&mut document);
     crate::offer_contract::add_to(&mut document);

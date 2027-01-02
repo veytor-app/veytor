@@ -127,6 +127,8 @@ struct Plan {
     body: Option<Value>,
     /// The path or the body carries an ID of another organization: `404`, nothing changes.
     foreign: bool,
+    /// A local write whose body must fail validation before changing a row.
+    invalid_body: bool,
 }
 
 impl Plan {
@@ -136,6 +138,14 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: false,
+            invalid_body: false,
+        }
+    }
+
+    fn invalid_body(method: &'static str, uri: impl Into<String>, body: Value) -> Self {
+        Self {
+            invalid_body: true,
+            ..Self::own(method, uri, Some(body))
         }
     }
 
@@ -145,6 +155,7 @@ impl Plan {
             uri: uri.into(),
             body,
             foreign: true,
+            invalid_body: false,
         }
     }
 }
@@ -410,6 +421,83 @@ fn pipeline_plans(
     let candidate = foreign.candidate_id;
     let destination = foreign.interview_stage_id;
     let (verb, suffix, body, permission) = match (method, path) {
+        (
+            "get",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "GET",
+            format!("/applications/{application}/assessments"),
+            None,
+            UnitPermission::AssessmentsRead,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+        ) => (
+            "POST",
+            format!("/applications/{application}/assessments"),
+            Some(json!({"template_id": assessment_template_id(other)})),
+            UnitPermission::AssessmentsManage,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}") => {
+            (
+                "GET",
+                format!(
+                    "/assessment-submissions/{}",
+                    assessment_submission_id(other)
+                ),
+                None,
+                UnitPermission::AssessmentsRead,
+            )
+        }
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/resend",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/resend",
+                assessment_submission_id(other)
+            ),
+            Some(json!({})),
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/share",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/share",
+                assessment_submission_id(other)
+            ),
+            None,
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/cancel",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/cancel",
+                assessment_submission_id(other)
+            ),
+            None,
+            UnitPermission::AssessmentsManage,
+        ),
+        (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-submissions/{submission_id}/void",
+        ) => (
+            "POST",
+            format!(
+                "/assessment-submissions/{}/void",
+                assessment_submission_id(other)
+            ),
+            Some(json!({"reason": "wrong_recipient"})),
+            UnitPermission::AssessmentsManage,
+        ),
         ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages") => (
             "GET",
             format!("/jobs/{job}/stages"),
@@ -531,6 +619,41 @@ fn pipeline_plans(
         ) => (
             "POST",
             format!("/applications/{application}/fit/evaluate"),
+            None,
+            UnitPermission::ApplicationsManage,
+        ),
+        // The list names no other ID: only the foreign unit is a foreign request.
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters") => {
+            let mut requests = vec![Plan::foreign(
+                "GET",
+                format!("/v1/business-units/{foreign_unit}/spam-clusters"),
+                None,
+            )];
+            let permissions = Permissions::for_user(caller.role, &caller.memberships);
+            if permissions.has_in(unit, UnitPermission::SpamReview) {
+                requests.push(Plan::own(
+                    "GET",
+                    format!("/v1/business-units/{unit}/spam-clusters"),
+                    None,
+                ));
+            }
+            return Some(requests);
+        }
+        ("get", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}") => (
+            "GET",
+            format!("/spam-clusters/{}", uuid::Uuid::nil()),
+            None,
+            UnitPermission::SpamReview,
+        ),
+        ("post", "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review") => (
+            "POST",
+            format!("/spam-clusters/{}/review", uuid::Uuid::nil()),
+            Some(json!({"decision": "dismiss", "revision": 1, "reject": []})),
+            UnitPermission::SpamReview,
+        ),
+        ("get", "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary") => (
+            "GET",
+            format!("/jobs/{job}/spam-summary"),
             None,
             UnitPermission::ApplicationsManage,
         ),
@@ -797,6 +920,19 @@ fn pipeline_plans(
         }
         match (method, path) {
             (
+                "post",
+                "/v1/business-units/{business_unit_id}/applications/{application_id}/assessments",
+            ) => {
+                requests.push(Plan::foreign(
+                    verb,
+                    format!(
+                        "{local}/applications/{}/assessments",
+                        primary.application_id
+                    ),
+                    body,
+                ));
+            }
+            (
                 "get" | "put",
                 "/v1/business-units/{business_unit_id}/jobs/{job_id}/stages/{stage_id}/scorecard-template",
             ) => {
@@ -1007,6 +1143,82 @@ fn scheduling_plans(
     }
     plans.push(Plan::own(verb, uri(&unit, own.interviewer_pool), body));
     Some(plans)
+}
+
+/// Deterministic fixture IDs for the template and its first option.
+fn assessment_template_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 5)
+}
+
+fn assessment_option_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 6)
+}
+
+fn assessment_submission_id(tenant: &Tenant) -> uuid::Uuid {
+    uuid::Uuid::from_u128(tenant.id.as_uuid().as_u128() ^ 7)
+}
+
+fn rejected_template_bodies(method: &'static str, uri: &str, target: &Tenant) -> Vec<Plan> {
+    let mut bodies = vec![
+        json!({"title": "Changed", "business_unit_id": target.units[0].id}),
+        json!({"title": "Changed", "organization_id": target.id}),
+        json!({"title": "Changed", "questions": [{
+            "type": "single_choice", "prompt": "Why?",
+            "options": [{"label": "Yes"}, {"label": "No"}],
+            "knockout": {"disqualifying_option_ids": [assessment_option_id(target)]}
+        }]}),
+    ];
+    if method == "POST" {
+        bodies[0]["kind"] = json!("disc");
+        bodies[1]["kind"] = json!("disc");
+        bodies[2]["kind"] = json!("questionnaire");
+    }
+    bodies
+        .into_iter()
+        .map(|body| Plan::invalid_body(method, uri, body))
+        .collect()
+}
+
+/// A real template in the first unit, so a lookup by ID alone would find a foreign row.
+async fn seed_assessment_template(pool: &sqlx::PgPool, tenant: &Tenant) {
+    let mut tx = ats_core::testing::tenant_tx(pool, tenant.id).await;
+    ats_core::testing::try_execute(
+        &mut tx,
+        &format!("INSERT INTO assessment_templates
+            (id, organization_id, business_unit_id, kind, title, language, instructions,
+             instrument, questions, created_by, created_at, updated_at)
+         VALUES ($1, talvoro_current_organization(), $2, 'questionnaire', 'Profile', 'en-US', '',
+                 NULL, jsonb_build_array(jsonb_build_object(
+                     'id', gen_random_uuid(), 'type', 'single_choice', 'prompt', 'Why?', 'points', 1,
+                     'options', jsonb_build_array(
+                         jsonb_build_object('id', '{}'::uuid, 'label', 'Yes', 'correct', true),
+                         jsonb_build_object('id', gen_random_uuid(), 'label', 'No')))),
+                 jsonb_build_object('kind', 'user', 'id',
+                 (SELECT id FROM users WHERE organization_id = talvoro_current_organization() LIMIT 1)),
+                 now(), now())", assessment_option_id(tenant)),
+        assessment_template_id(tenant),
+        tenant.units[0].id.as_uuid(),
+    )
+    .await
+    .expect("seed an assessment template");
+    let app = &tenant.pipeline;
+    ats_core::testing::try_execute(
+        &mut tx,
+        &format!("INSERT INTO assessment_submissions
+            (id, organization_id, business_unit_id, application_id, candidate_id, job_id, template_id,
+             kind, template_snapshot, invited_stage_id, invited_transition_id, expires_at,
+             invitation_email, invited_by, created_at, updated_at)
+         SELECT $1, organization_id, business_unit_id, '{}', '{}', '{}', id,
+                kind, jsonb_build_object('title', title, 'instructions', instructions,
+                'language', language, 'questions', questions), '{}', '{}', now() + interval '7 days',
+                'no_email', created_by, now(), now()
+         FROM assessment_templates WHERE organization_id = talvoro_current_organization()
+            AND business_unit_id = $2 AND id = '{}'",
+            app.application_id, app.candidate_id, app.job_id, app.applied_stage_id, app.transition_id,
+            assessment_template_id(tenant)),
+        assessment_submission_id(tenant), tenant.units[0].id.as_uuid(),
+    ).await.expect("seed a foreign assessment submission");
+    tx.commit().await.expect("commit");
 }
 
 /// The ID of the batch seeded in a unit, derived from the unit's so that a plan can name it.
@@ -1730,6 +1942,94 @@ fn plans(
         // Jobs (job requisitions spec §7.1, ATS-003 S1 AC 10): every foreign ID, a foreign job
         // and opening among them, as the unit; and under a unit the caller can read, every
         // foreign ID as the job.
+        ("get", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            per_foreign("GET", "/assessment-templates", None)
+        }
+        ("post", "/v1/business-units/{business_unit_id}/assessment-templates") => {
+            let mut plans = per_foreign(
+                "POST",
+                "/assessment-templates",
+                Some(json!({"kind": "disc", "title": "Profile"})),
+            );
+            if caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates",
+                    own.units[0].id
+                );
+                plans.extend(rejected_template_bodies("POST", &uri, target));
+            }
+            plans
+        }
+        ("get", "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1") => {
+            per_foreign("GET", "/assessment-instruments/talvoro-disc-v1", None)
+        }
+        (
+            "get" | "patch",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+        )
+        | (
+            "post",
+            "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+        ) => {
+            let (verb, suffix, body) = match method {
+                "get" => ("GET", "", None),
+                "patch" => ("PATCH", "", Some(json!({"title": "Changed"}))),
+                _ => ("POST", "/archive", None),
+            };
+            let template = assessment_template_id(target);
+            let mut plans = per_foreign(
+                verb,
+                &format!("/assessment-templates/{template}{suffix}"),
+                body.clone(),
+            );
+            if let Some(unit) = readable_unit(own, caller) {
+                for id in [template, target.id.as_uuid(), target.units[0].id.as_uuid()] {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!("/v1/business-units/{unit}/assessment-templates/{id}{suffix}"),
+                        body.clone(),
+                    ));
+                }
+                if unit != own.units[0].id {
+                    plans.push(Plan::foreign(
+                        verb,
+                        format!(
+                            "/v1/business-units/{unit}/assessment-templates/{}{suffix}",
+                            assessment_template_id(own)
+                        ),
+                        body,
+                    ));
+                }
+            }
+            if method == "patch" && caller.role != ats_core::auth::OrgRole::Member {
+                let uri = format!(
+                    "/v1/business-units/{}/assessment-templates/{}",
+                    own.units[0].id,
+                    assessment_template_id(own)
+                );
+                plans.extend(rejected_template_bodies("PATCH", &uri, target));
+            }
+            plans
+        }
+        ("put", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            let mut weights = json!({"d": 3, "i": 1, "s": 1, "c": 1});
+            let mut plans = per_job("PUT", "/ideal-disc-profile", Some(weights.clone()));
+            if caller.role != ats_core::auth::OrgRole::Member {
+                weights["job_id"] = json!(target.open_job.id);
+                plans.push(Plan::invalid_body(
+                    "PUT",
+                    format!(
+                        "/v1/business-units/{}/jobs/{}/ideal-disc-profile",
+                        own.open_job.unit, own.open_job.id
+                    ),
+                    weights,
+                ));
+            }
+            plans
+        }
+        ("delete", "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile") => {
+            per_job("DELETE", "/ideal-disc-profile", None)
+        }
         ("get", "/v1/business-units/{business_unit_id}/jobs") => {
             let mut plans = per_foreign_job_unit("GET", "/jobs", None);
             plans.push(Plan::foreign(
@@ -2450,6 +2750,10 @@ fn plans(
             "get" | "post",
             "/v1/business-units/{business_unit_id}/applications/{application_id}/screening-sessions",
         )
+        | (
+            "get",
+            "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+        )
         | ("get", "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}")
         | (
             "post",
@@ -2584,7 +2888,8 @@ fn screening_plans(
             "{application_id}",
             &target.pipeline.application_id.to_string(),
         )
-        .replace("{session_id}", &target.screening_session.to_string());
+        .replace("{session_id}", &target.screening_session.to_string())
+        .replace("{message_id}", &target.screening_message.to_string());
     let under = |unit: &str| path.replace("{business_unit_id}", unit);
     let mut plans: Vec<Plan> = foreign_ids(target)
         .into_iter()
@@ -3016,14 +3321,34 @@ async fn populated_foreign_interviews_are_invisible_and_unchanged() {
         .into_iter()
         .filter(|(_, path)| path.contains("recorded-interviews/{interview_id}"))
     {
+        // The Community Edition refuses these before any lookup, so their plan against the
+        // caller's own unit is not a foreign one.
+        let disabled =
+            path.ends_with("/resend") || path.ends_with("/cancel") || path.ends_with("/attempts");
         let plan = recorded_interview_plans(method, &path, &own, caller, &target)
             .unwrap()
             .into_iter()
-            .find(|plan| plan.uri.contains(&own.units[0].id.to_string()) && plan.foreign)
+            .find(|plan| {
+                plan.uri.contains(&own.units[0].id.to_string())
+                    && plan.uri.contains(&target.recorded_interview.to_string())
+                    && plan.foreign != disabled
+            })
             .unwrap();
         assert!(plan.uri.contains(&target.recorded_interview.to_string()));
         let response = common::call(&app.router, plan.method, &plan.uri, &token, None).await;
-        assert_eq!(response.status, 404, "{} {}", plan.method, plan.uri);
+        let expected = if disabled { 403 } else { 404 };
+        assert_eq!(response.status, expected, "{} {}", plan.method, plan.uri);
+        if disabled {
+            assert!(
+                response.json()["type"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("enterprise-feature"),
+                "{} {}",
+                plan.method,
+                plan.uri
+            );
+        }
     }
     assert_others_unchanged(
         &before,
@@ -3146,6 +3471,7 @@ async fn run_case(
         .await;
         store_webhooks(&app.pool, tenant).await;
         seed_imports(&app.pool, tenant).await;
+        seed_assessment_template(&app.pool, tenant).await;
     }
     let mut entries = Vec::new();
     for tenant in &tenants {
@@ -3168,6 +3494,10 @@ async fn run_case(
                 .ids()
                 .into_iter()
                 .chain(webhooks.map(|id| id.to_string()))
+                .chain([
+                    assessment_template_id(tenant).to_string(),
+                    assessment_submission_id(tenant).to_string(),
+                ])
                 .chain(
                     tenant
                         .units
@@ -3248,7 +3578,27 @@ async fn run_case(
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, UnitPermission::CandidatesPiiRead)
                     });
-            if plan.foreign && unmanaged {
+            // Within a readable unit, template permissions precede the template lookup.
+            let unmanaged = unmanaged
+                || path.contains("/assessment-templates/{template_id}")
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::{
+                            BusinessUnitRole, Permissions, UnitPermission,
+                        };
+                        let permission = match method {
+                            "get" => UnitPermission::AssessmentsRead,
+                            _ => UnitPermission::AssessmentsManage,
+                        };
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                            && !Permissions::for_user(caller.role, &caller.memberships)
+                                .has_in(unit, permission)
+                    });
+            if plan.invalid_body {
+                assert_eq!(response.status, 422, "{what}");
+                assert_eq!(after, before, "a row changed: {what}");
+            } else if plan.foreign && unmanaged {
                 assert_eq!(response.status, 403, "{what}");
                 assert_eq!(
                     response.json()["type"],
@@ -3305,6 +3655,14 @@ fn key_open(method: &str, path: &str) -> bool {
             | ("get", "/openapi.json")
             | ("get", "/v1/files/{token}")
             | ("get", "/v1/export-files/interview-recording/{token}")
+            // The interview link token names the only room these read.
+            | ("get", "/v1/interview-room")
+            | ("post", "/v1/interview-room/consent")
+            | ("post", "/v1/interview-room/opt-out")
+            | ("post", "/v1/interview-room/attempts")
+            | ("post", "/v1/interview-room/attempts/{attempt_id}/answers")
+            | ("post", "/v1/interview-room/attempts/{attempt_id}/end")
+            | ("put", "/v1/interview-room/attempts/{attempt_id}/recording")
             | ("get", "/v1/countries")
             | ("get", "/v1/edition")
             | ("get" | "post", "/v1/webhooks/messaging/whatsapp_cloud/{account_id}")
@@ -3458,7 +3816,23 @@ async fn send_as_key(app: &AuthApp, presented: &str, plan: &Plan) -> common::Tes
 /// `career_site.manage`, `llm_credentials.manage`, `messaging.manage`, `privacy.manage`,
 /// `webhooks.manage`), so every key answers `403 forbidden` before any scope resolution. No pair of these operations is counted; their `403`
 /// is asserted separately in the own phase.
-const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 30] = [
+const KEY_FORBIDDEN_EVERY_KEY: [(&str, &str); 34] = [
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
+    ),
+    (
+        "post",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
+    ),
+    (
+        "get",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/attempts",
+    ),
     (
         "post",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
@@ -4119,6 +4493,8 @@ fn check(seed: u64, cases: u32) {
         "ai_audit_payloads",
         "ai_scoring_audit_logs",
         "api_keys",
+        "assessment_templates",
+        "assessment_submissions",
         "audit_logs",
         "candidates",
         "invitations",

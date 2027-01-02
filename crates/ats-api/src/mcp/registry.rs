@@ -585,7 +585,8 @@ async fn list_open_jobs(
         .last()
         .filter(|_| more)
         .and_then(|last| Some(seal_cursor(state, &context, last.opened_at?, last.id)));
-    let items = jobs::bodies(&mut tx, found).await?;
+    let mut items = jobs::bodies(&mut tx, found).await?;
+    jobs::reveal_ideal_profiles(&mut tx, ctx.permissions(), &mut items).await?;
     tx.commit().await?;
     answer(OpenJobs { items, next_cursor })
 }

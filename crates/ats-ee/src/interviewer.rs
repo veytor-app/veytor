@@ -1,4 +1,6 @@
-//! Enterprise invitation and access service. The final room slice installs it.
+//! Enterprise AI interviewer (ADR 0026 A5): the question plan contracts, and the invitation and
+//! access service. The final room slice installs the service.
+
 mod planning;
 pub mod question_plan;
 
@@ -7,8 +9,7 @@ pub use ats_core::interviews::room::{
     authenticate, expire, expire_sweep,
 };
 use ats_core::{
-    ai::Clock,
-    ai::gateway::CONTROL_CHARACTER,
+    ai::{Clock, gateway::CONTROL_CHARACTER},
     auth::sessions::StaffPrincipal,
     country_packs::messaging::fill,
     email::{EmailSender, IdempotencyKey, Mailbox, OutboundEmail},
@@ -22,7 +23,7 @@ use ats_core::{
 };
 use serde::{Deserialize, Deserializer, de::Error as _};
 use sqlx::PgPool;
-use std::{fmt, net::IpAddr, sync::Arc};
+use std::{fmt, sync::Arc};
 
 /// Decodes a model-written text a person reads: not blank, and with no control character
 /// (PostgreSQL refuses a NUL in `jsonb`). The schema does not say this with a `pattern`, which
@@ -72,13 +73,6 @@ impl Interviewer {
             clock,
             planner: None,
         }
-    }
-
-    /// Count the request once, before the first transaction. A provider result
-    /// reuses this identity and takes a new lock instead of counting twice.
-    pub async fn admit(&self, token: &str, ip: IpAddr) -> Result<RoomLink, Error> {
-        let key = self.key.as_ref().ok_or(Error::InvalidToken)?;
-        room::admit(&self.pool, key, token, ip, self.clock.now()).await
     }
 
     pub fn licensed(&self, org: OrganizationId) -> Result<(), Error> {
@@ -187,12 +181,10 @@ impl AiInterviewer for Interviewer {
 
     fn room<'a>(
         &'a self,
-        authorization: &'a str,
-        client_ip: IpAddr,
+        link: RoomLink,
         operation: RoomOperation,
     ) -> BoxFuture<'a, Result<RoomResult, Error>> {
         Box::pin(async move {
-            let link = self.admit(authorization, client_ip).await?;
             let org = link.organization_id();
             match operation {
                 RoomOperation::Open => {

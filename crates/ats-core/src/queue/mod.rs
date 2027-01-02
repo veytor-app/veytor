@@ -27,7 +27,8 @@ pub use resumes::{
     ReevaluateFitInput, RescoreJobInput, RescoreOrganizationInput, ResumeQueue, purge_retry_policy,
 };
 pub use stage_entry::{
-    LegacyStageEntryRecovery, ProtectedStageEntryQueue, StageEntryProducer, StageEntryPurpose,
+    LegacyStageEntryRecovery, ProtectedAssessmentQueue, ProtectedStageEntryQueue,
+    StageEntryProducer, StageEntryPurpose,
 };
 
 /// Underway queue for ordinary stage-entry automation runs (ADR 0008 §2).
@@ -121,6 +122,43 @@ pub trait MessageDeliveryQueue: Send + Sync {
         connection: &'a mut PgConnection,
         input: &'a MessageDeliveryInput,
     ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+}
+
+/// Identity of an assessment issuance. Delivery derives the credential at handoff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssessmentInvitation {
+    pub organization_id: Uuid,
+    pub submission_id: Uuid,
+    pub signing_generation: i64,
+    pub link_version: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssessmentFinalization {
+    pub organization_id: Uuid,
+    pub submission_id: Uuid,
+}
+
+pub trait AssessmentQueue: Send + Sync {
+    /// Check the exact issuance using the same queue layout as the producer.
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>>;
+
+    fn invite<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
+
+    fn finalize<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentFinalization,
+        cutoff: jiff::Timestamp,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>>;
 }
 
 /// The identity of one email of an offer to deliver (offers spec §7.8). No address, no link, and
@@ -296,7 +334,10 @@ impl StageEntryPolicy {
 }
 
 pub use webhooks::ProtectedWebhookQueue;
-pub use worker::{DeterministicQueue, QueueBackend, QueueHandler, RunOutcome, run_one};
+pub use worker::{
+    AssessmentHandler, AssessmentWork, DeterministicQueue, QueueBackend, QueueHandler, RunOutcome,
+    run_assessment, run_one,
+};
 
 /// The reminder a `scheduling.reminder` job sends (ADR 0023 A6). IDs only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

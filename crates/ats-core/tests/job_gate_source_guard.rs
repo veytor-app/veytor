@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The functions that lock the job row behind the gate.
-const GATED: [&str; 6] = [
+const GATED: [&str; 7] = [
+    "assessments/runner.rs progression",
     "calibration/recovery.rs lock_run",
     "calibration/rescore.rs batch",
     "repo/jobs.rs get_for_no_key_update",
@@ -16,11 +17,12 @@ const GATED: [&str; 6] = [
 ];
 
 /// The `FOR SHARE` users that are not a stream of background scoring work, and so take no gate:
-/// intake, offers, referrals and messaging, and talent rediscovery, whose lease admits one run
-/// of an organization at a time, through [`SHARE`].
+/// assessment invitations and resends, intake, offers, referrals and messaging, and talent
+/// rediscovery, whose lease admits one run of an organization at a time, through [`SHARE`].
 const UNGATED: [&str; 1] = ["repo/jobs.rs get_for_share"];
 const SHARE: &str = "jobs::get_for_share(";
-const SHARE_USERS: [&str; 14] = [
+const SHARE_USERS: [&str; 15] = [
+    "assessments/staff.rs",
     "fast_apply/confirmation.rs",
     "fast_apply/confirmation/phone.rs",
     "fast_apply/intake/tx.rs",

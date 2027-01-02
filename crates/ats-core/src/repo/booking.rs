@@ -62,13 +62,13 @@ INSERT INTO scheduled_events (
     id, organization_id, business_unit_id, job_id, application_id, link_id, candidate_id,
     interviewer_user_id, pool_id, connection_id, provider, provider_account_id, starts_at,
     ends_at, blocked_range, interviewer_time_zone, candidate_time_zone, status, calendar_sync,
-    sync_operation, reminder_channel, confirmation_delivery, booked_at
+    sync_operation, reminder_channel, confirmation_delivery, booked_at, reminder_destination
 ) VALUES (
     $3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), to_timestamp($14::float8 / 1000000),
     tstzrange(to_timestamp($13::float8 / 1000000), to_timestamp($15::float8 / 1000000)),
     $16, $17, 'confirmed', 'pending', 'create', $18, 'pending',
-    to_timestamp($19::float8 / 1000000)
+    to_timestamp($19::float8 / 1000000), $20
 )";
 
 const MARK_LINK_BOOKED: &str = "\
@@ -153,6 +153,8 @@ pub(crate) struct NewEvent<'a> {
     pub candidate_time_zone: &'a str,
     pub reminder_channel: ReminderChannel,
     pub booked_at: Timestamp,
+    /// The keyed digest that binds a messaging reminder to the chosen number.
+    pub reminder_destination: Option<[u8; 32]>,
 }
 
 fn unreadable(what: &'static str) -> DbError {
@@ -321,6 +323,12 @@ pub(crate) async fn insert_event(
         .bind(event.candidate_time_zone)
         .bind(event.reminder_channel.as_str())
         .bind(micros(event.booked_at))
+        .bind(
+            event
+                .reminder_destination
+                .as_ref()
+                .map(|digest| &digest[..]),
+        )
         .execute(tx.conn())
         .await;
     match inserted {
@@ -408,8 +416,8 @@ const EVENT_OWNER: &str = "\
 SELECT link_id, candidate_id, application_id FROM scheduled_events
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
-const NOT_NOTIFIED: &str = "\
-UPDATE scheduled_events SET candidate_notified = false
+const SET_NOTIFIED: &str = "\
+UPDATE scheduled_events SET candidate_notified = $4
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 
 const RESCHEDULE_LINK: &str = "\
@@ -510,16 +518,18 @@ pub(crate) async fn event_owner(
     }))
 }
 
-pub(crate) async fn not_notified(
+pub(crate) async fn set_notified(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     event: ScheduledEventId,
+    notified: bool,
 ) -> Result<(), DbError> {
     let organization_id = tx.organization_id();
-    sqlx::query(&tenant_sql(NOT_NOTIFIED))
+    sqlx::query(&tenant_sql(SET_NOTIFIED))
         .bind(organization_id.as_uuid())
         .bind(unit.as_uuid())
         .bind(event.as_uuid())
+        .bind(notified)
         .execute(tx.conn())
         .await?;
     Ok(())

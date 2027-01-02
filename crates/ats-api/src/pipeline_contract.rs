@@ -1,7 +1,9 @@
 //! Wire types and OpenAPI operations for the pipeline contract (ATS-004 §§7.2–7.4 and 7.11).
 
+use ats_core::auth::permissions::{Permissions, UnitPermission};
+use ats_core::ids::BusinessUnitId;
 use ats_core::repo::applications::ScorecardStatus;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -10,14 +12,7 @@ use uuid::Uuid;
 use crate::error::ProblemDetails;
 use crate::resume_matching_contract::Distance;
 use crate::routes::jobs::JobStatusName;
-use crate::routes::patch::present;
-
-/// An optional member that must be non-null when present.
-fn non_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
+use crate::routes::patch::{non_null, present};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +57,34 @@ pub enum StageEntryAutomation {
         #[schema(nullable = false, max_length = 1000)]
         message: Option<String>,
     },
+    /// Assessment dispatch is disabled until the stage-entry worker supports it.
+    SendAssessment {
+        #[schema(value_type = String, format = "uuid")]
+        id: Uuid,
+        #[schema(value_type = String, format = "uuid")]
+        template_id: Uuid,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(nullable = false, minimum = 0, maximum = 100)]
+        passing_score: Option<i64>,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        advance_to_stage_id: Option<Uuid>,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(nullable = false, minimum = 1, maximum = 30, default = 7)]
+        expires_in_days: Option<i64>,
+    },
 }
 
 /// Omit the ID to let the server allocate it.
@@ -98,6 +121,40 @@ pub enum StageEntryAutomationInput {
         )]
         #[schema(nullable = false, max_length = 1000)]
         message: Option<String>,
+    },
+    /// Assessment dispatch is disabled until the stage-entry worker supports it.
+    SendAssessment {
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        id: Option<Uuid>,
+        #[schema(value_type = String, format = "uuid")]
+        template_id: Uuid,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(nullable = false, minimum = 0, maximum = 100)]
+        passing_score: Option<i64>,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[schema(value_type = Option<String>, format = "uuid", nullable = false)]
+        advance_to_stage_id: Option<Uuid>,
+        #[serde(
+            default,
+            deserialize_with = "non_null",
+            skip_serializing_if = "Option::is_none"
+        )]
+        /// Defaults to seven days when omitted.
+        #[schema(nullable = false, minimum = 1, maximum = 30)]
+        expires_in_days: Option<i64>,
     },
 }
 
@@ -338,6 +395,8 @@ pub struct PipelineBoard {
 pub enum PipelinePrincipalKind {
     User,
     ApiKey,
+    Assessment,
+    Automated,
     /// The candidate, for an application that a Fast Apply confirmation created.
     Candidate,
 }
@@ -345,8 +404,26 @@ pub enum PipelinePrincipalKind {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 pub struct PipelinePrincipal {
     pub kind: PipelinePrincipalKind,
-    #[schema(value_type = String, format = "uuid")]
-    pub id: Uuid,
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub id: Option<Uuid>,
+}
+
+impl PipelinePrincipal {
+    /// Both automated sources have the same wire representation without unit-level
+    /// assessment access. The board stream carries only stage and application IDs.
+    pub fn for_reader(self, permissions: &Permissions, unit: BusinessUnitId) -> Self {
+        if matches!(
+            self.kind,
+            PipelinePrincipalKind::Assessment | PipelinePrincipalKind::ApiKey
+        ) && !permissions.has_in(unit, UnitPermission::AssessmentsRead)
+        {
+            return Self {
+                kind: PipelinePrincipalKind::Automated,
+                id: None,
+            };
+        }
+        self
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
@@ -367,6 +444,7 @@ pub struct PipelineTransition {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PipelineAutomationType {
+    SendAssessment,
     SendCandidateEmail,
     NotifyUsers,
 }
@@ -384,6 +462,10 @@ pub enum PipelineAutomationStatus {
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PipelineAutomationOutcome {
+    AlreadySent,
+    TemplateArchived,
+    ComplianceBlocked,
+    ResultVoided,
     StageLeft,
     CandidateErased,
     NoEmail,
@@ -567,16 +649,21 @@ pub(crate) fn enforce_automation_input_schema(document: &mut utoipa::openapi::Op
         .as_mut()
         .expect("pipeline schemas")
         .schemas;
-    let input = schemas
-        .get_mut(StageEntryAutomationInput::name().as_ref())
-        .expect("stage entry automation input schema");
-    let RefOr::T(Schema::OneOf(variants)) = input else {
-        unreachable!("stage entry automation inputs have a oneOf schema");
-    };
-    for variant in &mut variants.items {
-        let RefOr::T(Schema::Object(object)) = variant else {
-            unreachable!("each stage entry automation input is an inline object");
+    for name in [
+        StageEntryAutomationInput::name(),
+        StageEntryAutomation::name(),
+    ] {
+        let input = schemas
+            .get_mut(name.as_ref())
+            .expect("stage entry automation input schema");
+        let RefOr::T(Schema::OneOf(variants)) = input else {
+            unreachable!("stage entry automation inputs have a oneOf schema");
         };
-        object.additional_properties = Some(Box::new(AdditionalProperties::FreeForm(false)));
+        for variant in &mut variants.items {
+            let RefOr::T(Schema::Object(object)) = variant else {
+                unreachable!("each stage entry automation input is an inline object");
+            };
+            object.additional_properties = Some(Box::new(AdditionalProperties::FreeForm(false)));
+        }
     }
 }

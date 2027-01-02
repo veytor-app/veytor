@@ -28,6 +28,7 @@ function job(overrides: Partial<Job> = {}): Job {
     headcount: { total: 1, open: 1, filled: 0, cancelled: 0 },
     pending_approval: null,
     compliance: { rules_version: "jr1-0123456789abcdef", findings: [], blocking: false },
+    ideal_disc_vector: null,
     created_by: { kind: "user", id: "3b8e9c74-8e9d-4a5e-9caf-2a3b4c5d6e7f" },
     created_at: "2026-12-04T10:00:00Z",
     updated_at: "2026-12-04T10:00:00Z",

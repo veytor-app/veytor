@@ -11,10 +11,11 @@ use sqlx::PgPool;
 use crate::db::DbError;
 
 /// The append-only tables, sorted. A schema test checks that each has both triggers, enabled.
-pub const APPEND_ONLY_TABLES: [&str; 4] = [
+pub const APPEND_ONLY_TABLES: [&str; 5] = [
     "ai_scoring_audit_logs",
     "audit_logs",
     "privacy_consents",
+    "spam_cluster_reviews",
     "stage_transitions",
 ];
 

@@ -4,6 +4,9 @@
 //! permission, run each write in one guarded transaction that re-reads the caller under the
 //! locks (ADR 0007 §1), and map the result to the wire.
 
+mod download;
+pub(crate) use download::Downloads;
+
 use ats_core::auth::permissions::{BusinessUnitFilter, UnitPermission};
 use ats_core::extensions::pii::PiiField;
 use ats_core::ids::BusinessUnitId;
@@ -118,6 +121,7 @@ fn stored<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
 }
 
 fn summary(row: view::Summary) -> Result<ScreeningSessionSummary, ApiError> {
+    let sms = row.channel == "sms";
     Ok(ScreeningSessionSummary {
         id: row.id,
         application_id: row.application_id,
@@ -133,18 +137,38 @@ fn summary(row: view::Summary) -> Result<ScreeningSessionSummary, ApiError> {
         started_by: stored(row.started_by)?,
         started_at: timestamp(row.started_at),
         ended_at: row.ended_at.map(timestamp),
-        overall_score: None,
-        overall_score_sender_unverified: false,
+        overall_score: row.overall_score,
+        overall_score_sender_unverified: row.overall_score.is_some() && sms,
     })
 }
 
-fn question(mut value: Value) -> Result<ScreeningSessionQuestion, ApiError> {
+fn question(
+    mut value: Value,
+    scores: &mut std::collections::HashMap<
+        Uuid,
+        ats_core::repo::screening_answer_scores::QuestionScore,
+    >,
+    sms: bool,
+) -> Result<ScreeningSessionQuestion, ApiError> {
+    let id = stored(value["id"].take())?;
     Ok(ScreeningSessionQuestion {
-        id: stored(value["id"].take())?,
+        id,
         text: stored(value["text"].take())?,
         criteria: stored::<Vec<ScreeningSessionCriterion>>(value["criteria"].take())?,
         follow_up: stored(value["follow_up"].take())?,
-        score: None,
+        score: scores
+            .remove(&id)
+            .map(|row| crate::screening_contract::ScreeningScore {
+                status: row.status,
+                reason: row.reason,
+                score: row.score.map(i32::from),
+                criteria_results: row
+                    .criteria_results
+                    .map(|results| results.0)
+                    .unwrap_or_default(),
+                vague: row.vague.unwrap_or_default(),
+                sender_unverified: sms,
+            }),
     })
 }
 
@@ -154,15 +178,16 @@ async fn session_body(
     scope: &BusinessUnitScope,
     session: Uuid,
 ) -> Result<ScreeningSessionBody, ApiError> {
-    let found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
+    let mut found = view::session(tx, scope.business_unit.id, session, reveals(state, scope))
         .await?
         .ok_or(ApiError::NotFound)?;
+    let sms = found.header.channel == "sms";
     Ok(ScreeningSessionBody {
         summary: summary(found.header)?,
         questions: found
             .questions
             .into_iter()
-            .map(question)
+            .map(|value| question(value, &mut found.scores, sms))
             .collect::<Result<_, _>>()?,
         timeline: found
             .timeline
@@ -179,9 +204,11 @@ async fn session_body(
                 delivery_status: entry.delivery_status,
                 outcome_code: entry.outcome_code,
                 sender_unverified: entry.sender_unverified,
-                audio: None,
-                transcript: None,
-                transcript_status: None,
+                audio: entry.audio.map(|(seconds, bytes)| {
+                    crate::screening_contract::ScreeningAudio { seconds, bytes }
+                }),
+                transcript: entry.transcript,
+                transcript_status: entry.transcript_status,
                 at: timestamp(entry.at),
             })
             .collect(),
@@ -511,4 +538,92 @@ pub async fn confirm_screening_recipient(
     let body = session_body(&mut tx, &state, &scope, session).await?;
     tx.commit().await.map_err(ApiError::commit_failed)?;
     Ok(Json(body))
+}
+
+/// Play a screening answer. Each read checks the current recipient and staff access.
+#[utoipa::path(
+    get,
+    path = "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio",
+    tag = "screening",
+    operation_id = "getScreeningAudio",
+    params(("business_unit_id" = String, Path, format = "uuid"), ("session_id" = String, Path, format = "uuid"),
+        ("message_id" = String, Path, format = "uuid")),
+    responses(
+        (status = 200, description = "The verified Ogg audio.", body = String, content_type = "audio/ogg",
+            headers(("Cache-Control" = String), ("Referrer-Policy" = String))),
+        (status = 401, description = "Unauthenticated.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 403, description = "Forbidden.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 404, description = "Audio unavailable.", body = ProblemDetails, content_type = "application/problem+json"),
+        (status = 503, description = "Download capacity is in use. Retry the download.", body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_screening_audio(
+    State(state): State<AppState>,
+    request_id: Option<Extension<RequestId>>,
+    scope: BusinessUnitScope,
+    Path((_, session, message)): Path<(String, String, String)>,
+) -> Result<axum::response::Response, ApiError> {
+    use ats_core::messaging::audio;
+    use ats_core::privacy::audit::{AuditEvent, NewAuditEntry, Subject};
+    use axum::response::IntoResponse;
+    let unit = scope.business_unit.id;
+    let permission = [UnitPermission::ScreeningRead];
+    scope.ctx.require_in(unit, permission[0])?;
+    if !reveals(&state, &scope) {
+        return Err(ApiError::NotFound);
+    }
+    let (session, message) = (id(&session)?, id(&message)?);
+    let (mut tx, _) = guarded(&state, &scope.ctx, unit, &permission).await?;
+    let organization = tx.organization_id();
+    let reference = audio::playback(&mut tx, unit, session, message)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    let permit = state
+        .screening_downloads
+        .reserve(organization.as_uuid())
+        .ok_or(ApiError::ScreeningAudioBusy)?;
+    let store = state.storage.as_ref().ok_or(ApiError::NotFound)?.store();
+    let bytes = reference
+        .read(store.as_ref(), organization)
+        .await
+        .map_err(|_| ApiError::NotFound)?;
+    let (mut tx, now) = guarded(&state, &scope.ctx, unit, &permission)
+        .await
+        .map_err(|error| match error {
+            ApiError::Forbidden | ApiError::Unauthenticated => ApiError::NotFound,
+            other => other,
+        })?;
+    if !reveals(&state, &scope)
+        || audio::playback(&mut tx, unit, session, message)
+            .await?
+            .as_ref()
+            != Some(&reference)
+    {
+        return Err(ApiError::NotFound);
+    }
+    repo::audit_logs::append(
+        &mut tx,
+        &NewAuditEntry {
+            business_unit_id: Some(unit),
+            actor: scope.ctx.actor(),
+            subject: Subject::Candidate(reference.candidate()),
+            event: AuditEvent::ScreeningAudioAccessed {
+                message_id: message,
+            },
+            trace_id: TraceId::parse(trace_id(&request_id)),
+            occurred_at: now,
+        },
+    )
+    .await?;
+    tx.commit().await.map_err(ApiError::commit_failed)?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "audio/ogg"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+            (axum::http::header::REFERRER_POLICY, "no-referrer"),
+        ],
+        download::body(bytes, permit),
+    )
+        .into_response())
 }

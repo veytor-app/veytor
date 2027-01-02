@@ -673,6 +673,7 @@ pub fn screening_config() -> ats_api::screening::ScreeningConfig {
     use base64::Engine as _;
     let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
     ats_api::screening::ScreeningConfig {
+        upload: Default::default(),
         page_key: ats_core::messaging::tokens::PageTokenKey::from_lookup(&|_| Some(key.clone()))
             .unwrap()
             .unwrap(),
@@ -998,4 +999,96 @@ pub async fn assert_pipeline_events(
             json!({"job_id":job,"stage_ids":stages,"application_ids":applications})
         );
     }
+}
+
+/// Seed a confirmed recording with the same Ogg fixture used for playback.
+pub async fn insert_audio_answer(
+    pool: &PgPool,
+    org: OrganizationId,
+    session: uuid::Uuid,
+    store: Option<&dyn ats_core::storage::ObjectStore>,
+) -> (uuid::Uuid, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    use uuid::Uuid;
+
+    let message = Uuid::new_v4();
+    let key = ObjectKey::for_organization(
+        org.as_uuid(),
+        "screening",
+        &format!("{session}/{message}.ogg"),
+    )
+    .unwrap();
+    let bytes = ats_core::ai::ogg::opus_fixture(3, &[]);
+    if let Some(store) = store {
+        store.put(&key, &bytes, ContentKind::Ogg).await.unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.as_uuid().to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO messaging_messages
+        (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
+         turn, content_kind, counted, received_at, created_at, updated_at, media_object_key,
+         media_upload_state, media_bytes, media_seconds, media_sha256, transcript_status)
+        SELECT $2, organization_id, business_unit_id, id, candidate_id, 'whatsapp', 'inbound', 'answer',
+         2, 'audio', true, now(), now(), now(), $3, 'confirmed', $4, 3, $5, 'skipped_no_consent'
+        FROM messaging_sessions WHERE organization_id = $1 AND id = $6")
+        .bind(org.as_uuid()).bind(message).bind(key.as_str()).bind(bytes.len() as i32)
+        .bind(Sha256::digest(&bytes).to_vec()).bind(session).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    (message, bytes)
+}
+
+/// An open suspected spam cluster holding `applications`, joined in the given order, as the
+/// detector would have written it.
+pub async fn insert_spam_cluster(
+    pool: &PgPool,
+    org: ats_core::ids::OrganizationId,
+    applications: &[uuid::Uuid],
+) -> uuid::Uuid {
+    let cluster = uuid::Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('talvoro.organization_id', $1, true)")
+        .bind(org.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO spam_clusters (id, organization_id, business_unit_id, status, is_open,
+            reasons, revision, member_count, candidate_count, job_count,
+            first_member_at, last_member_at, created_at, updated_at)
+         SELECT $1, organization_id, business_unit_id, 'open', true,
+            ARRAY['near_duplicate_resume'], 1, count(*), count(DISTINCT candidate_id),
+            count(DISTINCT job_id), $4::text::timestamptz, $4::text::timestamptz,
+            $4::text::timestamptz, $4::text::timestamptz
+         FROM applications WHERE organization_id = $2 AND id = ANY($3)
+         GROUP BY organization_id, business_unit_id",
+    )
+    .bind(cluster)
+    .bind(org.as_uuid())
+    .bind(applications)
+    .bind(start_time().to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO spam_cluster_members (cluster_id, organization_id, business_unit_id,
+            application_id, candidate_id, job_id, cluster_open, reasons, similarity, added_at)
+         SELECT $1, a.organization_id, a.business_unit_id, a.id, a.candidate_id, a.job_id, true,
+            ARRAY['near_duplicate_resume'], 63,
+            $4::text::timestamptz + listed.position * interval '1 second'
+         FROM unnest($3::uuid[]) WITH ORDINALITY AS listed(id, position)
+         JOIN applications a ON a.organization_id = $2 AND a.id = listed.id",
+    )
+    .bind(cluster)
+    .bind(org.as_uuid())
+    .bind(applications)
+    .bind(start_time().to_string())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    cluster
 }

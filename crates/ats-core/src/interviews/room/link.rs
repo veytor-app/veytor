@@ -13,7 +13,10 @@ use sqlx::PgPool;
 use std::{fmt, net::IpAddr, time::Duration};
 use uuid::Uuid;
 
-#[derive(Clone)]
+/// The environment variable that holds the link key.
+pub const KEY_VARIABLE: &str = "INTERVIEW_LINK_KEY";
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct RoomKey([u8; 32]);
 
 impl fmt::Debug for RoomKey {
@@ -53,7 +56,8 @@ impl RoomKey {
     }
 }
 
-/// An authenticated identity, never authority to write. Re-lock for each transaction.
+/// An authenticated identity, never authority to write. Only [`authenticate`] makes one:
+/// re-check it under row locks in each transaction.
 #[derive(Clone, Copy)]
 pub struct RoomLink {
     pub(super) org: OrganizationId,
@@ -73,6 +77,16 @@ impl RoomLink {
     }
     pub fn organization_id(&self) -> OrganizationId {
         self.org
+    }
+    pub fn business_unit_id(&self) -> BusinessUnitId {
+        self.unit
+    }
+    pub fn application_id(&self) -> ApplicationId {
+        self.application
+    }
+    /// The link version that was current when the token was checked.
+    pub fn version(&self) -> i32 {
+        self.version
     }
 }
 

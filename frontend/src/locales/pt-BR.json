@@ -283,7 +283,8 @@
     "analytics": "Indicadores",
     "offers": "Ofertas",
     "settingsCalendar": "Calendário",
-    "settingsInterviewerPools": "Grupos de entrevistadores"
+    "settingsInterviewerPools": "Grupos de entrevistadores",
+    "settingsAssessments": "Avaliações"
   },
   "shell": {
     "home": "Início do Veytor",
@@ -1870,6 +1871,7 @@
     "runs": {
       "title": "Automações",
       "type": {
+        "send_assessment": "Enviar avaliação",
         "send_candidate_email": "E-mail para a pessoa candidata",
         "notify_users": "Notificação para a equipe"
       },
@@ -1881,6 +1883,10 @@
         "failed": "Com falha"
       },
       "outcome": {
+        "already_sent": "Esta avaliação já foi enviada.",
+        "template_archived": "O modelo de avaliação foi arquivado.",
+        "compliance_blocked": "A avaliação não passou na verificação de conformidade.",
+        "result_voided": "O resultado que acionou esta automação foi invalidado.",
         "stage_left": "A candidatura saiu da etapa antes da execução.",
         "candidate_erased": "Os dados da pessoa candidata foram apagados.",
         "no_email": "A pessoa candidata não tem e-mail.",
@@ -1985,6 +1991,99 @@
     }
   },
   "interviews": {
+    "recorded": {
+      "page": "Entrevista",
+      "title": "Entrevistas gravadas",
+      "upload": "Enviar entrevista",
+      "consent": "Consentimento para gravação",
+      "unverified": "Indisponível",
+      "empty": "Ainda não há entrevistas gravadas.",
+      "help": "Envie uma transcrição WebVTT com os nomes de quem falou. Você também pode incluir uma gravação MP4 ou WebM.",
+      "stage": "Etapa",
+      "interviewer": "Entrevistador",
+      "membersFailed": "Não foi possível carregar os outros entrevistadores. Reabra o formulário para tentar novamente.",
+      "transcript": "Transcrição (.vtt)",
+      "recording": "Gravação (opcional)",
+      "saved": "A transcrição foi salva.",
+      "continue": "Continuar para os papéis",
+      "retryRecording": "Reenviar gravação",
+      "cancel": "Cancelar",
+      "roles": "Papéis dos participantes",
+      "roleHelp": "Escolha um papel para cada pessoa. Marque pelo menos uma como candidata.",
+      "choose": "Escolha um papel",
+      "save": "Salvar papéis",
+      "noTranscript": "Transcrição indisponível",
+      "waiting": "O entrevistador precisa definir os papéis dos participantes.",
+      "captions": "Legendas",
+      "player": "Gravação da entrevista",
+      "mediaError": "Não foi possível reproduzir a gravação. Recarregue a página para tentar novamente.",
+      "search": "Buscar na transcrição",
+      "find": "Buscar",
+      "matches": "{{current}} de {{total}} resultados",
+      "previous": "Anterior",
+      "next": "Próximo",
+      "kind": {
+        "human_with_ai_copilot": "Entrevista com uma pessoa",
+        "ai_autonomous_voice": "Entrevista com IA"
+      },
+      "status": {
+        "awaiting_speakers": "Definir papéis",
+        "ready": "Pronta",
+        "invited": "Convite enviado",
+        "in_progress": "Em andamento",
+        "completed": "Concluída",
+        "incomplete": "Incompleta",
+        "opted_out": "Recusada",
+        "expired": "Expirada",
+        "cancelled": "Cancelada",
+        "purged": "Conteúdo removido"
+      },
+      "speaker": {
+        "candidate": "Candidato",
+        "interviewer": "Entrevistador",
+        "interviewer_ai": "Entrevistador de IA",
+        "other": "Outro"
+      },
+      "errors": {
+        "unknown": "Confira a lista de entrevistas antes de tentar novamente. Não foi possível confirmar o envio.",
+        "unknownRecording": "Não foi possível confirmar o envio da gravação. Reenvie a gravação.",
+        "checkInterview": "A entrevista pode já ter esta gravação. Abra a entrevista para conferir.",
+        "consent": "É necessário o consentimento para gravação. A pessoa candidata pode concedê-lo no portal de privacidade.",
+        "invalid": "Confira os campos e tente novamente.",
+        "size": "O arquivo é muito grande. Escolha um arquivo menor.",
+        "transcriptFormat": "Escolha uma transcrição WebVTT (.vtt).",
+        "format": "Escolha uma gravação MP4 ou WebM.",
+        "denied": "Você não tem permissão para esta ação. Confira a banca da entrevista.",
+        "unavailable": "Esta entrevista ou candidatura está indisponível.",
+        "changed": "A entrevista mudou. Recarregue a página para ver o estado atual.",
+        "failed": "Não foi possível concluir esta ação. Tente novamente.",
+        "multipart": {
+          "parts": "Escolha uma etapa, um entrevistador e uma transcrição."
+        },
+        "invalid_uuid": "Escolha novamente a etapa e o entrevistador.",
+        "transcript": {
+          "not_webvtt": "Escolha um arquivo WebVTT em UTF-8.",
+          "too_large": "Escolha uma transcrição de até 5 MiB.",
+          "too_many_cues": "Use no máximo 5.000 trechos.",
+          "cue_too_long": "Limite cada trecho a 4.000 caracteres.",
+          "bad_timing": "Confira os horários dos trechos e limite a transcrição a quatro horas.",
+          "no_speakers": "Adicione os nomes de quem falou à transcrição e tente novamente.",
+          "too_many_speakers": "Use no máximo 10 nomes de participantes."
+        },
+        "speakers": {
+          "incomplete": "Escolha um papel para cada participante.",
+          "no_candidate": "Marque pelo menos uma pessoa como candidata."
+        },
+        "media": {
+          "unreadable": "Não foi possível ler as faixas WebM. Escolha outro arquivo."
+        },
+        "search": {
+          "empty": "Busque uma palavra ou um número.",
+          "too_long": "Use até 200 caracteres e 64 por palavra.",
+          "too_many_words": "Busque até 10 palavras."
+        }
+      }
+    },
     "description": "Suas próximas entrevistas e seus scorecards.",
     "empty": {
       "title": "Nenhuma ficha para mostrar",
@@ -2408,6 +2507,9 @@
         "scorecards": {
           "read_all": "Ver todos os scorecards"
         },
+        "spam": {
+          "review": "Revisar grupos de suspeita de spam"
+        },
         "scheduling": {
           "read": "Ver o agendamento de entrevistas",
           "manage": "Gerenciar grupos de entrevistadores"
@@ -2432,6 +2534,10 @@
           "read": "Ver propostas",
           "manage": "Gerenciar propostas",
           "approve": "Aprovar propostas"
+        },
+        "assessments": {
+          "read": "Ver avaliações e resultados",
+          "manage": "Gerenciar e enviar avaliações"
         },
         "imports": {
           "manage": "Importar candidatos"
@@ -3979,6 +4085,7 @@
       "evaluationHint": "Opcional: escolha a avaliação que você quer revisar.",
       "noEvaluations": "Nenhuma avaliação de IA dos seus dados foi registrada. Você ainda pode pedir a revisão de como a sua candidatura foi tratada.",
       "anyEvaluation": "Nenhuma avaliação específica",
+      "unverifiedRecipient": "Triagem com destinatário não confirmado",
       "messageLabel": "Sua mensagem",
       "messageHint": "Explique o que você quer revisar ou o que está errado. Até {{max}} caracteres.",
       "validation": {
@@ -4021,6 +4128,8 @@
       "purpose": "Finalidade",
       "occurredAt": "Quando",
       "model": "Recurso, provedor e modelo",
+      "screeningTranscription": "Transcrição da triagem",
+      "recipientUnverified": "Esta triagem foi enviada a um contato anterior. Os detalhes ficam ocultos até a equipe confirmar quem respondeu.",
       "older": {
         "load": "Carregar avaliações mais antigas",
         "loading": "Carregando avaliações mais antigas…",
@@ -4290,7 +4399,9 @@
       "executive": "Executivo",
       "jobs_funnel": "Vagas e funil",
       "sourcing": "Atração",
-      "talent_privacy": "Banco de talentos e privacidade"
+      "talent_privacy": "Banco de talentos e privacidade",
+      "interviews": "Entrevistas e SLA",
+      "offers": "Propostas"
     },
     "period": "Período",
     "days": "{{days}} dias",
@@ -4369,7 +4480,22 @@
       "legal_holds": "Exclusões em retenção legal",
       "anonymized": "Candidatos anonimizados",
       "retention_backlog": "Após o prazo de retenção",
-      "object_deletion_backlog": "Arquivos aguardando exclusão"
+      "object_deletion_backlog": "Arquivos aguardando exclusão",
+      "interviews_booked": "Entrevistas agendadas",
+      "interviews_held": "Entrevistas realizadas",
+      "interviews_cancelled": "Entrevistas canceladas",
+      "link_to_booking": "Tempo do link ao agendamento",
+      "links_expired_rate": "Links de agendamento expirados",
+      "feedback_requested": "Feedbacks solicitados",
+      "feedback_latency": "Tempo para dar feedback",
+      "feedback_within_sla_rate": "Feedbacks no prazo",
+      "feedback_overdue": "Feedbacks atrasados",
+      "feedback_by_job": "Feedback por vaga",
+      "offer_funnel": "Funil de propostas",
+      "offer_outcomes": "Resultado das propostas",
+      "decline_reasons": "Motivos de recusa",
+      "approval_time": "Tempo até a aprovação",
+      "time_to_answer": "Tempo até a resposta"
     },
     "columns": {
       "job": "Vaga",
@@ -4394,7 +4520,15 @@
       "completed": "Concluídas",
       "open": "Em aberto",
       "overdue": "Atrasadas",
-      "on_time_rate": "No prazo"
+      "on_time_rate": "No prazo",
+      "job_board": "Portal de vagas",
+      "reason": "Motivo",
+      "outcome": "Resultado",
+      "interviews": "Entrevistas",
+      "offers": "Propostas",
+      "requested": "Solicitados",
+      "submitted": "Enviados",
+      "within_sla_rate": "No prazo"
     },
     "sources": {
       "staff": "Adicionada pela equipe",
@@ -4415,6 +4549,42 @@
       "erasure": "Exclusão",
       "human_review": "Revisão humana",
       "dispute": "Contestação"
+    },
+    "feedbackSla": "Prazo do feedback (horas)",
+    "feedbackSlaProblem": "Informe horas inteiras de 1 a {{max}}.",
+    "unknownBoard": "Portal não informado",
+    "step": "Etapa",
+    "stepPassthrough": "Passaram para a próxima etapa",
+    "offerTotal": "Propostas:",
+    "emptyOfferList": "Nenhuma proposta.",
+    "offerMeasureGroup": "Quais propostas",
+    "offerBars": {
+      "created": "Criadas",
+      "approved": "Aprovadas",
+      "sent": "Enviadas",
+      "accepted": "Aceitas"
+    },
+    "cancelReasons": {
+      "candidate": "Canceladas pelo candidato",
+      "staff": "Canceladas pela equipe",
+      "rescheduled": "Reagendadas",
+      "candidate_erased": "Dados do candidato apagados"
+    },
+    "outcomes": {
+      "accepted": "Aceitas",
+      "declined": "Recusadas",
+      "expired": "Expiradas",
+      "withdrawn": "Retiradas"
+    },
+    "declineReasons": {
+      "compensation": "Remuneração",
+      "accepted_other_offer": "Aceitou outra proposta",
+      "role_or_scope": "Cargo ou escopo",
+      "location_or_remote": "Local ou trabalho remoto",
+      "start_date": "Data de início",
+      "personal": "Motivos pessoais",
+      "other": "Outro",
+      "unspecified": "Não registrado"
     }
   },
   "offers": {
@@ -5131,6 +5301,199 @@
     }
   },
   "assessments": {
+    "ideal": "Perfil DISC ideal",
+    "edit": "Editar",
+    "weights": "Digite números inteiros de 0 a 10.000. Pelo menos um deve ser positivo.",
+    "save": "Salvar",
+    "cancel": "Cancelar",
+    "clear": "Remover perfil",
+    "closed": "A vaga foi encerrada ou preenchida. Recarregue a página.",
+    "templateUnconfirmed": "Não foi possível confirmar a alteração. Feche o editor e confira a biblioteca de modelos antes de tentar novamente.",
+    "profileUnconfirmed": "Não foi possível confirmar a alteração. Confira o perfil DISC ideal da vaga antes de tentar novamente.",
+    "failed": "Não foi possível salvar. Revise os campos e tente novamente.",
+    "preview": "Prévia",
+    "saved": "Salvo",
+    "unset": "Nenhum perfil ideal definido.",
+    "description": "Crie e reutilize modelos de avaliações para candidatos.",
+    "loadFailed": "Não foi possível carregar os modelos.",
+    "retry": "Tentar novamente",
+    "create": "Criar modelo",
+    "kind": "Tipo",
+    "all": "Todos os tipos",
+    "showArchived": "Incluir modelos arquivados",
+    "empty": "Ainda não há modelos aqui.",
+    "title": "Título",
+    "minutes": "Tempo limite (minutos)",
+    "requiredMinutes": "Tempo limite em minutos (obrigatório)",
+    "questions": "Perguntas",
+    "archived": "Arquivado",
+    "unlimited": "Sem limite",
+    "close": "Fechar",
+    "details": "Detalhes do modelo",
+    "note": "A verificação identifica palavras, não o significado. Você é responsável por cada pergunta.",
+    "language": "Idioma",
+    "instructions": "Instruções",
+    "block": "Bloco {{number}}",
+    "addQuestion": "Adicionar pergunta",
+    "confirmArchive": "Arquivar este modelo? Ele não estará mais disponível para novas avaliações.",
+    "archive": "Arquivar",
+    "question": "Pergunta {{number}}",
+    "up": "Mover para cima",
+    "down": "Mover para baixo",
+    "remove": "Remover",
+    "type": "Tipo de pergunta",
+    "prompt": "Texto da pergunta",
+    "knockout": "Pergunta eliminatória",
+    "points": "Pontos",
+    "option": "Opção {{number}}",
+    "disqualify": "Resposta eliminatória",
+    "correct": "Resposta correta",
+    "addOption": "Adicionar opção",
+    "kinds": {
+      "questionnaire": "Questionário",
+      "technical": "Teste técnico",
+      "disc": "Perfil DISC"
+    },
+    "types": {
+      "single_choice": "Escolha única",
+      "multiple_choice": "Múltipla escolha",
+      "free_text": "Texto livre"
+    },
+    "languages": {
+      "en-US": "Inglês (EUA)",
+      "pt-BR": "Português (Brasil)"
+    },
+    "errors": {
+      "invalid": "Revise este campo.",
+      "compliance": "Revise o trecho destacado.",
+      "title_length": "Use de 1 a 120 caracteres.",
+      "instructions_length": "Use até 5.000 caracteres.",
+      "prompt_length": "Use de 1 a 2.000 caracteres.",
+      "option_label_length": "Use de 1 a 500 caracteres.",
+      "control_characters": "Remova os caracteres de controle.",
+      "time_limit_range": "Informe de 1 a 240 minutos.",
+      "time_limit_required": "Defina o tempo limite do teste técnico.",
+      "questions_not_allowed": "Remova as perguntas do modelo DISC.",
+      "questions_count": "Adicione de 1 a 100 perguntas.",
+      "duplicate_id": "Remova e adicione este item novamente.",
+      "options_count": "Adicione de 2 a 10 opções.",
+      "options_not_allowed": "Remova as opções da pergunta de texto livre.",
+      "points_range": "Informe de 0 a 100 pontos.",
+      "knockout_not_allowed": "Use perguntas eliminatórias apenas em questionários.",
+      "knockout_type": "Use escolha única para a pergunta eliminatória.",
+      "knockout_scored": "Remova os pontos da pergunta eliminatória.",
+      "knockout_correct": "Remova as respostas corretas da pergunta eliminatória.",
+      "knockout_options": "Selecione pelo menos uma resposta eliminatória.",
+      "scored_free_text": "Remova os pontos da pergunta de texto livre.",
+      "correct_count": "Selecione uma resposta correta para escolha única ou pelo menos uma para múltipla escolha.",
+      "unscored_correct": "Remova as respostas corretas ou adicione pontos.",
+      "scored_question_required": "Adicione pelo menos uma pergunta com pontuação.",
+      "scored_or_knockout_required": "Adicione uma pergunta com pontuação ou eliminatória."
+    },
+    "staff": {
+      "title": "Avaliações",
+      "loading": "Carregando avaliações",
+      "retry": "Tentar novamente",
+      "loadError": "Não foi possível carregar as avaliações.",
+      "empty": "Nenhuma avaliação ainda",
+      "emptyHint": "As avaliações enviadas para esta candidatura aparecem aqui.",
+      "unavailable": "Status de entrega indisponível",
+      "send": "Enviar avaliação",
+      "share": "Compartilhar link",
+      "resend": "Reenviar",
+      "cancel": "Cancelar avaliação",
+      "void": "Anular resultado",
+      "details": "Ver respostas",
+      "hide": "Ocultar respostas",
+      "close": "Fechar",
+      "erased": "Resultados apagados",
+      "voided": "Resultado anulado",
+      "score": "{{earned}} de {{total}} pontos ({{percent}})",
+      "passed": "Atingiu a nota mínima",
+      "notPassed": "Abaixo da nota mínima",
+      "knockout": "Resposta eliminatória. Uma pessoa decide.",
+      "unanswered": "Sem resposta",
+      "selected": "Selecionada",
+      "correct": "Correta",
+      "disqualifying": "Opção eliminatória",
+      "points": "{{earned}} de {{total}} pontos",
+      "block": "Bloco {{number}}",
+      "most": "Mais parecida com a pessoa",
+      "least": "Menos parecida com a pessoa",
+      "reason": "Motivo",
+      "copy": "Copiar link",
+      "copied": "Link copiado",
+      "copyError": "Selecione o link e copie manualmente.",
+      "once": "Copie o link agora. Ele desaparece quando você fecha esta janela.",
+      "template": "Modelo",
+      "choose": "Selecione um modelo",
+      "extra": "Tempo extra em minutos",
+      "limit": "Limite de tempo em minutos",
+      "expiry": "Validade do convite em dias",
+      "passing": "Nota mínima (%)",
+      "target": "Avançar para a etapa",
+      "chooseStage": "Selecione uma etapa",
+      "noMove": "Sem avanço automático",
+      "back": "Voltar",
+      "status": {
+        "invited": "Convite enviado",
+        "started": "Iniciada",
+        "submitted": "Entregue",
+        "timed_out": "Tempo esgotado",
+        "cancelled": "Cancelada",
+        "expired": "Convite expirado"
+      },
+      "delivery": {
+        "pending": "Enviando",
+        "sending": "Enviando",
+        "sent": "Enviado por e-mail",
+        "shared": "Compartilhado",
+        "no_email": "Sem e-mail. Compartilhe o link.",
+        "recipient_changed": "O endereço de e-mail mudou. Reenvie ou compartilhe o link.",
+        "failed": "O e-mail não foi enviado. Reenvie ou compartilhe o link."
+      },
+      "times": {
+        "invited_at": "Convite",
+        "expires_at": "Validade do convite",
+        "started_at": "Início",
+        "deadline_at": "Prazo",
+        "finalized_at": "Conclusão"
+      },
+      "progression": {
+        "advanced": "Avançou para a etapa de destino",
+        "incomplete": "Tentativa incompleta",
+        "not_passed": "Nota mínima não atingida",
+        "knockout": "Avanço suspenso por resposta eliminatória",
+        "stage_left": "A candidatura já mudou de etapa",
+        "target_unavailable": "Etapa de destino indisponível",
+        "job_not_open": "Vaga encerrada",
+        "held": "Candidatura em pausa",
+        "erased": "Resultados apagados",
+        "voided": "Resultado anulado"
+      },
+      "confirm": {
+        "share": "Qualquer pessoa com este link pode fazer a avaliação em nome da pessoa candidata. Ao compartilhar, você invalida o link anterior.",
+        "resend": "O reenvio substitui o link anterior. Uma avaliação iniciada mantém o prazo.",
+        "cancel": "O link deixa de funcionar e a tentativa termina sem nota.",
+        "void": "As respostas e os resultados ficam ocultos. A candidatura permanece na etapa atual."
+      },
+      "reasons": {
+        "wrong_recipient": "Destinatário incorreto",
+        "sent_in_error": "Envio por engano",
+        "other": "Outro"
+      },
+      "error": {
+        "held": "A candidatura está em pausa. Retome a candidatura antes de enviar.",
+        "duplicate": "Esta avaliação já foi enviada.",
+        "existing": "Ver avaliação existente",
+        "archived": "Este modelo está arquivado. Escolha outro.",
+        "finalized": "A tentativa terminou. Consulte o status atual.",
+        "gone": "Os dados da pessoa candidata foram apagados.",
+        "unavailable": "Os links de avaliação estão indisponíveis. Tente novamente mais tarde.",
+        "invalid": "Confira as opções da avaliação e tente novamente.",
+        "failed": "Não foi possível concluir a ação. Confira o status antes de tentar novamente."
+      }
+    },
     "disc": {
       "v1": {
         "b01s1": "Mantém a calma quando os planos mudam",
@@ -5230,6 +5593,172 @@
         "b24s3": "Confere mais de uma vez",
         "b24s4": "Aponta problemas na hora"
       }
+    }
+  },
+  "spam": {
+    "title": "Análise de spam",
+    "loading": "Carregando suspeitas de spam…",
+    "retry": "Tentar novamente",
+    "applications_one": "{{count}} candidatura",
+    "applications_other": "{{count}} candidaturas",
+    "candidates_one": "{{count}} candidato",
+    "candidates_other": "{{count}} candidatos",
+    "banner": {
+      "message_one": "{{count}} candidatura em {{clusters}} precisa de análise.",
+      "message_other": "{{count}} candidaturas em {{clusters}} precisam de análise.",
+      "clusters_one": "{{count}} grupo com suspeita de spam",
+      "clusters_other": "{{count}} grupos com suspeita de spam",
+      "review": "Analisar",
+      "ask": "Peça a um recrutador que as analise."
+    },
+    "reasons": {
+      "near_duplicate_resume": "Currículo quase idêntico",
+      "network_burst": "Mesma rede, em poucos minutos",
+      "application_burst": "Muitas candidaturas de uma vez",
+      "matches_confirmed_spam": "Igual a spam confirmado"
+    },
+    "statuses": {
+      "open": "Abertos",
+      "confirmed_spam": "Spam confirmado",
+      "dismissed": "Não é spam",
+      "merged": "Unificado"
+    },
+    "outcomes": {
+      "rejected": "Rejeitada",
+      "kept": "Mantida"
+    },
+    "columns": {
+      "select": "Selecionar",
+      "candidate": "Candidato",
+      "job": "Vaga",
+      "stage": "Etapa",
+      "applied": "Candidatura em",
+      "reasons": "Motivos",
+      "similarity": "Semelhança",
+      "outcome": "Resultado"
+    },
+    "list": {
+      "description": "Candidaturas parecidas ou que chegaram juntas. Uma pessoa decide; nada é rejeitado sozinho.",
+      "group": "Grupo",
+      "jobs": "Vagas",
+      "latest": "Candidatura mais recente",
+      "status": "Situação",
+      "more": "Carregar mais",
+      "moreJobs_one": "e mais {{count}} vaga",
+      "moreJobs_other": "e mais {{count}} vagas",
+      "oneJob": "Mostrando grupos com candidaturas a uma vaga.",
+      "allJobs": "Mostrar todas as vagas",
+      "empty": {
+        "open": "Nada para analisar",
+        "confirmed_spam": "Nenhum spam confirmado",
+        "dismissed": "Nada marcado como não spam"
+      },
+      "emptyDescription": "Os grupos com suspeita de spam aparecem aqui quando candidaturas são parecidas ou chegam juntas."
+    },
+    "cluster": {
+      "title": "Grupo com suspeita de spam",
+      "description": "Leia as candidaturas e selecione as que são spam.",
+      "back": "Todos os grupos",
+      "dismiss": "Não é spam",
+      "reject": "Rejeitar selecionadas como spam",
+      "selected": "{{selected}} de {{count}} selecionadas",
+      "selectAll": "Selecionar todas as exibidas",
+      "selectNone": "Limpar seleção",
+      "select": "Selecionar a candidatura de {{name}}",
+      "more": "Carregar mais candidaturas",
+      "noSimilarity": "Não comparada",
+      "tooMany": "Uma análise rejeita no máximo {{max}} candidaturas. Selecione menos.",
+      "gone": {
+        "title": "Este grupo não existe mais",
+        "description": "Ele foi unificado a outro grupo, ou os candidatos dele foram apagados."
+      }
+    },
+    "confirm": {
+      "rejectTitle_one": "Rejeitar {{count}} candidatura como spam?",
+      "rejectTitle_other": "Rejeitar {{count}} candidaturas como spam?",
+      "rejectDescription": "Cada candidatura selecionada vai para a etapa de rejeição da vaga dela, e os e-mails de rejeição da sua equipe são enviados. Todas as outras candidaturas do grupo são mantidas, e o grupo é encerrado.",
+      "dismissTitle": "Marcar este grupo como não spam?",
+      "dismissDescription": "Todas as candidaturas ficam onde estão, e o grupo é encerrado.",
+      "cancel": "Cancelar"
+    },
+    "done": {
+      "rejected_one": "{{count}} candidatura rejeitada.",
+      "rejected_other": "{{count}} candidaturas rejeitadas.",
+      "kept_one": "{{count}} mantida.",
+      "kept_other": "{{count}} mantidas."
+    },
+    "errors": {
+      "load": "Não foi possível carregar as suspeitas de spam.",
+      "review": "A decisão não foi salva. Tente novamente.",
+      "unconfirmed": "Não foi possível confirmar a decisão. Confira o grupo abaixo antes de tentar de novo.",
+      "changed": "Candidaturas entraram ou saíram deste grupo. Nada foi rejeitado. Leia de novo e selecione outra vez.",
+      "reviewed": "Alguém já analisou este grupo.",
+      "stageConflict": "Nada foi rejeitado, porque estas candidaturas mudaram desde que você as abriu:",
+      "offerLive": "Nada foi rejeitado, porque estas candidaturas têm uma proposta em andamento:",
+      "anonymized": "Um candidato deste grupo foi apagado. Nada foi rejeitado. Selecione outra vez.",
+      "forbidden": "Você não tem permissão para tomar esta decisão."
+    }
+  },
+  "roomAttempt": {
+    "human": "Falar com uma pessoa",
+    "check": "Testar microfone",
+    "checking": "Testando o microfone…",
+    "retryCheck": "Testar de novo",
+    "checkPassed": "Seu microfone está funcionando.",
+    "startFailed": "A tentativa não começou. Tente de novo.",
+    "checkFailed": "Não conseguimos ouvir seu microfone. Permita o acesso no navegador e teste de novo.",
+    "left": "de {{max}} restantes",
+    "starting": "Iniciando…",
+    "practice": {
+      "title": "Tentativas de treino",
+      "about": "2 minutos. Não fica guardada e a equipe de recrutamento não pode ler.",
+      "exhausted": "Não há mais tentativas de treino.",
+      "start": "Iniciar treino",
+      "attempt": "Tentativa de treino {{number}}",
+      "endWarning": "Encerrar este treino? Ele continua contando."
+    },
+    "official": {
+      "title": "Tentativas oficiais",
+      "about": "Esta é a sua entrevista. A tentativa conta assim que começa.",
+      "exhausted": "Não há mais tentativas oficiais.",
+      "start": "Iniciar tentativa oficial",
+      "attempt": "Tentativa oficial {{number}}",
+      "endWarning": "Encerrar esta tentativa oficial? Ela continua contando."
+    },
+    "timeLeft": "Tempo restante",
+    "timeOver": "O tempo acabou. Aguardando a confirmação do servidor.",
+    "progress": "Pergunta {{current}} de {{total}}",
+    "followUp": "Pergunta complementar",
+    "noSpeech": "Este navegador não consegue ler a pergunta em voz alta. Leia aqui.",
+    "record": "Gravar resposta",
+    "stop": "Parar gravação",
+    "send": "Enviar resposta",
+    "sending": "Enviando…",
+    "resend": "Enviar de novo",
+    "recording": "Gravando sua resposta.",
+    "recorded": "Resposta gravada. Ela ainda não foi enviada.",
+    "sendFailed": "Sua resposta não foi enviada. Envie de novo.",
+    "answerRejected": "Não foi possível usar sua resposta. Grave uma nova.",
+    "ending": "Encerrando a tentativa…",
+    "heard": "O que ouvimos",
+    "end": "Encerrar tentativa",
+    "keepGoing": "Continuar",
+    "endConfirm": "Sim, encerrar",
+    "done": {
+      "completed": "Tentativa concluída",
+      "ended": "Você encerrou a tentativa",
+      "timedOut": "O tempo da tentativa acabou",
+      "practice": "O treino não fica guardado.",
+      "back": "Voltar às tentativas",
+      "finished": "Sua entrevista terminou. Você pode fechar esta página."
+    },
+    "upload": {
+      "uploading": "Enviando sua gravação. Mantenha esta página aberta.",
+      "uploaded": "Sua gravação foi enviada.",
+      "failed": "Sua gravação não foi enviada. Mantenha esta página aberta e tente de novo.",
+      "closed": "Não é mais possível enviar esta gravação.",
+      "limitedSeeking": "Não conseguimos indexar esta gravação. A reprodução talvez só avance dentro da parte já carregada.",
+      "retry": "Enviar gravação de novo"
     }
   }
 }

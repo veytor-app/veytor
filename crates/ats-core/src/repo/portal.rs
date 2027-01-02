@@ -198,9 +198,9 @@ pub async fn delete_session(
     Ok(deleted == 1)
 }
 
-/// Ends the portal sessions and removes the sign-in links that proved `kind`, because the
-/// candidate's key of that kind changed or was cleared (ADR 0010 section 6). The caller holds the
-/// candidate lock.
+/// Revoke credentials for the changed key under the candidate lock (ADR 0010 section 6).
+/// An export must stay revoked even if the old contact is restored. Review and dispute
+/// requests retain their filing proof for the current-key check in resumes::privacy.
 pub(crate) async fn revoke_proof(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
@@ -213,8 +213,13 @@ pub(crate) async fn revoke_proof(
     const SESSIONS: &str = "DELETE FROM portal_sessions
         WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
           AND proof_kind = $4";
+    const EXPORTS: &str = "UPDATE privacy_requests
+        SET proof_kind = NULL, proof_key_digest = NULL, proof_phone_revision = NULL
+        WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
+          AND kind = 'export'
+          AND (proof_kind = $4 OR ($4 = 'phone' AND proof_kind = 'identity_check'))";
     let organization = tx.organization_id().as_uuid();
-    for query in [LINKS, SESSIONS] {
+    for query in [LINKS, SESSIONS, EXPORTS] {
         sqlx::query(&tenant_sql(query))
             .bind(organization)
             .bind(unit.as_uuid())
@@ -281,24 +286,26 @@ pub(crate) async fn erase_identity_proofs(
 }
 
 /// The key a live portal session of `candidate` proved, and its digest. `None` when the session
-/// is gone or expired at `now`. The caller holds the candidate's row.
+/// is gone or expired. Sample once after the caller locks the candidate and session.
 pub(crate) async fn session_proof(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
     candidate: CandidateId,
     session: PortalSessionId,
-    now: Timestamp,
+    override_time: Option<Timestamp>,
 ) -> Result<Option<(ProofKind, Vec<u8>)>, DbError> {
-    const PROOF: &str = "SELECT proof_kind, proof_key_digest FROM portal_sessions
+    const PROOF: &str = "WITH instant AS MATERIALIZED (
+    SELECT coalesce(to_timestamp($5::float8 / 1000000), clock_timestamp()) AS at
+)
+SELECT proof_kind, proof_key_digest FROM portal_sessions CROSS JOIN instant
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3 AND id = $4
-  AND idle_expires_at > to_timestamp($5::float8 / 1000000)
-  AND absolute_expires_at > to_timestamp($5::float8 / 1000000)";
+  AND idle_expires_at > instant.at AND absolute_expires_at > instant.at";
     let row = sqlx::query(&tenant_sql(PROOF))
         .bind(tx.organization_id().as_uuid())
         .bind(unit.as_uuid())
         .bind(candidate.as_uuid())
         .bind(session.as_uuid())
-        .bind(crate::repo::micros(now))
+        .bind(override_time.map(crate::repo::micros))
         .fetch_optional(tx.conn())
         .await?;
     let Some(row) = row else {

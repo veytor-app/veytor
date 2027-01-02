@@ -1,6 +1,7 @@
 //! The deterministic fake provider used by every test in the repository. It needs no network
 //! and no key.
 
+mod interview;
 pub mod talent_search;
 
 use std::collections::{HashMap, VecDeque};
@@ -13,9 +14,10 @@ use serde_json::{Map, Value};
 use crate::ai::credentials::ProviderConfig;
 use crate::ai::provider::{
     LlmProvider, ProviderEmbedRequest, ProviderEmbeddings, ProviderError, ProviderKind,
-    ProviderRequest, ProviderResponse, estimate_tokens,
+    ProviderRequest, ProviderResponse, ProviderTranscribeRequest, ProviderTranscription,
+    estimate_tokens,
 };
-use crate::ai::{BoxFuture, LlmError, TokenUsage};
+use crate::ai::{AudioSubject, BoxFuture, LlmError, TokenUsage, ogg};
 
 /// The embedding dimension of the fake when none is configured. For tests only: it is not a
 /// production choice.
@@ -52,6 +54,23 @@ pub enum EmbedStep {
     Fail(LlmError),
     /// Answer with vectors of this size, as a model that was replaced behind the same name.
     Resized(usize),
+    /// Signal `started` when the request arrives, then answer by rule once the test signals
+    /// `release`.
+    Gated {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    },
+}
+
+/// The `OpusTags` comment the fake reads a transcript from.
+pub const FAKE_TRANSCRIPT_COMMENT: &str = "VEYTOR_FAKE_TRANSCRIPT";
+
+/// What one transcription request does, instead of answering at once.
+#[derive(Debug)]
+pub enum TranscribeStep {
+    Fail(LlmError),
+    /// Never answer, so the gateway's request timeout fires.
+    Hang,
     /// Signal `started` when the request arrives, then answer by rule once the test signals
     /// `release`.
     Gated {
@@ -98,6 +117,8 @@ struct State {
     embeds: VecDeque<EmbedStep>,
     requests: Vec<ProviderRequest>,
     embed_requests: Vec<ProviderEmbedRequest>,
+    transcriptions: VecDeque<TranscribeStep>,
+    transcribe_requests: Vec<ProviderTranscribeRequest>,
 }
 
 impl Default for FakeProvider {
@@ -184,6 +205,16 @@ impl FakeProvider {
     /// Queues what the next embedding request without a queued step does.
     pub fn script_embed(&self, step: EmbedStep) {
         self.lock().embeds.push_back(step);
+    }
+
+    /// Queues what the next transcription request without a queued step does.
+    pub fn script_transcription(&self, step: TranscribeStep) {
+        self.lock().transcriptions.push_back(step);
+    }
+
+    /// Every transcription request received, in order.
+    pub fn transcribe_requests(&self) -> Vec<ProviderTranscribeRequest> {
+        self.lock().transcribe_requests.clone()
     }
 
     /// Every completion request received, in order.
@@ -285,6 +316,56 @@ impl LlmProvider for FakeProvider {
 
     fn supports_images(&self) -> bool {
         true
+    }
+
+    fn supports_transcription(&self) -> bool {
+        true
+    }
+
+    /// A screening message: the text of its [`FAKE_TRANSCRIPT_COMMENT`], so tests never need a
+    /// real voice. An interview turn, whose browser clip holds no text: the line of the script
+    /// that the job title names with `[[interview-script:<name>]]`, at the turn's attempt and
+    /// answer. Without a line, the audio is refused with status 422.
+    fn transcribe<'a>(
+        &'a self,
+        config: &'a ProviderConfig,
+        request: &'a ProviderTranscribeRequest,
+    ) -> BoxFuture<'a, Result<ProviderTranscription, ProviderError>> {
+        Box::pin(async move {
+            let step = {
+                let mut state = self.lock();
+                if self.record {
+                    state.transcribe_requests.push(request.clone());
+                }
+                state.transcriptions.pop_front()
+            };
+            match step {
+                Some(TranscribeStep::Fail(error)) => return Err(error.into()),
+                Some(TranscribeStep::Hang) => return std::future::pending().await,
+                Some(TranscribeStep::Gated { started, release }) => {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                None => {}
+            }
+            let text = match &request.audio.subject {
+                AudioSubject::ScreeningMessage => {
+                    ogg::opus_comment(&request.audio.bytes, FAKE_TRANSCRIPT_COMMENT)
+                }
+                AudioSubject::InterviewTurn {
+                    job_title,
+                    attempt,
+                    answer,
+                } => interview::answer(job_title, *attempt, *answer).map(str::to_owned),
+            }
+            .ok_or(LlmError::ProviderRejected { status: 422 })?;
+            Ok(ProviderTranscription {
+                text,
+                language: request.audio.language(),
+                model: config.model.clone(),
+                usage: TokenUsage::default(),
+            })
+        })
     }
 
     fn supports_embeddings(&self) -> bool {

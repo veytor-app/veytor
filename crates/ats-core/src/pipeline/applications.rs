@@ -1,6 +1,6 @@
 //! Transactional application intake and the hold lifecycle (ADR 0008 §3).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -8,14 +8,15 @@ use uuid::Uuid;
 use crate::candidates::{self, Activity};
 use crate::country_packs::CountryCode;
 use crate::db::DbError;
-use crate::ids::ReferralLinkId;
 use crate::ids::{ApplicationId, BusinessUnitId, CandidateId, JobId, JobOfferId, PipelineStageId};
+use crate::ids::{AssessmentSubmissionId, ReferralLinkId};
 use crate::jobs::{JobStatus, accepts_applications};
 use crate::pipeline::automations::{self, StageEntryDispatch, StageEntryPurpose};
+use crate::pipeline::bulk;
 use crate::pipeline::events::{self, EventKind, NewEvent};
 use crate::privacy::audit::{Actor, AuditEvent, NewAuditEntry, Subject, TraceId};
 use crate::repo;
-use crate::repo::applications::{NewApplication, NewTransition, Transitions};
+use crate::repo::applications::{NewApplication, NewTransition};
 use crate::repo::candidates::{Candidate, CreatedBy};
 use crate::tenancy::TenantTx;
 
@@ -230,7 +231,7 @@ pub async fn release(
 }
 
 /// The activity a write at `now` records, `None` to record none.
-fn activity_time(activity: Activity, now: Timestamp) -> Option<Timestamp> {
+pub(super) fn activity_time(activity: Activity, now: Timestamp) -> Option<Timestamp> {
     match activity {
         Activity::Now => Some(now),
         Activity::At(at) => Some(at),
@@ -244,14 +245,13 @@ pub(crate) async fn record_activity(
     candidate: &Candidate,
     at: Timestamp,
 ) -> Result<(), ApplicationError> {
-    record_activities(tx, unit, &[candidate], at).await
+    record_activities(tx, unit, [(candidate, at)]).await
 }
 
-async fn record_activities(
+pub(super) async fn record_activities<'a>(
     tx: &mut TenantTx,
     unit: BusinessUnitId,
-    locked: &[&Candidate],
-    at: Timestamp,
+    locked: impl IntoIterator<Item = (&'a Candidate, Timestamp)>,
 ) -> Result<(), ApplicationError> {
     // The candidates are already locked. Read the controller without taking a unit lock, since
     // changing the retention policy locks the unit before updating its candidates.
@@ -261,8 +261,8 @@ async fn record_activities(
     let country = CountryCode::parse(&controller.country_code)
         .ok_or_else(|| DbError::Query("invalid business-unit country".into()))?;
     let activities: Vec<_> = locked
-        .iter()
-        .map(|candidate| {
+        .into_iter()
+        .map(|(candidate, at)| {
             let profile = candidates::effective_profile(country, candidate.country);
             let at = at.max(candidate.last_activity_at);
             repo::applications::Activity {
@@ -286,12 +286,42 @@ pub struct MoveItem {
     pub expected_revision: i64,
 }
 
+/// Transition provenance is distinct from the compliance audit actor.
+/// An assessment move records its submission ID only in the transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovePrincipal {
+    Existing(CreatedBy),
+    Assessment(AssessmentSubmissionId),
+}
+
+impl From<CreatedBy> for MovePrincipal {
+    fn from(principal: CreatedBy) -> Self {
+        Self::Existing(principal)
+    }
+}
+
+impl MovePrincipal {
+    fn audit_actor(self) -> Actor {
+        match self {
+            Self::Existing(principal) => principal.actor(),
+            Self::Assessment(_) => Actor::System,
+        }
+    }
+
+    pub(super) fn transition_json(self) -> serde_json::Value {
+        match self {
+            Self::Existing(principal) => principal.actor().to_json(),
+            Self::Assessment(id) => serde_json::json!({"kind": "assessment", "id": id}),
+        }
+    }
+}
+
 pub struct Move {
     /// Supplied by the bulk route. A single move derives the job from the application.
     pub job: Option<JobId>,
     pub to_stage: PipelineStageId,
     pub items: Vec<MoveItem>,
-    pub moved_by: CreatedBy,
+    pub moved_by: MovePrincipal,
     pub trace_id: Option<TraceId>,
     pub at: Timestamp,
     /// Set only by the accept of an offer: the link provenance of the answer. When it is a
@@ -319,7 +349,7 @@ pub async fn move_stage(
     input: Move,
     queue: &dyn StageEntryDispatch,
 ) -> Result<Moved, ApplicationError> {
-    let audit_actor = input.moved_by.actor();
+    let audit_actor = input.moved_by.audit_actor();
     move_stage_audited(tx, unit, input, audit_actor, queue).await
 }
 
@@ -397,142 +427,35 @@ pub async fn move_stage_with(
         return Err(ApplicationError::WrongJob);
     }
 
-    let candidates: BTreeSet<_> = located.iter().map(|row| row.candidate_id).collect();
-    let candidates: Vec<_> = candidates.into_iter().collect();
-    let locked = repo::candidates::get_many_for_update(tx, unit, &candidates).await?;
-    if locked.len() != candidates.len() {
-        return Err(ApplicationError::NotFound);
-    }
-    if locked.iter().any(|c| c.anonymized_at.is_some()) {
+    let candidates = bulk::lock_candidates(tx, unit, &located).await?;
+    if candidates.values().any(|c| c.anonymized_at.is_some()) {
         return Err(ApplicationError::Anonymized);
     }
-    let locked_candidates: BTreeMap<_, _> = locked
-        .into_iter()
-        .map(|candidate| (candidate.id.as_uuid(), candidate))
-        .collect();
-    let applications = repo::applications::move_rows(tx, unit, &ids, true).await?;
-    if applications.len() != ids.len() {
-        return Err(ApplicationError::NotFound);
-    }
-    let stale: Vec<_> = applications
-        .iter()
-        .filter(|row| {
-            expected[&row.id] != (row.current_stage_id, row.revision)
-                || row.current_stage_id == input.to_stage.as_uuid()
-        })
-        .map(|row| StaleMove {
-            application: ApplicationId::from_uuid(row.id),
-            current_stage: PipelineStageId::from_uuid(row.current_stage_id),
-            revision: row.revision,
-        })
-        .collect();
-    if !stale.is_empty() {
-        return Err(ApplicationError::Stale(stale));
-    }
-    // Read under the application locks and before the stage lock (offers spec §7.15).
-    if repo::applications::is_rejected_stage(tx, unit, input.to_stage.as_uuid()).await? {
-        let held = crate::offers::holding(tx, unit, &ids).await?;
-        if !held.is_empty() {
-            return Err(ApplicationError::OfferLive(held));
-        }
-    }
-    match repo::applications::lock_target(tx, unit, input.to_stage.as_uuid()).await? {
-        None => return Err(ApplicationError::NotFound),
-        Some((target_job, _)) if target_job != job.as_uuid() => {
-            return Err(ApplicationError::WrongTarget);
-        }
-        Some((_, true)) => return Err(ApplicationError::ArchivedTarget),
-        Some((_, false)) => {}
-    }
-
-    // Derive one timestamp under the application locks so each transition follows its
-    // predecessor at PostgreSQL's microsecond precision, even when the clock stands still.
-    let latest = repo::applications::latest_transition_micros(tx, unit, job, &ids).await?;
-    let at = move_timestamp(input.at, latest)?;
-    let bulk_move = input.job.map(|_| Uuid::new_v4());
-    let actor = input.moved_by.actor();
-    let principal = actor.to_json();
-    let mut moved_stage_ids = vec![input.to_stage.as_uuid()];
-    for row in &applications {
-        if !moved_stage_ids.contains(&row.current_stage_id) {
-            moved_stage_ids.push(row.current_stage_id);
-        }
-    }
-    // Set-based writes: the number of statements does not grow with the number of applications.
-    let moved_application_ids: Vec<_> = applications.iter().map(|row| row.id).collect();
-    let left: Vec<_> = applications
-        .iter()
-        .map(|row| (row.id, row.current_stage_id))
-        .collect();
-    let to = input.to_stage.as_uuid();
-    repo::applications::move_to(tx, unit, job, &moved_application_ids, to, at).await?;
-    let transitions = repo::applications::append_transitions(
-        tx,
-        unit,
-        Transitions {
-            job,
-            applications: &left,
-            to,
-            actor: &principal,
-            at,
-            bulk_move,
+    let locked = bulk::lock_rows(tx, unit, &ids, candidates).await?;
+    let request = bulk::Request {
+        movement: bulk::BulkMove {
+            items: input
+                .items
+                .iter()
+                .map(|item| bulk::BulkItem {
+                    application: item.application,
+                    from_stage: item.from_stage,
+                    expected_revision: item.expected_revision,
+                    to_stage: input.to_stage,
+                })
+                .collect(),
+            moved_by: input.moved_by,
+            audit_actor,
+            trace_id: input.trace_id,
+            at: input.at,
         },
-    )
-    .await?;
-    let released: Vec<_> = applications
-        .iter()
-        .zip(&transitions)
-        .filter(|(row, _)| !row.automations_held)
-        .map(|(_, transition)| *transition)
-        .collect();
-    if effects.dispatch == Dispatch::Enqueue {
-        automations::enqueue(tx, queue, unit, &released, at, StageEntryPurpose::Move).await?;
-    }
-    if input
-        .candidate_message_provenance
-        .as_deref()
-        .is_some_and(crate::offers::is_shared_provenance)
-    {
-        repo::stage_automation_runs::skip_shared(tx, unit, &released, at).await?;
-    }
-    let moved_candidates: Vec<_> = applications
-        .iter()
-        .map(|row| &locked_candidates[&row.candidate_id])
-        .collect();
-    if let Some(at) = activity_time(effects.activity, at) {
-        record_activities(tx, unit, &moved_candidates, at).await?;
-    }
-    let entries: Vec<_> = applications
-        .iter()
-        .zip(&moved_candidates)
-        .map(|(row, candidate)| NewAuditEntry {
-            business_unit_id: Some(unit),
-            actor: audit_actor,
-            subject: Subject::Candidate(candidate.id),
-            event: AuditEvent::ApplicationStageMoved {
-                application_id: row.id,
-                job_id: job,
-                from_stage_id: row.current_stage_id,
-                to_stage_id: to,
-                bulk_move_id: bulk_move,
-            },
-            trace_id: input.trace_id.clone(),
-            occurred_at: at,
-        })
-        .collect();
-    repo::audit_logs::append_all(tx, &entries).await?;
-    // One event for the whole move, single or bulk (ADR 0009 §2).
-    events::record(
-        tx,
-        unit,
-        job,
-        NewEvent::new(EventKind::ApplicationsMoved)
-            .stages(moved_stage_ids)
-            .applications(moved_application_ids),
-    )
-    .await?;
+        effects,
+        provenance: input.candidate_message_provenance,
+        bulk: input.job.is_some(),
+    };
+    let bulk_move_ids = bulk::apply(tx, locked, request, queue).await?;
     Ok(Moved {
-        bulk_move,
+        bulk_move: bulk_move_ids.first().copied(),
         applications: input
             .items
             .into_iter()
@@ -541,7 +464,7 @@ pub async fn move_stage_with(
     })
 }
 
-fn move_timestamp(clock: Timestamp, latest: Option<i64>) -> Result<Timestamp, DbError> {
+pub(super) fn move_timestamp(clock: Timestamp, latest: Option<i64>) -> Result<Timestamp, DbError> {
     let clock = clock.as_microsecond();
     let at = match latest {
         Some(latest) if latest >= clock => latest

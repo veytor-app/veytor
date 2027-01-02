@@ -32,6 +32,10 @@ pub enum OrdinaryQueue {
     WebhooksDispatch,
     WebhooksRecovery,
     WebhooksRetention,
+    AssessmentInvitation,
+    AssessmentFinalize,
+    AssessmentSweep,
+    AssessmentOverdue,
 }
 
 impl OrdinaryQueue {
@@ -55,6 +59,14 @@ impl OrdinaryQueue {
         Self::WebhooksRetention,
     ];
 
+    /// Registered only by an explicitly enabled assessment runtime.
+    pub const ASSESSMENTS: [Self; 4] = [
+        Self::AssessmentInvitation,
+        Self::AssessmentFinalize,
+        Self::AssessmentSweep,
+        Self::AssessmentOverdue,
+    ];
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Noop => "system.noop",
@@ -73,6 +85,10 @@ impl OrdinaryQueue {
             Self::WebhooksDispatch => crate::webhooks::DISPATCH_QUEUE,
             Self::WebhooksRecovery => "webhooks.recovery",
             Self::WebhooksRetention => "webhooks.retention",
+            Self::AssessmentInvitation => "assessments.invitation_email",
+            Self::AssessmentFinalize => "assessments.finalize",
+            Self::AssessmentSweep => "assessments.sweep",
+            Self::AssessmentOverdue => "assessments.overdue",
         }
     }
 }
@@ -203,6 +219,29 @@ impl ProtectedQueueRuntime {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Register all four queues atomically, outside ordinary startup.
+    pub async fn register_assessments(&self) -> Result<(), DbError> {
+        let mut tx = self.pool.begin().await?;
+        for queue in OrdinaryQueue::ASSESSMENTS {
+            sqlx::query("SELECT queue_runtime.register($1)")
+                .bind(queue.name())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A scheduler tick. The database decides whether the fixed cadence is due.
+    pub async fn schedule_assessment(&self, queue: OrdinaryQueue) -> Result<bool, DbError> {
+        Ok(
+            sqlx::query_scalar("SELECT queue_runtime.schedule_assessment($1)")
+                .bind(queue.name())
+                .fetch_one(&self.pool)
+                .await?,
+        )
     }
 
     pub async fn claim(

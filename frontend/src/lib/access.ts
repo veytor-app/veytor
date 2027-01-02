@@ -34,6 +34,8 @@ export type UnitPermission =
   | "career_site.manage"
   | "referrals.create"
   | "imports.manage"
+  | "assessments.read"
+  | "assessments.manage"
   | "scheduling.read"
   | "scheduling.manage"
   | "jobs.manage"
@@ -43,12 +45,15 @@ export type UnitPermission =
   | "candidates.read"
   | "candidates.manage"
   | "candidates.pii.read"
+  | "interviews.read"
+  | "interviews.manage"
   | "interviews.feedback.write"
   | "screening.read"
   | "offers.read"
   | "offers.manage"
   | "offers.approve"
-  | "analytics.read";
+  | "analytics.read"
+  | "spam.review";
 
 /**
  * What a page needs: an organization permission, any one of several, or a permission in the active

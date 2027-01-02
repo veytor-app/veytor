@@ -9,7 +9,10 @@ use sha2::Sha256;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{StageEntryInput, StageEntryQueue, StageEntryRecovery};
+use super::{
+    AssessmentFinalization, AssessmentInvitation, AssessmentQueue, OrdinaryQueue, StageEntryInput,
+    StageEntryQueue, StageEntryRecovery,
+};
 use crate::db::DbError;
 
 /// Why a stage-entry task is enqueued. The purpose is part of the signed proof, so a proof for
@@ -126,13 +129,168 @@ impl StageEntryProducer {
             purpose.as_str(),
             transaction,
         ];
-        let mut mac =
-            <Hmac<Sha256> as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
-        for field in fields {
-            mac.update(&(field.len() as u32).to_be_bytes());
-            mac.update(field.as_bytes());
-        }
-        mac.finalize().into_bytes().into()
+        sign_fields(&self.key, &fields)
+    }
+}
+
+fn sign_fields(key: &[u8; 32], fields: &[&str]) -> [u8; 32] {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    for field in fields {
+        mac.update(&(field.len() as u32).to_be_bytes());
+        mac.update(field.as_bytes());
+    }
+    mac.finalize().into_bytes().into()
+}
+
+/// Trusted producer for the originating assessment transaction. The MAC is consumed
+/// by the fixed enqueue statement itself, so no authorization survives that statement.
+#[derive(Debug)]
+pub struct ProtectedAssessmentQueue(StageEntryProducer);
+
+impl ProtectedAssessmentQueue {
+    pub const fn new(installation_id: Uuid, generation: Uuid, key: [u8; 32]) -> Self {
+        Self(StageEntryProducer::new(installation_id, generation, key))
+    }
+
+    async fn proof(
+        &self,
+        connection: &mut PgConnection,
+        organization: Uuid,
+        queue: OrdinaryQueue,
+        submission: Uuid,
+        arguments: &[&str],
+    ) -> Result<[u8; 32], DbError> {
+        let (transaction, login): (String, String) =
+            sqlx::query_as("SELECT pg_current_xact_id()::text, session_user::text")
+                .fetch_one(connection)
+                .await?;
+        let installation = self.0.installation_id.to_string();
+        let generation = self.0.generation.to_string();
+        let organization = organization.to_string();
+        let submission = submission.to_string();
+        let mut fields = vec![
+            "veytor.queue.assessments.v1",
+            &installation,
+            &generation,
+            &login,
+            &organization,
+            queue.name(),
+            &submission,
+        ];
+        fields.extend_from_slice(arguments);
+        fields.push(&transaction);
+        Ok(sign_fields(&self.0.key, &fields))
+    }
+
+    pub fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        job: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(
+                sqlx::query_scalar(
+                    "SELECT queue_runtime.assessment_recovery_eligible($1,$2,$3,$4)",
+                )
+                .bind(job.organization_id)
+                .bind(job.submission_id)
+                .bind(job.signing_generation)
+                .bind(job.link_version)
+                .fetch_one(connection)
+                .await?,
+            )
+        })
+    }
+
+    /// Reschedule before acknowledging the current job. The database samples its
+    /// own clock and ensures at least one second beyond both it and the cutoff.
+    pub async fn defer_finalization(
+        &self,
+        connection: &mut PgConnection,
+        input: AssessmentFinalization,
+        cutoff: jiff::Timestamp,
+    ) -> Result<(), DbError> {
+        self.enqueue_finalization(connection, input, cutoff, true)
+            .await
+    }
+
+    async fn enqueue_finalization(
+        &self,
+        connection: &mut PgConnection,
+        input: AssessmentFinalization,
+        cutoff: jiff::Timestamp,
+        deferred: bool,
+    ) -> Result<(), DbError> {
+        let micros = cutoff.as_microsecond();
+        let proof = self
+            .proof(
+                connection,
+                input.organization_id,
+                OrdinaryQueue::AssessmentFinalize,
+                input.submission_id,
+                &[&micros.to_string(), &deferred.to_string()],
+            )
+            .await?;
+        sqlx::query("SELECT queue_runtime.enqueue_assessment_finalization($1,$2,$3,$4,$5,$6)")
+            .bind(input.organization_id)
+            .bind(input.submission_id)
+            .bind(micros)
+            .bind(deferred)
+            .bind(self.0.generation)
+            .bind(proof.as_slice())
+            .execute(connection)
+            .await?;
+        Ok(())
+    }
+}
+
+impl AssessmentQueue for ProtectedAssessmentQueue {
+    fn recovery_eligible<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, DbError>> + Send + 'a>> {
+        ProtectedAssessmentQueue::recovery_eligible(self, connection, input)
+    }
+
+    fn invite<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentInvitation,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(async move {
+            let proof = self
+                .proof(
+                    connection,
+                    input.organization_id,
+                    OrdinaryQueue::AssessmentInvitation,
+                    input.submission_id,
+                    &[
+                        &input.signing_generation.to_string(),
+                        &input.link_version.to_string(),
+                    ],
+                )
+                .await?;
+            sqlx::query("SELECT queue_runtime.enqueue_assessment_invitation($1,$2,$3,$4,$5,$6)")
+                .bind(input.organization_id)
+                .bind(input.submission_id)
+                .bind(input.signing_generation)
+                .bind(input.link_version)
+                .bind(self.0.generation)
+                .bind(proof.as_slice())
+                .execute(connection)
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn finalize<'a>(
+        &'a self,
+        connection: &'a mut PgConnection,
+        input: AssessmentFinalization,
+        cutoff: jiff::Timestamp,
+    ) -> Pin<Box<dyn Future<Output = Result<(), DbError>> + Send + 'a>> {
+        Box::pin(self.enqueue_finalization(connection, input, cutoff, false))
     }
 }
 

@@ -46,10 +46,42 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 128] = [
+const KEY_ROUTES: [(&str, &str); 137] = [
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-templates",
+    ),
+    (
+        "PATCH",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+    ),
+    (
+        "DELETE",
+        "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+    ),
     (
         "POST",
         "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
     ),
     (
         "DELETE",
@@ -66,6 +98,10 @@ const KEY_ROUTES: [(&str, &str); 128] = [
     (
         "DELETE",
         "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review",
     ),
     (
         "POST",
@@ -428,19 +464,7 @@ const KEY_ROUTES: [(&str, &str); 128] = [
 /// session cookie and invitation acceptance (they refuse one with `401` after this
 /// check), and every privacy portal route (a portal request is never authenticated by a
 /// key). Their unsafe methods always need the public `Origin`.
-const NON_KEY_ROUTES: [(&str, &str); 38] = [
-    (
-        "POST",
-        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/ai",
-    ),
-    (
-        "POST",
-        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/resend",
-    ),
-    (
-        "POST",
-        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/cancel",
-    ),
+const NON_KEY_ROUTES: [(&str, &str); 35] = [
     ("POST", "/v1/interview-room/consent"),
     ("POST", "/v1/interview-room/opt-out"),
     ("POST", "/v1/interview-room/attempts"),

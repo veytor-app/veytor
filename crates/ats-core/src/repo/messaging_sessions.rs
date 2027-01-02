@@ -9,7 +9,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::db::DbError;
-use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId};
+use crate::ids::{BusinessUnitId, CandidateId, ChannelAccountId, OrganizationId};
 use crate::messaging::ChannelKind;
 use crate::repo::{micros, record_query, tenant_sql};
 use crate::tenancy::{SystemTx, TenantTx};
@@ -29,6 +29,11 @@ pub(crate) struct ExportedSessionRow {
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct ExportedMessageRow {
+    pub id: Uuid,
+    pub media_seconds: Option<i64>,
+    pub media_bytes: Option<i32>,
+    pub media_sha256: Option<Vec<u8>>,
+    pub transcript: Option<String>,
     pub session_id: Uuid,
     pub direction: String,
     pub role: String,
@@ -37,6 +42,34 @@ pub(crate) struct ExportedMessageRow {
     pub body: Option<String>,
     pub template: Option<Json<Value>>,
     pub at_micros: i64,
+}
+
+/// Resolve just this page's audit references under the candidate lock.
+/// Only a screening entry with a payload naming a verified session of this candidate
+/// may expose its details. Missing, malformed and foreign session IDs stay hidden.
+pub(crate) async fn verified_screening_entries(
+    tx: &mut TenantTx,
+    unit: BusinessUnitId,
+    candidate: CandidateId,
+    entries: &[Uuid],
+) -> Result<std::collections::HashSet<Uuid>, DbError> {
+    if entries.is_empty() {
+        return Ok(Default::default());
+    }
+    const VERIFIED: &str = "SELECT p.entry_id FROM ai_audit_payloads p
+        JOIN messaging_sessions s ON s.organization_id = p.organization_id
+        AND s.business_unit_id = p.business_unit_id AND s.candidate_id = p.candidate_id
+        AND s.id::text = p.outcome::jsonb ->> 'session_id'
+        WHERE /*tenant*/p.organization_id = $1 AND p.business_unit_id = $2 AND p.candidate_id = $3
+        AND p.entry_id = ANY($4) AND s.recipient_unverified_at IS NULL";
+    let ids: Vec<Uuid> = sqlx::query_scalar(&tenant_sql(VERIFIED))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .bind(entries)
+        .fetch_all(tx.conn())
+        .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// The candidate's sessions, oldest first.
@@ -70,8 +103,11 @@ pub(crate) async fn export_messages(
     unit: BusinessUnitId,
     candidate: CandidateId,
 ) -> Result<Vec<ExportedMessageRow>, DbError> {
-    const MESSAGES: &str = "SELECT m.session_id, m.direction, m.role, m.turn, m.content_kind,
-    m.body, m.template,
+    const MESSAGES: &str = "SELECT m.id, m.session_id, m.direction, m.role, m.turn, m.content_kind,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_seconds END AS media_seconds,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_bytes END AS media_bytes,
+    CASE WHEN m.media_upload_state = 'confirmed' THEN m.media_sha256 END AS media_sha256,
+    m.body, m.template, m.transcript,
     (extract(epoch FROM coalesce(m.received_at, m.created_at)) * 1000000)::bigint AS at_micros
 FROM messaging_messages m
 JOIN messaging_sessions s ON (s.organization_id, s.business_unit_id, s.id) =
@@ -87,6 +123,11 @@ ORDER BY m.session_id, m.turn, m.created_at, m.id";
         .await?)
 }
 
+pub(crate) struct Erased {
+    pub ended: Vec<(Uuid, String)>,
+    pub objects: Vec<crate::storage::ObjectKey>,
+}
+
 /// Ends the candidate's open sessions and removes the recipient, the bodies, and the provider
 /// hashes of all of them; a delivery not yet sent is skipped (spec §7.14). The rows stay for the
 /// funnel counts. The caller holds the candidate lock.
@@ -95,7 +136,7 @@ pub(crate) async fn erase(
     unit: BusinessUnitId,
     candidate: CandidateId,
     now: Timestamp,
-) -> Result<Vec<(Uuid, String)>, DbError> {
+) -> Result<Erased, DbError> {
     const OPEN: &str = "SELECT id, status FROM messaging_sessions
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3
     AND ended_at IS NULL
@@ -107,6 +148,11 @@ ORDER BY id FOR UPDATE";
     recipient_address = NULL, address_hash = NULL, reply_due_at = NULL, resume_pending = false
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
     const MESSAGES: &str = "UPDATE messaging_messages SET
+    media_ref = NULL, transcript = NULL, transcript_status = NULL, transcription_deadline = NULL,
+    media_object_key = CASE WHEN media_upload_state = 'pending' THEN media_object_key END,
+    media_upload_state = CASE WHEN media_upload_state = 'pending' THEN media_upload_state END,
+    media_upload_until = CASE WHEN media_upload_state = 'pending' THEN media_upload_until END,
+    media_bytes = NULL, media_seconds = NULL, media_sha256 = NULL,
     body = NULL, template = NULL, provider_message_hash = NULL, held = false,
     held_button = false, reply_context_hash = NULL,
     delivery_status = CASE WHEN delivery_status IN ('pending', 'sending') THEN 'skipped'
@@ -122,6 +168,21 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
         .fetch_all(tx.conn())
         .await?;
     // Sessions before messages: the lock order of spec §4.
+    let objects = super::screening_audio::confirmed_keys(
+        tx,
+        unit,
+        super::screening_audio::Disposal::Candidate(candidate),
+        now,
+    )
+    .await?;
+    const EXPORTS: &str = "DELETE FROM screening_audio_exports
+WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id = $3";
+    sqlx::query(&tenant_sql(EXPORTS))
+        .bind(tx.organization_id().as_uuid())
+        .bind(unit.as_uuid())
+        .bind(candidate.as_uuid())
+        .execute(tx.conn())
+        .await?;
     for statement in [SESSIONS, MESSAGES] {
         sqlx::query(&tenant_sql(statement))
             .bind(tx.organization_id().as_uuid())
@@ -131,7 +192,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND candidate_id 
             .execute(tx.conn())
             .await?;
     }
-    Ok(ended)
+    Ok(Erased { ended, objects })
 }
 
 /// What routing reads about an application.
@@ -421,6 +482,8 @@ WHERE /*tenant*/organization_id = $1 AND id = $2";
 /// The state of a session as its row lock reads it.
 #[derive(sqlx::FromRow)]
 pub(crate) struct LockedSession {
+    pub ai_review: String,
+    pub recipient_unverified: bool,
     pub channel: String,
     pub status: String,
     pub locale: String,
@@ -438,6 +501,7 @@ pub(crate) async fn lock_session(
     session: Uuid,
 ) -> Result<Option<LockedSession>, DbError> {
     const LOCK: &str = "SELECT channel, status, locale, turn, resume_pending, follow_up_pending,
+    ai_review, recipient_unverified_at IS NOT NULL AS recipient_unverified,
     (extract(epoch FROM reply_due_at) * 1000000)::bigint AS reply_due_at_micros,
     questions_snapshot, notice_snapshot
 FROM messaging_sessions
@@ -503,8 +567,22 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = 
         .await?)
 }
 
+/// Bind the provider reference to its own message and tenant.
+pub(crate) fn media_context(
+    organization_id: OrganizationId,
+    message: Uuid,
+) -> crate::secrets::SecretContext {
+    crate::secrets::SecretContext {
+        organization_id,
+        table: "messaging_messages",
+        column: "media_ref",
+        row_id: Some(message),
+    }
+}
+
 /// An inbound message as stored.
 pub(crate) struct NewInbound<'a> {
+    pub media_ref: Option<&'a [u8]>,
     pub id: Uuid,
     pub session: Uuid,
     pub candidate: CandidateId,
@@ -533,10 +611,10 @@ pub(crate) async fn insert_inbound(
     const INSERT: &str = "INSERT INTO messaging_messages
     (id, organization_id, business_unit_id, session_id, candidate_id, channel, direction, role,
      turn, question_id, content_kind, body, provider_message_hash, received_at, counted, held,
-     created_at, updated_at, held_button, reply_context_hash)
+     created_at, updated_at, held_button, reply_context_hash, media_ref, transcript_status)
 SELECT $4, $1, $2, $3, $5, $6, 'inbound', $7, $8, $9, $10, $11, $12,
     to_timestamp($13::float8 / 1000000), $14, $15,
-    to_timestamp($16::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17, $18
+    to_timestamp($16::float8 / 1000000), to_timestamp($16::float8 / 1000000), $17, $18, $19, CASE WHEN $19::bytea IS NOT NULL THEN 'pending' END
 WHERE EXISTS (SELECT 1 FROM messaging_sessions
     WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)
 ON CONFLICT DO NOTHING";
@@ -559,6 +637,7 @@ ON CONFLICT DO NOTHING";
         .bind(micros(new.now))
         .bind(new.held_button)
         .bind(new.reply_context_hash.map(|hash| hash.to_vec()))
+        .bind(new.media_ref)
         .execute(tx.conn())
         .await?;
     Ok(result.rows_affected() == 1)
@@ -662,6 +741,17 @@ pub(crate) async fn advance(
     session: Uuid,
     progress: Progress,
 ) -> Result<(), DbError> {
+    if progress.status == "opted_out" {
+        super::screening_audio::stop(
+            tx,
+            unit,
+            session,
+            progress
+                .ended_at
+                .ok_or_else(|| DbError::Query("missing stop time".into()))?,
+        )
+        .await?;
+    }
     const ADVANCE: &str = "UPDATE messaging_sessions SET
     status = $4, turn = $5, ai_review = coalesce($6, ai_review),
     ai_review_refusal = coalesce($7, ai_review_refusal),
@@ -1099,6 +1189,9 @@ pub(crate) async fn end(
     reason: Option<&'static str>,
     now: Timestamp,
 ) -> Result<(), DbError> {
+    if status == "opted_out" {
+        super::screening_audio::stop(tx, unit, session, now).await?;
+    }
     const END: &str = "UPDATE messaging_sessions SET status = $4, end_reason = $5,
     ended_at = to_timestamp($6::float8 / 1000000), reply_due_at = NULL, resume_pending = false
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3
@@ -1135,6 +1228,7 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
 /// `Debug`.
 #[derive(sqlx::FromRow)]
 pub(crate) struct HeldRow {
+    pub has_media: bool,
     pub id: Uuid,
     pub body: Option<String>,
     pub received_at_micros: i64,
@@ -1147,7 +1241,7 @@ pub(crate) async fn held(
     unit: BusinessUnitId,
     session: Uuid,
 ) -> Result<Vec<HeldRow>, DbError> {
-    const HELD: &str = "SELECT id, body,
+    const HELD: &str = "SELECT id, body, media_ref IS NOT NULL AS has_media,
     (extract(epoch FROM received_at) * 1000000)::bigint AS received_at_micros,
     held_button, reply_context_hash
 FROM messaging_messages
@@ -1179,6 +1273,8 @@ pub(crate) async fn release(
 ) -> Result<(), DbError> {
     const RELEASE: &str = "UPDATE messaging_messages SET held = false, counted = $4, role = $5,
     turn = $6, question_id = $7, body = CASE WHEN $8 THEN body END,
+    media_ref = CASE WHEN $4 THEN media_ref END,
+    transcript_status = CASE WHEN $4 THEN transcript_status END,
     held_button = false, reply_context_hash = NULL, updated_at = clock_timestamp()
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3";
     sqlx::query(&tenant_sql(RELEASE))
@@ -1402,7 +1498,8 @@ pub(crate) async fn organizations_with_open_work(pool: &PgPool) -> Result<Vec<Uu
 WHERE status IN ('initiated', 'awaiting_consent', 'in_question_loop')
 UNION
 SELECT organization_id FROM messaging_messages
-WHERE direction = 'outbound' AND delivery_status IN ('pending', 'sending')
+WHERE (direction = 'outbound' AND delivery_status IN ('pending', 'sending'))
+    OR media_upload_state = 'pending' OR transcription_deadline IS NOT NULL
 ORDER BY organization_id",
     )
     .fetch_all(tx.conn())
@@ -1510,6 +1607,7 @@ WHERE /*tenant*/m.organization_id = $1 AND m.business_unit_id = $2 AND m.candida
 /// A session as staff read it. It names a candidate's session: no `Debug`.
 #[derive(sqlx::FromRow)]
 pub(crate) struct ViewRow {
+    pub overall_score: Option<i32>,
     pub id: Uuid,
     pub application_id: Uuid,
     pub candidate_id: Uuid,
@@ -1535,6 +1633,13 @@ pub(crate) async fn view(
     session: Option<Uuid>,
 ) -> Result<Vec<ViewRow>, DbError> {
     const VIEW: &str = "SELECT id, application_id, candidate_id, channel, status, end_reason,
+    CASE WHEN recipient_unverified_at IS NULL THEN (
+        SELECT round(avg(a.score))::integer FROM screening_answer_scores a
+        JOIN candidates c ON (c.organization_id, c.business_unit_id, c.id) =
+            (a.organization_id, a.business_unit_id, a.candidate_id)
+        WHERE /*tenant*/a.organization_id = $1 AND a.business_unit_id = $2
+          AND a.session_id = messaging_sessions.id AND c.anonymized_at IS NULL
+    ) END AS overall_score,
     recipient_unverified_at IS NOT NULL AS recipient_unverified, recipient_confirmed, ai_review,
     ai_review_refusal, locale, started_by,
     (extract(epoch FROM started_at) * 1000000)::bigint AS started_at_micros,
@@ -1571,6 +1676,10 @@ WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND id = $3)";
 /// A message of a session's timeline. It holds candidate data: no `Debug`.
 #[derive(sqlx::FromRow)]
 pub(crate) struct TimelineRow {
+    pub media_seconds: Option<i64>,
+    pub media_bytes: Option<i32>,
+    pub transcript: Option<String>,
+    pub transcript_status: Option<String>,
     pub id: Uuid,
     pub direction: String,
     pub role: String,
@@ -1590,7 +1699,9 @@ pub(crate) async fn timeline(
     session: Uuid,
 ) -> Result<Vec<TimelineRow>, DbError> {
     const TIMELINE: &str = "SELECT id, direction, role, turn, question_id, content_kind, body,
-    template, delivery_status, outcome_code,
+    template, delivery_status, outcome_code, transcript, transcript_status,
+    CASE WHEN media_upload_state = 'confirmed' THEN media_seconds END AS media_seconds,
+    CASE WHEN media_upload_state = 'confirmed' THEN media_bytes END AS media_bytes,
     (extract(epoch FROM coalesce(received_at, created_at)) * 1000000)::bigint AS at_micros
 FROM messaging_messages
 WHERE /*tenant*/organization_id = $1 AND business_unit_id = $2 AND session_id = $3

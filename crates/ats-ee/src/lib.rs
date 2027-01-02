@@ -5,6 +5,8 @@
 
 pub mod compliance;
 pub mod gated;
+#[cfg(feature = "enterprise")]
+pub mod interviewer;
 pub mod license;
 pub mod pii;
 pub mod sso;
@@ -74,4 +76,3 @@ mod tests {
         assert!(extensions.sso_provider.is_some());
     }
 }
-pub mod interviewer;

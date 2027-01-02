@@ -25,15 +25,18 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::ai::audio::{AudioInput, MAX_TRANSCRIPTION_REQUEST, Transcript};
 use crate::ai::candidate::{
     AttemptCheck, AttemptRefusal, CandidateCallError, CandidateCompletion, CandidateEmbeddings,
     CandidateRequest, CanonicalInputs, RefusalReason,
 };
 use crate::ai::clock::{self, Clock};
 use crate::ai::credentials::{CredentialResolver, EmbeddingSupport, ProviderConfig};
+use crate::ai::provider::ProviderTranscribeRequest;
 use crate::ai::provider::{
     LlmProvider, ProviderEmbedRequest, ProviderError, ProviderRequest, estimate_tokens,
 };
@@ -41,9 +44,10 @@ use crate::ai::sanitize::{self, Nonce};
 use crate::ai::usage::{self, Operation, UsageOutcome, UsageRecord, UsageStore};
 use crate::ai::{
     AiCallContext, EmbedRequest, Embeddings, IMAGE_TOKEN_ESTIMATE, ImagePayload, JsonSchema, Label,
-    LlmError, StructuredRequest, StructuredResponse, TokenUsage, UntrustedInput,
+    LlmError, ProviderKind, StructuredRequest, StructuredResponse, TokenUsage, UntrustedInput,
 };
 use crate::config::{ConfigError, env_lookup, parse_var};
+use crate::country_packs::Purpose;
 use crate::db::DbError;
 use crate::privacy::ai_audit::canonical_inputs;
 use crate::privacy::ai_inputs::CandidateAiInput;
@@ -71,6 +75,9 @@ pub struct GatewaySettings {
     /// How long the authorization of one outbound attempt of a candidate call waits for a lock
     /// (ADR 0004 §2). Default 5 s.
     pub authorization_lock_timeout: Duration,
+    /// The model of a transcription, at an OpenAI-compatible provider.
+    /// `LLM_TRANSCRIPTION_MODEL`, default `whisper-1`.
+    pub transcription_model: String,
 }
 
 impl Default for GatewaySettings {
@@ -83,6 +90,7 @@ impl Default for GatewaySettings {
             request_timeout: Duration::from_secs(60),
             backoff_base: Duration::from_millis(500),
             authorization_lock_timeout: Duration::from_secs(5),
+            transcription_model: "whisper-1".to_owned(),
         }
     }
 }
@@ -144,6 +152,10 @@ impl GatewaySettings {
             request_timeout: Duration::from_secs(positive("LLM_REQUEST_TIMEOUT_SECS", timeout)?),
             backoff_base: defaults.backoff_base,
             authorization_lock_timeout: defaults.authorization_lock_timeout,
+            transcription_model: lookup("LLM_TRANSCRIPTION_MODEL")
+                .map(|model| model.trim().to_owned())
+                .filter(|model| !model.is_empty())
+                .unwrap_or(defaults.transcription_model),
         })
     }
 }
@@ -356,6 +368,15 @@ fn decode_answer<T: DeserializeOwned>(output: &str, schema: &JsonSchema) -> Resu
         };
         vec![problem.to_owned()]
     })
+}
+
+/// What one provider request reserves, how long it may take, and how often a transient failure is retried.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// The tokens each request reserves.
+    estimate: u64,
+    timeout: Duration,
+    retries: u32,
 }
 
 /// Why a run ended before it had an answer.
@@ -714,6 +735,121 @@ impl LlmGateway {
         }
     }
 
+    fn limits(&self, estimate: u64) -> Limits {
+        Limits {
+            estimate,
+            timeout: self.settings.request_timeout,
+            retries: GatewaySettings::MAX_TRANSIENT_RETRIES,
+        }
+    }
+
+    /// The transcription of a candidate's audio: the only way an audio reaches a provider
+    /// (spec §7.10; ADR 0018 A5). It takes a ticket of the `interview_recording` consent; a
+    /// ticket of another purpose, organization, or candidate is refused before anything is
+    /// sent. It makes **at most one** provider request, bounded by
+    /// [`MAX_TRANSCRIPTION_REQUEST`], authorized like every attempt of
+    /// [`Self::complete_for_candidate`]: `check` is where the caller verifies its own state
+    /// (for screening, the session and the remaining time of the message's attempt). The
+    /// answer commits through [`crate::privacy::ai_audit::append`] as any completion does;
+    /// the transcript belongs in no audit payload.
+    pub async fn transcribe_for_candidate(
+        &self,
+        ctx: &AiCallContext,
+        ticket: &ConsentTicket,
+        audio: AudioInput,
+        check: &dyn AttemptCheck,
+    ) -> Result<CandidateCompletion<Transcript>, CandidateCallError> {
+        if ticket.purpose() != Purpose::InterviewRecording
+            || audio.organization_id != ticket.organization_id()
+            || audio.candidate_id != ticket.candidate_id()
+        {
+            return Err(CandidateCallError::TicketMismatch);
+        }
+        let gate = self.gate(ctx, ticket, &[], check)?;
+        // The audio enters the entry's keyed input digest by its own digest, as an image does.
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&audio.bytes)));
+        let inputs = CanonicalInputs(canonical_inputs(std::iter::once((
+            IMAGE_LABEL,
+            digest.as_str(),
+        ))));
+        let mut tally = self.tally(Operation::Transcribe);
+        let result = self.run_transcribe(ctx, audio, &mut tally, &gate).await;
+        let sent = tally.sent;
+        let (value, model, provider) = match result {
+            Ok(answer) => answer,
+            Err(stop) => return Err(stop.for_candidate(sent)),
+        };
+        Ok(CandidateCompletion {
+            value,
+            usage: tally.usage,
+            model,
+            provider,
+            usage_record_id: tally.record_id,
+            sent,
+            ticket: ticket.clone(),
+            llm_purpose: ctx.purpose,
+            request_id: ctx.request_id.clone(),
+            inputs,
+        })
+    }
+
+    async fn run_transcribe(
+        &self,
+        ctx: &AiCallContext,
+        audio: AudioInput,
+        tally: &mut Tally,
+        gate: &Gate<'_>,
+    ) -> Result<(Transcript, String, ProviderKind), Stop> {
+        let (config, provider) = self.resolve(ctx, tally).await?;
+        // Capability first: a refusal costs no rate slot and no reservation.
+        if !provider.supports_transcription() {
+            return Err(LlmError::Unsupported {
+                capability: "transcription",
+            }
+            .into());
+        }
+        let estimate = audio.token_estimate();
+        if estimate > self.settings.max_input_tokens {
+            return Err(LlmError::InputTooLarge {
+                limit: self.settings.max_input_tokens,
+            }
+            .into());
+        }
+        self.take_rate_slot(ctx).await?;
+        let request = ProviderTranscribeRequest {
+            purpose: ctx.purpose,
+            model: self.settings.transcription_model.clone(),
+            audio,
+        };
+        let limits = Limits {
+            estimate,
+            timeout: self.settings.request_timeout.min(MAX_TRANSCRIPTION_REQUEST),
+            retries: 0,
+        };
+        let answer = self
+            .with_retries(
+                ctx,
+                tally,
+                Some(gate),
+                limits,
+                || provider.transcribe(&config, &request),
+                |answer| {
+                    let mut usage = answer.usage;
+                    if usage.total() == 0 {
+                        usage.input = estimate;
+                    }
+                    (answer, usage, UsageOutcome::Success)
+                },
+            )
+            .await?;
+        let language = request.audio.language();
+        Ok((
+            Transcript::cleaned(&answer.text, language),
+            request.model,
+            config.provider,
+        ))
+    }
+
     async fn run_complete<T: DeserializeOwned>(
         &self,
         ctx: &AiCallContext,
@@ -766,7 +902,7 @@ impl LlmGateway {
                     ctx,
                     tally,
                     gate,
-                    estimate,
+                    self.limits(estimate),
                     || provider.complete(&config, &provider_request),
                     |answer| {
                         let decoded = decode_answer::<T>(&answer.output, &request.schema);
@@ -864,7 +1000,7 @@ impl LlmGateway {
                     ctx,
                     tally,
                     gate,
-                    estimate,
+                    self.limits(estimate),
                     || provider.embed(&config, &provider_request),
                     |answer| {
                         let usage = answer.usage;
@@ -996,13 +1132,13 @@ impl LlmGateway {
         ctx: &AiCallContext,
         tally: &mut Tally,
         gate: Option<&Gate<'_>>,
-        estimate: u64,
+        limits: Limits,
         call: impl Fn() -> crate::ai::BoxFuture<'a, Result<R, ProviderError>>,
         inspect: impl Fn(R) -> (A, TokenUsage, UsageOutcome),
     ) -> Result<A, Stop> {
         let mut retry = 0;
         loop {
-            let held = self.reserve(ctx, estimate).await?;
+            let held = self.reserve(ctx, limits.estimate).await?;
             if let Some(gate) = gate
                 && let Err(stop) = self.authorize(gate).await
             {
@@ -1015,7 +1151,7 @@ impl LlmGateway {
             let outcome = tokio::select! {
                 biased;
                 outcome = call() => outcome,
-                () = self.clock.sleep(self.settings.request_timeout) => {
+                () = self.clock.sleep(limits.timeout) => {
                     Err(ProviderError::from(LlmError::Timeout))
                 }
             };
@@ -1056,10 +1192,7 @@ impl LlmGateway {
                 LlmError::ProviderRateLimited { retry_after: Some(retry_after) }
                     if retry_after > GatewaySettings::MAX_RETRY_AFTER
             );
-            if !err.is_transient()
-                || waits_too_long
-                || retry >= GatewaySettings::MAX_TRANSIENT_RETRIES
-            {
+            if !err.is_transient() || waits_too_long || retry >= limits.retries {
                 return Err(err.into());
             }
             self.clock.sleep(self.backoff(retry, &err)).await;
@@ -1170,6 +1303,7 @@ impl LlmGateway {
         outcome: UsageOutcome,
     ) -> UsageRecord {
         let now = self.clock.now();
+        let transcription_model = &self.settings.transcription_model;
         let record = UsageRecord {
             id: tally.record_id,
             organization_id: ctx.organization_id,
@@ -1179,6 +1313,7 @@ impl LlmGateway {
             model: tally.config.map(|c| match tally.operation {
                 Operation::Structured => c.model,
                 Operation::Embed => c.embedding_model.unwrap_or(c.model),
+                Operation::Transcribe => transcription_model.clone(),
             }),
             input_tokens: tally.usage.input,
             output_tokens: tally.usage.output,

@@ -237,6 +237,7 @@ const USER_CONTENT_FILES = [
   "src/components/imports/mapping-editor.tsx",
   "src/components/imports/preview-table.tsx",
   "src/components/imports/value-mapping.tsx",
+  "src/components/interview-room/attempt.tsx",
   "src/components/jobs/careers-pages.tsx",
   "src/components/jobs/job-architect-panel.tsx",
   "src/components/jobs/job-compliance.tsx",
@@ -283,6 +284,7 @@ const USER_CONTENT_FILES = [
   "src/components/pipeline/intake.tsx",
   "src/components/pipeline/interviews-list.tsx",
   "src/components/pipeline/pipeline-index.tsx",
+  "src/components/pipeline/recorded-interviews.tsx",
   "src/components/pipeline/rediscovery-column.tsx",
   "src/components/pipeline/rediscovery-sheet.tsx",
   "src/components/pipeline/scorecard-sheet.tsx",
@@ -320,6 +322,8 @@ const USER_CONTENT_FILES = [
   "src/components/shell/business-unit-switcher.tsx",
   "src/components/shell/command-palette.tsx",
   "src/components/shell/user-menu.tsx",
+  "src/components/spam/cluster-page.tsx",
+  "src/components/spam/clusters-page.tsx",
   "src/components/sso/sso-settings-page.tsx",
   "src/components/talent-pool/contact.tsx",
   "src/components/talent-pool/justification.tsx",
@@ -328,6 +332,7 @@ const USER_CONTENT_FILES = [
   "src/components/talent-pool/search-problem.tsx",
   "src/components/team/memberships-editor.tsx",
   "src/components/team/team-page.tsx",
+  "src/routes/_app/recorded-interviews/$interviewId.tsx",
 ];
 
 const IMPORT_PATTERNS = [/\bfrom\s*["']([^"']+)["']/g, /\bimport\s*\(?\s*["']([^"']+)["']/g];

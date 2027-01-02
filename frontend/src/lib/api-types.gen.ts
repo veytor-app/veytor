@@ -732,6 +732,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/business-units/{business_unit_id}/assessment-instruments/talvoro-disc-v1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The built-in DISC instrument: its blocks and statement IDs. The texts are the client's
+         *     translations.
+         * @description Needs `assessments.read` in the unit.
+         */
+        get: operations["getDiscInstrument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A business unit's assessment templates.
+         * @description Needs `assessments.read` in the unit. Newest first, `limit` per page (default 50, at most
+         *     100). Archived templates are listed only with `include_archived`.
+         */
+        get: operations["listAssessmentTemplates"];
+        put?: never;
+        /**
+         * Create an assessment template.
+         * @description Needs `assessments.manage` in the unit. The legal guardrail checks every text in both
+         *     languages: a `block` finding refuses the template with `422`, one error per finding, with
+         *     the code `assessment.compliance.<rule_id>`, the pointer, `start`, and `end`.
+         */
+        post: operations["createAssessmentTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An assessment template.
+         * @description Needs `assessments.read` in the unit. `compliance` reports the current rules' findings.
+         */
+        get: operations["getAssessmentTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Edit an assessment template.
+         * @description Needs `assessments.manage` in the unit. The whole resulting template is validated and
+         *     checked again, so one stored before a rule existed saves only once the finding is fixed.
+         */
+        patch: operations["updateAssessmentTemplate"];
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/assessment-templates/{template_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive an assessment template.
+         * @description Needs `assessments.manage` in the unit. An archived template stays listed and readable, but
+         *     cannot be edited or sent. Archiving it again changes nothing.
+         */
+        post: operations["archiveAssessmentTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/business-units/{business_unit_id}/candidates": {
         parameters: {
             query?: never;
@@ -1451,7 +1545,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an interview.
-         * @description Requires `scheduling.manage`. The candidate is told by email, or `candidate_notified` is
+         * @description Requires `scheduling.manage`. The candidate is told by email or message, or `candidate_notified` is
          *     false. With `reopen_link` the candidate may book again with the same link.
          */
         post: operations["cancelInterview"];
@@ -1632,6 +1726,32 @@ export interface paths {
          */
         post: operations["closeJob"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a job's ideal DISC profile.
+         * @description Needs `jobs.manage` in the unit. The four weights are normalized to shares that add up to
+         *     10,000, and those are stored and returned. It is not job content: it sends nothing back to
+         *     approval and no public page carries it.
+         */
+        put: operations["putIdealDiscProfile"];
+        post?: never;
+        /**
+         * Remove a job's ideal DISC profile.
+         * @description Needs `jobs.manage` in the unit.
+         */
+        delete: operations["deleteIdealDiscProfile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1907,6 +2027,26 @@ export interface paths {
          *     answers `409 job-state-conflict`. Edits change future sessions only.
          */
         put: operations["putScreeningQuestions"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/jobs/{job_id}/spam-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many open clusters touch a job, for the board's banner.
+         * @description Requires `applications.manage`, so an external client never learns of it.
+         */
+        get: operations["getJobSpamSummary"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2692,6 +2832,84 @@ export interface paths {
          *     contact correction hid, and gives no withdrawn consent back.
          */
         post: operations["confirmScreeningRecipient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Play a screening answer. Each read checks the current recipient and staff access. */
+        get: operations["getScreeningAudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The unit's clusters in one status, newest `last_member_at` first.
+         * @description Requires a user session with `spam.review`.
+         */
+        get: operations["listSpamClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A cluster with one page of its members, in the order they joined.
+         * @description Requires a user session with `spam.review`.
+         */
+        get: operations["getSpamCluster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/business-units/{business_unit_id}/spam-clusters/{cluster_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirms a cluster as spam, rejecting the selected members, or dismisses it. It is all or
+         *     nothing: a refused member refuses the whole review.
+         * @description Requires a user session with `spam.review`, plus `applications.manage` to reject.
+         */
+        post: operations["reviewSpamCluster"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3753,7 +3971,7 @@ export interface paths {
         };
         /**
          * The organization.
-         * @description The caller's organization. Every signed-in user holds `organization.read`.
+         * @description The caller's organization. The caller needs `organization.read`. Only callers with `organization.manage` see the sender cap.
          */
         get: operations["getOrganization"];
         put?: never;
@@ -3762,8 +3980,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename the organization.
-         * @description Needs `organization.manage`. The slug cannot change.
+         * Update the organization settings.
+         * @description Needs `organization.manage`. Send the name, the sender cap or both. The slug cannot change.
          */
         patch: operations["updateOrganization"];
         trace?: never;
@@ -5477,6 +5695,95 @@ export interface components {
             /** @description 1 to 4,000 characters. */
             brief: string;
         };
+        /**
+         * @description The schema of a template's `kind`; the values are those of the core type.
+         * @enum {string}
+         */
+        AssessmentKindName: "questionnaire" | "technical" | "disc";
+        AssessmentKnockoutBody: {
+            disqualifying_option_ids: string[];
+        };
+        AssessmentKnockoutRequest: {
+            disqualifying_option_ids: string[];
+        };
+        AssessmentOptionBody: {
+            correct: boolean;
+            /** Format: uuid */
+            id: string;
+            label: string;
+        };
+        AssessmentOptionRequest: {
+            correct?: boolean;
+            /**
+             * Format: uuid
+             * @description Assigned when missing; a knockout names its options by it.
+             */
+            id?: string | null;
+            label: string;
+        };
+        AssessmentQuestionBody: {
+            /** Format: uuid */
+            id: string;
+            knockout: null | components["schemas"]["AssessmentKnockoutBody"];
+            options: components["schemas"]["AssessmentOptionBody"][];
+            /** Format: int32 */
+            points: number;
+            prompt: string;
+            type: components["schemas"]["AssessmentQuestionTypeName"];
+        };
+        AssessmentQuestionRequest: {
+            /**
+             * Format: uuid
+             * @description Assigned when missing; keep it to keep the question's identity.
+             */
+            id?: string | null;
+            knockout?: null | components["schemas"]["AssessmentKnockoutRequest"];
+            /** @description 2 to 10 for a choice question, none for `free_text`. */
+            options?: components["schemas"]["AssessmentOptionRequest"][];
+            /**
+             * Format: int64
+             * @description 0 to 100. A question with points is scored.
+             */
+            points?: number;
+            prompt: string;
+            type: components["schemas"]["AssessmentQuestionTypeName"];
+        };
+        /**
+         * @description The schema of a question's `type`; the values are those of the core type.
+         * @enum {string}
+         */
+        AssessmentQuestionTypeName: "single_choice" | "multiple_choice" | "free_text";
+        AssessmentTemplateBody: {
+            /** Format: date-time */
+            archived_at: string | null;
+            /**
+             * @description The legal guardrail's findings, computed on every read with the rules of the unit's
+             *     country. Each `code` is `assessment.compliance.<rule_id>`.
+             */
+            compliance: components["schemas"]["ComplianceBody"];
+            /** Format: date-time */
+            created_at: string;
+            created_by: components["schemas"]["CreatedByBody"];
+            /** Format: uuid */
+            id: string;
+            instructions: string;
+            /** @description `talvoro-disc-v1` for a `disc` template, else `null`. */
+            instrument: string | null;
+            kind: components["schemas"]["AssessmentKindName"];
+            language: components["schemas"]["JobLanguageName"];
+            /** @description Answer keys included: staff only. */
+            questions: components["schemas"]["AssessmentQuestionBody"][];
+            /** Format: int32 */
+            time_limit_minutes: number | null;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AssessmentTemplateList: {
+            /** @description Newest first. */
+            items: components["schemas"]["AssessmentTemplateBody"][];
+            next_cursor: string | null;
+        };
         Attempt: {
             /** Format: int32 */
             answered: number;
@@ -5896,6 +6203,8 @@ export interface components {
             resume_parses: components["schemas"]["ExportResumeParse"][];
             scorecards: components["schemas"]["ScorecardExport"];
             screenings: components["schemas"]["ExportScreening"][];
+            /** @description The candidate's own entries in suspected spam clusters. */
+            spam_clusters: components["schemas"]["ExportSpamEntry"][];
             /** @description `complete`, or `partial` when `omitted` or `offers_status` says that something was left out. */
             status: string;
             talent_pool: components["schemas"]["ExportTalentPool"];
@@ -6234,6 +6543,13 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
+        /**
+         * @description Why an application is in a cluster. The order is the order stored.
+         * @enum {string}
+         */
+        ClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
+        /** @enum {string} */
+        ClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
         /** @description The four lanes of the day. */
         CodeChannelLanes: {
             confirm: components["schemas"]["LaneUsage"];
@@ -6584,6 +6900,15 @@ export interface components {
          * @enum {string}
          */
         CreateApiKeyRole: "admin" | "recruiter" | "hiring_manager" | "interviewer";
+        CreateAssessmentTemplate: {
+            instructions?: string;
+            kind: components["schemas"]["AssessmentKindName"];
+            language?: null | components["schemas"]["JobLanguageName"];
+            questions?: components["schemas"]["AssessmentQuestionRequest"][];
+            /** Format: int64 */
+            time_limit_minutes?: number | null;
+            title: string;
+        };
         /** @description A new business unit. */
         CreateBusinessUnit: {
             branding_config?: null | components["schemas"]["BrandingConfigBody"];
@@ -6943,6 +7268,30 @@ export interface components {
             min_cents: number;
             period: components["schemas"]["SalaryPeriodName"];
         };
+        DiscBlockBody: {
+            id: string;
+            statements: components["schemas"]["DiscStatementBody"][];
+        };
+        DiscInstrumentBody: {
+            blocks: components["schemas"]["DiscBlockBody"][];
+            id: string;
+        };
+        DiscStatementBody: {
+            /** @description `D`, `I`, `S`, or `C`. */
+            dimension: string;
+            id: string;
+        };
+        /** @description Four shares in hundredths of a percent that add up to 10,000. */
+        DiscVectorBody: {
+            /** Format: int32 */
+            c: number;
+            /** Format: int32 */
+            d: number;
+            /** Format: int32 */
+            i: number;
+            /** Format: int32 */
+            s: number;
+        };
         /**
          * @description The answer to a knockout question that does not meet the requirement.
          * @enum {string}
@@ -7200,22 +7549,7 @@ export interface components {
             purpose: string;
             source: string;
         };
-        ExportEvaluation: {
-            /** Format: uuid */
-            consent_id: string;
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
-            outcome?: unknown;
-            prompt_version: string;
-            provider: string;
-            purpose: string;
-            weights: components["schemas"]["WeightsBody"];
-        };
+        ExportEvaluation: components["schemas"]["VisibleExportEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         ExportFile: {
             /** Format: date-time */
             expires_at: string;
@@ -7488,12 +7822,27 @@ export interface components {
             started_at: string;
             status: string;
         };
+        /** @description Staff receive the recording's metadata without a bearer link. */
+        ExportScreeningAudio: {
+            /** Format: int32 */
+            bytes: number;
+            link: string | null;
+            /** Format: int64 */
+            seconds: number;
+            sha256: string;
+        };
         ExportScreeningMessage: {
             /** Format: date-time */
             at: string;
+            audio?: components["schemas"]["ExportScreeningAudio"];
             body: string | null;
             content_kind: string;
             direction: string;
+            /**
+             * Format: uuid
+             * @description Present with a confirmed recording in a staff export.
+             */
+            id?: string;
             role: string;
             /** @description An SMS sender is not authenticated by the channel. */
             sender_unverified: boolean;
@@ -7501,6 +7850,15 @@ export interface components {
             template: unknown;
             /** Format: int32 */
             turn: number;
+        };
+        /** @description One of the candidate's applications in a suspected spam cluster. */
+        ExportSpamEntry: {
+            /** Format: date-time */
+            added_at: string;
+            job_title: string;
+            outcome: null | components["schemas"]["MemberOutcome"];
+            reasons: components["schemas"]["ClusterReason"][];
+            status: components["schemas"]["ClusterStatus"];
         };
         ExportStageTransition: {
             /** @description Null on the initial transition, which has no source stage. */
@@ -7791,6 +8149,17 @@ export interface components {
             share_basis_points: number;
             /** Format: int64 */
             with_review_request: number;
+        };
+        /** @description Four weights: each 0 to 10,000, with a positive sum. */
+        IdealDiscProfileRequest: {
+            /** Format: int64 */
+            c: number;
+            /** Format: int64 */
+            d: number;
+            /** Format: int64 */
+            i: number;
+            /** Format: int64 */
+            s: number;
         };
         /** @description The identity statement of a user who released a waiting request. */
         IdentityCheck: {
@@ -8389,6 +8758,7 @@ export interface components {
             headcount: components["schemas"]["HeadcountBody"];
             /** Format: uuid */
             id: string;
+            ideal_disc_vector: null | components["schemas"]["DiscVectorBody"];
             knockout_questions: components["schemas"]["KnockoutQuestionBody"][];
             language: components["schemas"]["JobLanguageName"];
             location: components["schemas"]["JobLocationBody"];
@@ -8807,6 +9177,11 @@ export interface components {
             /** @description By name. */
             members: components["schemas"]["MemberBody"][];
         };
+        /**
+         * @description What the review decided about a member.
+         * @enum {string}
+         */
+        MemberOutcome: "rejected" | "kept";
         /** @description One business unit role in one unit. */
         MembershipBody: {
             /** Format: uuid */
@@ -8875,10 +9250,15 @@ export interface components {
         };
         /**
          * @description A WhatsApp account's approved templates: `opening` carries the pack's opening text and two
-         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window. `{}` for an
-         *     account without any, and always for `sms`.
+         *     quick-reply buttons, `1` and `2`; `resume` reopens a closed 24-hour window; the
+         *     `interview_*` templates carry the interview messages of scheduling. `{}` for an account
+         *     without any, and always for `sms`.
          */
         MessagingTemplates: {
+            interview_cancelled?: components["schemas"]["MessagingTemplateSet"];
+            interview_confirmation?: components["schemas"]["MessagingTemplateSet"];
+            interview_invitation?: components["schemas"]["MessagingTemplateSet"];
+            interview_reminder?: components["schemas"]["MessagingTemplateSet"];
             opening?: components["schemas"]["MessagingTemplateSet"];
             resume?: components["schemas"]["MessagingTemplateSet"];
         };
@@ -9267,6 +9647,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Only visible with `organization.manage`.
+             */
+            outreach_daily_cap?: number;
             /** @description Fixed at creation. */
             slug: string;
         };
@@ -9445,7 +9830,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        PipelineAutomationOutcome: "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
+        PipelineAutomationOutcome: "already_sent" | "template_archived" | "compliance_blocked" | "result_voided" | "stage_left" | "candidate_erased" | "no_email" | "no_recipient" | "shared_record" | "send_failed";
         PipelineAutomationRun: {
             /** Format: uuid */
             automation_id: string;
@@ -9462,7 +9847,7 @@ export interface components {
         /** @enum {string} */
         PipelineAutomationStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
         /** @enum {string} */
-        PipelineAutomationType: "send_candidate_email" | "notify_users";
+        PipelineAutomationType: "send_assessment" | "send_candidate_email" | "notify_users";
         PipelineBoard: {
             /**
              * @description The live-event position this read covers (spec §7.10): pass it as `after` when
@@ -9520,11 +9905,11 @@ export interface components {
         };
         PipelinePrincipal: {
             /** Format: uuid */
-            id: string;
+            id: string | null;
             kind: components["schemas"]["PipelinePrincipalKind"];
         };
         /** @enum {string} */
-        PipelinePrincipalKind: "user" | "api_key" | "candidate";
+        PipelinePrincipalKind: "user" | "api_key" | "assessment" | "automated" | "candidate";
         PipelineScorecardCounts: {
             /** Format: int32 */
             requested: number;
@@ -9595,16 +9980,7 @@ export interface components {
             id: string;
         };
         /** @description An AI evaluation of the candidate's data, from the AI audit log. */
-        PortalAiEvaluation: {
-            feature: string;
-            /** Format: uuid */
-            id: string;
-            model: string;
-            /** Format: date-time */
-            occurred_at: string;
-            provider: string;
-            purpose: components["schemas"]["PurposeBody"];
-        };
+        PortalAiEvaluation: components["schemas"]["VisiblePortalAiEvaluation"] | components["schemas"]["RecipientUnverifiedEvaluation"];
         PortalAiEvaluationList: {
             /** @description Newest first. */
             items: components["schemas"]["PortalAiEvaluation"][];
@@ -10241,6 +10617,16 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description A transcription from a previous contact. Only staff confirmation restores the details. */
+        RecipientUnverifiedEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @enum {boolean} */
+            recipient_unverified: true;
+        };
         /** @description How and when staff gave an outstanding privacy notice outside Veytor. */
         RecordPrivacyNotice: {
             /** Format: date */
@@ -10641,6 +11027,16 @@ export interface components {
         ReviewResolution: "confirmed" | "changed" | "not_applicable";
         ReviewResumeDocument: {
             decision: components["schemas"]["DocumentReviewDecision"];
+        };
+        ReviewSpamCluster: {
+            decision: components["schemas"]["SpamReviewDecision"];
+            /** @description Empty for `dismiss`; 1 to 500 members of the cluster for `confirm_spam`. */
+            reject: components["schemas"]["SpamSelection"][];
+            /**
+             * Format: int32
+             * @description The cluster revision the reviewer saw.
+             */
+            revision: number;
         };
         /** @description Response deadlines per right, in calendar days. */
         RightsResponseDays: {
@@ -11347,6 +11743,122 @@ export interface components {
             end: string | null;
             start: string;
         };
+        SpamCluster: {
+            /** Format: int32 */
+            candidate_count: number;
+            /** Format: date-time */
+            first_member_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            job_count: number;
+            /** @description The first 5 jobs by title; `job_count` counts them all. */
+            jobs: components["schemas"]["SpamClusterJob"][];
+            /** Format: date-time */
+            last_member_at: string;
+            /** Format: int32 */
+            member_count: number;
+            reasons: components["schemas"]["SpamClusterReason"][];
+            /** Format: date-time */
+            reviewed_at: string | null;
+            /** Format: int32 */
+            revision: number;
+            status: components["schemas"]["SpamClusterStatus"];
+        };
+        SpamClusterDetail: {
+            cluster: components["schemas"]["SpamCluster"];
+            members: components["schemas"]["SpamClusterMember"][];
+            next_cursor: string | null;
+        };
+        SpamClusterJob: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        SpamClusterList: {
+            items: components["schemas"]["SpamCluster"][];
+            next_cursor: string | null;
+        };
+        SpamClusterMember: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: date-time */
+            applied_at: string;
+            candidate: components["schemas"]["SpamMemberCandidate"];
+            /** @description Its `id` is the `from_stage_id` of a selection. */
+            current_stage: components["schemas"]["SpamMemberStage"];
+            job: components["schemas"]["SpamClusterJob"];
+            outcome: null | components["schemas"]["SpamMemberOutcome"];
+            reasons: components["schemas"]["SpamClusterReason"][];
+            /**
+             * Format: int64
+             * @description The application's revision: the `expected_revision` of a selection.
+             */
+            revision: number;
+            /**
+             * Format: int32
+             * @description `64 − d` for a near duplicate, `d` the smallest Hamming distance to another member.
+             */
+            similarity: number | null;
+            source: string;
+        };
+        /** @enum {string} */
+        SpamClusterReason: "near_duplicate_resume" | "network_burst" | "application_burst" | "matches_confirmed_spam";
+        /** @description `spam-cluster-changed`, `spam-cluster-reviewed`, `stage-conflict`, or `offer-live`. */
+        SpamClusterReviewConflict: components["schemas"]["ProblemDetails"] & {
+            /** @description For `stage-conflict`, each stale application. */
+            items?: components["schemas"]["StalePipelineApplication"][];
+            /** @description Each application held by a live offer, for `offer-live` or alongside stale items for `stage-conflict`. */
+            offers?: components["schemas"]["LiveOfferApplication"][];
+            /**
+             * Format: int32
+             * @description The cluster's current revision, for `spam-cluster-changed`.
+             */
+            revision?: number;
+        };
+        SpamClusterReviewResult: {
+            bulk_move_ids: string[];
+            cluster: components["schemas"]["SpamCluster"];
+            /** @description Every other member, loaded on the page or not. */
+            kept: string[];
+            rejected: string[];
+        };
+        /** @enum {string} */
+        SpamClusterStatus: "open" | "confirmed_spam" | "dismissed" | "merged";
+        SpamMemberCandidate: {
+            /** @description `null` when the caller sees the name masked. */
+            display_name: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @enum {string} */
+        SpamMemberOutcome: "rejected" | "kept";
+        SpamMemberStage: {
+            category: components["schemas"]["PipelineStageCategory"];
+            default_key: null | components["schemas"]["PipelineStageDefaultKey"];
+            /** Format: uuid */
+            id: string;
+            /** @description `null` for a default stage that keeps the name of its `default_key`. */
+            name: string | null;
+        };
+        /** @enum {string} */
+        SpamReviewDecision: "confirm_spam" | "dismiss";
+        SpamSelection: {
+            /** Format: uuid */
+            application_id: string;
+            /** Format: int64 */
+            expected_revision: number;
+            /** Format: uuid */
+            from_stage_id: string;
+        };
+        SpamSummary: {
+            /** Format: int64 */
+            applications_in_open_clusters: number;
+            /** @description Whether the caller holds `spam.review` in the unit. */
+            can_review: boolean;
+            /** Format: int64 */
+            open_clusters: number;
+        };
         /**
          * @description Who said a segment of a transcript.
          * @enum {string}
@@ -11420,6 +11932,22 @@ export interface components {
             /** @enum {string} */
             type: "notify_users";
             user_ids: string[];
+        } | {
+            /** Format: uuid */
+            advance_to_stage_id?: string;
+            /**
+             * Format: int64
+             * @default 7
+             */
+            expires_in_days: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            passing_score?: number;
+            /** Format: uuid */
+            template_id: string;
+            /** @enum {string} */
+            type: "send_assessment";
         };
         /** @description Omit the ID to let the server allocate it. */
         StageEntryAutomationInput: {
@@ -11436,6 +11964,22 @@ export interface components {
             /** @enum {string} */
             type: "notify_users";
             user_ids: string[];
+        } | {
+            /** Format: uuid */
+            advance_to_stage_id?: string;
+            /**
+             * Format: int64
+             * @description Defaults to seven days when omitted.
+             */
+            expires_in_days?: number;
+            /** Format: uuid */
+            id?: string;
+            /** Format: int64 */
+            passing_score?: number;
+            /** Format: uuid */
+            template_id: string;
+            /** @enum {string} */
+            type: "send_assessment";
         };
         StageScorecardTemplate: {
             attributes: components["schemas"]["ScorecardAttribute"][];
@@ -11799,6 +12343,19 @@ export interface components {
             /** Format: uuid */
             stage_id: string;
         };
+        /** @description An edit: a missing member keeps its value. The kind never changes. */
+        UpdateAssessmentTemplate: {
+            instructions?: string | null;
+            language?: null | components["schemas"]["JobLanguageName"];
+            /** @description The whole list, replacing the stored one. */
+            questions?: components["schemas"]["AssessmentQuestionRequest"][] | null;
+            /**
+             * Format: int64
+             * @description `null` removes the limit.
+             */
+            time_limit_minutes?: number | null;
+            title?: string | null;
+        };
         /** @description Changes to a business unit. Every member is optional; a missing member keeps its value. */
         UpdateBusinessUnit: {
             /** @description Replaces the whole branding object. */
@@ -11930,10 +12487,15 @@ export interface components {
             templates?: null | components["schemas"]["MessagingTemplates"];
             webhook_secret?: string | null;
         };
-        /** @description The fields of the organization that may change. The slug never changes. */
+        /** @description Supply one or both settings. Omitted fields keep their current values. The slug never changes. */
         UpdateOrganization: {
-            /** @description 1 to 120 characters after trimming. */
-            name: string;
+            /** @description 1 to 120 characters after trimming, without a null character. */
+            name?: string;
+            /**
+             * Format: int32
+             * @description First claims per sender in a rolling 24-hour window. Defaults to 40 for new organizations.
+             */
+            outreach_daily_cap?: number;
         };
         UpdatePipelineStage: {
             /**
@@ -12007,6 +12569,32 @@ export interface components {
         UserStatusName: "active" | "deactivated";
         VerifyOfferProof: {
             code: string;
+        };
+        VisibleExportEvaluation: {
+            /** Format: uuid */
+            consent_id: string;
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description The evaluation payload while it exists. Its shape depends on the feature. */
+            outcome?: unknown;
+            prompt_version: string;
+            provider: string;
+            purpose: string;
+            weights: components["schemas"]["WeightsBody"];
+        };
+        VisiblePortalAiEvaluation: {
+            feature: string;
+            /** Format: uuid */
+            id: string;
+            model: string;
+            /** Format: date-time */
+            occurred_at: string;
+            provider: string;
+            purpose: components["schemas"]["PurposeBody"];
         };
         /** @description Submitted content can be constructed only after the blind rule permits its reader. */
         VisibleSubmission: {
@@ -14232,6 +14820,15 @@ export interface operations {
                     "application/json": components["schemas"]["Interview"];
                 };
             };
+            /** @description malformed-request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Unauthenticated. */
             401: {
                 headers: {
@@ -15228,6 +15825,434 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getDiscInstrument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The instrument. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscInstrumentBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such unit in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listAssessmentTemplates: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["AssessmentKindName"];
+                /** @description Default `false`. */
+                include_archived?: boolean;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the unit's templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentTemplateList"];
+                };
+            };
+            /** @description Malformed Request: a query parameter is not valid. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such unit in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createAssessmentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAssessmentTemplate"];
+            };
+        };
+        responses: {
+            /** @description The new template. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentTemplateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such unit in the caller's organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid fields, or a text the legal guardrail blocks. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getAssessmentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentTemplateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.read. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such template in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateAssessmentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAssessmentTemplate"];
+            };
+        };
+        responses: {
+            /** @description The template after the edit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentTemplateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such template in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Template Archived. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Invalid fields, or a text the legal guardrail blocks. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    archiveAssessmentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                template_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archived template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssessmentTemplateBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires assessments.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such template in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20031,6 +21056,171 @@ export interface operations {
             };
         };
     };
+    putIdealDiscProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdealDiscProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscVectorBody"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job is `closed` or `filled`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A weight is outside 0 to 10,000, or all are zero. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deleteIdealDiscProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job has no ideal profile. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Requires jobs.manage. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such job in the unit. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Job State Conflict: the job is `closed` or `filled`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A lock timeout rolled back the write and provides Retry-After. For `outcome-unknown` the commit may have succeeded. Check the current state before retrying. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getJobIntakeDrops: {
         parameters: {
             query?: never;
@@ -21210,6 +22400,65 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getJobSpamSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamSummary"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -23754,6 +25003,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Interview service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     cancelAiInterview: {
@@ -23815,6 +25073,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24157,6 +25424,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25259,6 +26535,333 @@ export interface operations {
             };
         };
     };
+    getScreeningAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The verified Ogg audio. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    "Referrer-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/ogg": string;
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Audio unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Download capacity is in use. Retry the download. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSpamClusters: {
+        parameters: {
+            query?: {
+                /** @description `open` when absent. */
+                status?: components["schemas"]["SpamClusterStatus"];
+                /** @description Only clusters with a member in this job. */
+                job_id?: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterList"];
+                };
+            };
+            /** @description Malformed query or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getSpamCluster: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Members in the page. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                business_unit_id: string;
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterDetail"];
+                };
+            };
+            /** @description Malformed query or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    reviewSpamCluster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                business_unit_id: string;
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSpamCluster"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpamClusterReviewResult"];
+                };
+            };
+            /** @description Malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthenticated. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden, and every API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description spam-cluster-changed with the current revision, spam-cluster-reviewed, stage-conflict with all stale members in items and any live offer holds in offers, or offer-live with all holds when no member is stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["SpamClusterReviewConflict"];
+                };
+            };
+            /** @description Candidate anonymized. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description A selection that does not fit the decision, or an application that is not a member. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Internal Error: the server could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Retryable lock timeout. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     lookupTalentByKey: {
         parameters: {
             query?: never;
@@ -26149,6 +27752,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Interview service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     startInterviewAttempt: {
@@ -26171,6 +27783,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Attempt"];
+                };
+            };
+            /** @description malformed-request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description invalid-token */
@@ -26229,6 +27850,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Interview service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     answerInterviewQuestion: {
@@ -26255,6 +27885,15 @@ export interface operations {
                     "application/json": components["schemas"]["Answer"];
                 };
             };
+            /** @description malformed-request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description invalid-token */
             401: {
                 headers: {
@@ -26266,6 +27905,15 @@ export interface operations {
             };
             /** @description enterprise-feature or csrf-rejected. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26382,6 +28030,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description interview-state-conflict */
             409: {
                 headers: {
@@ -26404,6 +28061,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26446,6 +28112,15 @@ export interface operations {
             };
             /** @description enterprise-feature or csrf-rejected. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not found. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26509,6 +28184,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Interview service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     grantInterviewRoomConsent: {
@@ -26530,6 +28214,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description malformed-request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
             /** @description invalid-token */
             401: {
@@ -26580,6 +28273,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26647,6 +28349,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Interview service unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29264,7 +30975,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The organization after the change. */
+            /** @description The organization after the change, including the sender cap. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29291,7 +31002,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
-            /** @description Validation Failed: `name` is not 1 to 120 characters (`name.invalid_length`), or a field is missing, unknown, or of the wrong type. */
+            /** @description Validation Failed: empty patch, null, duplicate or unknown field, wrong type, invalid name (`name.invalid_length`, `name.control_characters`) or cap outside 1 to 200 (`outreach_daily_cap.out_of_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29302,6 +31013,15 @@ export interface operations {
             };
             /** @description Internal Error: the server could not complete the request. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable: a lock timeout rolled back the write. Outcome Unknown: check the settings before retrying. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
