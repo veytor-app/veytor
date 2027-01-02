@@ -1015,6 +1015,8 @@ fn live_board_write_inventory_tracks_the_openapi_contract() {
             "startScreening",
             // Only queues the evaluation: the request itself changes nothing a card shows.
             "evaluateApplicationFit",
+            // An assessment invitation changes nothing a card shows, so it publishes no event.
+            "sendAssessment",
         ])
     );
 }
