@@ -80,6 +80,9 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
     return () => onUnsavedChange(null);
   }, [unsaved, onUnsavedChange]);
 
+  // One question at a time about a unit switch: the screening editor asks only when it alone holds edits.
+  const onlyScreening = screeningUnsaved !== null && editorUnsaved === null;
+
   const pendingWithoutId = job.data?.status === "pending_approval" && !job.data.pending_approval?.id;
   const refetchJob = job.refetch;
   useEffect(() => {
@@ -196,7 +199,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
           transitioning={actions.busy}
           workflow={workflow}
           onUnsavedChange={setEditorUnsaved}
-          unitSwitch={unitSwitch}
+          unitSwitch={onlyScreening ? null : unitSwitch}
         />
       ) : (
         <div className="flex flex-col gap-6">
@@ -208,7 +211,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
               open={extendable}
               onRefused={() => setDateRefused(true)}
               onUnsavedChange={setEditorUnsaved}
-              unitSwitch={unitSwitch}
+              unitSwitch={onlyScreening ? null : unitSwitch}
             />
           ) : null}
           <JobDetails
@@ -224,8 +227,7 @@ function UnitJobPage({ unit, jobId, onUnsavedChange, unitSwitch }: UnitJobPagePr
             unitId={unit.id}
             job={job.data}
             onUnsavedChange={setScreeningUnsaved}
-            // One question at a time: the editor above asks about a unit switch when it holds edits.
-            unitSwitch={editorUnsaved ? null : unitSwitch}
+            unitSwitch={onlyScreening ? unitSwitch : null}
           />
         </div>
       )}
