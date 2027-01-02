@@ -26407,6 +26407,16 @@
             },
             "description": "Invite."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -40617,6 +40627,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "tags": [
@@ -40708,6 +40728,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "tags": [
@@ -41166,6 +41196,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "tags": [
@@ -44336,6 +44376,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -44372,6 +44422,16 @@
               }
             },
             "description": "Start."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
           },
           "401": {
             "content": {
@@ -44442,6 +44502,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -44490,6 +44560,16 @@
             },
             "description": "Answer."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -44509,6 +44589,16 @@
               }
             },
             "description": "enterprise-feature or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
           },
           "409": {
             "content": {
@@ -44667,6 +44757,16 @@
             },
             "description": "enterprise-feature or csrf-rejected."
           },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -44706,6 +44806,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -44766,6 +44876,16 @@
               }
             },
             "description": "enterprise-feature or csrf-rejected."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found."
           },
           "409": {
             "content": {
@@ -44836,6 +44956,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -44865,6 +44995,16 @@
         "responses": {
           "200": {
             "description": "Consent."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "malformed-request"
           },
           "401": {
             "content": {
@@ -44935,6 +45075,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -45021,6 +45171,16 @@
               }
             },
             "description": "Internal Error: the server could not complete the request."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Interview service unavailable."
           }
         },
         "security": [
@@ -54279,6 +54439,10 @@
     {
       "description": "Interview transcripts, recordings and keyword search.",
       "name": "recorded-interviews"
+    },
+    {
+      "description": "The candidate's AI interview room, opened by an invitation link.",
+      "name": "interview-room"
     },
     {
       "description": "The built-in roles and the role matrix.",

@@ -483,13 +483,14 @@ pub async fn recording(
     request: Request,
 ) -> Result<Response, ApiError> {
     let id = InterviewAttemptId::from_uuid(path_id(&id)?);
-    let headers = request.headers();
-    let content_type = headers
+    let content_type = request
+        .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .ok_or(ApiError::UnsupportedMediaType)?
         .to_owned();
-    if headers
+    if request
+        .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
