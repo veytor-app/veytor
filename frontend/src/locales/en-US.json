@@ -1990,6 +1990,30 @@
       }
     }
   },
+  "interviewRoom": {
+    "title": "Interview room",
+    "loading": "Check your invitation",
+    "invalid": "This invitation is unavailable. Ask the hiring team for a new link.",
+    "failed": "We couldn’t open the room. Try again.",
+    "retry": "Try again",
+    "ai": "AI interview",
+    "privacy": "Privacy",
+    "recording": "Recording",
+    "consent": "I consent to recording",
+    "human": "I prefer a human interview",
+    "confirm": "Request a human interview?",
+    "explanation": "This ends your AI interview and deletes its recordings and answers. Your application stays active.",
+    "back": "Go back",
+    "request": "Request a human interview",
+    "optedOut": "You requested a human interview.",
+    "changed": "The recording notice changed. Read it and decide again.",
+    "ended": "The interview has ended.",
+    "active": "Recording consent is active.",
+    "uncertain": "We couldn’t confirm your choice. Check the room again.",
+    "refresh": "Check the room",
+    "organization": "Your interview with {{organization}}.",
+    "unavailable": "The interview room is unavailable. Contact the hiring team."
+  },
   "interviews": {
     "recorded": {
       "page": "Interview",
