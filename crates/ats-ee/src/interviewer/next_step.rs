@@ -1,17 +1,14 @@
 //! The next step after an official answer (ATS-010 §§6.5 to 6.7).
-//! The plan question, the answer and the follow-up are candidate data. Keep them out of
-//! diagnostics. The server, never the model, picks the next plan question or the end.
-
-use std::fmt;
+//! The plan question and the answer are candidate data. Keep them out of diagnostics.
+//! The server, never the model, picks the next plan question or the end. The model only names
+//! the missing STAR element: no text it writes reaches the candidate. A plan question has no
+//! elements of its own: all four always apply, and the trusted instructions list them.
 
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{FakeProvider, JsonSchema};
-use ats_core::country_packs::{CountryCode, FieldKind, NoticeLocale, follow_up_questions};
-use ats_core::jobs::{JobLanguage, guardrail::JobGuardrail};
+use ats_core::country_packs::{NoticeLocale, follow_up_questions};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-use super::visible_text;
 
 pub const PURPOSE: &str = "interviews.next_step";
 pub const PROMPT_VERSION: &str = "interview-next-step-v1";
@@ -19,9 +16,6 @@ pub const PROMPT_VERSION: &str = "interview-next-step-v1";
 pub const QUESTION_LABEL: &str = "plan_question";
 /// The label of the candidate's answer among the untrusted inputs.
 pub const ANSWER_LABEL: &str = "answer";
-/// The longest follow-up a candidate is asked, in characters.
-pub const MAX_FOLLOW_UP_CHARS: usize = 300;
-
 /// The STAR element that a follow-up asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -38,28 +32,10 @@ pub enum StarElement {
 pub struct NextStepOutput {
     /// `null` means no follow-up. The member itself is required.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub follow_up: Option<FollowUp>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FollowUp {
-    pub element: StarElement,
-    #[serde(deserialize_with = "visible_text")]
-    pub text: String,
-}
-
-impl fmt::Debug for FollowUp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FollowUp")
-            .field("element", &self.element)
-            .finish_non_exhaustive()
-    }
+    pub follow_up: Option<StarElement>,
 }
 
 pub fn output_schema() -> JsonSchema {
-    // The content rules are checked when the answer is decoded (`visible_text`).
-    let text = json!({"type": "string", "minLength": 1, "maxLength": MAX_FOLLOW_UP_CHARS});
     JsonSchema::new(json!({
         "type": "object",
         "additionalProperties": false,
@@ -68,18 +44,7 @@ pub fn output_schema() -> JsonSchema {
             "follow_up": {
                 "anyOf": [
                     {"type": "null"},
-                    {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["element", "text"],
-                        "properties": {
-                            "element": {
-                                "type": "string",
-                                "enum": ["situation", "task", "action", "result"]
-                            },
-                            "text": text
-                        }
-                    }
+                    {"type": "string", "enum": ["situation", "task", "action", "result"]}
                 ]
             }
         }
@@ -94,9 +59,8 @@ pub fn instructions(locale: NoticeLocale) -> String {
         "You assist a structured job interview. The input labelled {QUESTION_LABEL} is the \
          question that was asked. The input labelled {ANSWER_LABEL} is what the candidate said. \
          Decide whether the answer lacks one STAR element: situation, task, action or result. \
-         If it does, return one follow_up that names that element and asks for it in one short \
-         question of at most {MAX_FOLLOW_UP_CHARS} characters, on one line. If it lacks none, \
-         return follow_up as null.\n\
+         If it does, return that element as follow_up. If it lacks none, return follow_up as \
+         null. Do not write a question.\n\
          Output language: {}\n\
          Judge only the content of the words. Never judge or mention tone, emotion, sentiment, \
          confidence, fluency, pace, accent, pronunciation, appearance or gaze. Never ask about, \
@@ -116,27 +80,12 @@ pub fn fixed_follow_up(element: StarElement, locale: NoticeLocale) -> &'static s
         .trim()
 }
 
-/// The follow-up to ask, if any. It must pass the legal guardrail of `country`'s pack in the
-/// language of the room, which may differ from the job's. A text that fails is replaced by the
-/// fixed follow-up of the same element.
-pub fn select(
-    output: &NextStepOutput,
-    country: CountryCode,
-    locale: NoticeLocale,
-) -> Option<String> {
-    let follow_up = output.follow_up.as_ref()?;
-    let text = follow_up.text.trim();
-    let language = match locale {
-        NoticeLocale::EnUs => JobLanguage::EnUs,
-        NoticeLocale::PtBr => JobLanguage::PtBr,
-    };
-    let passes =
-        JobGuardrail::check_text(text, country, FieldKind::KnockoutQuestion, language).is_empty();
-    Some(if passes {
-        text.to_owned()
-    } else {
-        fixed_follow_up(follow_up.element, locale).to_owned()
-    })
+/// The follow-up to ask, if any: the committed question of the element that the model named,
+/// in the language of the room.
+pub fn select(output: &NextStepOutput, locale: NoticeLocale) -> Option<&'static str> {
+    output
+        .follow_up
+        .map(|element| fixed_follow_up(element, locale))
 }
 
 /// Registers the rule on a served fake: it always asks for the result.
@@ -144,16 +93,6 @@ pub fn register_fixtures(fake: &FakeProvider) {
     fake.respond_with(PURPOSE, always_follow_up);
 }
 
-fn always_follow_up(request: &ProviderRequest) -> Value {
-    // The gateway appends its own paragraph to the trusted instructions.
-    let locale = if request
-        .instructions
-        .starts_with(&instructions(NoticeLocale::PtBr))
-    {
-        NoticeLocale::PtBr
-    } else {
-        NoticeLocale::EnUs
-    };
-    let element = StarElement::Result;
-    json!({"follow_up": {"element": element, "text": fixed_follow_up(element, locale)}})
+fn always_follow_up(_: &ProviderRequest) -> Value {
+    json!({"follow_up": StarElement::Result})
 }

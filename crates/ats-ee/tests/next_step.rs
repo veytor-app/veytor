@@ -1,6 +1,5 @@
 #![cfg(feature = "enterprise")]
 
-use ats_core::ai::gateway::CONTROL_CHARACTER;
 use ats_core::ai::provider::ProviderRequest;
 use ats_core::ai::{EndpointSource, FakeProvider, LlmProvider, ProviderConfig, ProviderKind};
 use ats_core::country_packs::{
@@ -8,8 +7,8 @@ use ats_core::country_packs::{
 };
 use ats_core::jobs::{JobLanguage, guardrail::JobGuardrail};
 use ats_ee::interviewer::next_step::{
-    FollowUp, MAX_FOLLOW_UP_CHARS, NextStepOutput, PURPOSE, StarElement, fixed_follow_up,
-    instructions, output_schema, register_fixtures, select,
+    NextStepOutput, PURPOSE, StarElement, fixed_follow_up, instructions, output_schema,
+    register_fixtures, select,
 };
 use serde_json::{Value, json};
 
@@ -21,16 +20,12 @@ const ELEMENTS: [(StarElement, &str); 4] = [
     (StarElement::Result, "result"),
 ];
 
-fn country(code: &str) -> CountryCode {
-    CountryCode::parse(code).expect(code)
+fn output(element: &str) -> Value {
+    json!({"follow_up": element})
 }
 
-fn output(element: &str, text: &str) -> Value {
-    json!({"follow_up": {"element": element, "text": text}})
-}
-
-fn parsed(element: &str, text: &str) -> NextStepOutput {
-    serde_json::from_value(output(element, text)).unwrap()
+fn parsed(element: &str) -> NextStepOutput {
+    serde_json::from_value(output(element)).unwrap()
 }
 
 fn assert_rejected(value: &Value) {
@@ -42,7 +37,6 @@ fn assert_rejected(value: &Value) {
 #[test]
 fn the_schema_accepts_no_follow_up_and_each_element() {
     assert_eq!(PURPOSE, "interviews.next_step");
-    assert_eq!(MAX_FOLLOW_UP_CHARS, 300);
     let schema = output_schema();
     let none = json!({"follow_up": null});
     assert!(schema.is_valid(&none));
@@ -53,15 +47,11 @@ fn the_schema_accepts_no_follow_up_and_each_element() {
             .is_none()
     );
     for (element, name) in ELEMENTS {
-        let value = output(name, "What did you do?");
+        let value = output(name);
         assert!(schema.is_valid(&value));
-        let follow_up = serde_json::from_value::<NextStepOutput>(value)
-            .unwrap()
-            .follow_up
-            .unwrap();
-        assert!(follow_up.element == element);
+        let parsed: NextStepOutput = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.follow_up, Some(element));
     }
-    assert!(schema.is_valid(&output("task", &"é".repeat(MAX_FOLLOW_UP_CHARS))));
 }
 
 #[test]
@@ -69,10 +59,10 @@ fn the_schema_and_the_type_are_closed() {
     let mut invalid = vec![
         json!({}),
         json!({"follow_up": {}}),
-        json!({"follow_up": {"element": "task"}}),
-        json!({"follow_up": {"text": CANARY}}),
         json!({"follow_up": null, "private-canary": true}),
-        output("private-canary", "Why?"),
+        output("private-canary"),
+        output(""),
+        output("Result"),
     ];
     for extra in [
         "private-canary",
@@ -87,12 +77,9 @@ fn the_schema_and_the_type_are_closed() {
         "appearance",
         "gaze",
     ] {
-        let mut outer = output("task", "Why?");
-        outer[extra] = json!(CANARY);
-        invalid.push(outer);
-        let mut inner = output("task", "Why?");
-        inner["follow_up"][extra] = json!(CANARY);
-        invalid.push(inner);
+        let mut value = output("task");
+        value[extra] = json!(CANARY);
+        invalid.push(value);
     }
     for value in invalid {
         assert_rejected(&value);
@@ -100,62 +87,54 @@ fn the_schema_and_the_type_are_closed() {
     }
 }
 
+/// A question written by the model is refused in either language, whatever the room's.
 #[test]
-fn the_schema_bounds_the_text() {
-    for text in [
-        String::new(),
-        format!("{CANARY}{}", "é".repeat(MAX_FOLLOW_UP_CHARS)),
-        "é".repeat(MAX_FOLLOW_UP_CHARS + 1),
+fn the_schema_and_the_type_refuse_any_text_from_the_model() {
+    for question in [
+        "Are you pregnant?",
+        "Você está grávida?",
+        "What did you do?",
     ] {
-        assert_rejected(&output("task", &text));
-    }
-    let schema = output_schema();
-    let text = &schema.value()["properties"]["follow_up"]["anyOf"][1]["properties"]["text"];
-    assert!(text.get("pattern").is_none());
-}
-
-#[test]
-fn decoding_refuses_a_blank_text_or_a_control_character() {
-    let error = |text: &str| {
-        serde_json::from_value::<NextStepOutput>(output("task", text))
-            .expect_err("the decoding refuses the text")
-            .to_string()
-    };
-    for blank in [" ", "\u{a0}\u{3000}"] {
-        assert_eq!(error(blank), "a blank text");
-    }
-    for control in ["\0", "\nsecond line", "\u{85}"] {
-        assert_eq!(error(&format!("{CANARY}{control}")), CONTROL_CHARACTER);
-    }
-}
-
-#[test]
-fn a_protected_question_becomes_the_fixed_follow_up_of_its_element() {
-    for (locale, code, question) in [
-        (NoticeLocale::PtBr, "BR", "Você está grávida?"),
-        (NoticeLocale::EnUs, "US", "Are you pregnant?"),
-    ] {
-        for (element, name) in ELEMENTS {
-            assert_eq!(
-                select(&parsed(name, question), country(code), locale).as_deref(),
-                Some(fixed_follow_up(element, locale)),
-                "{question}"
-            );
+        for value in [
+            output(question),
+            json!({"follow_up": {"element": "result", "text": question}}),
+        ] {
+            assert_rejected(&value);
+            assert!(serde_json::from_value::<NextStepOutput>(value).is_err());
         }
     }
 }
 
 #[test]
-fn an_allowed_follow_up_is_only_trimmed() {
-    for locale in NoticeLocale::ALL {
-        let text = "  What did  you change?  ";
-        assert_eq!(
-            select(&parsed("action", text), country("US"), locale).as_deref(),
-            Some("What did  you change?")
-        );
+fn each_element_selects_its_own_fixed_question_in_each_locale() {
+    let table = [
+        (
+            NoticeLocale::EnUs,
+            [
+                "What was the situation when this happened?",
+                "What task were you responsible for?",
+                "What did you do yourself?",
+                "What was the result?",
+            ],
+        ),
+        (
+            NoticeLocale::PtBr,
+            [
+                "Qual era a situação quando isso aconteceu?",
+                "Qual era a tarefa sob a sua responsabilidade?",
+                "O que você fez pessoalmente?",
+                "Qual foi o resultado?",
+            ],
+        ),
+    ];
+    for (locale, questions) in table {
+        for ((element, name), question) in ELEMENTS.into_iter().zip(questions) {
+            assert_eq!(fixed_follow_up(element, locale), question);
+            assert_eq!(select(&parsed(name), locale), Some(question));
+        }
+        let none: NextStepOutput = serde_json::from_value(json!({"follow_up": null})).unwrap();
+        assert!(select(&none, locale).is_none());
     }
-    let none: NextStepOutput = serde_json::from_value(json!({"follow_up": null})).unwrap();
-    assert!(select(&none, country("US"), NoticeLocale::EnUs).is_none());
 }
 
 #[test]
@@ -169,9 +148,8 @@ fn every_fixed_follow_up_passes_every_pack_and_the_schema() {
     for locale in NoticeLocale::ALL {
         assert_eq!(follow_up_questions(locale).lines().count(), ELEMENTS.len());
         let language = JobLanguage::parse(locale.as_str()).unwrap();
-        for (element, name) in ELEMENTS {
+        for (element, _) in ELEMENTS {
             let text = fixed_follow_up(element, locale);
-            assert!(output_schema().is_valid(&output(name, text)), "{text}");
             for &code in &countries {
                 let findings =
                     JobGuardrail::check_text(text, code, FieldKind::KnockoutQuestion, language);
@@ -212,7 +190,7 @@ async fn the_fake_always_asks_the_same_valid_follow_up() {
         assert!(schema.is_valid(&value));
         let parsed: NextStepOutput = serde_json::from_value(value).unwrap();
         assert_eq!(
-            select(&parsed, country("US"), locale).as_deref(),
+            select(&parsed, locale),
             Some(fixed_follow_up(StarElement::Result, locale))
         );
     }
@@ -223,30 +201,5 @@ fn instructions_are_fixed_text_per_locale() {
     for locale in NoticeLocale::ALL {
         let text = instructions(locale);
         assert!(text.contains(&format!("Output language: {}", locale.as_str())));
-    }
-}
-
-#[test]
-fn debug_output_never_holds_the_follow_up() {
-    let value = parsed("task", CANARY);
-    assert!(!format!("{value:?}").contains(CANARY));
-    let follow_up: &FollowUp = value.follow_up.as_ref().unwrap();
-    assert!(!format!("{follow_up:?}").contains(CANARY));
-}
-
-proptest::proptest! {
-    #[test]
-    fn any_schema_valid_text_yields_a_schema_valid_follow_up(
-        text in "\\PC{1,300}",
-        index in 0..ELEMENTS.len(),
-    ) {
-        let (_, name) = ELEMENTS[index];
-        let value = output(name, &text);
-        proptest::prop_assume!(output_schema().is_valid(&value));
-        let parsed = serde_json::from_value::<NextStepOutput>(value);
-        proptest::prop_assume!(parsed.is_ok());
-        let parsed = parsed.unwrap();
-        let selected = select(&parsed, country("US"), NoticeLocale::EnUs).unwrap();
-        proptest::prop_assert!(output_schema().is_valid(&output(name, &selected)));
     }
 }
