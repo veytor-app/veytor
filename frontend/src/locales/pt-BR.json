@@ -5496,5 +5496,63 @@
         "b24s4": "Aponta problemas na hora"
       }
     }
+  },
+  "roomAttempt": {
+    "human": "Falar com uma pessoa",
+    "check": "Testar microfone",
+    "checking": "Testando o microfone…",
+    "retryCheck": "Testar de novo",
+    "checkPassed": "Seu microfone está funcionando.",
+    "checkFailed": "Não conseguimos ouvir seu microfone. Permita o acesso no navegador e teste de novo.",
+    "left": "de {{max}} restantes",
+    "starting": "Iniciando…",
+    "practice": {
+      "title": "Tentativas de treino",
+      "about": "2 minutos. Não fica guardada e a equipe de recrutamento não pode ler.",
+      "exhausted": "Não há mais tentativas de treino.",
+      "start": "Iniciar treino",
+      "attempt": "Tentativa de treino {{number}}",
+      "endWarning": "Encerrar este treino? Ele continua contando."
+    },
+    "official": {
+      "title": "Tentativas oficiais",
+      "about": "Esta é a sua entrevista. A tentativa conta assim que começa.",
+      "exhausted": "Não há mais tentativas oficiais.",
+      "start": "Iniciar tentativa oficial",
+      "attempt": "Tentativa oficial {{number}}",
+      "endWarning": "Encerrar esta tentativa oficial? Ela continua contando."
+    },
+    "timeLeft": "Tempo restante",
+    "timeOver": "O tempo acabou. Aguardando a confirmação do servidor.",
+    "progress": "Pergunta {{current}} de {{total}}",
+    "followUp": "Pergunta complementar",
+    "noSpeech": "Este navegador não consegue ler a pergunta em voz alta. Leia aqui.",
+    "record": "Gravar resposta",
+    "stop": "Parar gravação",
+    "send": "Enviar resposta",
+    "sending": "Enviando…",
+    "resend": "Enviar de novo",
+    "recording": "Gravando sua resposta.",
+    "recorded": "Resposta gravada. Ela ainda não foi enviada.",
+    "sendFailed": "Sua resposta não foi enviada. Envie de novo.",
+    "ending": "Encerrando a tentativa…",
+    "heard": "O que ouvimos",
+    "end": "Encerrar tentativa",
+    "keepGoing": "Continuar",
+    "endConfirm": "Sim, encerrar",
+    "done": {
+      "completed": "Tentativa concluída",
+      "ended": "Você encerrou a tentativa",
+      "timedOut": "O tempo da tentativa acabou",
+      "practice": "O treino não fica guardado.",
+      "back": "Voltar às tentativas"
+    },
+    "upload": {
+      "uploading": "Enviando sua gravação. Mantenha esta página aberta.",
+      "uploaded": "Sua gravação foi enviada.",
+      "failed": "Sua gravação não foi enviada. Mantenha esta página aberta e tente de novo.",
+      "limitedSeeking": "Não conseguimos indexar esta gravação. A reprodução talvez só avance dentro da parte já carregada.",
+      "retry": "Enviar gravação de novo"
+    }
   }
 }

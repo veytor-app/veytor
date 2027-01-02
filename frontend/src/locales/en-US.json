@@ -5496,5 +5496,63 @@
         "b24s4": "Blunt about problems"
       }
     }
+  },
+  "roomAttempt": {
+    "human": "Talk to a person instead",
+    "check": "Check microphone",
+    "checking": "Checking microphone…",
+    "retryCheck": "Check again",
+    "checkPassed": "Your microphone works.",
+    "checkFailed": "We couldn’t hear your microphone. Allow access to it in your browser, then check again.",
+    "left": "of {{max}} left",
+    "starting": "Starting…",
+    "practice": {
+      "title": "Practice attempts",
+      "about": "2 minutes. It isn’t kept and the hiring team can’t read it.",
+      "exhausted": "No practice attempts left.",
+      "start": "Start practice",
+      "attempt": "Practice attempt {{number}}",
+      "endWarning": "End this practice? It still counts."
+    },
+    "official": {
+      "title": "Official attempts",
+      "about": "This is your interview. An attempt counts as soon as it starts.",
+      "exhausted": "No official attempts left.",
+      "start": "Start official attempt",
+      "attempt": "Official attempt {{number}}",
+      "endWarning": "End this official attempt? It still counts."
+    },
+    "timeLeft": "Time left",
+    "timeOver": "Time is up. Waiting for the server to confirm.",
+    "progress": "Question {{current}} of {{total}}",
+    "followUp": "Follow-up question",
+    "noSpeech": "This browser can’t read the question aloud. Read it here.",
+    "record": "Record answer",
+    "stop": "Stop recording",
+    "send": "Send answer",
+    "sending": "Sending…",
+    "resend": "Send again",
+    "recording": "Recording your answer.",
+    "recorded": "Answer recorded. It has not been sent yet.",
+    "sendFailed": "Your answer wasn’t sent. Send it again.",
+    "ending": "Ending the attempt…",
+    "heard": "What we heard",
+    "end": "End attempt",
+    "keepGoing": "Keep going",
+    "endConfirm": "Yes, end it",
+    "done": {
+      "completed": "Attempt complete",
+      "ended": "You ended the attempt",
+      "timedOut": "The attempt ran out of time",
+      "practice": "Practice isn’t kept.",
+      "back": "Back to attempts"
+    },
+    "upload": {
+      "uploading": "Uploading your recording. Keep this page open.",
+      "uploaded": "Your recording was uploaded.",
+      "failed": "Your recording wasn’t uploaded. Keep this page open and try again.",
+      "limitedSeeking": "We couldn’t index this recording. Playback may only jump within the part already loaded.",
+      "retry": "Upload again"
+    }
   }
 }

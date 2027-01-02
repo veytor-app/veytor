@@ -29,6 +29,7 @@ const NAMESPACES = [
   "analytics",
   "talentPool",
   "assessments",
+  "roomAttempt",
 ];
 
 /** Route shells and their empty-state key prefixes (spec section 4, AC-R1). */
