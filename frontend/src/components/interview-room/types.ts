@@ -42,7 +42,7 @@ export type AttemptViewState =
       heard?: string;
       /** No further attempt can follow: the interview is over. */
       final: boolean;
-      /** Only an official attempt has a recording to upload. `closed`: the server no longer accepts it. */
+      /** Only an official attempt has a recording to upload. `closed`: the server refused it for good. */
       upload?: { status: "uploading" | "uploaded" | "failed" | "closed"; indexed: boolean };
     };
 

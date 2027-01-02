@@ -36,6 +36,15 @@ const isFinal = (status: InterviewStatus) => status !== "invited" && status !== 
 
 const hasStatus = (error: unknown, ...statuses: number[]) => isApiError(error) && statuses.includes(error.status);
 
+/** A refusal the same request gets again: no retry can succeed. */
+const isPermanent = (error: unknown) =>
+  isApiError(error) &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 429 &&
+  error.retryAfterSeconds === undefined;
+
 const isProblem = (error: unknown, name: string) =>
   isApiError(error) && error.status === 409 && error.type === `urn:talvoro:problem:${name}`;
 
@@ -279,7 +288,7 @@ export function createAttemptHost(options: AttemptHostOptions) {
     await send(
       () => port.upload(file.attemptId, file.blob),
       () => setUpload("uploaded"),
-      (error) => setUpload(isProblem(error, "interview-state-conflict") ? "closed" : "failed"),
+      (error) => setUpload(isPermanent(error) ? "closed" : "failed"),
     );
   }
 
