@@ -23,8 +23,9 @@ test.beforeAll(async () => {
       lib: { entry: "e2e/fixtures/ai-interview.tsx", name: "fixtureApp", formats: ["iife"] },
     },
   });
-  if (!("output" in result)) throw new Error("Expected a single browser bundle");
-  for (const file of result.output) {
+  const bundle = Array.isArray(result) ? result[0] : result;
+  if (!bundle || !("output" in bundle)) throw new Error("Expected a browser bundle");
+  for (const file of bundle.output) {
     if (file.type === "chunk") script = file.code;
     if (file.type === "asset" && file.fileName.endsWith(".css")) styles = String(file.source);
   }
