@@ -3626,6 +3626,17 @@ async fn run_case(
                             && !Permissions::for_user(caller.role, &caller.memberships)
                                 .has_in(unit, permission)
                     });
+            // Audio handover checks `privacy.manage`, which no member holds, before any
+            // request lookup.
+            let unmanaged = unmanaged
+                || path.contains("/privacy-requests/{request_id}/screening-audio")
+                    && caller.role == ats_core::auth::OrgRole::Member
+                    && readable_unit(own, caller).is_some_and(|unit| {
+                        use ats_core::auth::permissions::BusinessUnitRole;
+                        plan.uri.starts_with(&format!("/v1/business-units/{unit}/"))
+                            && caller.memberships.get(&unit)
+                                != Some(&BusinessUnitRole::ClientReviewer)
+                    });
             if plan.invalid_body {
                 assert_eq!(response.status, 422, "{what}");
                 assert_eq!(after, before, "a row changed: {what}");

@@ -114,6 +114,10 @@ fn only_reviewed_operations_can_return_evaluation_content() {
         // ScreeningRead and unmasked access are rechecked after storage I/O. Only
         // verified, live recipients' original Ogg audio is returned, never an AI evaluation.
         "get /v1/business-units/{business_unit_id}/screening-sessions/{session_id}/messages/{message_id}/audio".to_owned(),
+        // Staff handover and the candidate's export link serve the same original Ogg audio,
+        // rechecked at each use, never an AI evaluation.
+        "get /v1/business-units/{business_unit_id}/privacy-requests/{request_id}/screening-audio/{message_id}".to_owned(),
+        "get /v1/export-files/screening-audio/{token}".to_owned(),
         // Meta's handshake echoes the caller's own challenge as plain text.
         "get /v1/webhooks/messaging/whatsapp_cloud/{account_id}".to_owned(),
         // An import's error report holds its row errors and the file's own values.
