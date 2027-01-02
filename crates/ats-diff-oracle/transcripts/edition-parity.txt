@@ -120,8 +120,6 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
@@ -204,8 +202,6 @@ exit 0
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
@@ -759,38 +755,6 @@ exit 0
 <       "scope": "business_unit"
 <     },
 <     {
-<       "api_key_grants": [
-<         "admin",
-<         "recruiter"
-<       ],
-<       "business_unit_roles": [
-<         "recruiter"
-<       ],
-<       "id": "outreach.manage",
-<       "organization_roles": [
-<         "owner",
-<         "admin"
-<       ],
-<       "scope": "business_unit"
-<     },
-<     {
-<       "api_key_grants": [
-<         "admin",
-<         "recruiter",
-<         "hiring_manager"
-<       ],
-<       "business_unit_roles": [
-<         "recruiter",
-<         "hiring_manager"
-<       ],
-<       "id": "outreach.read",
-<       "organization_roles": [
-<         "owner",
-<         "admin"
-<       ],
-<       "scope": "business_unit"
-<     },
-<     {
 <       "api_key_grants": [],
 <       "business_unit_roles": [
 <         "recruiter"
@@ -1147,8 +1111,6 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.read",
 <         "career_site.manage",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
@@ -2149,8 +2111,6 @@ email to ["rita@acme.example"]: "Join Acme Recruiting on Veytor"
 <         "screening.manage",
 <         "career_site.manage",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "spam.review",
 <         "referrals.create",
 <         "scheduling.read",
@@ -2925,15 +2885,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
-<   "outreach": {
-<     "lawful_basis": null,
-<     "privacy_notice_due_at": null,
-<     "privacy_notice_given_at": null,
-<     "privacy_notice_version": null,
-<     "privacy_notice_via": null,
-<     "prospects": [],
-<     "sourcing_profile": null
-<   },
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -3009,15 +2960,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <   "offers": [],
 <   "offers_status": "complete",
 <   "omitted": [],
-<   "outreach": {
-<     "lawful_basis": null,
-<     "privacy_notice_due_at": null,
-<     "privacy_notice_given_at": null,
-<     "privacy_notice_version": null,
-<     "privacy_notice_via": null,
-<     "prospects": [],
-<     "sourcing_profile": null
-<   },
 <   "requests": [
 <     {
 <       "ai_audit_entry_id": null,
@@ -3405,8 +3347,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "interviews.feedback.write",
 <         "screening.read",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "scheduling.read",
 <         "scheduling.manage",
 <         "assessments.read",
@@ -3426,8 +3366,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "interviews.feedback.write",
 <         "screening.read",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "scheduling.read",
 <         "scheduling.manage",
 <         "assessments.read",
@@ -3447,8 +3385,6 @@ email to ["paula@candidates.example"]: "Your privacy portal link for Acme Recrui
 <         "interviews.feedback.write",
 <         "screening.read",
 <         "analytics.read",
-<         "outreach.manage",
-<         "outreach.read",
 <         "scheduling.read",
 <         "scheduling.manage",
 <         "assessments.read",
@@ -6571,93 +6507,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "workplace_type": "onsite"
 < }
 
-## 139. the owner imports a prospect for the open job
-
-> POST /v1/business-units/<id-9>/crm/import-profile
-> cookie: session
-> {
->   "email": "prospect@example.com",
->   "full_name": "Morgan Prospect",
->   "headline": "Support analyst",
->   "job_id": "<id-92>"
-> }
-< 201 application/json
-< {
-<   "candidate_created": true,
-<   "candidate_id": "<id-96>",
-<   "prospect": {
-<     "application_id": null,
-<     "candidate": {
-<       "anonymized": false,
-<       "country_code": null,
-<       "email": "prospect@example.com",
-<       "full_name": "Morgan Prospect",
-<       "id": "<id-96>",
-<       "phone": null,
-<       "privacy_notice": {
-<         "at": null,
-<         "due_at": "<timestamp>",
-<         "outcome": null,
-<         "overdue": false,
-<         "status": "pending"
-<       }
-<     },
-<     "created_at": "<timestamp>",
-<     "enrollment": null,
-<     "id": "<id-97>",
-<     "job_id": "<id-92>",
-<     "sourcing_profile": {
-<       "current_company": null,
-<       "current_title": null,
-<       "headline": "Support analyst",
-<       "profile_url": null,
-<       "skills": [],
-<       "source_label": null,
-<       "timezone": null
-<     },
-<     "status": "sourced"
-<   }
-< }
-
-## 140. the owner drafts an outreach sequence
-
-> POST /v1/business-units/<id-9>/jobs/<id-92>/outreach-sequences
-> cookie: session
-> {
->   "locale": "en-US",
->   "name": "Introduction",
->   "steps": [
->     {
->       "body": "An opening for {job_title}",
->       "channel": "email",
->       "subject": "Hello {first_name}",
->       "wait_days": 0
->     }
->   ]
-> }
-< 201 application/json
-< {
-<   "created_at": "<timestamp>",
-<   "findings": [],
-<   "id": "<id-98>",
-<   "job_id": "<id-92>",
-<   "locale": "en-US",
-<   "name": "Introduction",
-<   "status": "draft",
-<   "steps": [
-<     {
-<       "body": "An opening for {job_title}",
-<       "channel": "email",
-<       "id": "<id-99>",
-<       "subject": "Hello {first_name}",
-<       "wait_days": 0,
-<       "whatsapp_template": null
-<     }
-<   ],
-<   "updated_at": "<timestamp>"
-< }
-
-## 141. the owner saves screening questions on the Brazilian job
+## 139. the owner saves screening questions on the Brazilian job
 
 > PUT /v1/business-units/<id-9>/jobs/<id-92>/screening-questions
 > cookie: session
@@ -6681,25 +6531,25 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "rules_version": "jr1-887436e085505e27"
 <   },
 <   "created_at": "<timestamp>",
-<   "id": "<id-100>",
+<   "id": "<id-96>",
 <   "job_id": "<id-92>",
 <   "questions": [
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-101>",
+<           "id": "<id-97>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-102>",
+<       "id": "<id-98>",
 <       "text": "Which shifts can you work?"
 <     }
 <   ],
 <   "updated_at": "<timestamp>"
 < }
 
-## 142. the owner adds the WhatsApp account
+## 140. the owner adds the WhatsApp account
 
 > POST /v1/messaging/accounts
 > cookie: session
@@ -6734,7 +6584,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "display_name": "Recruiting",
 <   "has_access_secret": true,
 <   "has_webhook_secret": true,
-<   "id": "<id-103>",
+<   "id": "<id-99>",
 <   "kind": "whatsapp",
 <   "provider_account_id": "200",
 <   "sender_id": "100",
@@ -6757,10 +6607,10 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "updated_at": "<timestamp>",
 <   "verify_token": "<verify-token>",
-<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-103>"
+<   "webhook_url": "https://ats.veytor.test/v1/webhooks/messaging/whatsapp_cloud/<id-99>"
 < }
 
-## 143. the owner creates a candidate with a Brazilian phone
+## 141. the owner creates a candidate with a Brazilian phone
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -6794,7 +6644,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Bruna Screening",
-<   "id": "<id-104>",
+<   "id": "<id-100>",
 <   "job_preferences": {
 <     "contract_types": [],
 <     "desired_pay": null
@@ -6819,12 +6669,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 144. the owner adds the candidate to the Brazilian job
+## 142. the owner adds the candidate to the Brazilian job
 
 > POST /v1/business-units/<id-9>/jobs/<id-92>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-104>"
+>   "candidate_id": "<id-100>"
 > }
 < 201 application/json
 < {
@@ -6834,7 +6684,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Bruna Screening",
-<     "id": "<id-104>"
+<     "id": "<id-100>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -6850,16 +6700,16 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-105>",
+<       "id": "<id-101>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
 <         "kind": "user"
 <       },
-<       "to_stage_id": "<id-106>"
+<       "to_stage_id": "<id-102>"
 <     }
 <   ],
-<   "id": "<id-107>",
+<   "id": "<id-103>",
 <   "intake": null,
 <   "job_id": "<id-92>",
 <   "masked_fields": [],
@@ -6871,13 +6721,13 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   },
 <   "source": "staff",
 <   "stage_entered_at": "<timestamp>",
-<   "stage_id": "<id-106>",
+<   "stage_id": "<id-102>",
 <   "unconfirmed": false
 < }
 
-## 145. the owner starts a screening on WhatsApp
+## 143. the owner starts a screening on WhatsApp
 
-> POST /v1/business-units/<id-9>/applications/<id-107>/screening-sessions
+> POST /v1/business-units/<id-9>/applications/<id-103>/screening-sessions
 > cookie: session
 > {
 >   "contact_attestation": true
@@ -6886,12 +6736,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 < {
 <   "ai_review": "pending",
 <   "ai_review_refusal": null,
-<   "application_id": "<id-107>",
-<   "candidate_id": "<id-104>",
+<   "application_id": "<id-103>",
+<   "candidate_id": "<id-100>",
 <   "channel": "whatsapp",
 <   "end_reason": null,
 <   "ended_at": null,
-<   "id": "<id-108>",
+<   "id": "<id-104>",
 <   "locale": "pt-BR",
 <   "overall_score": null,
 <   "overall_score_sender_unverified": false,
@@ -6899,12 +6749,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "criteria": [
 <         {
-<           "id": "<id-101>",
+<           "id": "<id-97>",
 <           "text": "Names at least one shift"
 <         }
 <       ],
 <       "follow_up": null,
-<       "id": "<id-102>",
+<       "id": "<id-98>",
 <       "score": null,
 <       "text": "Which shifts can you work?"
 <     }
@@ -6925,7 +6775,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "content_kind": "template",
 <       "delivery_status": "pending",
 <       "direction": "outbound",
-<       "id": "<id-109>",
+<       "id": "<id-105>",
 <       "outcome_code": null,
 <       "question_id": null,
 <       "role": "opening",
@@ -6948,7 +6798,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   ]
 < }
 
-## 146. the candidate reads the screening page with the link
+## 144. the candidate reads the screening page with the link
 
 > GET /v1/screening/current
 > authorization: Screening <screening-token>
@@ -6982,7 +6832,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "privacy_portal_url": "https://ats.veytor.test/privacy/acme"
 < }
 
-## 147. the owner saves their scheduling preferences
+## 145. the owner saves their scheduling preferences
 
 > PUT /v1/me/scheduling-preferences
 > cookie: session
@@ -7019,7 +6869,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   }
 < }
 
-## 148. the owner adds a candidate without an email
+## 146. the owner adds a candidate without an email
 
 > POST /v1/business-units/<id-9>/candidates
 > cookie: session
@@ -7052,7 +6902,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "created_at": "<timestamp>",
 <   "email": null,
 <   "full_name": "Rui Costa",
-<   "id": "<id-110>",
+<   "id": "<id-106>",
 <   "job_preferences": {
 <     "contract_types": [],
 <     "desired_pay": null
@@ -7077,12 +6927,12 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "tax_id": null
 < }
 
-## 149. the owner adds that candidate to the job
+## 147. the owner adds that candidate to the job
 
 > POST /v1/business-units/<id-9>/jobs/<id-56>/applications
 > cookie: session
 > {
->   "candidate_id": "<id-110>"
+>   "candidate_id": "<id-106>"
 > }
 < 201 application/json
 < {
@@ -7092,7 +6942,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     "anonymized": false,
 <     "email": null,
 <     "full_name": "Rui Costa",
-<     "id": "<id-110>"
+<     "id": "<id-106>"
 <   },
 <   "confirmed_after_move": false,
 <   "created_at": "<timestamp>",
@@ -7108,7 +6958,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <     {
 <       "bulk_move_id": null,
 <       "from_stage_id": null,
-<       "id": "<id-111>",
+<       "id": "<id-107>",
 <       "moved_at": "<timestamp>",
 <       "moved_by": {
 <         "id": "<id-7>",
@@ -7117,7 +6967,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <       "to_stage_id": "<id-62>"
 <     }
 <   ],
-<   "id": "<id-112>",
+<   "id": "<id-108>",
 <   "intake": null,
 <   "job_id": "<id-56>",
 <   "masked_fields": [],
@@ -7133,9 +6983,9 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "unconfirmed": false
 < }
 
-## 150. the owner creates a scheduling link
+## 148. the owner creates a scheduling link
 
-> POST /v1/business-units/<id-9>/applications/<id-112>/scheduling-links
+> POST /v1/business-units/<id-9>/applications/<id-108>/scheduling-links
 > cookie: session
 > {
 >   "duration_minutes": 45,
@@ -7144,7 +6994,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 > }
 < 201 application/json
 < {
-<   "application_id": "<id-112>",
+<   "application_id": "<id-108>",
 <   "created_at": "<timestamp>",
 <   "created_by": {
 <     "id": "<id-7>",
@@ -7154,7 +7004,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "events": [],
 <   "expires_at": "<timestamp>",
 <   "horizon_days": 14,
-<   "id": "<id-113>",
+<   "id": "<id-109>",
 <   "interviewer": {
 <     "display_name": "Olivia Owner",
 <     "id": "<id-7>"
@@ -7172,7 +7022,7 @@ email to ["carla@candidates.example"]: "Hello Carla Candidate"
 <   "title_findings": []
 < }
 
-## 151. the candidate accepts the offer
+## 149. the candidate accepts the offer
 
 > POST /v1/offers/current/accept
 > authorization: Offer <offer-token>

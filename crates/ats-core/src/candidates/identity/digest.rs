@@ -347,6 +347,25 @@ impl DigestKeys {
         ))
     }
 
+    /// Binds one export link to the exact recording attached when the export began.
+    pub(crate) fn recording_export_mac(
+        &self,
+        organization: OrganizationId,
+        request: uuid::Uuid,
+        interview: uuid::Uuid,
+        key: &str,
+    ) -> [u8; 32] {
+        let mut message = Vec::new();
+        field(&mut message, interview.as_bytes());
+        field(&mut message, key.as_bytes());
+        self.challenge_mac(
+            "interview-recording-export",
+            organization,
+            request,
+            &message,
+        )
+    }
+
     fn challenge_mac(
         &self,
         label: &str,

@@ -89,6 +89,8 @@ pub struct CandidateExport {
     pub import_rows: Vec<ExportImportRow>,
     /// The scheduling links sent to the candidate, with their interviews.
     pub interviews: Vec<ExportInterviewLink>,
+    /// Recorded interviews, with speaker roles and no original labels or storage paths.
+    pub recorded_interviews: Vec<ExportRecordedInterview>,
     /// The candidate's own entries in suspected spam clusters.
     pub spam_clusters: Vec<ExportSpamEntry>,
     /// `complete`, or `partial` when `omitted` or `offers_status` says that something was left out.
@@ -122,6 +124,45 @@ pub struct ExportProspect {
     pub status: ProspectStatus,
     #[schema(format = "date-time")]
     pub created_at: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportRecordedInterview {
+    #[schema(value_type = String, format = "uuid")]
+    pub id: uuid::Uuid,
+    pub kind: ats_core::interviews::InterviewKind,
+    pub status: ats_core::interviews::InterviewStatus,
+    #[schema(format = "date-time")]
+    pub created_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub completed_at: Option<String>,
+    #[schema(required = true)]
+    pub transcript: Option<Vec<ats_core::interviews::Segment>>,
+    #[schema(required = true)]
+    pub recording: Option<ExportInterviewRecording>,
+    pub attempts: Vec<ExportInterviewAttempt>,
+}
+
+#[derive(ToSchema)]
+pub struct ExportInterviewRecording {
+    /// Only in a portal export. Available for an hour after completion.
+    pub url: Option<String>,
+    pub content_type: String,
+    pub size_bytes: u64,
+    #[schema(required = true)]
+    pub duration_ms: Option<u32>,
+    pub sha256: String,
+}
+
+#[derive(ToSchema)]
+pub struct ExportInterviewAttempt {
+    pub mode: String,
+    pub number: u16,
+    pub status: String,
+    #[schema(format = "date-time")]
+    pub started_at: String,
+    #[schema(required = true, format = "date-time")]
+    pub ended_at: Option<String>,
 }
 
 /// One of the candidate's applications in a suspected spam cluster.

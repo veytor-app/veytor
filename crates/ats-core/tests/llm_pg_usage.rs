@@ -624,6 +624,10 @@ async fn no_migration_adds_another_vector_column_or_stores_provider_keys() {
         "upload_orphans.object_key",
         // The uploaded file of an import batch.
         "import_batches.object_key",
+        // The recording paths of ADR 0026 A2 contain IDs only.
+        "interviews.recording_object_key",
+        "interview_attempts.recording_object_key",
+        "interview_pending_uploads.object_key",
         // Tenant-scoped screening audio path under the session and message IDs.
         "messaging_messages.media_object_key",
     ];

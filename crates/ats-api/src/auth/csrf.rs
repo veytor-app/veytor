@@ -46,7 +46,7 @@ use crate::error::ApiError;
 /// Unsafe operations whose route accepts an API key as its principal (§7.1): every route
 /// that authenticates a session or a key through `AuthContext`, `BusinessUnitScope`, or
 /// `DeferredSession`. `(method, matched path)` pairs, as served.
-const KEY_ROUTES: [(&str, &str); 138] = [
+const KEY_ROUTES: [(&str, &str); 143] = [
     (
         "POST",
         "/v1/business-units/{business_unit_id}/crm/import-profile",
@@ -102,6 +102,26 @@ const KEY_ROUTES: [(&str, &str); 138] = [
     (
         "DELETE",
         "/v1/business-units/{business_unit_id}/jobs/{job_id}/ideal-disc-profile",
+    ),
+    (
+        "POST",
+        "/v1/business-units/{business_unit_id}/applications/{application_id}/recorded-interviews/copilot",
+    ),
+    (
+        "DELETE",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/speakers",
+    ),
+    (
+        "PUT",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
+    ),
+    (
+        "DELETE",
+        "/v1/business-units/{business_unit_id}/recorded-interviews/{interview_id}/recording",
     ),
     (
         "POST",

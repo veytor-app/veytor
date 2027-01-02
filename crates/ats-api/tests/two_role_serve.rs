@@ -248,6 +248,17 @@ fn queue_inputs() -> BTreeMap<&'static str, Value> {
             )),
         ),
         (
+            ats_core::interviews::privacy::PURGE_CONSENT_JOB,
+            value(serde_json::to_value(
+                ats_core::interviews::privacy::PurgeConsent {
+                    organization_id: org,
+                    business_unit_id: id,
+                    candidate_id: id,
+                    withdrawal_id: id,
+                },
+            )),
+        ),
+        (
             privacy::DELIVER_NOTICE_JOB,
             value(serde_json::to_value(privacy::DeliverNotice {
                 organization_id: org,

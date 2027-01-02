@@ -37,6 +37,7 @@ const PUBLIC: [(&str, &str); 48] = [
     ("get", "/readyz"),
     ("get", "/openapi.json"),
     ("get", "/v1/files/{token}"),
+    ("get", "/v1/export-files/interview-recording/{token}"),
     ("post", "/v1/auth/sessions"),
     ("post", "/v1/auth/sso/start"),
     ("get", "/v1/auth/sso/callback"),

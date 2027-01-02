@@ -61,6 +61,13 @@ typed_ids! {
     SchedulingLinkId;
     /// A booked interview.
     ScheduledEventId;
+    /// An interview with its transcript and recording: an uploaded human interview, or one AI
+    /// interview invitation with its attempts.
+    InterviewId;
+    /// One practice or official attempt of an AI interview.
+    InterviewAttemptId;
+    /// One question or answer of an attempt.
+    InterviewTurnId;
     /// One upload of the migration importer.
     ImportBatchId;
     /// One record of an uploaded file.
